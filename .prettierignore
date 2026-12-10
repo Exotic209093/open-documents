@@ -1,0 +1,9 @@
+**/staticresources/**
+.localdevserver
+.sfdx
+.sf
+.vscode
+node_modules/
+coverage/
+package-lock.json
+LICENSE

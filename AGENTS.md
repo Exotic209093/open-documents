@@ -4,11 +4,13 @@ Open Documents: open-source Salesforce document generation (Apache-2.0). Read [d
 
 ## Map
 
-| Path | What |
-|---|---|
-| `force-app/main/default/` | Package source (Apex, LWC, objects, permission sets) |
-| `config/project-scratch-def.json` | Scratch org shape |
-| `docs/architecture.md` | Design: template format, merge, renderers, objects, phases |
+| Path                                     | What                                                                                                                             |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `force-app/main/default/objects/`        | `Document_Template__c`, `Document_Template_Version__c` (master-detail child), `Document_Generation__c`, `Document_Settings__mdt` |
+| `force-app/main/default/permissionsets/` | `Open_Documents_Admin`, `Open_Documents_User` (add FLS here for every new field)                                                 |
+| `force-app/main/default/applications/`   | `Open_Documents` Lightning app                                                                                                   |
+| `config/project-scratch-def.json`        | Scratch org shape                                                                                                                |
+| `docs/architecture.md`                   | Design: template format, merge, renderers, objects, phases                                                                       |
 
 ## Commands
 
@@ -29,4 +31,15 @@ sf org delete scratch --target-org od-<task> --no-prompt
 
 ## Verify
 
-Cheapest first: deploy to a scratch org, then run Apex tests with coverage. LWC Jest is added with the first component.
+Cheapest first:
+
+```sh
+npm ci
+npm run prettier:verify
+npm run lint
+npm test
+sf project deploy start --source-dir force-app --target-org od-<task>
+sf apex run test --target-org od-<task> --code-coverage --result-format human --wait 10
+```
+
+ESLint stays on 9.x because `@salesforce/eslint-config-lwc` requires it. GitHub Actions can't run on this account, so pull requests record local check results.

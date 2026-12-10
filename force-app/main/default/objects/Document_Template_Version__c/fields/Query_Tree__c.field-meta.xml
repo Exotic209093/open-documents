@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Query_Tree__c</fullName>
+    <description
+  >JSON describing the root record, parent fields and child lists the template reads.</description>
+    <inlineHelpText
+  >JSON describing the root record, parent fields and child lists the template reads.</inlineHelpText>
+    <label>Query Tree</label>
+    <length>131072</length>
+    <type>LongTextArea</type>
+    <visibleLines>6</visibleLines>
+</CustomField>

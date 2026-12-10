@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Warn_On_Native_Fallback__c</fullName>
+    <description
+  >Warn admins when a template needs CSS the native renderer can't draw.</description>
+    <inlineHelpText
+  >Warn admins when a template needs CSS the native renderer can't draw.</inlineHelpText>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <label>Warn On Native Fallback</label>
+    <defaultValue>true</defaultValue>
+    <type>Checkbox</type>
+</CustomField>

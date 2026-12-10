@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Template_Version__c</fullName>
+    <description
+  >The template version the document was generated from.</description>
+    <inlineHelpText
+  >The template version the document was generated from.</inlineHelpText>
+    <label>Template Version</label>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <referenceTo>Document_Template_Version__c</referenceTo>
+    <relationshipLabel>Generations</relationshipLabel>
+    <relationshipName>Generations</relationshipName>
+    <required>false</required>
+    <type>Lookup</type>
+</CustomField>

@@ -29,23 +29,23 @@ Why not Word as the base: rendering DOCX needs a full Word layout engine. Salesf
 
 Supported tags (initial set):
 
-| Tag | Meaning |
-|---|---|
-| `{{Field}}`, `{{Parent.Field}}` | Field value, HTML-escaped |
-| `{{#each ChildRelationship}}…{{/each}}` | Repeat for each child record |
-| `{{#if Field}}…{{else}}…{{/if}}` | Conditional section |
-| `{{format Field "pattern"}}` | Date and number formatting |
-| `{{currency Field}}` | Currency in the record's or the org's currency |
+| Tag                                     | Meaning                                        |
+| --------------------------------------- | ---------------------------------------------- |
+| `{{Field}}`, `{{Parent.Field}}`         | Field value, HTML-escaped                      |
+| `{{#each ChildRelationship}}…{{/each}}` | Repeat for each child record                   |
+| `{{#if Field}}…{{else}}…{{/if}}`        | Conditional section                            |
+| `{{format Field "pattern"}}`            | Date and number formatting                     |
+| `{{currency Field}}`                    | Currency in the record's or the org's currency |
 
 ## Renderers
 
-| | Native | In-browser | Hosted |
-|---|---|---|---|
-| Engine | Salesforce PDF rendering (Visualforce `renderAs="pdf"`, `Blob.toPdf`) | WebAssembly module in a static resource | Stateless HTTP service in a container |
-| Triggers | All | Button and quick action only | All |
-| CSS support | CSS 2.1: no flexbox, grid or modern fonts | Modern CSS | Modern CSS |
-| Data leaves the org | Never | Never | Merged HTML, over HTTPS, never stored |
-| Role | Fallback | Default for user clicks | Optional, for automation |
+|                     | Native                                                                | In-browser                              | Hosted                                |
+| ------------------- | --------------------------------------------------------------------- | --------------------------------------- | ------------------------------------- |
+| Engine              | Salesforce PDF rendering (Visualforce `renderAs="pdf"`, `Blob.toPdf`) | WebAssembly module in a static resource | Stateless HTTP service in a container |
+| Triggers            | All                                                                   | Button and quick action only            | All                                   |
+| CSS support         | CSS 2.1: no flexbox, grid or modern fonts                             | Modern CSS                              | Modern CSS                            |
+| Data leaves the org | Never                                                                 | Never                                   | Merged HTML, over HTTPS, never stored |
+| Role                | Fallback                                                              | Default for user clicks                 | Optional, for automation              |
 
 ### Selection order
 
@@ -55,16 +55,18 @@ Supported tags (initial set):
 
 ## Package objects
 
-| Object | Purpose |
-|---|---|
-| `Template__c` | One document design: root object, preferred renderer, page size, margins, file name pattern, active version |
-| `Template_Version__c` | Immutable snapshot: HTML, CSS, query tree (JSON), source .docx if imported |
-| `Generation__c` | Audit and async job state: template version, record, renderer used, status, duration, error, output file |
-| `Settings__mdt` | Org-wide settings: hosted renderer on or off, Named Credential, fallback rules |
+**Decided:** object names start with `Document_`, so they can't collide with unpackaged objects in an org (`Template__c` is a common name).
+
+| Object                         | Purpose                                                                                                                              | Sharing              |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------- |
+| `Document_Template__c`         | One document design: root object, preferred renderer, page size, orientation, margin, file name pattern, active flag, active version | Public read/write    |
+| `Document_Template_Version__c` | Snapshot of a template (child of `Document_Template__c`): version number, status, HTML, CSS, query tree (JSON), source Word file     | Controlled by parent |
+| `Document_Generation__c`       | Audit and job state: template version, record, renderer used, status, duration, error, output file                                   | Private              |
+| `Document_Settings__mdt`       | Org-wide settings, record `Default`: hosted renderer on or off, Named Credential, warn on native fallback                            | —                    |
 
 Output is saved as a Salesforce File (`ContentVersion`) linked to the record.
 
-Two permission sets: **Template Admin** and **Document User**.
+Two permission sets: **Open Documents Admin** (manage templates, see every generation) and **Open Documents User** (read templates, generate, see own generations). Both grant the **Open Documents** Lightning app.
 
 ## Hosted renderer
 
@@ -75,13 +77,13 @@ Two permission sets: **Template Admin** and **Document User**.
 
 ## Phases
 
-| Phase | Scope |
-|---|---|
-| 0 | Spikes: WebAssembly in an LWC under Lightning Web Security; zipped static resource size limits; which Apex contexts can call native PDF rendering |
-| 1 | Template objects, data resolver, merge engine with tests, in-browser rendering with native fallback, Template Studio, output to Files |
-| 2 | Flow action, batch generation, REST resource, hosted renderer and setup wizard, email delivery, Word import |
-| 3 | AppExchange: namespace, managed 2GP, Code Analyzer clean, security review |
-| 4 | DOCX output, images from Files, barcodes and QR codes, document packs |
+| Phase | Scope                                                                                                                                             |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | Spikes: WebAssembly in an LWC under Lightning Web Security; zipped static resource size limits; which Apex contexts can call native PDF rendering |
+| 1     | Template objects (done), data resolver, merge engine with tests, in-browser rendering with native fallback, Template Studio, output to Files      |
+| 2     | Flow action, batch generation, REST resource, hosted renderer and setup wizard, email delivery, Word import                                       |
+| 3     | AppExchange: namespace, managed 2GP, Code Analyzer clean, security review                                                                         |
+| 4     | DOCX output, images from Files, barcodes and QR codes, document packs                                                                             |
 
 ## Open questions
 

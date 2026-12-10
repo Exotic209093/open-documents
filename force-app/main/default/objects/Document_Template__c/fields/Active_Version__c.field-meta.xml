@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Active_Version__c</fullName>
+    <description
+  >The published version used when documents are generated.</description>
+    <inlineHelpText
+  >The published version used when documents are generated.</inlineHelpText>
+    <label>Active Version</label>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <referenceTo>Document_Template_Version__c</referenceTo>
+    <relationshipLabel>Active On Templates</relationshipLabel>
+    <relationshipName>Active_On_Templates</relationshipName>
+    <required>false</required>
+    <type>Lookup</type>
+</CustomField>

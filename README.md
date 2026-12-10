@@ -8,11 +8,11 @@ Open-source document generation for Salesforce. Design a template once, then gen
 
 Templates are HTML with merge tags, edited inside Salesforce. Apex merges record data into the template once. One of three renderers then turns the merged HTML into a PDF:
 
-| Renderer | Runs in | Used for | Data leaves the org |
-|---|---|---|---|
-| Native | Salesforce's built-in PDF renderer | Fallback for simple layouts | Never |
-| In-browser | WebAssembly inside a Lightning web component | Anything a user clicks | Never |
-| Hosted | A stateless render service you or a provider host | Flow, batch and API at full fidelity | Merged HTML only, never stored |
+| Renderer   | Runs in                                           | Used for                             | Data leaves the org            |
+| ---------- | ------------------------------------------------- | ------------------------------------ | ------------------------------ |
+| Native     | Salesforce's built-in PDF renderer                | Fallback for simple layouts          | Never                          |
+| In-browser | WebAssembly inside a Lightning web component      | Anything a user clicks               | Never                          |
+| Hosted     | A stateless render service you or a provider host | Flow, batch and API at full fidelity | Merged HTML only, never stored |
 
 The package picks the best renderer the current context allows. The hosted renderer is optional.
 
@@ -27,11 +27,11 @@ Word (.docx) files can be imported as templates in a later phase. They are conve
 
 ## Repository layout
 
-| Path | What it is |
-|---|---|
+| Path         | What it is                                                              |
+| ------------ | ----------------------------------------------------------------------- |
 | `force-app/` | The Salesforce package source (Apex, Lightning web components, objects) |
-| `config/` | Scratch org definition |
-| `docs/` | Architecture and design notes |
+| `config/`    | Scratch org definition                                                  |
+| `docs/`      | Architecture and design notes                                           |
 
 The hosted render service and the WebAssembly build will be added as their own top-level folders.
 

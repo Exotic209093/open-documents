@@ -1,0 +1,11 @@
+# Files the Salesforce CLI never deploys or retrieves
+package.xml
+
+# LWC configuration files
+**/jsconfig.json
+**/.eslintrc.json
+
+# LWC Jest
+**/__tests__/**
+
+node_modules/
