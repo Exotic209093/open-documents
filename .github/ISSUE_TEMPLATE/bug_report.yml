@@ -1,0 +1,34 @@
+name: Bug report
+description: Something generates the wrong output or fails.
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal template (HTML and CSS) if the problem is in the output. Remove any real customer data.
+    validations:
+      required: true
+  - type: dropdown
+    id: renderer
+    attributes:
+      label: Renderer
+      options:
+        - Not sure
+        - In-browser
+        - Hosted
+        - Native
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Package version or commit
+      placeholder: e.g. 0.3.0 or 52e0865
