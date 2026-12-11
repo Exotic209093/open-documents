@@ -16,6 +16,8 @@ Templates are HTML with merge tags, edited inside Salesforce. Apex merges record
 
 The package picks the best renderer the current context allows. The hosted renderer is optional.
 
+The in-browser and hosted renderers use the Docify engine. It is included as a compiled binary with its own free licence; see [docs/architecture.md](docs/architecture.md#render-engine).
+
 ```handlebars
 <h1>Quote for {{Account.Name}}</h1>
 {{#each OpportunityLineItems}}

@@ -7,7 +7,7 @@ Status: draft, December 2026. Decisions marked **Decided** are settled. Everythi
 - Generate PDFs from Salesforce records with layout quality close to a modern browser.
 - Render inside Salesforce wherever possible, so customer data stays in the org.
 - Use a hosted renderer only for work Salesforce can't do itself, and let anyone self-host it.
-- Distribute as a free managed package on AppExchange. The source stays here under Apache-2.0.
+- Distribute as a free managed package on AppExchange. The package source stays here under Apache-2.0. The render engine is a prebuilt binary with its own licence (see [Render engine](#render-engine)).
 
 ## Template format
 
@@ -46,6 +46,15 @@ Supported tags (initial set):
 | CSS support         | CSS 2.1: no flexbox, grid or modern fonts                             | Modern CSS                              | Modern CSS                            |
 | Data leaves the org | Never                                                                 | Never                                   | Merged HTML, over HTTPS, never stored |
 | Role                | Fallback                                                              | Default for user clicks                 | Optional, for automation              |
+
+### Render engine
+
+**Decided:** the in-browser and hosted renderers both use Docify, a Rust HTML and CSS layout engine by the same author.
+
+- Docify's source is not public. This repository contains only compiled builds: the WebAssembly module for the in-browser renderer and, later, the hosted renderer's container image.
+- The binaries live under `vendor/docify/` with their own licence file. They are free to use and redistribute with Open Documents. They are not covered by Apache-2.0.
+- Everything else in this repository, including the code that loads and calls the engine, is Apache-2.0.
+- Because both renderers use the same engine, a template looks the same whether it was generated from a button or from a Flow.
 
 ### Selection order
 
@@ -87,6 +96,4 @@ Two permission sets: **Open Documents Admin** (manage templates, see every gener
 
 ## Open questions
 
-- Which render engine backs the in-browser and hosted renderers.
-- Namespace prefix (needed before the first managed package version).
 - Whether a public hosted renderer is offered, and on what terms.
