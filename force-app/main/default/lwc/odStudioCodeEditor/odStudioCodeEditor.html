@@ -1,0 +1,52 @@
+<template>
+  <div class="od-code-editor">
+    <label class="slds-assistive-text" for="code">{label}</label>
+    <textarea
+      id="code"
+      class="od-code slds-textarea"
+      lwc:ref="area"
+      spellcheck="false"
+      autocomplete="off"
+      autocapitalize="off"
+      wrap="off"
+      aria-describedby="code-help"
+      oninput={handleInput}
+      onkeydown={handleKeydown}
+      onkeyup={handleCaret}
+      onclick={handleCaret}
+      onselect={handleCaret}
+    ></textarea>
+    <div
+      class="slds-grid slds-grid_align-spread slds-text-body_small slds-text-color_weak slds-p-top_xx-small"
+    >
+      <span id="code-help">Tab indents. Press Esc, then Tab, to leave.</span>
+      <span class="od-position" aria-live="polite">{positionLabel}</span>
+    </div>
+    <template lwc:if={hasErrors}>
+      <div class="od-errors slds-m-top_x-small" role="alert">
+        <p class="slds-text-title slds-text-color_error">{errorSummary}</p>
+        <ul>
+          <template for:each={errorItems} for:item="err">
+            <li key={err.key}>
+              <button
+                class="slds-button od-error"
+                data-line={err.line}
+                data-column={err.column}
+                onclick={handleErrorClick}
+              >
+                <lightning-icon
+                  class="slds-m-right_xx-small"
+                  icon-name="utility:error"
+                  variant="error"
+                  size="xx-small"
+                  alternative-text="Error"
+                ></lightning-icon>
+                {err.text}
+              </button>
+            </li>
+          </template>
+        </ul>
+      </div>
+    </template>
+  </div>
+</template>

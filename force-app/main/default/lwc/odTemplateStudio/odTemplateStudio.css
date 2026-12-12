@@ -1,0 +1,8 @@
+.od-editor-card {
+  min-height: 20rem;
+}
+
+.od-save-state {
+  display: inline-flex;
+  align-items: center;
+}

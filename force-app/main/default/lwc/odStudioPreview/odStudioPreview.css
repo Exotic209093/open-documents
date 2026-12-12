@@ -1,0 +1,31 @@
+.od-pages {
+  min-height: 12rem;
+  max-height: 75vh;
+  overflow: auto;
+  padding: 0.5rem;
+  background: var(
+    --slds-g-color-surface-container-2,
+    var(--lwc-colorBackground)
+  );
+}
+
+.od-page-figure {
+  text-align: center;
+}
+
+.od-page {
+  display: block;
+  margin: 0 auto;
+  max-width: none;
+  height: auto;
+  background: var(--slds-g-color-surface-1, var(--lwc-colorBackgroundAlt));
+  box-shadow: var(--slds-g-shadow-2, var(--lwc-shadowDrag));
+}
+
+.od-timings strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.od-zoom {
+  min-width: 9rem;
+}

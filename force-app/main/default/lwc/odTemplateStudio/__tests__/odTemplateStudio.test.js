@@ -1,0 +1,406 @@
+import { createElement } from "lwc";
+import OdTemplateStudio, { normalizeTemplate } from "c/odTemplateStudio";
+import { CurrentPageReference } from "lightning/navigation";
+import { getRecord } from "lightning/uiRecordApi";
+import getTemplate from "@salesforce/apex/ODTemplateController.getTemplate";
+import saveDraft from "@salesforce/apex/ODTemplateController.saveDraft";
+import publish from "@salesforce/apex/ODTemplateController.publish";
+import validate from "@salesforce/apex/ODTemplateController.validate";
+import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
+import describeFields from "@salesforce/apex/ODTemplateController.describeFields";
+import searchRecords from "@salesforce/apex/ODTemplateController.searchRecords";
+import previewDraft from "@salesforce/apex/ODTemplateController.previewDraft";
+import { loadEngine, renderPngPages, engineInfo } from "c/odDocify";
+
+jest.mock(
+  "c/odDocify",
+  () => ({
+    loadEngine: jest.fn(),
+    renderPdf: jest.fn(),
+    renderSvgPages: jest.fn(),
+    renderPngPages: jest.fn(),
+    engineInfo: jest.fn(),
+    uploadPdf: jest.fn(),
+    toBase64: jest.fn()
+  }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.getTemplate",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.saveDraft",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.publish",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.validate",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.listTemplates",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.describeFields",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.searchRecords",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.previewDraft",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.saveSettings",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.listObjects",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.createTemplate",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+
+const TEMPLATE_ID = "a00000000000001AAA";
+const DETAIL = {
+  template: {
+    Id: TEMPLATE_ID,
+    Name: "Quote",
+    Root_Object__c: "Opportunity",
+    Page_Size__c: "A4",
+    Orientation__c: "Portrait",
+    Margin_mm__c: 18,
+    Preferred_Renderer__c: "Auto",
+    Active__c: true,
+    Active_Version__c: "a01000000000001AAA"
+  },
+  draft: {
+    id: "a01000000000002AAA",
+    versionNumber: 2,
+    bodyHtml: "<p>Hello {{Name}}</p>",
+    css: "p { margin: 0 }"
+  },
+  versions: [
+    {
+      id: "a01000000000001AAA",
+      versionNumber: 1,
+      status: "Published",
+      publishedDate: "2026-12-01T10:00:00.000Z"
+    }
+  ]
+};
+
+async function drain(times = 12) {
+  for (let i = 0; i < times; i++) {
+    // eslint-disable-next-line no-await-in-loop
+    await Promise.resolve();
+  }
+}
+
+async function mountOpen() {
+  const el = createElement("c-od-template-studio", { is: OdTemplateStudio });
+  document.body.appendChild(el);
+  CurrentPageReference.emit({
+    type: "standard__navItemPage",
+    attributes: { apiName: "OD_Template_Studio" },
+    state: { c__templateId: TEMPLATE_ID }
+  });
+  await drain(20);
+  return el;
+}
+
+const $ = (el, sel) => el.shadowRoot.querySelector(sel);
+const editEvent = (value) => new CustomEvent("edit", { detail: { value } });
+
+describe("c-od-template-studio", () => {
+  beforeEach(() => {
+    getTemplate.mockResolvedValue(DETAIL);
+    saveDraft.mockResolvedValue(DETAIL.draft.id);
+    publish.mockResolvedValue(DETAIL.draft.id);
+    validate.mockResolvedValue({ valid: true, errors: [], warnings: [] });
+    listTemplates.mockResolvedValue([
+      {
+        id: TEMPLATE_ID,
+        name: "Quote",
+        rootObject: "Opportunity",
+        active: true,
+        activeVersionNumber: 1
+      }
+    ]);
+    describeFields.mockResolvedValue([
+      { apiName: "Name", label: "Name", type: "string", path: "Name" }
+    ]);
+    searchRecords.mockResolvedValue([
+      { id: "006000000000001AAA", name: "Big deal" }
+    ]);
+    previewDraft.mockResolvedValue({
+      html: "<html></html>",
+      warnings: [],
+      queryMs: 5,
+      mergeMs: 3
+    });
+    loadEngine.mockResolvedValue(undefined);
+    engineInfo.mockReturnValue({ loaded: true, loadMs: 300 });
+    renderPngPages.mockResolvedValue({
+      pages: ["data:image/png;base64,AAA"],
+      pageCount: 1,
+      ms: 40,
+      diagnostics: [],
+      warnings: []
+    });
+  });
+
+  afterEach(() => {
+    while (document.body.firstChild) {
+      document.body.removeChild(document.body.firstChild);
+    }
+    jest.clearAllMocks();
+    jest.useRealTimers();
+  });
+
+  it("normalises template maps and inner classes", () => {
+    expect(normalizeTemplate(DETAIL.template).rootObject).toBe("Opportunity");
+    expect(
+      normalizeTemplate({ name: "X", rootObject: "Case", marginMm: 5 }, "id1")
+    ).toEqual(
+      expect.objectContaining({
+        id: "id1",
+        name: "X",
+        rootObject: "Case",
+        marginMm: 5,
+        pageSize: "A4"
+      })
+    );
+  });
+
+  it("shows a placeholder until a template is chosen", () => {
+    const el = createElement("c-od-template-studio", {
+      is: OdTemplateStudio
+    });
+    document.body.appendChild(el);
+    expect($(el, ".od-placeholder")).not.toBeNull();
+  });
+
+  it("opens the template from the page state and wires every panel", async () => {
+    const el = await mountOpen();
+    expect(getTemplate).toHaveBeenCalledWith({ templateId: TEMPLATE_ID });
+    expect($(el, ".od-title").textContent).toContain("Quote");
+    expect($(el, ".od-subtitle").textContent).toContain(
+      "Opportunity · v1 live"
+    );
+    expect($(el, "c-od-studio-visual-editor").value).toBe(
+      "<p>Hello {{Name}}</p>"
+    );
+    expect($(el, "c-od-studio-code-editor").value).toBe(
+      "<p>Hello {{Name}}</p>"
+    );
+    expect($(el, ".od-css-editor").value).toBe("p { margin: 0 }");
+    expect(describeFields).toHaveBeenCalledWith({
+      objectApiName: "Opportunity"
+    });
+    const preview = $(el, "c-od-studio-preview");
+    expect(preview.rootObject).toBe("Opportunity");
+    expect(preview.marginMm).toBe(18);
+    expect(validate).toHaveBeenCalledWith({
+      bodyHtml: "<p>Hello {{Name}}</p>"
+    });
+    const versions = el.shadowRoot.querySelectorAll(".od-versions li");
+    expect(versions).toHaveLength(2);
+    expect(versions[0].dataset.version).toBe("2");
+    expect(versions[1].textContent).toContain("Live");
+  });
+
+  it("autosaves 1.5 s after the last edit and shows Saved", async () => {
+    const el = await mountOpen();
+    jest.useFakeTimers();
+    const code = $(el, "c-od-studio-code-editor");
+    code.dispatchEvent(editEvent("<p>A</p>"));
+    jest.advanceTimersByTime(1000);
+    code.dispatchEvent(editEvent("<p>AB</p>"));
+    await drain();
+    expect($(el, ".od-save-state").textContent).toContain("Unsaved changes");
+    jest.advanceTimersByTime(1499);
+    expect(saveDraft).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    await drain();
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    expect(saveDraft).toHaveBeenCalledWith({
+      templateId: TEMPLATE_ID,
+      bodyHtml: "<p>AB</p>",
+      css: "p { margin: 0 }"
+    });
+    expect($(el, ".od-save-state").textContent).toContain("Saved");
+    // the visual editor sees the code edit
+    expect($(el, "c-od-studio-visual-editor").value).toBe("<p>AB</p>");
+  });
+
+  it("validates 500 ms after an edit and shows errors in the code tab", async () => {
+    const el = await mountOpen();
+    jest.useFakeTimers();
+    validate.mockResolvedValue({
+      valid: false,
+      errors: [{ message: "Unclosed {{#if}}", line: 1, column: 4 }],
+      warnings: ["Unknown field Foo"]
+    });
+    $(el, "c-od-studio-code-editor").dispatchEvent(
+      editEvent("<p>{{#if Name}}</p>")
+    );
+    jest.advanceTimersByTime(500);
+    await drain();
+    expect(validate).toHaveBeenLastCalledWith({
+      bodyHtml: "<p>{{#if Name}}</p>"
+    });
+    expect($(el, "c-od-studio-code-editor").errors).toHaveLength(1);
+    const codeTab = el.shadowRoot.querySelectorAll("lightning-tab")[3];
+    expect(codeTab.label).toBe("Code (1)");
+    expect($(el, ".od-validation-warnings").textContent).toContain(
+      "Unknown field Foo"
+    );
+  });
+
+  it("saves on Ctrl+S and refreshes the preview on Ctrl+Enter", async () => {
+    const el = await mountOpen();
+    const root = $(el, ".od-studio");
+    const save = new KeyboardEvent("keydown", {
+      key: "s",
+      ctrlKey: true,
+      cancelable: true,
+      bubbles: true
+    });
+    root.dispatchEvent(save);
+    expect(save.defaultPrevented).toBe(true);
+    await drain();
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+
+    previewDraft.mockClear();
+    root.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        ctrlKey: true,
+        cancelable: true,
+        bubbles: true
+      })
+    );
+    await drain();
+    expect(previewDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it("inserts picked fields into the active editor", async () => {
+    const el = await mountOpen();
+    $(el, "c-od-studio-field-picker").dispatchEvent(
+      new CustomEvent("insert", {
+        detail: { text: "{{Account.Name}}", isHtml: false }
+      })
+    );
+    await drain();
+    expect($(el, "c-od-studio-code-editor").value).toBe(
+      "<p>Hello {{Name}}</p>{{Account.Name}}"
+    );
+    expect($(el, ".od-save-state").textContent).toContain("Unsaved changes");
+  });
+
+  it("publishes the saved draft and reloads versions", async () => {
+    const toast = jest.fn();
+    const el = await mountOpen();
+    el.addEventListener("lightning__showtoast", toast);
+    $(el, "c-od-studio-code-editor").dispatchEvent(editEvent("<p>New</p>"));
+    $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+    await drain(30);
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledWith({ versionId: DETAIL.draft.id });
+    expect(getTemplate).toHaveBeenCalledTimes(2);
+    expect(toast.mock.calls[0][0].detail).toEqual(
+      expect.objectContaining({
+        title: "Published",
+        message: "Version 2 of Quote is live.",
+        variant: "success"
+      })
+    );
+  });
+
+  it("refuses to publish a template with errors", async () => {
+    const toast = jest.fn();
+    const el = await mountOpen();
+    el.addEventListener("lightning__showtoast", toast);
+    validate.mockResolvedValue({
+      valid: false,
+      errors: [{ message: "Unknown helper foo", line: 2, column: 1 }],
+      warnings: []
+    });
+    $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+    await drain(30);
+    expect(publish).not.toHaveBeenCalled();
+    expect(toast.mock.calls[0][0].detail.message).toBe(
+      "Fix 1 template error before publishing."
+    );
+  });
+
+  it("shows save failures with a retry", async () => {
+    saveDraft.mockRejectedValueOnce({ body: { message: "Row locked" } });
+    const el = await mountOpen();
+    $(el, "c-od-studio-code-editor").dispatchEvent(editEvent("<p>x</p>"));
+    $(el, ".od-studio").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true })
+    );
+    await drain();
+    expect($(el, ".od-save-state").textContent).toContain(
+      "Save failed: Row locked"
+    );
+    $(el, ".od-retry-save").dispatchEvent(new CustomEvent("click"));
+    await drain();
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+    expect($(el, ".od-save-state").textContent).toContain("Saved");
+  });
+
+  it("loads the live version's body when there is no draft", async () => {
+    getTemplate.mockResolvedValue({ ...DETAIL, draft: null });
+    const el = await mountOpen();
+    expect($(el, "c-od-studio-code-editor").value).toBe("");
+    expect(getRecord.getLastConfig()).toEqual(
+      expect.objectContaining({ recordId: "a01000000000001AAA" })
+    );
+    getRecord.emit({
+      fields: {
+        Body_Html__c: { value: "<p>Published body</p>" },
+        Css__c: { value: "h1 { margin: 0 }" }
+      }
+    });
+    await drain();
+    expect($(el, "c-od-studio-code-editor").value).toBe(
+      "<p>Published body</p>"
+    );
+    expect($(el, ".od-css-editor").value).toBe("h1 { margin: 0 }");
+    expect($(el, ".od-base-note").textContent).toContain(
+      "Showing version 1. Your first change starts a new draft."
+    );
+    expect(validate).toHaveBeenLastCalledWith({
+      bodyHtml: "<p>Published body</p>"
+    });
+  });
+
+  it("shows a readable error when the template cannot be opened", async () => {
+    getTemplate.mockRejectedValue({ body: { message: "Deleted" } });
+    const el = await mountOpen();
+    expect($(el, ".od-load-error").textContent).toContain("Deleted");
+  });
+});

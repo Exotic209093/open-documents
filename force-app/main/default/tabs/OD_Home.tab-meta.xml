@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomTab xmlns="http://soap.sforce.com/2006/04/metadata">
+    <description>Open Documents home page.</description>
+    <flexiPage>OD_Home</flexiPage>
+    <label>Home</label>
+    <motif>Custom55: Home</motif>
+</CustomTab>

@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <CustomApplication xmlns="http://soap.sforce.com/2006/04/metadata">
-    <brand>
-        <headerColor>#0A8FB5</headerColor>
-        <shouldOverrideOrgTheme>false</shouldOverrideOrgTheme>
-    </brand>
     <description
   >Design document templates and review generated documents.</description>
     <formFactors>Small</formFactors>
@@ -12,6 +8,8 @@
     <isNavPersonalizationDisabled>false</isNavPersonalizationDisabled>
     <label>Open Documents</label>
     <navType>Standard</navType>
+    <tabs>OD_Home</tabs>
+    <tabs>OD_Template_Studio</tabs>
     <tabs>Document_Template__c</tabs>
     <tabs>Document_Generation__c</tabs>
     <uiType>Lightning</uiType>

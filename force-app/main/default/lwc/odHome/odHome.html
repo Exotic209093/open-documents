@@ -1,0 +1,240 @@
+<template>
+  <div class="od-home">
+    <div class="slds-page-header slds-m-bottom_medium">
+      <div class="slds-page-header__row">
+        <div class="slds-page-header__col-title">
+          <div class="slds-media">
+            <div class="slds-media__figure">
+              <lightning-icon
+                icon-name="standard:document"
+                alternative-text=""
+              ></lightning-icon>
+            </div>
+            <div class="slds-media__body">
+              <p class="slds-page-header__name-meta">Open Documents</p>
+              <h1 class="od-heading slds-page-header__title slds-truncate">
+                {heading}
+              </h1>
+            </div>
+          </div>
+        </div>
+        <div class="slds-page-header__col-actions">
+          <lightning-button-group>
+            <lightning-button
+              class="od-open-studio"
+              label="Template Studio"
+              icon-name="utility:edit_form"
+              onclick={handleOpenStudio}
+            ></lightning-button>
+            <lightning-button-icon
+              class="od-refresh"
+              icon-name="utility:refresh"
+              variant="border-filled"
+              alternative-text="Run checks again"
+              title="Run checks again"
+              onclick={handleRefresh}
+            ></lightning-button-icon>
+          </lightning-button-group>
+        </div>
+      </div>
+    </div>
+
+    <div class="slds-grid slds-wrap slds-gutters">
+      <div
+        class="slds-col slds-size_1-of-1 slds-large-size_5-of-12 slds-m-bottom_medium"
+      >
+        <lightning-card title="Getting started" icon-name="utility:check">
+          <div class="slds-p-horizontal_medium">
+            <p
+              class="od-progress-label slds-text-body_small slds-m-bottom_xx-small"
+            >
+              {progressLabel}
+            </p>
+            <lightning-progress-bar
+              value={progressValue}
+              size="small"
+            ></lightning-progress-bar>
+            <ul class="slds-m-top_small">
+              <template for:each={checklist} for:item="item">
+                <li
+                  key={item.key}
+                  class={item.itemClass}
+                  data-check={item.key}
+                  data-status={item.status}
+                >
+                  <div class="slds-media__figure">
+                    <lightning-icon
+                      icon-name={item.iconName}
+                      variant={item.iconVariant}
+                      alternative-text={item.iconAlt}
+                      size="x-small"
+                    ></lightning-icon>
+                  </div>
+                  <div class="slds-media__body">
+                    <p class="slds-text-heading_small">{item.label}</p>
+                    <p
+                      class="od-check-detail slds-text-body_small slds-text-color_weak"
+                    >
+                      {item.detail}
+                    </p>
+                    <template lwc:if={item.showInstall}>
+                      <lightning-button
+                        class="od-install slds-m-top_x-small"
+                        variant="brand"
+                        label="Install sample templates"
+                        disabled={installing}
+                        onclick={handleInstallSamples}
+                      ></lightning-button>
+                    </template>
+                  </div>
+                </li>
+              </template>
+            </ul>
+          </div>
+          <div slot="footer" class="slds-text-align_left">
+            <a
+              class="od-docs"
+              href={docsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              >Documentation on GitHub</a
+            >
+          </div>
+        </lightning-card>
+      </div>
+
+      <div class="slds-col slds-size_1-of-1 slds-large-size_7-of-12">
+        <lightning-card title="Usage" icon-name="utility:metrics">
+          <span slot="actions" class="slds-text-body_small slds-text-color_weak"
+            >{windowLabel}</span
+          >
+          <div class="slds-p-horizontal_medium">
+            <template lwc:if={hasMetrics}>
+              <div class="od-stats slds-grid slds-wrap slds-gutters_x-small">
+                <template for:each={stats} for:item="stat">
+                  <div
+                    key={stat.key}
+                    class="slds-col slds-size_1-of-2 slds-medium-size_1-of-4 slds-m-bottom_small"
+                    data-stat={stat.key}
+                  >
+                    <div class="slds-box slds-box_small slds-text-align_center">
+                      <p class="slds-text-title">{stat.label}</p>
+                      <p class="od-stat-value slds-text-heading_medium">
+                        {stat.value}
+                      </p>
+                    </div>
+                  </div>
+                </template>
+              </div>
+
+              <template lwc:if={sampledNote}>
+                <p class="slds-text-body_small slds-text-color_weak">
+                  {sampledNote}
+                </p>
+              </template>
+              <template lwc:if={hasGenerations}>
+                <div class="slds-grid slds-wrap slds-gutters_small">
+                  <div
+                    class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2"
+                  >
+                    <h3 class="slds-text-title_caps slds-m-vertical_x-small">
+                      By renderer
+                    </h3>
+                    <ul class="od-by-renderer">
+                      <template for:each={byRenderer} for:item="row">
+                        <li key={row.key} class="slds-m-bottom_x-small">
+                          <div class="slds-grid slds-grid_align-spread">
+                            <span>{row.label}</span>
+                            <span class="od-count">{row.count}</span>
+                          </div>
+                          <lightning-progress-bar
+                            value={row.percent}
+                            size="x-small"
+                          ></lightning-progress-bar>
+                        </li>
+                      </template>
+                    </ul>
+                  </div>
+                  <div
+                    class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2"
+                  >
+                    <h3 class="slds-text-title_caps slds-m-vertical_x-small">
+                      By status
+                    </h3>
+                    <ul class="od-by-status">
+                      <template for:each={byStatus} for:item="row">
+                        <li key={row.key} class="slds-m-bottom_x-small">
+                          <div class="slds-grid slds-grid_align-spread">
+                            <span>{row.label}</span>
+                            <span class="od-count">{row.count}</span>
+                          </div>
+                          <lightning-progress-bar
+                            value={row.percent}
+                            size="x-small"
+                          ></lightning-progress-bar>
+                        </li>
+                      </template>
+                    </ul>
+                  </div>
+                </div>
+
+                <template lwc:if={hasSlowest}>
+                  <h3
+                    class="slds-text-title_caps slds-m-top_medium slds-m-bottom_x-small"
+                  >
+                    Slowest 5
+                  </h3>
+                  <ol class="od-slowest slds-list_ordered">
+                    <template for:each={slowest} for:item="row">
+                      <li key={row.id} class="slds-m-bottom_xx-small">
+                        <span class="od-slow-ms">{row.durationLabel}</span>
+                        · {row.templateName} · {row.rendererText} ·
+                        <lightning-formatted-date-time
+                          value={row.createdDate}
+                          year="numeric"
+                          month="short"
+                          day="numeric"
+                          hour="2-digit"
+                          minute="2-digit"
+                        ></lightning-formatted-date-time>
+                        <template lwc:if={row.hasFile}>
+                          ·
+                          <button
+                            class="slds-button od-open-file"
+                            data-id={row.contentDocumentId}
+                            onclick={handleOpenFile}
+                          >
+                            Open file
+                          </button>
+                        </template>
+                      </li>
+                    </template>
+                  </ol>
+                </template>
+              </template>
+              <template lwc:else>
+                <p class="od-no-usage slds-text-color_weak">
+                  No documents generated yet. Numbers appear here after the
+                  first one.
+                </p>
+              </template>
+            </template>
+            <template lwc:elseif={metricsError}>
+              <p class="od-metrics-error slds-text-color_error" role="alert">
+                Usage could not be loaded: {metricsError}
+              </p>
+            </template>
+            <template lwc:else>
+              <div class="od-metrics-loading slds-is-relative">
+                <lightning-spinner
+                  alternative-text="Loading usage"
+                  size="small"
+                ></lightning-spinner>
+              </div>
+            </template>
+          </div>
+        </lightning-card>
+      </div>
+    </div>
+  </div>
+</template>

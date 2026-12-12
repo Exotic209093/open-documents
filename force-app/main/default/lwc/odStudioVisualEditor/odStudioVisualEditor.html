@@ -1,0 +1,194 @@
+<template>
+  <div class="od-visual">
+    <div
+      class="od-toolbar slds-grid slds-wrap slds-gutters_xx-small slds-p-around_xx-small"
+      role="toolbar"
+      aria-label="Formatting"
+      onmousedown={handleToolbarMousedown}
+    >
+      <lightning-button-group
+        class="slds-m-right_x-small slds-m-bottom_xx-small"
+      >
+        <lightning-button
+          label="H1"
+          title="Heading 1"
+          data-cmd="h1"
+          onclick={handleCommand}
+        ></lightning-button>
+        <lightning-button
+          label="H2"
+          title="Heading 2"
+          data-cmd="h2"
+          onclick={handleCommand}
+        ></lightning-button>
+        <lightning-button
+          label="H3"
+          title="Heading 3"
+          data-cmd="h3"
+          onclick={handleCommand}
+        ></lightning-button>
+        <lightning-button
+          label="¶"
+          title="Paragraph"
+          data-cmd="p"
+          onclick={handleCommand}
+        ></lightning-button>
+      </lightning-button-group>
+      <lightning-button-group
+        class="slds-m-right_x-small slds-m-bottom_xx-small"
+      >
+        <lightning-button-icon
+          icon-name="utility:bold"
+          alternative-text="Bold"
+          title="Bold"
+          data-cmd="bold"
+          onclick={handleCommand}
+        ></lightning-button-icon>
+        <lightning-button-icon
+          icon-name="utility:italic"
+          alternative-text="Italic"
+          title="Italic"
+          data-cmd="italic"
+          onclick={handleCommand}
+        ></lightning-button-icon>
+        <lightning-button-icon
+          icon-name="utility:underline"
+          alternative-text="Underline"
+          title="Underline"
+          data-cmd="underline"
+          onclick={handleCommand}
+        ></lightning-button-icon>
+      </lightning-button-group>
+      <lightning-button-group
+        class="slds-m-right_x-small slds-m-bottom_xx-small"
+      >
+        <lightning-button-icon
+          icon-name="utility:richtextbulletedlist"
+          alternative-text="Bulleted list"
+          title="Bulleted list"
+          data-cmd="ul"
+          onclick={handleCommand}
+        ></lightning-button-icon>
+        <lightning-button-icon
+          icon-name="utility:richtextnumberedlist"
+          alternative-text="Numbered list"
+          title="Numbered list"
+          data-cmd="ol"
+          onclick={handleCommand}
+        ></lightning-button-icon>
+      </lightning-button-group>
+      <lightning-button-group
+        class="slds-m-right_x-small slds-m-bottom_xx-small"
+      >
+        <lightning-button-icon
+          icon-name="utility:left_align_text"
+          alternative-text="Align left"
+          title="Align left"
+          data-cmd="left"
+          onclick={handleCommand}
+        ></lightning-button-icon>
+        <lightning-button-icon
+          icon-name="utility:center_align_text"
+          alternative-text="Align centre"
+          title="Align centre"
+          data-cmd="center"
+          onclick={handleCommand}
+        ></lightning-button-icon>
+        <lightning-button-icon
+          icon-name="utility:right_align_text"
+          alternative-text="Align right"
+          title="Align right"
+          data-cmd="right"
+          onclick={handleCommand}
+        ></lightning-button-icon>
+      </lightning-button-group>
+      <lightning-button-group
+        class="slds-m-right_x-small slds-m-bottom_xx-small"
+      >
+        <lightning-button-icon
+          icon-name="utility:table"
+          alternative-text="Insert table"
+          title="Insert table"
+          data-cmd="table"
+          onclick={handleCommand}
+        ></lightning-button-icon>
+        <lightning-button-icon
+          icon-name="utility:image"
+          alternative-text="Insert image by URL"
+          title="Insert image by URL"
+          data-cmd="image"
+          onclick={handleCommand}
+        ></lightning-button-icon>
+      </lightning-button-group>
+      <lightning-button-group class="slds-m-bottom_xx-small">
+        <lightning-button
+          label="Page break"
+          data-cmd="pagebreak"
+          onclick={handleCommand}
+        ></lightning-button>
+        <lightning-button
+          label="Header"
+          title="Running header on every page"
+          data-cmd="header"
+          onclick={handleCommand}
+        ></lightning-button>
+        <lightning-button
+          label="Footer"
+          title="Running footer with page numbers"
+          data-cmd="footer"
+          onclick={handleCommand}
+        ></lightning-button>
+      </lightning-button-group>
+    </div>
+
+    <template lwc:if={showImageForm}>
+      <div
+        class="od-image-form slds-grid slds-grid_vertical-align-end slds-p-around_x-small"
+      >
+        <lightning-input
+          class="slds-col"
+          type="url"
+          label="Image URL"
+          placeholder={imagePlaceholder}
+          value={imageUrl}
+          onchange={handleImageUrl}
+          message-when-type-mismatch="Enter a URL"
+        ></lightning-input>
+        <lightning-button
+          class="slds-m-left_x-small od-insert-image"
+          variant="brand"
+          label="Insert"
+          onclick={handleInsertImage}
+        ></lightning-button>
+        <lightning-button
+          class="slds-m-left_x-small"
+          label="Cancel"
+          onclick={handleCancelImage}
+        ></lightning-button>
+      </div>
+      <template lwc:if={imageError}>
+        <p
+          class="od-image-error slds-text-color_error slds-p-horizontal_x-small"
+        >
+          {imageError}
+        </p>
+      </template>
+    </template>
+
+    <div
+      class="od-surface slds-rich-text-editor__output slds-p-around_small"
+      contenteditable="true"
+      role="textbox"
+      aria-multiline="true"
+      aria-label={label}
+      spellcheck="true"
+      lwc:ref="surface"
+      lwc:dom="manual"
+      oninput={handleInput}
+      onkeyup={handleSelect}
+      onmouseup={handleSelect}
+      onblur={handleSelect}
+      onkeydown={handleSurfaceKeydown}
+    ></div>
+  </div>
+</template>

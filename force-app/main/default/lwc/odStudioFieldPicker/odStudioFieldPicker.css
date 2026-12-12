@@ -1,0 +1,39 @@
+.od-field-list {
+  min-height: 3rem;
+  max-height: 45vh;
+  overflow: auto;
+}
+
+.od-field,
+.od-helper {
+  width: 100%;
+  text-align: left;
+  line-height: 1.25;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  color: var(--slds-g-color-on-surface-2, var(--lwc-colorTextDefault));
+}
+
+.od-field:hover,
+.od-helper:hover {
+  background: var(
+    --slds-g-color-surface-container-2,
+    var(--lwc-colorBackgroundRowHover)
+  );
+}
+
+.od-field-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.od-helper {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.od-helper-code {
+  font-family: var(--slds-g-font-family-monospace, monospace);
+  max-width: 100%;
+}

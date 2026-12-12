@@ -1,0 +1,144 @@
+<template>
+  <div class="od-preview-panel" data-status={status}>
+    <div
+      class="slds-grid slds-wrap slds-gutters_x-small slds-grid_vertical-align-end"
+    >
+      <div class="slds-col slds-size_1-of-1 slds-large-size_1-of-2">
+        <lightning-input
+          class="od-record-search"
+          type="search"
+          label="Find a record"
+          placeholder="Search by name"
+          is-loading={loadingRecords}
+          onchange={handleRecordSearch}
+        ></lightning-input>
+      </div>
+      <div class="slds-col slds-size_1-of-1 slds-large-size_1-of-2">
+        <lightning-combobox
+          class="od-record-picker"
+          label="Preview record"
+          placeholder="Choose a record"
+          options={recordOptions}
+          value={recordId}
+          onchange={handleRecordChange}
+        ></lightning-combobox>
+      </div>
+    </div>
+    <template lwc:if={recordsError}>
+      <p
+        class="od-records-error slds-text-color_error slds-m-top_x-small"
+        role="alert"
+      >
+        Records could not be loaded: {recordsError}
+      </p>
+    </template>
+    <template lwc:if={noRecords}>
+      <p class="od-no-records slds-text-color_weak slds-m-top_x-small">
+        No records found. Create one, or search for another name.
+      </p>
+    </template>
+
+    <div
+      class="slds-grid slds-wrap slds-grid_vertical-align-center slds-m-top_small od-preview-bar"
+    >
+      <div class="slds-col slds-grow-none slds-m-right_small">
+        <lightning-slider
+          class="od-zoom"
+          label="Zoom"
+          min="50"
+          max="150"
+          step="10"
+          value={zoom}
+          size="x-small"
+          onchange={handleZoom}
+        ></lightning-slider>
+      </div>
+      <div class="slds-col slds-text-body_small slds-text-color_weak">
+        <span class="od-page-summary">{pageSummary}</span>
+      </div>
+      <div class="slds-col slds-grow-none">
+        <lightning-button
+          class="od-download-test"
+          label="Download test PDF"
+          icon-name="utility:download"
+          disabled={downloadDisabled}
+          onclick={handleDownload}
+        ></lightning-button>
+      </div>
+    </div>
+
+    <template lwc:if={hasTimings}>
+      <ul
+        class="od-timings slds-list_horizontal slds-has-dividers_left slds-text-body_small slds-m-top_x-small"
+      >
+        <template for:each={timingItems} for:item="t">
+          <li key={t.key} class="slds-item" data-timing={t.key}>
+            {t.label}
+            <strong class="slds-m-left_xx-small">{t.value}</strong>
+          </li>
+        </template>
+      </ul>
+    </template>
+    <template lwc:if={engineNote}>
+      <p class="slds-text-body_small slds-text-color_weak">{engineNote}</p>
+    </template>
+    <template lwc:if={testPdf}>
+      <p class="od-test-pdf slds-text-body_small slds-m-top_xx-small">
+        {testPdf}
+      </p>
+    </template>
+
+    <template lwc:if={error}>
+      <p
+        class="od-preview-error slds-text-color_error slds-m-top_x-small"
+        role="alert"
+      >
+        {error}
+      </p>
+    </template>
+
+    <template lwc:if={hasWarnings}>
+      <details class="od-preview-warnings slds-m-top_x-small">
+        <summary class="slds-text-body_small">
+          <lightning-icon
+            class="slds-m-right_xx-small"
+            icon-name="utility:warning"
+            variant="warning"
+            size="xx-small"
+            alternative-text="Warning"
+          ></lightning-icon>
+          {warningsLabel}
+        </summary>
+        <ul class="slds-list_dotted slds-text-body_small">
+          <template for:each={warningItems} for:item="w">
+            <li key={w.key}>{w.text}</li>
+          </template>
+        </ul>
+      </details>
+    </template>
+
+    <div class="od-pages slds-is-relative slds-m-top_small">
+      <template lwc:if={isBusy}>
+        <lightning-spinner
+          alternative-text={busyLabel}
+          size="small"
+        ></lightning-spinner>
+      </template>
+      <template for:each={pages} for:item="page">
+        <figure key={page.key} class="od-page-figure slds-m-bottom_small">
+          <img
+            class="od-page"
+            src={page.src}
+            alt={page.alt}
+            style={pageStyle}
+          />
+          <figcaption
+            class="slds-text-body_small slds-text-color_weak slds-text-align_center"
+          >
+            {page.label}
+          </figcaption>
+        </figure>
+      </template>
+    </div>
+  </div>
+</template>

@@ -1,0 +1,46 @@
+<template>
+  <lightning-card title={title} icon-name="standard:document">
+    <lightning-button-icon
+      slot="actions"
+      class="od-refresh"
+      icon-name="utility:refresh"
+      alternative-text="Refresh"
+      title="Refresh"
+      onclick={handleRefresh}
+    ></lightning-button-icon>
+    <div class="slds-is-relative">
+      <template lwc:if={isLoading}>
+        <lightning-spinner
+          alternative-text="Loading generated documents"
+          size="small"
+        ></lightning-spinner>
+      </template>
+      <template lwc:if={error}>
+        <p
+          class="od-error slds-p-horizontal_medium slds-text-color_error"
+          role="alert"
+        >
+          Generated documents could not be loaded: {error}
+        </p>
+      </template>
+      <template lwc:if={isEmpty}>
+        <p
+          class="od-empty slds-p-horizontal_medium slds-p-vertical_small slds-text-color_weak"
+        >
+          No documents have been generated for this record yet.
+        </p>
+      </template>
+      <template lwc:if={hasRows}>
+        <div class="od-table">
+          <lightning-datatable
+            key-field="id"
+            data={rows}
+            columns={columns}
+            hide-checkbox-column
+            column-widths-mode="auto"
+          ></lightning-datatable>
+        </div>
+      </template>
+    </div>
+  </lightning-card>
+</template>

@@ -1,0 +1,106 @@
+<template>
+  <lightning-modal-header label={heading}></lightning-modal-header>
+  <lightning-modal-body>
+    <lightning-input
+      class="od-name slds-m-bottom_small"
+      label="Name"
+      required
+      max-length="80"
+      value={name}
+      onchange={handleName}
+    ></lightning-input>
+
+    <fieldset class="slds-form-element slds-m-bottom_small">
+      <legend class="slds-form-element__legend slds-form-element__label">
+        Generated from
+      </legend>
+      <div class="slds-button-group-row slds-wrap slds-m-bottom_x-small">
+        <template for:each={commonObjects} for:item="obj">
+          <lightning-button
+            key={obj.apiName}
+            class="od-common slds-m-right_xx-small slds-m-bottom_xx-small"
+            label={obj.label}
+            variant={obj.variant}
+            data-name={obj.apiName}
+            onclick={handleCommon}
+          ></lightning-button>
+        </template>
+      </div>
+      <div class="slds-grid slds-wrap slds-gutters_x-small">
+        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+          <lightning-input
+            class="od-object-filter"
+            type="search"
+            label="Find an object"
+            value={filter}
+            onchange={handleFilter}
+          ></lightning-input>
+          <p class="slds-text-body_small slds-text-color_weak">
+            {matchSummary}
+          </p>
+        </div>
+        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+          <lightning-combobox
+            class="od-object"
+            label="Object"
+            required
+            placeholder={objectPlaceholder}
+            options={objectOptions}
+            value={rootObject}
+            onchange={handleObject}
+          ></lightning-combobox>
+        </div>
+      </div>
+      <template lwc:if={objectsError}>
+        <p class="slds-text-color_error" role="alert">
+          Objects could not be loaded: {objectsError}
+        </p>
+      </template>
+    </fieldset>
+
+    <div class="slds-grid slds-gutters_x-small">
+      <div class="slds-col slds-size_1-of-2">
+        <lightning-combobox
+          class="od-page-size"
+          label="Page size"
+          options={pageSizes}
+          value={pageSize}
+          onchange={handlePageSize}
+        ></lightning-combobox>
+      </div>
+      <div class="slds-col slds-size_1-of-2">
+        <lightning-radio-group
+          class="od-orientation"
+          label="Orientation"
+          type="button"
+          options={orientations}
+          value={orientation}
+          onchange={handleOrientation}
+        ></lightning-radio-group>
+      </div>
+    </div>
+
+    <template lwc:if={error}>
+      <p
+        class="od-create-error slds-text-color_error slds-m-top_small"
+        role="alert"
+      >
+        {error}
+      </p>
+    </template>
+  </lightning-modal-body>
+  <lightning-modal-footer>
+    <lightning-button
+      class="od-cancel"
+      label="Cancel"
+      onclick={handleCancel}
+    ></lightning-button>
+    <lightning-button
+      class="od-create slds-m-left_x-small"
+      variant="brand"
+      label="Create"
+      disabled={saving}
+      onclick={handleCreate}
+    ></lightning-button>
+  </lightning-modal-footer>
+</template>

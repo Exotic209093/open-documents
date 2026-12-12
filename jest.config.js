@@ -8,5 +8,7 @@ module.exports = {
   moduleNameMapper: {
     "^lwc$": "<rootDir>/node_modules/@lwc/engine-dom/dist/index.cjs"
   },
-  modulePathIgnorePatterns: ["<rootDir>/.localdevserver"]
+  modulePathIgnorePatterns: ["<rootDir>/.localdevserver"],
+  // The browser extension has its own node:test suite (node --test "extension/test/*.test.mjs").
+  testPathIgnorePatterns: ["/node_modules/", "<rootDir>/extension/"]
 };

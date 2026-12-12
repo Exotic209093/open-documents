@@ -1,0 +1,273 @@
+import { LightningElement, api } from "lwc";
+import {
+  PAGE_BREAK_HTML,
+  escapeHtml,
+  fromVisual,
+  isSafeImageUrl,
+  tableHtml,
+  toVisualFragment
+} from "./visualHtml";
+
+const BLOCK_COMMANDS = {
+  h1: "<h1>",
+  h2: "<h2>",
+  h3: "<h3>",
+  p: "<p>"
+};
+
+const INLINE_COMMANDS = {
+  bold: "bold",
+  italic: "italic",
+  underline: "underline",
+  ul: "insertUnorderedList",
+  ol: "insertOrderedList",
+  left: "justifyLeft",
+  center: "justifyCenter",
+  right: "justifyRight"
+};
+
+const HEADER_HTML =
+  '<div class="od-header"><p>{{$Org.Name}}</p></div><p><br></p>';
+const FOOTER_HTML =
+  '<div class="od-footer"><p>Page <span class="od-page"></span> of <span class="od-pages"></span></p></div><p><br></p>';
+
+/**
+ * WYSIWYG editor for template HTML. Merge tags show as non-editable chips.
+ * Fires `edit` with { value } (template HTML) on every edit.
+ */
+export default class OdStudioVisualEditor extends LightningElement {
+  @api label = "Visual editor";
+
+  showImageForm = false;
+  imageUrl = "";
+  imagePlaceholder = "https://…, /resource/… or {{Logo_Url__c}}";
+  imageError;
+
+  _value = "";
+  _lastEmitted;
+  _renderedValue;
+  _savedRange;
+  _rendered = false;
+
+  @api
+  get value() {
+    return this._value;
+  }
+  set value(v) {
+    this._value = v || "";
+    if (this._value !== this._lastEmitted) {
+      this.load();
+    }
+  }
+
+  /**
+   * Inserts a snippet at the caret (or at the end).
+   * @param {{text: string, isHtml?: boolean}} snippet
+   */
+  @api
+  insertSnippet(snippet) {
+    if (!snippet || !snippet.text) {
+      return;
+    }
+    const html = snippet.isHtml ? snippet.text : escapeHtml(snippet.text);
+    this.insertHtml(html);
+  }
+
+  renderedCallback() {
+    this._rendered = true;
+    if (this._renderedValue !== this._value) {
+      this.load();
+    }
+  }
+
+  get surface() {
+    return this._rendered ? this.refs.surface : null;
+  }
+
+  load() {
+    const surface = this.surface;
+    if (!surface) {
+      return;
+    }
+    const frag = toVisualFragment(this._value, surface.ownerDocument);
+    while (surface.firstChild) {
+      surface.removeChild(surface.firstChild);
+    }
+    surface.appendChild(frag);
+    this._renderedValue = this._value;
+    this._lastEmitted = this._value;
+    this._savedRange = null;
+  }
+
+  emitChange() {
+    const value = fromVisual(this.surface);
+    this._value = value;
+    this._renderedValue = value;
+    this._lastEmitted = value;
+    this.dispatchEvent(new CustomEvent("edit", { detail: { value } }));
+  }
+
+  // ---------- selection ----------
+
+  saveSelection() {
+    const sel = window.getSelection && window.getSelection();
+    if (sel && sel.rangeCount) {
+      const range = sel.getRangeAt(0);
+      if (
+        this.surface &&
+        this.surface.contains(range.commonAncestorContainer)
+      ) {
+        this._savedRange = range.cloneRange();
+      }
+    }
+  }
+
+  restoreSelection() {
+    const sel = window.getSelection && window.getSelection();
+    if (sel && this._savedRange) {
+      sel.removeAllRanges();
+      sel.addRange(this._savedRange);
+    }
+  }
+
+  insertHtml(html) {
+    const surface = this.surface;
+    if (!surface) {
+      return;
+    }
+    let range =
+      this._savedRange &&
+      surface.contains(this._savedRange.commonAncestorContainer)
+        ? this._savedRange
+        : null;
+    if (!range) {
+      range = surface.ownerDocument.createRange();
+      range.selectNodeContents(surface);
+      range.collapse(false);
+    }
+    range.deleteContents();
+    const frag = toVisualFragment(html, surface.ownerDocument);
+    const last = frag.lastChild;
+    range.insertNode(frag);
+    if (last) {
+      const after = surface.ownerDocument.createRange();
+      after.setStartAfter(last);
+      after.collapse(true);
+      this._savedRange = after;
+      this.restoreSelection();
+    }
+    this.emitChange();
+  }
+
+  // ---------- events ----------
+
+  handleInput() {
+    this.saveSelection();
+    this.emitChange();
+  }
+
+  handleSelect() {
+    this.saveSelection();
+  }
+
+  handleSurfaceKeydown(event) {
+    // Chips are atomic: Backspace/Delete next to one removes the whole tag.
+    if (event.key !== "Backspace" && event.key !== "Delete") {
+      return;
+    }
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || !sel.isCollapsed || !sel.rangeCount) {
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const node = range.startContainer;
+    let sibling = null;
+    if (node.nodeType === 3) {
+      if (event.key === "Backspace" && range.startOffset === 0) {
+        sibling = node.previousSibling;
+      } else if (
+        event.key === "Delete" &&
+        range.startOffset === node.nodeValue.length
+      ) {
+        sibling = node.nextSibling;
+      }
+    } else {
+      sibling =
+        event.key === "Backspace"
+          ? node.childNodes[range.startOffset - 1]
+          : node.childNodes[range.startOffset];
+    }
+    if (
+      sibling &&
+      sibling.getAttribute &&
+      sibling.getAttribute("data-od-tag")
+    ) {
+      event.preventDefault();
+      sibling.parentNode.removeChild(sibling);
+      this.emitChange();
+    }
+  }
+
+  handleToolbarMousedown(event) {
+    // Keep the caret in the surface while using the toolbar.
+    event.preventDefault();
+  }
+
+  handleCommand(event) {
+    const cmd = event.currentTarget.dataset.cmd;
+    this.restoreSelection();
+    if (BLOCK_COMMANDS[cmd]) {
+      this.exec("formatBlock", BLOCK_COMMANDS[cmd]);
+    } else if (INLINE_COMMANDS[cmd]) {
+      this.exec(INLINE_COMMANDS[cmd]);
+    } else if (cmd === "table") {
+      this.insertHtml(tableHtml(2, 3));
+      return;
+    } else if (cmd === "pagebreak") {
+      this.insertHtml(PAGE_BREAK_HTML);
+      return;
+    } else if (cmd === "header") {
+      this.insertHtml(HEADER_HTML);
+      return;
+    } else if (cmd === "footer") {
+      this.insertHtml(FOOTER_HTML);
+      return;
+    } else if (cmd === "image") {
+      this.showImageForm = !this.showImageForm;
+      this.imageError = null;
+      return;
+    }
+    this.saveSelection();
+    this.emitChange();
+  }
+
+  exec(command, arg) {
+    if (typeof document.execCommand === "function") {
+      document.execCommand(command, false, arg);
+    }
+  }
+
+  handleImageUrl(event) {
+    this.imageUrl = event.detail.value;
+  }
+
+  handleInsertImage() {
+    const url = (this.imageUrl || "").trim();
+    if (!isSafeImageUrl(url)) {
+      this.imageError =
+        "Use an https:// address, a path starting with /, or a merge tag.";
+      return;
+    }
+    this.insertHtml(
+      `<img src="${escapeHtml(url)}" alt="" style="max-width: 100%">`
+    );
+    this.imageUrl = "";
+    this.showImageForm = false;
+    this.imageError = null;
+  }
+
+  handleCancelImage() {
+    this.showImageForm = false;
+    this.imageError = null;
+  }
+}

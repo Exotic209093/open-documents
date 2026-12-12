@@ -1,0 +1,125 @@
+<template>
+  <div class="od-field-picker">
+    <lightning-input
+      class="od-field-search"
+      type="search"
+      label="Search fields"
+      variant="label-hidden"
+      placeholder="Search fields"
+      onchange={handleSearch}
+    ></lightning-input>
+
+    <template lwc:if={showPickObject}>
+      <p class="slds-text-color_weak slds-p-vertical_small">
+        Choose a template to see its fields.
+      </p>
+    </template>
+
+    <div class="slds-is-relative od-field-list slds-m-top_x-small">
+      <template lwc:if={loading}>
+        <lightning-spinner
+          alternative-text="Loading fields"
+          size="small"
+        ></lightning-spinner>
+      </template>
+      <template lwc:if={error}>
+        <p class="od-field-error slds-text-color_error" role="alert">
+          Fields could not be loaded: {error}
+        </p>
+      </template>
+      <template lwc:if={showNoMatch}>
+        <p class="slds-text-color_weak slds-p-vertical_x-small">
+          No fields match.
+        </p>
+      </template>
+      <ul aria-label="Fields">
+        <template for:each={rows} for:item="row">
+          <li key={row.key} class="od-field-row" data-path={row.path}>
+            <button
+              class="slds-button od-field slds-grid slds-grid_vertical-align-center"
+              style={row.indentStyle}
+              data-key={row.key}
+              title={row.title}
+              aria-expanded={row.ariaExpanded}
+              onclick={handleRowClick}
+            >
+              <template lwc:if={row.isReference}>
+                <lightning-icon
+                  class="slds-m-right_xx-small"
+                  icon-name={row.toggleIcon}
+                  size="xx-small"
+                  alternative-text=""
+                ></lightning-icon>
+              </template>
+              <template lwc:elseif={row.isChild}>
+                <lightning-icon
+                  class="slds-m-right_xx-small"
+                  icon-name="utility:table"
+                  size="xx-small"
+                  alternative-text=""
+                ></lightning-icon>
+              </template>
+              <span class="slds-col slds-truncate od-field-text">
+                <span class="od-field-label">{row.label}</span>
+                <span
+                  class="od-field-hint slds-text-body_small slds-text-color_weak slds-truncate"
+                >
+                  {row.hint}</span
+                >
+              </span>
+              <span class="slds-badge slds-badge_lightest od-type"
+                >{row.typeLabel}</span
+              >
+            </button>
+            <template lwc:if={row.loading}>
+              <p
+                class="slds-text-body_small slds-text-color_weak"
+                style={row.indentStyle}
+              >
+                Loading…
+              </p>
+            </template>
+            <template lwc:if={row.error}>
+              <p class="slds-text-body_small slds-text-color_error">
+                {row.error}
+              </p>
+            </template>
+          </li>
+        </template>
+      </ul>
+    </div>
+
+    <h3 class="slds-text-title_caps slds-m-top_medium slds-m-bottom_x-small">
+      Helpers
+    </h3>
+    <lightning-accordion allow-multiple-sections-open class="od-helpers">
+      <template for:each={helperItems} for:item="group">
+        <lightning-accordion-section
+          key={group.key}
+          name={group.key}
+          label={group.label}
+        >
+          <ul>
+            <template for:each={group.items} for:item="item">
+              <li key={item.key}>
+                <button
+                  class="slds-button od-helper slds-grid"
+                  data-group={item.group}
+                  data-index={item.index}
+                  title={item.text}
+                  onclick={handleHelperClick}
+                >
+                  <span class="slds-col slds-truncate">{item.label}</span>
+                  <code
+                    class="slds-truncate slds-text-body_small od-helper-code"
+                    >{item.text}</code
+                  >
+                </button>
+              </li>
+            </template>
+          </ul>
+        </lightning-accordion-section>
+      </template>
+    </lightning-accordion>
+  </div>
+</template>

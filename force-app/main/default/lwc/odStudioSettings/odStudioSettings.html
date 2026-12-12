@@ -1,0 +1,119 @@
+<template>
+  <div class="od-settings slds-p-around_small">
+    <div class="slds-grid slds-wrap slds-gutters_small">
+      <div
+        class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small"
+      >
+        <lightning-input
+          label="Name"
+          data-field="name"
+          value={form.name}
+          required
+          max-length="80"
+          onchange={handleField}
+        ></lightning-input>
+      </div>
+      <div
+        class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small"
+      >
+        <lightning-combobox
+          label="Preferred renderer"
+          data-field="preferredRenderer"
+          value={form.preferredRenderer}
+          options={renderers}
+          onchange={handleField}
+        ></lightning-combobox>
+      </div>
+      <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
+        <lightning-textarea
+          label="Description"
+          data-field="description"
+          value={form.description}
+          field-level-help="Shown to users when they pick a template."
+          onchange={handleField}
+        ></lightning-textarea>
+      </div>
+      <div
+        class="slds-col slds-size_1-of-2 slds-medium-size_1-of-3 slds-m-bottom_small"
+      >
+        <lightning-combobox
+          label="Page size"
+          data-field="pageSize"
+          value={form.pageSize}
+          options={pageSizes}
+          onchange={handleField}
+        ></lightning-combobox>
+      </div>
+      <div
+        class="slds-col slds-size_1-of-2 slds-medium-size_1-of-3 slds-m-bottom_small"
+      >
+        <lightning-input
+          type="number"
+          label="Margin (mm)"
+          data-field="marginMm"
+          value={form.marginMm}
+          min="0"
+          max="60"
+          step="1"
+          onchange={handleField}
+        ></lightning-input>
+      </div>
+      <div
+        class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-m-bottom_small"
+      >
+        <lightning-radio-group
+          label="Orientation"
+          data-field="orientation"
+          type="button"
+          options={orientations}
+          value={form.orientation}
+          onchange={handleField}
+        ></lightning-radio-group>
+      </div>
+      <template lwc:if={showA3Note}>
+        <p
+          class="od-a3-note slds-col slds-size_1-of-1 slds-text-body_small slds-text-color_weak slds-m-bottom_small"
+        >
+          The in-browser engine renders A3 as A4 for now. The basic renderer
+          supports A3.
+        </p>
+      </template>
+      <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
+        <lightning-input
+          label="File name pattern"
+          data-field="fileNamePattern"
+          value={form.fileNamePattern}
+          placeholder={fileNamePlaceholder}
+          field-level-help="Merge tags are allowed. .pdf is added for you."
+          onchange={handleField}
+        ></lightning-input>
+      </div>
+      <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
+        <lightning-input
+          type="toggle"
+          label="Active"
+          data-field="active"
+          checked={form.active}
+          message-toggle-active="Users can generate it"
+          message-toggle-inactive="Hidden from users"
+          onchange={handleField}
+        ></lightning-input>
+      </div>
+    </div>
+    <template lwc:if={error}>
+      <p
+        class="od-settings-error slds-text-color_error slds-m-bottom_small"
+        role="alert"
+      >
+        {error}
+      </p>
+    </template>
+    <lightning-button
+      class="od-save-settings"
+      variant="brand"
+      label="Save settings"
+      disabled={saveDisabled}
+      onclick={handleSave}
+    ></lightning-button>
+  </div>
+</template>

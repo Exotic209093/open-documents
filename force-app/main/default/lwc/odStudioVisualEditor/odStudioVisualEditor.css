@@ -1,0 +1,85 @@
+.od-toolbar {
+  border-bottom: 1px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
+}
+
+.od-surface {
+  min-height: 28rem;
+  max-height: 70vh;
+  overflow: auto;
+  outline: none;
+}
+
+.od-surface:focus {
+  box-shadow: inset 0 0 0 1px
+    var(--slds-g-color-accent-1, var(--lwc-brandAccessible));
+}
+
+.od-surface .od-tag {
+  display: inline-block;
+  padding: 0 0.25rem;
+  margin: 0 0.0625rem;
+  border-radius: var(--slds-g-radius-border-2, 0.25rem);
+  border: 1px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
+  background: var(
+    --slds-g-color-surface-container-2,
+    var(--lwc-colorBackground)
+  );
+  color: var(--slds-g-color-on-surface-2, var(--lwc-colorTextDefault));
+  font-family: var(--slds-g-font-family-monospace, monospace);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  user-select: all;
+}
+
+.od-surface table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.od-surface td,
+.od-surface th {
+  border: 1px dashed var(--slds-g-color-border-1, var(--lwc-colorBorder));
+  padding: 0.25rem;
+}
+
+.od-surface .od-header,
+.od-surface .od-footer {
+  border: 1px dashed var(--slds-g-color-border-1, var(--lwc-colorBorder));
+  padding: 0.25rem;
+  margin: 0.25rem 0;
+}
+
+.od-surface .od-header::before,
+.od-surface .od-footer::before {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--slds-g-color-on-surface-1, var(--lwc-colorTextWeak));
+}
+
+.od-surface .od-header::before {
+  content: "Running header (every page)";
+}
+
+.od-surface .od-footer::before {
+  content: "Running footer (every page)";
+}
+
+.od-surface .od-page::before {
+  content: "#";
+}
+
+.od-surface .od-pages::before {
+  content: "##";
+}
+
+.od-surface [style*="page-break-after"] {
+  min-height: 1.25rem;
+  border-top: 2px dashed var(--slds-g-color-border-1, var(--lwc-colorBorder));
+  margin: 0.75rem 0;
+}
+
+.od-surface [style*="page-break-after"]::after {
+  content: "Page break";
+  font-size: 0.75rem;
+  color: var(--slds-g-color-on-surface-1, var(--lwc-colorTextWeak));
+}

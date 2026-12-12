@@ -1,0 +1,9 @@
+.od-metrics-loading {
+  min-height: 6rem;
+}
+
+.od-stat-value,
+.od-count,
+.od-slow-ms {
+  font-variant-numeric: tabular-nums;
+}

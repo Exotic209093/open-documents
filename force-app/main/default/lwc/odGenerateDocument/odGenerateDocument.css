@@ -1,0 +1,50 @@
+.od-loading,
+.od-preview-wait {
+  min-height: 4rem;
+}
+
+.od-wait-label {
+  padding-top: 3rem;
+  text-align: center;
+}
+
+.od-preview {
+  max-height: 22rem;
+  overflow: auto;
+}
+
+.od-preview .od-page {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 24rem;
+  margin: 0 auto;
+  background: var(--slds-g-color-surface-1, var(--lwc-colorBackgroundAlt));
+  box-shadow: var(--slds-g-shadow-2, var(--lwc-shadowDrag));
+}
+
+.od-timeline {
+  border-top: 1px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
+}
+
+.od-step_total {
+  border-top: 1px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
+  font-weight: var(--slds-g-font-weight-bold, 700);
+}
+
+.od-step_pending .od-step-label {
+  color: var(--slds-g-color-on-surface-1, var(--lwc-colorTextWeak));
+}
+
+.od-step-ms {
+  font-variant-numeric: tabular-nums;
+}
+
+.od-footer_action {
+  border-top: 1px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
+}
+
+.od-warnings-toggle {
+  display: inline-flex;
+  align-items: center;
+}
