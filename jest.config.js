@@ -2,5 +2,11 @@ const { jestConfig } = require("@salesforce/sfdx-lwc-jest/config");
 
 module.exports = {
   ...jestConfig,
+  // @lwc/engine-dom 9.x points "main" at an ES module build, which Jest's CommonJS
+  // runtime can't load. sfdx-lwc-jest 8.0.0 resolves "lwc" to that file, so map it
+  // to the CommonJS build the package also ships.
+  moduleNameMapper: {
+    "^lwc$": "<rootDir>/node_modules/@lwc/engine-dom/dist/index.cjs"
+  },
   modulePathIgnorePatterns: ["<rootDir>/.localdevserver"]
 };

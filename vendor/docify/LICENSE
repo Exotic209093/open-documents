@@ -1,0 +1,30 @@
+Docify Binary Licence
+
+Copyright (c) 2026 the Docify authors. All rights reserved, except as granted below.
+
+This licence covers the compiled Docify engine distributed with Open Documents:
+
+  - force-app/main/default/staticresources/odDocify.resource (docify_wasm_bg.wasm)
+  - force-app/main/default/lwc/odDocify/docifyGlue.js (generated bindings)
+
+It does not cover the rest of this repository, which is licensed under Apache-2.0, or the fonts in
+odDocifyFonts.resource, which keep their own licences (SIL Open Font License 1.1 and the DejaVu
+font licence, included in that resource).
+
+1. Grant. You may use, copy and redistribute these files, without fee, unmodified, as part of
+   Open Documents or as part of any software built from Open Documents, including commercial
+   software and Salesforce packages.
+
+2. Conditions.
+   a. Keep this licence with every copy.
+   b. Do not modify, decompile, disassemble or reverse engineer the files, except to the extent
+      the law allows despite this condition.
+   c. Do not distribute the files on their own, separately from software built from Open
+      Documents.
+
+3. No warranty. The files are provided "as is", without warranty of any kind, express or
+   implied, including the warranties of merchantability, fitness for a particular purpose and
+   non-infringement. In no event shall the authors be liable for any claim, damages or other
+   liability arising from the use of the files.
+
+4. Termination. This licence ends automatically if you break its conditions.

@@ -5,6 +5,9 @@ const lwcConfig = require("@salesforce/eslint-config-lwc/recommended");
 const globals = require("globals");
 
 module.exports = defineConfig([
+  // Generated Docify bindings (see vendor/docify)
+  { ignores: ["**/lwc/odDocify/docifyGlue.js"] },
+
   // LWC configuration
   {
     files: ["**/lwc/**/*.js"],

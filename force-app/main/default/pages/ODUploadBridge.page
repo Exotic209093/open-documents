@@ -1,0 +1,90 @@
+<apex:page showHeader="false" sidebar="false" standardStylesheets="false" applyHtmlTag="false" applyBodyTag="false" docType="html-5.0" cache="false">
+<html lang="en">
+<head><meta charset="utf-8" /><title>Open Documents upload bridge</title></head>
+<body>
+<script>
+/*
+ * Open Documents upload bridge.
+ * Lightning components cannot send more than about 4 MB to Apex, so the in-browser renderer hands
+ * large PDFs to this page, which inserts the ContentVersion through the REST API (multipart, up to
+ * 2 GB). It only accepts messages from this org's own Lightning domain and only replies to them.
+ */
+(function () {
+  "use strict";
+  var API = "/services/data/v68.0/sobjects/ContentVersion";
+  var SESSION = "{!JSENCODE($Api.Session_ID)}";
+
+  function lightningOrigin() {
+    // mydomain--c.vf.force.com -> mydomain.lightning.force.com
+    // mydomain--sbx--c.sandbox.vf.force.com -> mydomain--sbx.sandbox.lightning.force.com
+    var host = window.location.hostname;
+    var at = host.indexOf("--c.");
+    if (at < 0) { return null; }
+    var prefix = host.substring(0, at);
+    var rest = host.substring(at + 4).replace(/vf\.force\.com$/, "lightning.force.com");
+    return "https://" + prefix + "." + rest;
+  }
+
+  var allowed = lightningOrigin();
+
+  function reply(target, origin, message) {
+    try { target.postMessage(message, origin); } catch (e) { /* the requesting frame has gone */ }
+  }
+
+  window.addEventListener("message", function (event) {
+    if (!allowed || event.origin !== allowed) { return; }
+    var data = event.data || {};
+    if (data.type !== "od-upload") { return; }
+    var id = data.id;
+    try {
+      if (!(data.bytes instanceof ArrayBuffer)) { throw new Error("No file bytes received"); }
+      if (!/^[a-zA-Z0-9]{15,18}$/.test(String(data.recordId || ""))) { throw new Error("Invalid record Id"); }
+      var name = String(data.fileName || "document.pdf").slice(0, 255);
+      // Built by hand: FormData gives every Blob part a filename, and the REST API then rejects the
+      // JSON part as a second binary part.
+      var boundary = "odBoundary" + Math.random().toString(36).slice(2);
+      var safeName = name.replace(/["\r\n]/g, "_");
+      var head = "--" + boundary + "\r\n" +
+        "Content-Disposition: form-data; name=\"entity_content\"\r\n" +
+        "Content-Type: application/json\r\n\r\n" +
+        JSON.stringify({
+          Title: name.replace(/\.pdf$/i, ""),
+          PathOnClient: name,
+          FirstPublishLocationId: data.recordId
+        }) + "\r\n" +
+        "--" + boundary + "\r\n" +
+        "Content-Disposition: form-data; name=\"VersionData\"; filename=\"" + safeName + "\"\r\n" +
+        "Content-Type: application/pdf\r\n\r\n";
+      var body = new Blob([head, data.bytes, "\r\n--" + boundary + "--\r\n"]);
+      fetch(API, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + SESSION, "Content-Type": "multipart/form-data; boundary=" + boundary },
+        body: body
+      })
+        .then(function (r) {
+          return r.json().then(function (body) { return { ok: r.ok, body: body }; });
+        })
+        .then(function (res) {
+          if (res.ok && res.body && res.body.id) {
+            reply(event.source, event.origin, { type: "od-upload-result", id: id, contentVersionId: res.body.id });
+          } else {
+            var msg = (res.body && res.body[0] && res.body[0].message) || "Upload failed";
+            reply(event.source, event.origin, { type: "od-upload-result", id: id, error: msg });
+          }
+        })
+        .catch(function (e) {
+          reply(event.source, event.origin, { type: "od-upload-result", id: id, error: String(e && e.message || e) });
+        });
+    } catch (e) {
+      reply(event.source, event.origin, { type: "od-upload-result", id: id, error: String(e && e.message || e) });
+    }
+  });
+
+  if (allowed && window.parent !== window) {
+    reply(window.parent, allowed, { type: "od-bridge-ready" });
+  }
+})();
+</script>
+</body>
+</html>
+</apex:page>

@@ -7,3 +7,9 @@ node_modules/
 coverage/
 package-lock.json
 LICENSE
+
+# Generated Docify bindings
+**/lwc/odDocify/docifyGlue.js
+
+# Hand-formatted Visualforce with inline script
+force-app/main/default/pages/ODUploadBridge.page

@@ -14,30 +14,32 @@ Status: working spec for the Phase 1–2 build, December 2026. Shared names and 
 
 Templates are HTML plus CSS. Tags use Handlebars syntax. Paths are relative to the current context (the root record, or the current row inside `#each`).
 
-| Tag                                                                                                              | Output                                                                                                                                             |
-| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{{Name}}`, `{{Account.Owner.Name}}`                                                                             | Field value, formatted for the field type and the running user's locale, HTML-escaped                                                              |
-| `{{{Description}}}`                                                                                              | Unescaped value. Only for rich text fields; the merge engine sanitises it (no script, no `on*`)                                                    |
-| `{{#each OpportunityLineItems}}…{{else}}…{{/each}}`                                                              | Repeat per child record. `{{else}}` renders when there are none                                                                                    |
-| `{{@index}}`, `{{@number}}`, `{{@first}}`, `{{@last}}`                                                           | Loop position (0-based, 1-based, booleans)                                                                                                         |
-| `{{../Name}}`                                                                                                    | Parent context inside a loop                                                                                                                       |
-| `{{#if Path}}…{{else}}…{{/if}}`, `{{#unless Path}}…{{/unless}}`                                                  | Truthy test: not null, not blank, not false, not 0, not an empty list                                                                              |
-| `{{#if (eq StageName "Closed Won")}}`                                                                            | Comparison helpers: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `and`, `or`, `not`                                                                       |
-| `{{date CloseDate "d MMMM yyyy"}}`                                                                               | Date or datetime with a Java `SimpleDateFormat`-style pattern. No pattern = user locale short date                                                 |
-| `{{number Quantity 2}}`                                                                                          | Number with fixed decimals, user locale grouping                                                                                                   |
-| `{{currency Amount}}`                                                                                            | Currency in the record's `CurrencyIsoCode` (multi-currency orgs) or the org currency                                                               |
-| `{{percent Discount}}`                                                                                           | Percent                                                                                                                                            |
-| `{{sum OpportunityLineItems "TotalPrice"}}`, `{{count OpportunityLineItems}}`                                    | Aggregates over a child list (raw numbers; wrap with `currency`/`number` via subexpression `{{currency (sum OpportunityLineItems "TotalPrice")}}`) |
-| `{{default Phone "n/a"}}`                                                                                        | Fallback for blank values                                                                                                                          |
-| `{{upper Name}}`, `{{lower Name}}`                                                                               | Case                                                                                                                                               |
-| `{{image Logo_Url__c}}`                                                                                          | `<img>` for a URL field or a ContentVersion Id (rendered as a data URI by the renderer)                                                            |
-| `{{qr Id}}`                                                                                                      | QR code of the value (in-browser renderer: native Docify QR; native renderer: omitted with warning)                                                |
-| `{{$Org.Name}}`, `{{$Org.Street}}`, `{{$Org.City}}`, `{{$Org.PostalCode}}`, `{{$Org.Country}}`, `{{$Org.Phone}}` | Organization record                                                                                                                                |
-| `{{$User.Name}}`, `{{$User.Email}}`, `{{$User.Title}}`                                                           | Running user                                                                                                                                       |
-| `{{$Brand.PrimaryColor}}`, `{{$Brand.TextColor}}`, `{{$Brand.LogoUrl}}`, `{{$Brand.CompanyName}}`                | Org branding, see below                                                                                                                            |
-| `{{$Today}}`, `{{$Now}}`                                                                                         | Current date and datetime (use with `date`)                                                                                                        |
-| `<span class="od-page"></span>`, `<span class="od-pages"></span>`                                                | Page number and page count inside a running header or footer                                                                                       |
-| `{{!-- comment --}}`                                                                                             | Removed                                                                                                                                            |
+| Tag                                                                                                              | Output                                                                                                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{{Name}}`, `{{Account.Owner.Name}}`                                                                             | Field value, formatted for the field type and the running user's locale, HTML-escaped                                                                                                                                 |
+| `{{{Description}}}`                                                                                              | Unescaped value. Only for rich text fields; the merge engine sanitises it (no script, no `on*`)                                                                                                                       |
+| `{{#each OpportunityLineItems}}…{{else}}…{{/each}}`                                                              | Repeat per child record. `{{else}}` renders when there are none                                                                                                                                                       |
+| `{{@index}}`, `{{@number}}`, `{{@first}}`, `{{@last}}`                                                           | Loop position (0-based, 1-based, booleans)                                                                                                                                                                            |
+| `{{../Name}}`                                                                                                    | Parent context inside a loop                                                                                                                                                                                          |
+| `{{#if Path}}…{{else}}…{{/if}}`, `{{#unless Path}}…{{/unless}}`                                                  | Truthy test: not null, not blank, not false, not 0, not an empty list                                                                                                                                                 |
+| `{{#if (eq StageName "Closed Won")}}`                                                                            | Comparison helpers: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `and`, `or`, `not`                                                                                                                                          |
+| `{{date CloseDate "d MMMM yyyy"}}`                                                                               | Date or datetime with a Java `SimpleDateFormat`-style pattern. No pattern = user locale short date                                                                                                                    |
+| `{{number Quantity 2}}`                                                                                          | Number with fixed decimals, user locale grouping                                                                                                                                                                      |
+| `{{currency Amount}}`                                                                                            | Currency in the record's `CurrencyIsoCode` (multi-currency orgs) or the org currency                                                                                                                                  |
+| `{{percent Discount}}`                                                                                           | Percent                                                                                                                                                                                                               |
+| `{{sum OpportunityLineItems "TotalPrice"}}`, `{{count OpportunityLineItems}}`                                    | Aggregates over a child list (raw numbers; wrap with `currency`/`number` via subexpression `{{currency (sum OpportunityLineItems "TotalPrice")}}`)                                                                    |
+| `{{default Phone "n/a"}}`                                                                                        | Fallback for blank values                                                                                                                                                                                             |
+| `{{upper Name}}`, `{{lower Name}}`                                                                               | Case                                                                                                                                                                                                                  |
+| `{{image Logo_Url__c}}`                                                                                          | `<img>` for a URL field or a ContentVersion Id (rendered as a data URI by the renderer)                                                                                                                               |
+| `{{qr Id}}`                                                                                                      | QR code of the value. The merge engine emits `<img class="od-qr" src="od-qr:<n>" data-od-qr="<escaped value>" alt="QR code">`; the in-browser renderer draws it natively, the native renderer omits it with a warning |
+| `{{$Org.Name}}`, `{{$Org.Street}}`, `{{$Org.City}}`, `{{$Org.PostalCode}}`, `{{$Org.Country}}`, `{{$Org.Phone}}` | Organization record                                                                                                                                                                                                   |
+| `{{$User.Name}}`, `{{$User.Email}}`, `{{$User.Title}}`                                                           | Running user                                                                                                                                                                                                          |
+| `{{$Brand.PrimaryColor}}`, `{{$Brand.TextColor}}`, `{{$Brand.LogoUrl}}`, `{{$Brand.CompanyName}}`                | Org branding, see below                                                                                                                                                                                               |
+| `{{$Today}}`, `{{$Now}}`                                                                                         | Current date and datetime (use with `date`)                                                                                                                                                                           |
+| `<span class="od-page"></span>`, `<span class="od-pages"></span>`                                                | Page number and page count inside a running header or footer                                                                                                                                                          |
+| `{{!-- comment --}}`                                                                                             | Removed                                                                                                                                                                                                               |
+
+Running headers and footers: a template may contain one `<div class="od-header">…</div>` and one `<div class="od-footer">…</div>` anywhere in the body. Renderers lift them out and repeat them on every page. Inside them, `<span class="od-page"></span>` and `<span class="od-pages"></span>` become the page number and page count. The in-browser renderer maps them to Docify page chrome. `ODMergeService` adds CSS for the native renderer (`position: running(odHeader)` / `running(odFooter)` with `@page { @top-center { content: element(odHeader) } @bottom-center { content: element(odFooter) } }` and `counter(page)` / `counter(pages)`). Use `<div style="page-break-after: always"></div>` for a manual page break.
 
 Rules:
 
@@ -131,6 +133,17 @@ public with sharing class ODMergeService {
 // server-side render with the native renderer, saves the file, returns the same CompleteResult
 
 @AuraEnabled(cacheable=true) public static List<GenerationRow> getHistory(Id recordId, Integer limitSize);
+
+@AuraEnabled public static Metrics getMetrics();
+// For the odHome dashboard. Generations the running user can see (sharing applies), created in the last
+// 30 days, at most 2,000 rows. Durations (avg/p50/p95/slowest) use Succeeded rows with Duration_ms__c.
+// Not cacheable: the home page should show fresh numbers.
+```
+
+```apex
+// ODSampleInstaller
+@AuraEnabled public static Integer installSamples();
+// Creates the sample templates that don't exist yet (matched by name), publishes them, returns how many it created.
 ```
 
 ### `ODGenerationService` (server-side, all automation)
@@ -179,7 +192,23 @@ Server-side generation uses the hosted renderer when `Document_Settings__mdt.Hos
 @AuraEnabled(cacheable=true) public static List<FieldNode> describeFields(String objectApiName); // fields, parent relationships (lazy), child relationships
 @AuraEnabled(cacheable=true) public static List<RecordOption> searchRecords(String objectApiName, String term); // for the preview record picker
 @AuraEnabled public static ODMergeService.MergeResult previewDraft(String bodyHtml, String css, String rootObject, Id recordId);
+@AuraEnabled public static void saveSettings(Id templateId, Map<String, Object> settings);  // Name, Description__c, Page_Size__c, Orientation__c, Margin_mm__c, File_Name_Pattern__c, Preferred_Renderer__c, Active__c
+@AuraEnabled(cacheable=true) public static List<ObjectOption> listObjects();      // queryable, non-setup objects the user can read: { apiName, label }, sorted by label
 ```
+
+Shapes (all `@AuraEnabled` fields):
+
+- `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified`
+- `TemplateDetail`: `template` (all `Document_Template__c` fields above, as a map or inner class), `draft` (`id, versionNumber, bodyHtml, css` or null), `versions` (list of `id, versionNumber, status, publishedDate`)
+- `FieldNode`: `apiName, label, type` (`string`, `currency`, `date`, `reference`, `child`, …), `path` (full merge path), `referenceTo` (object for lookups), `relationshipName` (lookups and children), `isChild`
+- `ValidationResult`: `valid`, `errors` (`message, line, column`), `warnings` (strings)
+- `RecordOption`: `id, name`
+- `TemplateOption`: `id, name, description, preferredRenderer, pageSize, orientation`
+- `PrepareResult`: `generationId`, `merge` (`MergeResult`)
+- `CompleteResult`: `generationId, contentVersionId, contentDocumentId, durationMs`
+- `GenerationRow`: `id, name, templateName, renderer, status, durationMs, createdDate, createdByName, contentDocumentId, error`
+- `Metrics`: `orgName` (`UserInfo.getOrganizationName()`), `windowDays` (30), `total`, `byRenderer` and `byStatus` (lists of `CountRow`), `avgMs`, `p50Ms`, `p95Ms`, `slowest` (top 5 `GenerationRow` by `durationMs`)
+- `CountRow`: `key` (picklist API value), `label`, `count`
 
 ## Lightning web components
 
@@ -191,6 +220,10 @@ Server-side generation uses the hosted renderer when `Document_Settings__mdt.Hos
 | `odGenerationHistory` | Record page                        | Generated documents for the record with renderer and duration                                |
 | `odHome`              | App page (Open Documents home)     | Getting started, health checks, usage metrics, install sample templates                      |
 
+### Timing markup (benchmark contract)
+
+`odGenerateDocument` renders each step of its timeline as an element with `data-step` (`merge`, `render`, `save`, `total`) and `data-ms` (integer milliseconds, set when the step finishes), plus `data-status` (`pending`, `running`, `done`, `error`). On success the component root gets `data-od-state="done"` (`"error"` on failure) and `data-renderer` (`In_Browser` or `Native`) and `data-pages`. `scripts/bench/bench-browser.mjs` reads these attributes.
+
 ### `odDocify` interface
 
 ```js
@@ -201,10 +234,24 @@ const { bytes, pageCount, ms } = await renderPdf(html, {
   orientation: "Portrait",
   marginMm: 20
 });
-const { pages, ms } = await renderSvgPages(html, opts, { maxPages: 1 }); // pages: string[] (SVG markup)
-engineInfo(); // { loaded, version, loadMs }
+// Preview: use PNG. It is drawn with the engine's own fonts, so it matches the PDF exactly.
+const { pages, pageCount, ms, diagnostics, warnings } = await renderPngPages(
+  html,
+  opts,
+  { maxPages: 1 }
+);
+// pages: string[] of "data:image/png;base64,…" URLs; show them in <img> elements.
+const svg = await renderSvgPages(html, opts, { maxPages: 1 }); // SVG markup; text uses the browser's fonts, so it is not exact
+engineInfo(); // { loaded, version, loadMs, error }
 const contentVersionId = await uploadPdf(bytes, fileName, recordId); // for PDFs over 3 MB
+const b64 = toBase64(bytes); // for ODGenerateController.complete
 ```
+
+`renderPdf` and the preview functions all return `diagnostics` (CSS the engine did not understand) and `warnings` (for example images that could not be loaded). Show both to template authors.
+
+Measured in a scratch org (headless Chromium, December 2026): engine load 300–600 ms once per page; a 1-page PDF 8 ms, 6 pages 27 ms, 28 pages (1,000 table rows) 90 ms; one PNG preview page 60 ms; upload bridge 1.5 s cold.
+
+Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they render as boxes); page sizes A4, Letter and Legal only (A3 falls back to A4 with a warning); images must be same-origin (Salesforce Files, static resources) or data URIs.
 
 `odDocify` is owned by the renderer work. Other components import it and mock it in Jest (`jest.mock("c/odDocify", …)`).
 
