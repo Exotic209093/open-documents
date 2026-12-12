@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Max_Child_Rows__c</fullName>
+    <description
+  >Most rows loaded for each child relationship in a template loop ({{#each}}). Extra rows are left out with a warning. Default 5000.</description>
+    <inlineHelpText
+  >Most rows loaded for each child relationship in a template loop. Extra rows are left out with a warning. Default 5000.</inlineHelpText>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <label>Max Child Rows</label>
+    <precision>6</precision>
+    <required>false</required>
+    <scale>0</scale>
+    <type>Number</type>
+    <unique>false</unique>
+    <externalId>false</externalId>
+</CustomField>

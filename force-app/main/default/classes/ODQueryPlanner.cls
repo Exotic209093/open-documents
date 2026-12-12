@@ -1,0 +1,576 @@
+/**
+ * Turns the field paths a template uses into a describe-validated query plan:
+ * root fields and parent paths in one query, one subquery per first-level child relationship,
+ * and one extra query (keyed by parent Ids) per second-level child relationship.
+ * Invalid paths become warnings. The plan is plain data so it can be stored as JSON on
+ * Document_Template_Version__c.Query_Tree__c. Describes are cached per transaction.
+ */
+public with sharing class ODQueryPlanner {
+  /** Default maximum rows kept per child relationship (Document_Settings__mdt.Max_Child_Rows__c). */
+  public static final Integer CHILD_ROW_CAP = 5000;
+  @TestVisible
+  private static Integer childRowCap;
+  private static final Integer MAX_PARENT_HOPS = 5;
+  private static final Set<String> COMPOUND_PARTS = new Set<String>{
+    'street',
+    'city',
+    'state',
+    'postalcode',
+    'country',
+    'statecode',
+    'countrycode',
+    'latitude',
+    'longitude',
+    'geocodeaccuracy'
+  };
+  // Fields of the polymorphic "Name" entity, used when describe of Name is unavailable.
+  private static final Set<String> NAME_ENTITY_FIELDS = new Set<String>{
+    'id',
+    'name',
+    'type',
+    'alias',
+    'email',
+    'firstname',
+    'lastname',
+    'isactive',
+    'title',
+    'phone',
+    'username',
+    'userroleid',
+    'profileid'
+  };
+
+  private static Map<String, ObjectInfo> infoCache = new Map<String, ObjectInfo>();
+  private static Map<String, String> kindCache = new Map<String, String>();
+
+  /** A query plan for one root object. */
+  public class Plan {
+    public String objectName;
+    public List<String> fields = new List<String>();
+    public List<ChildPlan> children = new List<ChildPlan>();
+    public List<String> warnings = new List<String>();
+    public List<String> invalidPaths = new List<String>();
+  }
+
+  /** A child relationship in the plan. */
+  public class ChildPlan {
+    public String relationshipName;
+    public String key;
+    public String objectName;
+    public String parentField;
+    public List<String> fields = new List<String>();
+    public List<ChildPlan> children = new List<ChildPlan>();
+  }
+
+  /** Cached describe data for one object. */
+  public class ObjectInfo {
+    public String name;
+    public Schema.DescribeSObjectResult describe;
+    public Map<String, Schema.SObjectField> fieldMap;
+    private Map<String, Schema.DescribeFieldResult> fieldDescribes = new Map<String, Schema.DescribeFieldResult>();
+    private Map<String, Schema.DescribeFieldResult> parentRels;
+    private Map<String, Schema.ChildRelationship> childRels;
+
+    ObjectInfo(Schema.DescribeSObjectResult d) {
+      this.describe = d;
+      this.name = d.getName();
+      this.fieldMap = d.fields.getMap();
+    }
+
+    /** Field describe by API name (case-insensitive), or null. */
+    public Schema.DescribeFieldResult field(String apiName) {
+      String k = apiName.toLowerCase();
+      if (fieldDescribes.containsKey(k)) {
+        return fieldDescribes.get(k);
+      }
+      Schema.SObjectField f = fieldMap.get(k);
+      Schema.DescribeFieldResult d = f == null ? null : f.getDescribe();
+      fieldDescribes.put(k, d);
+      return d;
+    }
+
+    /** Lookup field whose relationship name is `relName` (case-insensitive), or null. */
+    public Schema.DescribeFieldResult parentRel(String relName) {
+      String k = relName.toLowerCase();
+      if (parentRels == null) {
+        parentRels = new Map<String, Schema.DescribeFieldResult>();
+      }
+      if (parentRels.containsKey(k)) {
+        return parentRels.get(k);
+      }
+      Schema.DescribeFieldResult found = null;
+      List<String> candidates = new List<String>{ k + 'id' };
+      if (k.endsWith('__r')) {
+        candidates.add(k.removeEnd('__r') + '__c');
+      }
+      for (String c : candidates) {
+        Schema.DescribeFieldResult d = field(c);
+        if (
+          d != null &&
+          d.getRelationshipName() != null &&
+          d.getRelationshipName().equalsIgnoreCase(relName)
+        ) {
+          found = d;
+          break;
+        }
+      }
+      if (found == null) {
+        for (String fk : fieldMap.keySet()) {
+          Schema.DescribeFieldResult d = field(fk);
+          if (
+            d.getRelationshipName() != null &&
+            d.getRelationshipName().equalsIgnoreCase(relName)
+          ) {
+            found = d;
+            break;
+          }
+        }
+      }
+      parentRels.put(k, found);
+      return found;
+    }
+
+    /** Child relationship by name (case-insensitive), or null. */
+    public Schema.ChildRelationship childRel(String relName) {
+      if (childRels == null) {
+        childRels = new Map<String, Schema.ChildRelationship>();
+        for (Schema.ChildRelationship cr : describe.getChildRelationships()) {
+          if (cr.getRelationshipName() != null) {
+            childRels.put(cr.getRelationshipName().toLowerCase(), cr);
+          }
+        }
+      }
+      return childRels.get(relName.toLowerCase());
+    }
+
+    public List<Schema.ChildRelationship> childRelationships() {
+      childRel('');
+      return childRels.values();
+    }
+  }
+
+  // ------------------------------------------------------------------ describe helpers
+
+  /** Describe info for an object API name, or null if it doesn't exist. */
+  public static ObjectInfo info(String objectName) {
+    if (String.isBlank(objectName)) {
+      return null;
+    }
+    String k = objectName.toLowerCase();
+    if (infoCache.containsKey(k)) {
+      return infoCache.get(k);
+    }
+    ObjectInfo oi = null;
+    try {
+      List<Schema.DescribeSObjectResult> ds = Schema.describeSObjects(
+        new List<String>{ objectName },
+        SObjectDescribeOptions.DEFERRED
+      );
+      if (!ds.isEmpty()) {
+        oi = new ObjectInfo(ds[0]);
+      }
+    } catch (Exception e) {
+      oi = null;
+    }
+    infoCache.put(k, oi);
+    return oi;
+  }
+
+  /** Display kind of a field for default formatting: currency, percent or other. */
+  public static String fieldKind(String objectName, String fieldName) {
+    if (objectName == null || fieldName == null) {
+      return 'other';
+    }
+    String k = objectName + '.' + fieldName;
+    String kind = kindCache.get(k);
+    if (kind != null) {
+      return kind;
+    }
+    kind = 'other';
+    ObjectInfo oi = info(objectName);
+    Schema.DescribeFieldResult d = oi == null ? null : oi.field(fieldName);
+    if (d != null) {
+      Schema.DisplayType t = d.getType();
+      if (t == Schema.DisplayType.CURRENCY) {
+        kind = 'currency';
+      } else if (t == Schema.DisplayType.PERCENT) {
+        kind = 'percent';
+      }
+    }
+    kindCache.put(k, kind);
+    return kind;
+  }
+
+  // ------------------------------------------------------------------ planning
+
+  private class Builder {
+    ObjectInfo info;
+    Set<String> seen = new Set<String>();
+    List<String> fields = new List<String>();
+    Map<String, Builder> children = new Map<String, Builder>();
+    List<Builder> childOrder = new List<Builder>();
+    String relationshipName;
+    String parentField;
+    Integer level;
+
+    Builder(ObjectInfo info, Integer level) {
+      this.info = info;
+      this.level = level;
+      add('Id');
+      if (
+        UserInfo.isMultiCurrencyOrganization() &&
+        info.field('CurrencyIsoCode') != null
+      ) {
+        add('CurrencyIsoCode');
+      }
+    }
+
+    void add(String soqlField) {
+      String k = soqlField.toLowerCase();
+      if (!seen.contains(k)) {
+        seen.add(k);
+        fields.add(soqlField);
+      }
+    }
+  }
+
+  /**
+   * Builds the plan for `rootObject` from ODTemplateCompiler.Template.collectFieldPaths().
+   * Throws ODException only when the root object doesn't exist.
+   */
+  public static Plan plan(String rootObject, Map<String, Set<String>> paths) {
+    ObjectInfo rootInfo = info(rootObject);
+    if (rootInfo == null) {
+      throw new ODException(
+        'Object "' + rootObject + '" does not exist in this org.'
+      );
+    }
+    Plan p = new Plan();
+    p.objectName = rootInfo.name;
+    Builder root = new Builder(rootInfo, 0);
+    Map<String, Builder> byCtx = new Map<String, Builder>{ '' => root };
+    Set<String> badCtx = new Set<String>();
+
+    List<String> ctxKeys = new List<String>(
+      paths == null ? new Set<String>() : paths.keySet()
+    );
+    ctxKeys.sort();
+    for (String ctx : ctxKeys) {
+      if (String.isEmpty(ctx)) {
+        continue;
+      }
+      List<String> segs = ctx.split('\\.');
+      if (segs.size() > 2) {
+        warn(
+          p,
+          ctx,
+          'Loops can be nested at most two levels deep. {{#each ' +
+            ctx +
+            '}} will be empty.'
+        );
+        badCtx.add(ctx.toLowerCase());
+        continue;
+      }
+      Builder b = child(root, segs[0]);
+      if (b == null) {
+        warn(
+          p,
+          ctx,
+          '"' +
+            segs[0] +
+            '" is not a child relationship of ' +
+            rootInfo.name +
+            '. Its loop will be empty.'
+        );
+        badCtx.add(ctx.toLowerCase());
+        continue;
+      }
+      if (segs.size() == 2) {
+        Builder b2 = child(b, segs[1]);
+        if (b2 == null) {
+          warn(
+            p,
+            ctx,
+            '"' +
+              segs[1] +
+              '" is not a child relationship of ' +
+              b.info.name +
+              '. Its loop will be empty.'
+          );
+          badCtx.add(ctx.toLowerCase());
+          continue;
+        }
+        b = b2;
+      }
+      byCtx.put(ctx.toLowerCase(), b);
+    }
+
+    for (String ctx : ctxKeys) {
+      String lk = ctx.toLowerCase();
+      if (badCtx.contains(lk)) {
+        continue;
+      }
+      Builder b = byCtx.get(lk);
+      List<String> sorted = new List<String>(paths.get(ctx));
+      sorted.sort();
+      for (String path : sorted) {
+        addPath(p, b, path);
+      }
+    }
+
+    p.fields = root.fields;
+    for (Builder c : root.childOrder) {
+      p.children.add(toChildPlan(c));
+    }
+    return p;
+  }
+
+  private static ChildPlan toChildPlan(Builder b) {
+    ChildPlan cp = new ChildPlan();
+    cp.relationshipName = b.relationshipName;
+    cp.key = b.relationshipName.toLowerCase();
+    cp.objectName = b.info.name;
+    cp.parentField = b.parentField;
+    cp.fields = b.fields;
+    for (Builder c : b.childOrder) {
+      cp.children.add(toChildPlan(c));
+    }
+    return cp;
+  }
+
+  private static Builder child(Builder parent, String relName) {
+    String k = relName.toLowerCase();
+    if (parent.children.containsKey(k)) {
+      return parent.children.get(k);
+    }
+    Schema.ChildRelationship cr = parent.info.childRel(relName);
+    if (cr == null) {
+      return null;
+    }
+    ObjectInfo ci = info(String.valueOf(cr.getChildSObject()));
+    if (ci == null || !ci.describe.isQueryable()) {
+      return null;
+    }
+    Builder b = new Builder(ci, parent.level + 1);
+    b.relationshipName = cr.getRelationshipName();
+    b.parentField = String.valueOf(cr.getField());
+    if (b.level == 2) {
+      b.add(b.parentField);
+    }
+    parent.children.put(k, b);
+    parent.childOrder.add(b);
+    return b;
+  }
+
+  private static void addPath(Plan p, Builder b, String path) {
+    if (String.isBlank(path)) {
+      return;
+    }
+    List<String> segs = path.split('\\.');
+    if (
+      segs.size() == 1 &&
+      b.info.field(segs[0]) == null &&
+      b.info.parentRel(segs[0]) == null
+    ) {
+      if (b.info.childRel(segs[0]) != null) {
+        if (b.level >= 2 || child(b, segs[0]) == null) {
+          warn(
+            p,
+            path,
+            '"' + segs[0] + '" is nested too deeply to load. It will be empty.'
+          );
+        }
+        return;
+      }
+    }
+    String soql = resolveField(p, b.info, segs, path);
+    if (soql != null) {
+      b.add(soql);
+    }
+  }
+
+  private static String resolveField(
+    Plan p,
+    ObjectInfo start,
+    List<String> segs,
+    String path
+  ) {
+    List<String> out = new List<String>();
+    ObjectInfo cur = start;
+    Boolean polymorphic = false;
+    Integer n = segs.size();
+    for (Integer i = 0; i < n; i++) {
+      String s = segs[i];
+      Boolean isLast = i == n - 1;
+      if (polymorphic) {
+        // Polymorphic lookups (Owner, What, Who) only expose the Name entity's fields.
+        if (isLast && NAME_ENTITY_FIELDS.contains(s.toLowerCase())) {
+          out.add(s);
+        } else {
+          warn(
+            p,
+            path,
+            '{{' +
+              path +
+              '}}: ' +
+              String.join(out, '.') +
+              ' can point to more than one object, so only its Name is available. Using Name instead.'
+          );
+          out.add('Name');
+        }
+        return String.join(out, '.');
+      }
+      Schema.DescribeFieldResult f = cur.field(s);
+      if (isLast) {
+        if (f != null) {
+          out.add(f.getName());
+          return String.join(out, '.');
+        }
+        Schema.DescribeFieldResult rel = cur.parentRel(s);
+        if (rel != null) {
+          // {{Account}} on its own: use the related record's name.
+          out.add(rel.getRelationshipName());
+          out.add('Name');
+          if (rel.getReferenceTo().size() == 1) {
+            ObjectInfo target = info(String.valueOf(rel.getReferenceTo()[0]));
+            if (target != null && target.field('Name') == null) {
+              out.remove(out.size() - 1);
+              out.add('Id');
+            }
+          }
+          return String.join(out, '.');
+        }
+        warn(
+          p,
+          path,
+          '{{' +
+            path +
+            '}}: field "' +
+            s +
+            '" doesn\'t exist on ' +
+            cur.name +
+            '. It will be blank.'
+        );
+        return null;
+      }
+      if (
+        f != null &&
+        (f.getType() == Schema.DisplayType.ADDRESS ||
+        f.getType() == Schema.DisplayType.LOCATION)
+      ) {
+        if (i == n - 2 && COMPOUND_PARTS.contains(segs[n - 1].toLowerCase())) {
+          out.add(f.getName());
+          return String.join(out, '.');
+        }
+        warn(
+          p,
+          path,
+          '{{' +
+            path +
+            '}}: "' +
+            segs[n - 1] +
+            '" is not part of ' +
+            f.getName() +
+            '. It will be blank.'
+        );
+        return null;
+      }
+      Schema.DescribeFieldResult rel = cur.parentRel(s);
+      if (rel == null) {
+        warn(
+          p,
+          path,
+          '{{' +
+            path +
+            '}}: "' +
+            s +
+            '" is not a lookup on ' +
+            cur.name +
+            '. It will be blank.'
+        );
+        return null;
+      }
+      out.add(rel.getRelationshipName());
+      if (out.size() > MAX_PARENT_HOPS) {
+        warn(
+          p,
+          path,
+          '{{' +
+            path +
+            '}} goes through more than five lookups. It will be blank.'
+        );
+        return null;
+      }
+      List<Schema.SObjectType> refs = rel.getReferenceTo();
+      if (refs.size() != 1 || rel.isNamePointing()) {
+        polymorphic = true;
+        continue;
+      }
+      cur = info(String.valueOf(refs[0]));
+      if (cur == null) {
+        warn(
+          p,
+          path,
+          '{{' +
+            path +
+            '}}: the related object is not available. It will be blank.'
+        );
+        return null;
+      }
+    }
+    // Path ended on a polymorphic lookup itself, e.g. {{Owner}}: use its Name.
+    out.add('Name');
+    return String.join(out, '.');
+  }
+
+  private static void warn(Plan p, String path, String message) {
+    p.warnings.add(message);
+    p.invalidPaths.add(path.toLowerCase());
+  }
+
+  // ------------------------------------------------------------------ SOQL
+
+  /** Root query with first-level subqueries; bind variable :ids. */
+  public static String rootSoql(Plan p) {
+    List<String> items = new List<String>(p.fields);
+    for (ChildPlan c : p.children) {
+      items.add(
+        '(SELECT ' +
+          String.join(c.fields, ', ') +
+          ' FROM ' +
+          c.relationshipName +
+          ' LIMIT ' +
+          (rowCap() + 1) +
+          ')'
+      );
+    }
+    return 'SELECT ' +
+      String.join(items, ', ') +
+      ' FROM ' +
+      p.objectName +
+      ' WHERE Id IN :ids';
+  }
+
+  /** Query for a second-level child relationship; bind variable :parentIds, limit :lim. */
+  public static String grandchildSoql(ChildPlan c) {
+    return 'SELECT ' +
+      String.join(c.fields, ', ') +
+      ' FROM ' +
+      c.objectName +
+      ' WHERE ' +
+      c.parentField +
+      ' IN :parentIds LIMIT :lim';
+  }
+
+  /** Rows kept per child relationship: Max_Child_Rows__c, default 5,000. */
+  public static Integer rowCap() {
+    if (childRowCap == null) {
+      Decimal configured = ODSettings.get().Max_Child_Rows__c;
+      childRowCap = configured == null ||
+        configured < 1
+        ? CHILD_ROW_CAP
+        : configured.intValue();
+    }
+    return childRowCap;
+  }
+}

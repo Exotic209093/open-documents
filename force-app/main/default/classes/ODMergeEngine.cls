@@ -1,0 +1,1077 @@
+/**
+ * Renders a compiled template against a data tree (Map<String, Object> with lowercase keys,
+ * child relationships as List<Object>). Never throws on data: missing values render blank and
+ * add a warning. Every {{ }} output is HTML-escaped; {{{ }}} output is sanitised.
+ */
+public with sharing class ODMergeEngine {
+  private static final Set<String> ZERO_DECIMAL_CURRENCIES = new Set<String>{
+    'JPY',
+    'KRW',
+    'VND',
+    'CLP',
+    'ISK',
+    'HUF',
+    'XAF',
+    'XOF',
+    'PYG',
+    'UGX',
+    'RWF',
+    'KMF',
+    'GNF',
+    'VUV',
+    'XPF',
+    'BIF',
+    'DJF'
+  };
+  private static final Map<String, String> CURRENCY_SYMBOLS = new Map<String, String>{
+    'USD' => '$',
+    'EUR' => '€',
+    'GBP' => '£',
+    'JPY' => '¥',
+    'CNY' => '¥',
+    'INR' => '₹',
+    'AUD' => 'A$',
+    'CAD' => 'CA$',
+    'NZD' => 'NZ$',
+    'CHF' => 'CHF ',
+    'SEK' => 'kr ',
+    'NOK' => 'kr ',
+    'DKK' => 'kr ',
+    'ZAR' => 'R',
+    'BRL' => 'R$',
+    'MXN' => 'MX$',
+    'SGD' => 'S$',
+    'HKD' => 'HK$',
+    'KRW' => '₩',
+    'PLN' => 'zł ',
+    'ILS' => '₪',
+    'TRY' => '₺'
+  };
+
+  private static final Pattern DANGEROUS_BLOCK = Pattern.compile(
+    '(?is)<(script|style|iframe|object|embed|noscript|template|svg|math)\\b[^>]*>.*?</\\1\\s*>'
+  );
+  private static final Pattern DANGEROUS_TAG = Pattern.compile(
+    '(?i)</?(script|style|iframe|object|embed|frame|frameset|applet|base|link|meta|form|noscript|template|svg|math)\\b[^>]*>'
+  );
+  private static final Pattern EVENT_ATTR = Pattern.compile(
+    '(?i)\\s+on[a-z0-9_:-]+\\s*=\\s*("[^"]*"|\'[^\']*\'|[^\\s>]+)'
+  );
+  private static final Pattern URL_ATTR = Pattern.compile(
+    '(?i)(\\s(?:href|src|action|formaction|xlink:href|background|poster|data|style)\\s*=\\s*)("[^"]*"|\'[^\']*\'|[^\\s>]+)'
+  );
+  private static final Pattern ENTITY = Pattern.compile(
+    '&#(x?)([0-9a-fA-F]+);?'
+  );
+
+  private static String cachedDecimalSep;
+  private static String cachedDecimalLocale;
+
+  /** Merge output. */
+  public class Output {
+    public String html;
+    public List<String> warnings = new List<String>();
+    /** Raw paths that were not found in plain (non-SObject) data. */
+    public Set<String> missingPaths = new Set<String>();
+  }
+
+  /** Merge options. */
+  public class Options {
+    public Boolean escape = true;
+    public String defaultCurrency;
+  }
+
+  /** Pre-escaped markup produced by helpers such as image and qr. */
+  public class SafeHtml {
+    public String html;
+    public SafeHtml(String html) {
+      this.html = html;
+    }
+  }
+
+  private class Frame {
+    Object data;
+    Frame parent;
+    Integer index;
+    Integer count;
+    Frame(Object data, Frame parent, Integer index, Integer count) {
+      this.data = data;
+      this.parent = parent;
+      this.index = index;
+      this.count = count;
+    }
+  }
+
+  // ------------------------------------------------------------------ public API
+
+  public static Output render(
+    ODTemplateCompiler.Template tpl,
+    Map<String, Object> data
+  ) {
+    return render(tpl, data, null, null);
+  }
+
+  public static Output render(
+    ODTemplateCompiler.Template tpl,
+    Map<String, Object> data,
+    Map<String, Object> globals,
+    Options opts
+  ) {
+    Renderer r = new Renderer(
+      globals == null ? new Map<String, Object>() : globals,
+      opts == null ? new Options() : opts
+    );
+    r.run(
+      tpl.nodes,
+      new Frame(
+        data == null ? new Map<String, Object>() : data,
+        null,
+        null,
+        null
+      )
+    );
+    Output o = new Output();
+    o.html = String.join(r.out, '');
+    o.warnings.addAll(r.warnings);
+    o.missingPaths = r.missing;
+    for (String p : r.missing) {
+      o.warnings.add(
+        '{{' + p + '}} has no value in the data, so it was left blank.'
+      );
+    }
+    return o;
+  }
+
+  /**
+   * Values for the $ variables the template uses: $Org, $User, $Brand, $Today, $Now.
+   * Only the ones in `used` are loaded (each costs at most one query).
+   */
+  public static Map<String, Object> defaultGlobals(Set<String> used) {
+    Map<String, Object> g = new Map<String, Object>();
+    if (used == null || used.isEmpty()) {
+      return g;
+    }
+    if (used.contains('today')) {
+      g.put('today', Date.today());
+    }
+    if (used.contains('now')) {
+      g.put('now', Datetime.now());
+    }
+    if (used.contains('brand')) {
+      g.put('brand', ODBranding.get().toMap());
+    }
+    if (used.contains('user')) {
+      g.put('user', loadUser());
+    }
+    if (used.contains('org')) {
+      g.put('org', loadOrg());
+    }
+    return g;
+  }
+
+  private static Map<String, Object> loadUser() {
+    Map<String, Object> m = new Map<String, Object>{
+      'name' => UserInfo.getName(),
+      'firstname' => UserInfo.getFirstName(),
+      'lastname' => UserInfo.getLastName(),
+      'email' => UserInfo.getUserEmail(),
+      'id' => UserInfo.getUserId()
+    };
+    try {
+      Id uid = UserInfo.getUserId();
+      List<User> us = [
+        SELECT Title, Phone, CompanyName
+        FROM User
+        WHERE Id = :uid
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (!us.isEmpty()) {
+        m.put('title', us[0].Title);
+        m.put('phone', us[0].Phone);
+        m.put('companyname', us[0].CompanyName);
+      }
+    } catch (Exception e) {
+      m.put('title', null);
+    }
+    return m;
+  }
+
+  private static Map<String, Object> loadOrg() {
+    Map<String, Object> m = new Map<String, Object>{
+      'name' => UserInfo.getOrganizationName(),
+      'id' => UserInfo.getOrganizationId()
+    };
+    try {
+      List<Organization> orgs = [
+        SELECT Name, Street, City, State, PostalCode, Country, Phone
+        FROM Organization
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (!orgs.isEmpty()) {
+        Organization o = orgs[0];
+        m.put('name', o.Name);
+        m.put('street', o.Street);
+        m.put('city', o.City);
+        m.put('state', o.State);
+        m.put('postalcode', o.PostalCode);
+        m.put('country', o.Country);
+        m.put('phone', o.Phone);
+      }
+    } catch (Exception e) {
+      m.put('street', null);
+    }
+    return m;
+  }
+
+  // ------------------------------------------------------------------ escaping and sanitising
+
+  /** Escapes & < > " ' for HTML text and attribute values. */
+  public static String escapeHtml(String s) {
+    if (String.isEmpty(s)) {
+      return '';
+    }
+    if (!s.containsAny('&<>"\'')) {
+      return s;
+    }
+    return s.replace('&', '&amp;')
+      .replace('<', '&lt;')
+      .replace('>', '&gt;')
+      .replace('"', '&quot;')
+      .replace('\'', '&#39;');
+  }
+
+  /**
+   * Sanitises rich text for {{{ }}}: removes script, style, iframe, object (and similar) tags,
+   * on* event attributes and javascript:/vbscript:/data:text/html URLs.
+   */
+  public static String sanitizeHtml(String s) {
+    if (String.isEmpty(s)) {
+      return '';
+    }
+    if (!s.contains('<')) {
+      return s;
+    }
+    String out = DANGEROUS_BLOCK.matcher(s).replaceAll('');
+    out = DANGEROUS_TAG.matcher(out).replaceAll('');
+    out = EVENT_ATTR.matcher(out).replaceAll('');
+    Matcher m = URL_ATTR.matcher(out);
+    List<String> parts = new List<String>();
+    Integer last = 0;
+    Boolean changed = false;
+    while (m.find()) {
+      String value = m.group(2);
+      if (isDangerousUrl(value)) {
+        parts.add(out.substring(last, m.start()));
+        parts.add(m.group(1) + '"#"');
+        last = m.end();
+        changed = true;
+      }
+    }
+    if (!changed) {
+      return out;
+    }
+    parts.add(out.substring(last));
+    return String.join(parts, '');
+  }
+
+  private static Boolean isDangerousUrl(String raw) {
+    String v = raw;
+    if (v.startsWith('"') || v.startsWith('\'')) {
+      v = v.substring(1, v.length() - 1);
+    }
+    if (v.contains('&')) {
+      v = decodeEntities(v);
+    }
+    v = v.replaceAll('[\\s\\u0000-\\u001F]', '').toLowerCase();
+    return v.contains('javascript:') ||
+      v.contains('vbscript:') ||
+      v.contains('data:text/html') ||
+      v.contains('expression(');
+  }
+
+  private static String decodeEntities(String s) {
+    Matcher m = ENTITY.matcher(s);
+    List<String> parts = new List<String>();
+    Integer last = 0;
+    while (m.find()) {
+      parts.add(s.substring(last, m.start()));
+      try {
+        Integer code = m.group(1) == ''
+          ? Integer.valueOf(m.group(2))
+          : hexToInt(m.group(2));
+        parts.add(String.fromCharArray(new List<Integer>{ code }));
+      } catch (Exception e) {
+        parts.add(m.group(0));
+      }
+      last = m.end();
+    }
+    parts.add(s.substring(last));
+    return String.join(parts, '')
+      .replace('&colon;', ':')
+      .replace('&Tab;', '')
+      .replace('&NewLine;', '');
+  }
+
+  private static Integer hexToInt(String hex) {
+    Integer v = 0;
+    String digits = '0123456789abcdef';
+    for (String c : hex.toLowerCase().split('')) {
+      v = v * 16 + digits.indexOf(c);
+    }
+    return v;
+  }
+
+  // ------------------------------------------------------------------ formatting
+
+  /** The running user's decimal separator ("." or ","). */
+  public static String decimalSeparator() {
+    String locale = UserInfo.getLocale();
+    if (cachedDecimalSep == null || cachedDecimalLocale != locale) {
+      cachedDecimalLocale = locale;
+      String s = (1.5).format();
+      cachedDecimalSep = s.length() >= 2 ? s.mid(s.length() - 2, 1) : '.';
+    }
+    return cachedDecimalSep;
+  }
+
+  /** Fixed decimals with the user's locale grouping. */
+  public static String formatFixed(Decimal d, Integer scale) {
+    return fixed(d, scale, decimalSeparator());
+  }
+
+  // Hot path: one Decimal.format() call, then pad the decimals that format() drops.
+  private static String fixed(Decimal d, Integer scale, String sep) {
+    if (d == null) {
+      return '';
+    }
+    Integer sc = scale == null || scale < 0 ? 0 : scale;
+    Decimal r = d.setScale(sc, System.RoundingMode.HALF_UP);
+    if (sc > 3) {
+      return slowFixed(r, sc, sep);
+    }
+    String s = r.format();
+    if (sc == 0) {
+      return s;
+    }
+    Integer p = s.lastIndexOf(sep);
+    Integer have = p < 0 ? 0 : s.length() - p - 1;
+    if (have == sc) {
+      return s;
+    }
+    return (p < 0 ? s + sep : s) + '000'.left(sc - have);
+  }
+
+  private static String slowFixed(Decimal r, Integer sc, String sep) {
+    Boolean neg = r < 0;
+    Decimal a = r.abs();
+    Decimal whole = a.setScale(0, System.RoundingMode.DOWN);
+    String frac = String.valueOf(a - whole)
+      .substringAfter('.')
+      .rightPad(sc, '0')
+      .left(sc);
+    return (neg ? '-' : '') + whole.format() + sep + frac;
+  }
+
+  public static String formatCurrency(Decimal d, String isoCode) {
+    return currencyText(
+      d,
+      String.isBlank(isoCode) ? UserInfo.getDefaultCurrency() : isoCode,
+      decimalSeparator()
+    );
+  }
+
+  private static String currencyText(Decimal d, String isoCode, String sep) {
+    if (d == null) {
+      return '';
+    }
+    String iso = isoCode.toUpperCase();
+    String num = fixed(
+      d.abs(),
+      ZERO_DECIMAL_CURRENCIES.contains(iso) ? 0 : 2,
+      sep
+    );
+    String sym = CURRENCY_SYMBOLS.get(iso);
+    String s;
+    if (sym == null) {
+      s = iso + ' ' + num;
+    } else if (sep == ',') {
+      s = num + ' ' + sym.trim();
+    } else {
+      s = sym + num;
+    }
+    return d < 0 ? '-' + s : s;
+  }
+
+  public static String formatPercent(Decimal d, Integer scale) {
+    return percentText(d, scale, decimalSeparator());
+  }
+
+  private static String percentText(Decimal d, Integer scale, String sep) {
+    if (d == null) {
+      return '';
+    }
+    return (scale == null ? d.format() : fixed(d, scale, sep)) + '%';
+  }
+
+  public static String formatDate(Object v, String pattern) {
+    if (v == null) {
+      return '';
+    }
+    Object val = v;
+    if (val instanceof String) {
+      val = parseDateString((String) val);
+      if (val == null) {
+        return (String) v;
+      }
+    }
+    // Date first: a Date value also passes "instanceof Datetime".
+    if (val instanceof Date) {
+      Date d = (Date) val;
+      if (String.isBlank(pattern)) {
+        return d.format();
+      }
+      return Datetime.newInstance(d, Time.newInstance(0, 0, 0, 0))
+        .format(pattern);
+    }
+    if (val instanceof Datetime) {
+      Datetime dt = (Datetime) val;
+      return String.isBlank(pattern) ? dt.format() : dt.format(pattern);
+    }
+    return String.valueOf(v);
+  }
+
+  private static Object parseDateString(String s) {
+    String t = s.trim();
+    try {
+      if (t.length() == 10) {
+        return Date.valueOf(t);
+      }
+      if (t.length() > 10 && t.mid(10, 1) == 'T') {
+        return (Datetime) JSON.deserialize('"' + t + '"', Datetime.class);
+      }
+    } catch (Exception e) {
+      return null;
+    }
+    return null;
+  }
+
+  public static Decimal toDecimal(Object v) {
+    if (v == null) {
+      return null;
+    }
+    if (v instanceof Decimal) {
+      return (Decimal) v;
+    }
+    if (v instanceof Integer) {
+      return Decimal.valueOf((Integer) v);
+    }
+    if (v instanceof Long) {
+      return Decimal.valueOf((Long) v);
+    }
+    if (v instanceof Double) {
+      return Decimal.valueOf((Double) v);
+    }
+    if (v instanceof String) {
+      try {
+        return Decimal.valueOf(((String) v).trim());
+      } catch (Exception e) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  public static Boolean truthy(Object v) {
+    if (v == null) {
+      return false;
+    }
+    if (v instanceof Boolean) {
+      return (Boolean) v;
+    }
+    if (v instanceof String) {
+      return String.isNotBlank((String) v);
+    }
+    if (v instanceof List<Object>) {
+      return !((List<Object>) v).isEmpty();
+    }
+    if (
+      v instanceof Decimal ||
+      v instanceof Integer ||
+      v instanceof Long ||
+      v instanceof Double
+    ) {
+      return toDecimal(v) != 0;
+    }
+    if (v instanceof SafeHtml) {
+      return String.isNotBlank(((SafeHtml) v).html);
+    }
+    return true;
+  }
+
+  // ------------------------------------------------------------------ renderer
+
+  private class Renderer {
+    List<String> out = new List<String>();
+    Set<String> warnings = new Set<String>();
+    Set<String> missing = new Set<String>();
+    Map<String, Object> globals;
+    Options opts;
+    Integer qrCounter = 0;
+    Boolean lastSafe = false;
+    // Set by evalPath: SObject type and field of the last resolved value.
+    String lastType;
+    String lastField;
+    Map<String, Object> lastContainer;
+    // Per-render caches: locale separator, default currency and formatted dates.
+    String sep;
+    String defaultCurrency;
+    Map<String, Map<Object, String>> dateCache = new Map<String, Map<Object, String>>();
+
+    Renderer(Map<String, Object> globals, Options opts) {
+      this.globals = globals;
+      this.opts = opts;
+      this.sep = decimalSeparator();
+      this.defaultCurrency = String.isBlank(opts.defaultCurrency)
+        ? UserInfo.getDefaultCurrency()
+        : opts.defaultCurrency;
+    }
+
+    String dateText(Object v, String pattern) {
+      String key = pattern == null ? '' : pattern;
+      Map<Object, String> byValue = dateCache.get(key);
+      if (byValue == null) {
+        byValue = new Map<Object, String>();
+        dateCache.put(key, byValue);
+      }
+      String s = byValue.get(v);
+      if (s == null) {
+        s = formatDate(v, pattern);
+        byValue.put(v, s);
+      }
+      return s;
+    }
+
+    void run(List<ODTemplateCompiler.Node> nodes, Frame f) {
+      if (nodes == null) {
+        return;
+      }
+      for (ODTemplateCompiler.Node n : nodes) {
+        Integer k = n.kind;
+        if (k == ODTemplateCompiler.NODE_TEXT) {
+          out.add(n.text);
+        } else if (k == ODTemplateCompiler.NODE_VAR) {
+          String s = display(n.expr, f);
+          out.add(lastSafe || !opts.escape ? s : escapeHtml(s));
+        } else if (k == ODTemplateCompiler.NODE_RAW) {
+          String s = display(n.expr, f);
+          out.add(lastSafe || !opts.escape ? s : sanitizeHtml(s));
+        } else if (k == ODTemplateCompiler.NODE_EACH) {
+          renderEach(n, f);
+        } else {
+          Boolean t = truthy(eval(n.expr, f));
+          if (k == ODTemplateCompiler.NODE_UNLESS) {
+            t = !t;
+          }
+          run(t ? n.body : n.elseBody, f);
+        }
+      }
+    }
+
+    void renderEach(ODTemplateCompiler.Node n, Frame f) {
+      Object v = eval(n.expr, f);
+      if (v instanceof List<Object>) {
+        List<Object> rows = (List<Object>) v;
+        Integer size = rows.size();
+        if (size == 0) {
+          run(n.elseBody, f);
+          return;
+        }
+        for (Integer i = 0; i < size; i++) {
+          run(n.body, new Frame(rows[i], f, i, size));
+        }
+        return;
+      }
+      if (v instanceof Map<String, Object>) {
+        run(n.body, new Frame(v, f, 0, 1));
+        return;
+      }
+      run(n.elseBody, f);
+    }
+
+    Frame upFrame(Frame f, Integer up) {
+      Frame t = f;
+      for (Integer i = 0; i < up && t.parent != null; i++) {
+        t = t.parent;
+      }
+      return t;
+    }
+
+    Object eval(ODTemplateCompiler.Expr e, Frame f) {
+      Integer k = e.kind;
+      if (k == ODTemplateCompiler.EXPR_PATH) {
+        return evalPath(e, f);
+      }
+      if (k == ODTemplateCompiler.EXPR_CALL) {
+        lastType = null;
+        return callHelper(e, f);
+      }
+      lastType = null;
+      return e.literal;
+    }
+
+    Object evalPath(ODTemplateCompiler.Expr e, Frame f) {
+      lastType = null;
+      lastField = null;
+      lastContainer = null;
+      Integer pt = e.pathType;
+      // Fast path: a one-segment field on the current record.
+      if (
+        pt == ODTemplateCompiler.PATH_DATA &&
+        e.up == 0 &&
+        e.segs.size() == 1 &&
+        f.data instanceof Map<String, Object>
+      ) {
+        Map<String, Object> m = (Map<String, Object>) f.data;
+        String seg = e.segs[0];
+        Object v = m.get(seg);
+        if (v != null) {
+          lastContainer = m;
+          lastField = seg;
+          return v;
+        }
+      }
+      Frame t = e.up > 0 ? upFrame(f, e.up) : f;
+      if (pt == ODTemplateCompiler.PATH_DATA) {
+        return walkPath(t.data, e.segs, e.rawSegs, e.rawPath, true);
+      }
+      if (pt == ODTemplateCompiler.PATH_THIS) {
+        return t.data;
+      }
+      if (pt == ODTemplateCompiler.PATH_LOOP) {
+        Frame lf = t;
+        while (lf != null && lf.index == null) {
+          lf = lf.parent;
+        }
+        if (lf == null) {
+          warnings.add(
+            '{{@' + e.globalName + '}} is only available inside {{#each}}.'
+          );
+          return null;
+        }
+        String name = e.globalName;
+        if (name == 'index') {
+          return lf.index;
+        }
+        if (name == 'number') {
+          return lf.index + 1;
+        }
+        if (name == 'first') {
+          return lf.index == 0;
+        }
+        return lf.index == lf.count - 1;
+      }
+      Object root = globals.get(e.globalName);
+      if (e.segs.isEmpty()) {
+        return root;
+      }
+      return walkPath(root, e.segs, e.rawSegs, e.rawPath, false);
+    }
+
+    Object walkPath(
+      Object start,
+      List<String> segs,
+      List<String> rawSegs,
+      String rawPath,
+      Boolean reportMissing
+    ) {
+      Object cur = start;
+      Integer n = segs.size();
+      for (Integer i = 0; i < n; i++) {
+        if (!(cur instanceof Map<String, Object>)) {
+          if (cur != null && reportMissing) {
+            missing.add(rawPath);
+          }
+          return null;
+        }
+        Map<String, Object> m = (Map<String, Object>) cur;
+        String seg = segs[i];
+        Object next = m.get(seg);
+        if (next == null && !m.containsKey(seg)) {
+          String raw = rawSegs[i];
+          next = m.get(raw);
+          if (next == null && !m.containsKey(raw)) {
+            // SObject-derived maps omit null fields; only plain data reports gaps.
+            if (reportMissing && !m.containsKey('@type')) {
+              missing.add(rawPath);
+            }
+            lastContainer = m;
+            return null;
+          }
+        }
+        if (i == n - 1) {
+          lastContainer = m;
+          lastField = seg;
+        }
+        cur = next;
+      }
+      return cur;
+    }
+
+    String display(ODTemplateCompiler.Expr e, Frame f) {
+      Object v = eval(e, f);
+      lastSafe = false;
+      if (v == null) {
+        return '';
+      }
+      if (v instanceof String) {
+        return (String) v;
+      }
+      if (v instanceof SafeHtml) {
+        lastSafe = true;
+        return ((SafeHtml) v).html;
+      }
+      Boolean numeric =
+        v instanceof Decimal ||
+        v instanceof Integer ||
+        v instanceof Long ||
+        v instanceof Double;
+      if (
+        numeric &&
+        e.kind == ODTemplateCompiler.EXPR_PATH &&
+        lastContainer != null
+      ) {
+        lastType = (String) lastContainer.get('@type');
+      } else {
+        lastType = null;
+      }
+      if (lastType != null) {
+        if (e.cachedType != lastType) {
+          e.cachedType = lastType;
+          e.cachedKind = ODQueryPlanner.fieldKind(lastType, lastField);
+        }
+        if (e.cachedKind == 'currency') {
+          return currencyText(toDecimal(v), currencyFor(lastContainer, f), sep);
+        }
+        if (e.cachedKind == 'percent') {
+          return percentText(toDecimal(v), null, sep);
+        }
+      }
+      return toText(v);
+    }
+
+    String currencyFor(Map<String, Object> container, Frame f) {
+      if (container != null) {
+        Object c = container.get('currencyisocode');
+        if (c instanceof String) {
+          return (String) c;
+        }
+      }
+      Frame t = f;
+      while (t != null) {
+        if (t.data instanceof Map<String, Object>) {
+          Object c = ((Map<String, Object>) t.data).get('currencyisocode');
+          if (c instanceof String) {
+            return (String) c;
+          }
+        }
+        t = t.parent;
+      }
+      return defaultCurrency;
+    }
+
+    String toText(Object v) {
+      if (v == null) {
+        return '';
+      }
+      if (v instanceof String) {
+        return (String) v;
+      }
+      if (v instanceof Decimal) {
+        return ((Decimal) v).format();
+      }
+      if (v instanceof Integer || v instanceof Long || v instanceof Double) {
+        return toDecimal(v).format();
+      }
+      if (v instanceof Date) {
+        return ((Date) v).format();
+      }
+      if (v instanceof Datetime) {
+        return ((Datetime) v).format();
+      }
+      if (v instanceof SafeHtml) {
+        return ((SafeHtml) v).html;
+      }
+      if (v instanceof Map<String, Object>) {
+        Map<String, Object> m = (Map<String, Object>) v;
+        if (m.containsKey('@display')) {
+          return String.valueOf(m.get('@display'));
+        }
+        if (m.containsKey('name')) {
+          return toText(m.get('name'));
+        }
+        return '';
+      }
+      if (v instanceof List<Object>) {
+        return String.valueOf(((List<Object>) v).size());
+      }
+      return String.valueOf(v);
+    }
+
+    Object callHelper(ODTemplateCompiler.Expr e, Frame f) {
+      String h = e.helper;
+      List<ODTemplateCompiler.Expr> a = e.args;
+      Integer code = e.helperCode;
+      if (code == null) {
+        code = ODTemplateCompiler.HELPER_CODES.get(h);
+        e.helperCode = code;
+      }
+      switch on code {
+        when 1 {
+          return compareValues(eval(a[0], f), eval(a[1], f)) == 0;
+        }
+        when 2 {
+          return compareValues(eval(a[0], f), eval(a[1], f)) != 0;
+        }
+        when 3 {
+          return compareValues(eval(a[0], f), eval(a[1], f)) > 0;
+        }
+        when 4 {
+          return compareValues(eval(a[0], f), eval(a[1], f)) >= 0;
+        }
+        when 5 {
+          return compareValues(eval(a[0], f), eval(a[1], f)) < 0;
+        }
+        when 6 {
+          return compareValues(eval(a[0], f), eval(a[1], f)) <= 0;
+        }
+        when 7 {
+          for (ODTemplateCompiler.Expr x : a) {
+            if (!truthy(eval(x, f))) {
+              return false;
+            }
+          }
+          return true;
+        }
+        when 8 {
+          for (ODTemplateCompiler.Expr x : a) {
+            if (truthy(eval(x, f))) {
+              return true;
+            }
+          }
+          return false;
+        }
+        when 9 {
+          return !truthy(eval(a[0], f));
+        }
+        when 10 {
+          Object v = eval(a[0], f);
+          String pattern = a.size() > 1 ? toText(eval(a[1], f)) : null;
+          try {
+            return v == null ? '' : dateText(v, pattern);
+          } catch (Exception ex) {
+            warnings.add('Date pattern "' + pattern + '" is not valid.');
+            return formatDate(v, null);
+          }
+        }
+        when 11 {
+          Decimal d = toDecimal(eval(a[0], f));
+          if (d == null) {
+            return '';
+          }
+          Decimal places = a.size() > 1 ? toDecimal(eval(a[1], f)) : null;
+          return places == null ? d.format() : fixed(d, places.intValue(), sep);
+        }
+        when 12 {
+          Decimal d = toDecimal(eval(a[0], f));
+          Map<String, Object> container = lastContainer;
+          if (d == null) {
+            return '';
+          }
+          String iso = a.size() > 1
+            ? toText(eval(a[1], f))
+            : currencyFor(container, f);
+          return currencyText(
+            d,
+            String.isBlank(iso) ? defaultCurrency : iso,
+            sep
+          );
+        }
+        when 13 {
+          Decimal d = toDecimal(eval(a[0], f));
+          Decimal places = a.size() > 1 ? toDecimal(eval(a[1], f)) : null;
+          return percentText(d, places == null ? null : places.intValue(), sep);
+        }
+        when 14 {
+          Object listVal = eval(a[0], f);
+          String fieldPath = toText(eval(a[1], f));
+          return sumList(listVal, fieldPath);
+        }
+        when 15 {
+          Object listVal = eval(a[0], f);
+          return listVal instanceof List<Object>
+            ? ((List<Object>) listVal).size()
+            : 0;
+        }
+        when 16 {
+          Object v = eval(a[0], f);
+          if (
+            v == null || (v instanceof String && String.isBlank((String) v))
+          ) {
+            return eval(a[1], f);
+          }
+          return v;
+        }
+        when 17 {
+          return toText(eval(a[0], f)).toUpperCase();
+        }
+        when 18 {
+          return toText(eval(a[0], f)).toLowerCase();
+        }
+        when 19 {
+          String src = imageSrc(toText(eval(a[0], f)));
+          if (src == null) {
+            return '';
+          }
+          String alt = a.size() > 1 ? toText(eval(a[1], f)) : '';
+          return new SafeHtml(
+            '<img src="' + escapeHtml(src) + '" alt="' + escapeHtml(alt) + '">'
+          );
+        }
+        when 21, 22, 23, 24 {
+          return arithmetic(
+            h,
+            toDecimal(eval(a[0], f)),
+            toDecimal(eval(a[1], f))
+          );
+        }
+        when 25 {
+          Decimal d = toDecimal(eval(a[0], f));
+          Decimal places = a.size() > 1 ? toDecimal(eval(a[1], f)) : 0;
+          if (d == null) {
+            return null;
+          }
+          return d.setScale(
+            places == null ? 0 : Math.max(0, places.intValue()),
+            System.RoundingMode.HALF_UP
+          );
+        }
+        when else {
+          // qr (the only remaining helper; the compiler rejects unknown names)
+          String value = toText(eval(a[0], f));
+          if (String.isEmpty(value)) {
+            return '';
+          }
+          qrCounter++;
+          return new SafeHtml(
+            '<img class="od-qr" src="od-qr:' +
+              qrCounter +
+              '" data-od-qr="' +
+              escapeHtml(value) +
+              '" alt="QR code">'
+          );
+        }
+      }
+    }
+
+    Decimal arithmetic(String op, Decimal x, Decimal y) {
+      lastContainer = null;
+      if (x == null || y == null) {
+        return null;
+      }
+      if (op == 'add') {
+        return x + y;
+      }
+      if (op == 'sub') {
+        return x - y;
+      }
+      if (op == 'mul') {
+        return x * y;
+      }
+      if (y == 0) {
+        warnings.add('{{div}} divided by zero, so the result was left blank.');
+        return null;
+      }
+      return x.divide(y, 10, System.RoundingMode.HALF_UP).stripTrailingZeros();
+    }
+
+    Decimal sumList(Object listVal, String fieldPath) {
+      Decimal total = 0;
+      if (!(listVal instanceof List<Object>) || String.isBlank(fieldPath)) {
+        return total;
+      }
+      List<String> segs = fieldPath.toLowerCase().split('\\.');
+      List<String> rawSegs = fieldPath.split('\\.');
+      for (Object row : (List<Object>) listVal) {
+        Decimal d = toDecimal(walkPath(row, segs, rawSegs, fieldPath, false));
+        if (d != null) {
+          total += d;
+        }
+      }
+      lastType = null;
+      lastContainer = null;
+      return total;
+    }
+  }
+
+  private static String imageSrc(String value) {
+    if (String.isBlank(value)) {
+      return null;
+    }
+    String v = value.trim();
+    if ((v.length() == 15 || v.length() == 18) && v.isAlphanumeric()) {
+      if (v.startsWith('068')) {
+        return '/sfc/servlet.shepherd/version/download/' + v;
+      }
+      if (v.startsWith('069')) {
+        return '/sfc/servlet.shepherd/document/download/' + v;
+      }
+    }
+    String lv = v.toLowerCase();
+    if (
+      lv.startsWith('https://') ||
+      lv.startsWith('http://') ||
+      lv.startsWith('/') ||
+      lv.startsWith('data:image/')
+    ) {
+      return v;
+    }
+    return null;
+  }
+
+  /** Compares two values: numbers numerically, dates by time, otherwise as text. */
+  public static Integer compareValues(Object a, Object b) {
+    if (a == null && b == null) {
+      return 0;
+    }
+    Decimal da = toDecimal(a);
+    Decimal db = toDecimal(b);
+    if (
+      da != null &&
+      db != null &&
+      !(a instanceof String && b instanceof String)
+    ) {
+      return da == db ? 0 : (da < db ? -1 : 1);
+    }
+    if (a instanceof Date && b instanceof Date) {
+      Date x = (Date) a;
+      Date y = (Date) b;
+      return x == y ? 0 : (x < y ? -1 : 1);
+    }
+    if (a instanceof Datetime && b instanceof Datetime) {
+      Long x = ((Datetime) a).getTime();
+      Long y = ((Datetime) b).getTime();
+      return x == y ? 0 : (x < y ? -1 : 1);
+    }
+    String sa = a == null ? '' : String.valueOf(a);
+    String sb = b == null ? '' : String.valueOf(b);
+    if (sa.equals(sb)) {
+      return 0;
+    }
+    if (da != null && db != null) {
+      return da == db ? 0 : (da < db ? -1 : 1);
+    }
+    return sa.compareTo(sb) < 0 ? -1 : 1;
+  }
+}

@@ -1,0 +1,215 @@
+/**
+ * Test data and doubles shared by the Open Documents Apex tests.
+ */
+@IsTest
+public class ODTestFactory {
+  private static Integer userCounter = 0;
+
+  /** Inserts an active template with one published version. */
+  public static Document_Template__c template(
+    String name,
+    String rootObject,
+    String body
+  ) {
+    return insertTemplate(name, rootObject, body, 'Published');
+  }
+
+  /** Inserts an active template whose only version is a draft. */
+  public static Document_Template__c draftTemplate(
+    String name,
+    String rootObject,
+    String body
+  ) {
+    return insertTemplate(name, rootObject, body, 'Draft');
+  }
+
+  private static Document_Template__c insertTemplate(
+    String name,
+    String rootObject,
+    String body,
+    String status
+  ) {
+    Document_Template__c t = new Document_Template__c(
+      Name = name,
+      Root_Object__c = rootObject,
+      Active__c = true,
+      Page_Size__c = 'A4',
+      Orientation__c = 'Portrait',
+      Margin_mm__c = 20,
+      Preferred_Renderer__c = 'Auto'
+    );
+    insert t;
+    Document_Template_Version__c v = new Document_Template_Version__c(
+      Template__c = t.Id,
+      Version_Number__c = 1,
+      Status__c = status,
+      Body_Html__c = body,
+      Css__c = 'body { font-size: 10pt; }'
+    );
+    insert v;
+    if (status == 'Published') {
+      t.Active_Version__c = v.Id;
+      update t;
+    }
+    return t;
+  }
+
+  public static Account accountWithContacts(String name, Integer contacts) {
+    Account a = new Account(
+      Name = name,
+      BillingCity = 'London',
+      BillingStreet = '1 High Street',
+      Phone = '0123'
+    );
+    insert a;
+    List<Contact> cs = new List<Contact>();
+    for (Integer i = 0; i < contacts; i++) {
+      cs.add(new Contact(LastName = 'Contact ' + i, AccountId = a.Id));
+    }
+    insert cs;
+    return a;
+  }
+
+  public static List<Account> accounts(Integer n) {
+    List<Account> accs = new List<Account>();
+    for (Integer i = 0; i < n; i++) {
+      accs.add(new Account(Name = 'Bulk ' + i));
+    }
+    insert accs;
+    return accs;
+  }
+
+  /**
+   * A user with the Minimum Access profile plus the given permission sets. `accountFields`
+   * non-null also grants Account read with read access to only those Account fields.
+   */
+  public static User user(
+    List<String> permissionSets,
+    List<String> accountFields,
+    String locale
+  ) {
+    User u;
+    System.runAs(new User(Id = UserInfo.getUserId())) {
+      userCounter++;
+      Profile p = [
+        SELECT Id
+        FROM Profile
+        WHERE Name = 'Minimum Access - Salesforce'
+        LIMIT 1
+      ];
+      String uniq = String.valueOf(Datetime.now().getTime()) + userCounter;
+      u = new User(
+        Alias = 'odt' + userCounter,
+        Email = 'od-test@example.com',
+        EmailEncodingKey = 'UTF-8',
+        LastName = 'OD Test ' + userCounter,
+        LanguageLocaleKey = 'en_US',
+        LocaleSidKey = locale == null ? 'en_US' : locale,
+        ProfileId = p.Id,
+        TimeZoneSidKey = 'Europe/London',
+        Username = 'od-test-' + uniq + '@example.com'
+      );
+      insert u;
+      List<PermissionSetAssignment> psas = new List<PermissionSetAssignment>();
+      for (PermissionSet ps : [
+        SELECT Id
+        FROM PermissionSet
+        WHERE Name IN :permissionSets
+      ]) {
+        psas.add(
+          new PermissionSetAssignment(
+            AssigneeId = u.Id,
+            PermissionSetId = ps.Id
+          )
+        );
+      }
+      if (accountFields != null) {
+        PermissionSet ps = new PermissionSet(
+          Name = 'OD_Test_Account_' + userCounter,
+          Label = 'OD Test Account ' + userCounter
+        );
+        insert ps;
+        insert new ObjectPermissions(
+          ParentId = ps.Id,
+          SobjectType = 'Account',
+          PermissionsRead = true,
+          PermissionsEdit = true,
+          PermissionsCreate = true
+        );
+        List<FieldPermissions> fps = new List<FieldPermissions>();
+        for (String f : accountFields) {
+          fps.add(
+            new FieldPermissions(
+              ParentId = ps.Id,
+              SobjectType = 'Account',
+              Field = 'Account.' + f,
+              PermissionsRead = true
+            )
+          );
+        }
+        insert fps;
+        psas.add(
+          new PermissionSetAssignment(
+            AssigneeId = u.Id,
+            PermissionSetId = ps.Id
+          )
+        );
+      }
+      insert psas;
+    }
+    return u;
+  }
+
+  /** A syntactically valid Id for `t` that matches no record. */
+  public static Id fakeId(Schema.SObjectType t) {
+    return Id.valueOf(t.getDescribe().getKeyPrefix() + '000000000000');
+  }
+
+  /** Renderer double: returns a small fake PDF and counts calls. */
+  public class FakeRenderer implements ODRenderer {
+    public Integer calls = 0;
+    public Boolean fail = false;
+    public Blob render(ODMergeService.MergeResult merged) {
+      calls++;
+      if (fail) {
+        throw new ODException('Fake renderer failure');
+      }
+      return Blob.valueOf('%PDF-1.4 fake ' + merged.fileName);
+    }
+    public String name() {
+      return 'Native';
+    }
+  }
+
+  /** Callout mock for the hosted renderer. */
+  public class HostedMock implements HttpCalloutMock {
+    public Integer status = 200;
+    public String body;
+    public HttpRequest lastRequest;
+    public HTTPResponse respond(HttpRequest req) {
+      lastRequest = req;
+      HttpResponse res = new HttpResponse();
+      res.setStatusCode(status);
+      if (status == 200) {
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('X-Page-Count', '3');
+        res.setBodyAsBlob(Blob.valueOf('%PDF-1.7 hosted'));
+      } else {
+        res.setStatus('Error');
+        res.setBody(body == null ? '{"error":"Engine overloaded"}' : body);
+      }
+      return res;
+    }
+  }
+
+  /** Settings with the hosted renderer switched on. */
+  public static Document_Settings__mdt hostedSettings() {
+    return new Document_Settings__mdt(
+      DeveloperName = 'Default',
+      Hosted_Renderer_Enabled__c = true,
+      Named_Credential__c = 'OD_Renderer',
+      Warn_On_Native_Fallback__c = true,
+      Max_Child_Rows__c = 5000
+    );
+  }
+}

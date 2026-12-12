@@ -62,16 +62,44 @@ Supported tags (initial set):
 2. No user (Flow, batch, API) and a hosted renderer is connected: **hosted**.
 3. Otherwise: **native**. If the template uses CSS the native renderer can't draw, the admin sees a warning.
 
+### Native renderer contexts
+
+Answers [issue #3](https://github.com/Exotic209093/open-documents/issues/3): which Apex contexts can call the native renderer. `ODNativeRenderer` uses `Blob.toPdf(html)`. It needs no Visualforce page.
+
+Measured in a Developer Edition scratch org (API 68.0, December 2026). Each run rendered a real template and saved the PDF as a File:
+
+| Context                                                 | Works | Notes                                                     |
+| ------------------------------------------------------- | ----- | --------------------------------------------------------- |
+| Synchronous Apex (button, `@AuraEnabled`, anonymous)    | Yes   |                                                           |
+| After DML in the same transaction                       | Yes   | Unlike callouts, `Blob.toPdf` doesn't need a commit first |
+| Apex trigger (`before update`)                          | Yes   |                                                           |
+| Record-triggered Flow, after save, run immediately      | Yes   | Through the Generate Document action                      |
+| Record-triggered Flow, asynchronous path                | Yes   |                                                           |
+| Autolaunched Flow (called through the REST actions API) | Yes   |                                                           |
+| Queueable (`ODGenerationJob`)                           | Yes   |                                                           |
+| Batch Apex (`ODBatchGenerate`)                          | Yes   |                                                           |
+| `@future`                                               | Yes   |                                                           |
+| Apex REST (`/opendocs/v1/generate`)                     | Yes   |                                                           |
+| Apex tests                                              | Yes   | Returns a real PDF                                        |
+
+Costs and limits:
+
+- The first `Blob.toPdf` call in a transaction costs about 500 ms CPU (engine warm-up). Later calls cost about 10 ms CPU for a one-page document. A 12-page, 150-line quote rendered in about 400 ms CPU; a 1,000-line quote in 400-600 ms CPU.
+- CPU time counts against the transaction. `ODGenerationService` renders while CPU stays under 70% of the limit and heap under 60%, then saves the rest as Queued generations for `ODGenerationJob`.
+- The engine supports running headers and footers (`position: running()`, `@page` margin boxes) and `counter(page)` / `counter(pages)`. Running elements must come before the content, so `ODNativeRenderer` moves `.od-header` and `.od-footer` to the start of the body.
+- No flexbox, grid or web fonts. The default fonts have no glyphs for CJK and some other scripts; those characters are dropped. QR codes are left out with a warning.
+- Images from Salesforce Files are inlined as data URIs (PNG, JPEG, GIF, BMP; up to 3 MB in total). External image URLs need a Remote Site Setting.
+
 ## Package objects
 
 **Decided:** object names start with `Document_`, so they can't collide with unpackaged objects in an org (`Template__c` is a common name).
 
-| Object                         | Purpose                                                                                                                              | Sharing              |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------- |
-| `Document_Template__c`         | One document design: root object, preferred renderer, page size, orientation, margin, file name pattern, active flag, active version | Public read/write    |
-| `Document_Template_Version__c` | Snapshot of a template (child of `Document_Template__c`): version number, status, HTML, CSS, query tree (JSON), source Word file     | Controlled by parent |
-| `Document_Generation__c`       | Audit and job state: template version, record, renderer used, status, duration, error, output file                                   | Private              |
-| `Document_Settings__mdt`       | Org-wide settings, record `Default`: hosted renderer on or off, Named Credential, warn on native fallback                            | —                    |
+| Object                         | Purpose                                                                                                                                    | Sharing              |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------- |
+| `Document_Template__c`         | One document design: root object, preferred renderer, page size, orientation, margin, file name pattern, active flag, active version       | Public read/write    |
+| `Document_Template_Version__c` | Snapshot of a template (child of `Document_Template__c`): version number, status, HTML, CSS, query tree (JSON), source Word file           | Controlled by parent |
+| `Document_Generation__c`       | Audit and job state: template version, record, renderer used, status, duration, error, output file                                         | Private              |
+| `Document_Settings__mdt`       | Org-wide settings, record `Default`: hosted renderer on or off, Named Credential, warn on native fallback, brand overrides, max child rows | —                    |
 
 Output is saved as a Salesforce File (`ContentVersion`) linked to the record.
 

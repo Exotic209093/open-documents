@@ -7,8 +7,24 @@
     <label>Default</label>
     <protected>false</protected>
     <values>
+        <field>Brand_Company_Name__c</field>
+        <value xsi:nil="true" />
+    </values>
+    <values>
+        <field>Brand_Logo_Url__c</field>
+        <value xsi:nil="true" />
+    </values>
+    <values>
+        <field>Brand_Primary_Color__c</field>
+        <value xsi:nil="true" />
+    </values>
+    <values>
         <field>Hosted_Renderer_Enabled__c</field>
         <value xsi:type="xsd:boolean">false</value>
+    </values>
+    <values>
+        <field>Max_Child_Rows__c</field>
+        <value xsi:type="xsd:double">5000</value>
     </values>
     <values>
         <field>Named_Credential__c</field>

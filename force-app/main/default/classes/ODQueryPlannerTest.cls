@@ -1,0 +1,201 @@
+@IsTest
+private class ODQueryPlannerTest {
+  private static ODQueryPlanner.Plan plan(String root, String source) {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(source);
+    System.assert(t.isValid(), String.valueOf(t.errors));
+    return ODQueryPlanner.plan(root, t.collectFieldPaths());
+  }
+
+  @IsTest
+  static void rootFieldsParentsAndCompoundFields() {
+    ODQueryPlanner.Plan p = plan(
+      'account',
+      '{{name}}{{Owner.Name}}{{BillingAddress.City}}{{BillingAddress}}{{Parent.Parent.Name}}{{Owner}}{{CreatedBy.Profile.Name}}'
+    );
+    Assert.areEqual('Account', p.objectName);
+    Set<String> fields = new Set<String>(p.fields);
+    for (
+      String f : new List<String>{
+        'Id',
+        'Name',
+        'Owner.Name',
+        'BillingAddress',
+        'Parent.Parent.Name',
+        'CreatedBy.Profile.Name'
+      }
+    ) {
+      Assert.isTrue(fields.contains(f), f + ' in ' + p.fields);
+    }
+    Assert.areEqual(p.fields.size(), fields.size(), 'no duplicates');
+    Assert.isTrue(p.warnings.isEmpty(), String.valueOf(p.warnings));
+  }
+
+  @IsTest
+  static void childAndGrandchildRelationships() {
+    ODQueryPlanner.Plan p = plan(
+      'Account',
+      '{{#each Contacts}}{{LastName}}{{Owner.Name}}{{#each Cases}}{{Subject}}{{../Email}}{{/each}}{{/each}}{{count Opportunities}}{{#if Cases}}x{{/if}}'
+    );
+    Map<String, ODQueryPlanner.ChildPlan> byKey = new Map<String, ODQueryPlanner.ChildPlan>();
+    for (ODQueryPlanner.ChildPlan c : p.children) {
+      byKey.put(c.key, c);
+    }
+    Assert.isTrue(
+      byKey.keySet()
+        .containsAll(new Set<String>{ 'contacts', 'opportunities', 'cases' }),
+      String.valueOf(byKey.keySet())
+    );
+    ODQueryPlanner.ChildPlan contacts = byKey.get('contacts');
+    Assert.areEqual('Contact', contacts.objectName);
+    Assert.isTrue(
+      new Set<String>(contacts.fields)
+        .containsAll(new Set<String>{ 'Id', 'LastName', 'Owner.Name', 'Email' })
+    );
+    Assert.areEqual(1, contacts.children.size());
+    ODQueryPlanner.ChildPlan cases = contacts.children[0];
+    Assert.areEqual('Case', cases.objectName);
+    Assert.areEqual('ContactId', cases.parentField);
+    Assert.isTrue(
+      new Set<String>(cases.fields)
+        .containsAll(new Set<String>{ 'Id', 'Subject', 'ContactId' })
+    );
+
+    String soql = ODQueryPlanner.rootSoql(p);
+    Assert.isTrue(
+      soql.contains('FROM Contacts LIMIT ' + (ODQueryPlanner.rowCap() + 1)),
+      soql
+    );
+    Assert.isTrue(soql.endsWith('FROM Account WHERE Id IN :ids'), soql);
+    Assert.areEqual(
+      'SELECT ' +
+        String.join(cases.fields, ', ') +
+        ' FROM Case WHERE ContactId IN :parentIds LIMIT :lim',
+      ODQueryPlanner.grandchildSoql(cases)
+    );
+  }
+
+  @IsTest
+  static void invalidPathsBecomeWarnings() {
+    ODQueryPlanner.Plan p = plan(
+      'Account',
+      '{{Bogus__c}}{{Name.Foo}}{{BillingAddress.Planet}}{{#each Widgets}}{{Name}}{{/each}}' +
+        '{{#each Contacts}}{{#each Gadgets}}{{X}}{{/each}}{{/each}}' +
+        '{{#each Contacts}}{{#each Cases}}{{#each CaseComments}}{{CommentBody}}{{/each}}{{/each}}{{/each}}' +
+        '{{Owner.Manager.Manager.Manager.Manager.Manager.Name}}'
+    );
+    String all = String.join(p.warnings, '\n');
+    Assert.isTrue(
+      all.contains('field "Bogus__c" doesn\'t exist on Account'),
+      all
+    );
+    Assert.isTrue(all.contains('"Name" is not a lookup on Account'), all);
+    Assert.isTrue(all.contains('"Planet" is not part of BillingAddress'), all);
+    Assert.isTrue(
+      all.contains('"Widgets" is not a child relationship of Account'),
+      all
+    );
+    Assert.isTrue(
+      all.contains('"Gadgets" is not a child relationship of Contact'),
+      all
+    );
+    Assert.isTrue(all.contains('at most two levels deep'), all);
+    Assert.isTrue(all.contains('more than five lookups'), all);
+    Assert.isTrue(p.invalidPaths.contains('bogus__c'));
+    Assert.isFalse(
+      String.join(p.fields, ',').contains('Bogus'),
+      'invalid fields are not queried'
+    );
+  }
+
+  @IsTest
+  static void polymorphicLookupsFallBackToName() {
+    ODQueryPlanner.Plan p = plan(
+      'Case',
+      '{{Owner.Name}}{{Owner.Email}}{{Owner.Department}}{{Owner}}'
+    );
+    Set<String> fields = new Set<String>(p.fields);
+    Assert.isTrue(fields.contains('Owner.Name'));
+    Assert.isTrue(fields.contains('Owner.Email'));
+    Assert.isTrue(
+      String.join(p.warnings, ' ').contains('only its Name is available'),
+      String.valueOf(p.warnings)
+    );
+
+    ODQueryPlanner.Plan t = plan('Task', '{{What.Name}}{{Who.Name}}');
+    Assert.isTrue(
+      new Set<String>(t.fields)
+        .containsAll(new Set<String>{ 'What.Name', 'Who.Name' })
+    );
+  }
+
+  @IsTest
+  static void customRelationshipsAndSettingsCap() {
+    ODQueryPlanner.Plan p = plan(
+      'Document_Template_Version__c',
+      '{{Template__r.Name}}{{Template__r}}'
+    );
+    Assert.isTrue(
+      new Set<String>(p.fields).contains('Template__r.Name'),
+      String.valueOf(p.fields)
+    );
+
+    ODSettings.testOverride = new Document_Settings__mdt(
+      Max_Child_Rows__c = 42
+    );
+    Assert.areEqual(42, ODQueryPlanner.rowCap());
+    ODQueryPlanner.childRowCap = null;
+    ODSettings.testOverride = new Document_Settings__mdt();
+    Assert.areEqual(ODQueryPlanner.CHILD_ROW_CAP, ODQueryPlanner.rowCap());
+  }
+
+  @IsTest
+  static void unknownRootObjectThrows() {
+    try {
+      ODQueryPlanner.plan(
+        'No_Such_Object__c',
+        new Map<String, Set<String>>{ '' => new Set<String>() }
+      );
+      Assert.fail('expected ODException');
+    } catch (ODException e) {
+      Assert.isTrue(e.getMessage().contains('does not exist'));
+    }
+    Assert.isNull(ODQueryPlanner.info(''));
+    Assert.isNull(ODQueryPlanner.info('No_Such_Object__c'));
+  }
+
+  @IsTest
+  static void fieldKinds() {
+    Assert.areEqual(
+      'currency',
+      ODQueryPlanner.fieldKind('Opportunity', 'amount')
+    );
+    Assert.areEqual(
+      'percent',
+      ODQueryPlanner.fieldKind('Opportunity', 'Probability')
+    );
+    Assert.areEqual('other', ODQueryPlanner.fieldKind('Opportunity', 'Name'));
+    Assert.areEqual(
+      'other',
+      ODQueryPlanner.fieldKind('Opportunity', 'Nope__c')
+    );
+    Assert.areEqual('other', ODQueryPlanner.fieldKind(null, 'Name'));
+    Assert.areEqual(
+      'currency',
+      ODQueryPlanner.fieldKind('Opportunity', 'amount'),
+      'cached'
+    );
+  }
+
+  @IsTest
+  static void planSurvivesJsonRoundTrip() {
+    ODQueryPlanner.Plan p = plan(
+      'Account',
+      '{{Name}}{{#each Contacts}}{{LastName}}{{/each}}'
+    );
+    ODQueryPlanner.Plan back = (ODQueryPlanner.Plan) JSON.deserialize(
+      JSON.serialize(p),
+      ODQueryPlanner.Plan.class
+    );
+    Assert.areEqual(ODQueryPlanner.rootSoql(p), ODQueryPlanner.rootSoql(back));
+  }
+}

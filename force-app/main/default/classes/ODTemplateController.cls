@@ -1,0 +1,810 @@
+/**
+ * Lightning controller for the Template Studio (odTemplateStudio): templates, drafts,
+ * publishing, validation, the field picker, the preview record picker and live preview.
+ */
+public with sharing class ODTemplateController {
+  public static final String STARTER_BODY = '<h1>{{Name}}</h1>\n<p>Generated on {{date $Today}}.</p>';
+  private static final Integer MAX_BODY = 131072;
+  private static final Set<String> PAGE_SIZES = new Set<String>{
+    'A4',
+    'Letter',
+    'Legal',
+    'A3'
+  };
+  private static final Set<String> ORIENTATIONS = new Set<String>{
+    'Portrait',
+    'Landscape'
+  };
+  private static final Set<String> RENDERERS = new Set<String>{
+    'Auto',
+    'In_Browser',
+    'Hosted',
+    'Native'
+  };
+  private static final List<String> HIDDEN_SUFFIXES = new List<String>{
+    'History',
+    'Share',
+    'Feed',
+    'ChangeEvent',
+    '__mdt',
+    '__e',
+    '__b',
+    '__x',
+    'Tag',
+    '__kav',
+    '__ka',
+    '__VersionHistory'
+  };
+
+  public class TemplateRow {
+    @AuraEnabled
+    public Id id;
+    @AuraEnabled
+    public String name;
+    @AuraEnabled
+    public String rootObject;
+    @AuraEnabled
+    public String description;
+    @AuraEnabled
+    public Boolean active;
+    @AuraEnabled
+    public Integer activeVersionNumber;
+    @AuraEnabled
+    public Datetime lastModified;
+  }
+
+  public class TemplateInfo {
+    @AuraEnabled
+    public Id id;
+    @AuraEnabled
+    public String name;
+    @AuraEnabled
+    public String rootObject;
+    @AuraEnabled
+    public String description;
+    @AuraEnabled
+    public String pageSize;
+    @AuraEnabled
+    public String orientation;
+    @AuraEnabled
+    public Decimal marginMm;
+    @AuraEnabled
+    public String fileNamePattern;
+    @AuraEnabled
+    public String preferredRenderer;
+    @AuraEnabled
+    public Boolean active;
+    @AuraEnabled
+    public Id activeVersionId;
+  }
+
+  public class DraftInfo {
+    @AuraEnabled
+    public Id id;
+    @AuraEnabled
+    public Integer versionNumber;
+    @AuraEnabled
+    public String bodyHtml;
+    @AuraEnabled
+    public String css;
+  }
+
+  public class VersionRow {
+    @AuraEnabled
+    public Id id;
+    @AuraEnabled
+    public Integer versionNumber;
+    @AuraEnabled
+    public String status;
+    @AuraEnabled
+    public Datetime publishedDate;
+  }
+
+  public class TemplateDetail {
+    @AuraEnabled
+    public TemplateInfo template;
+    @AuraEnabled
+    public DraftInfo draft;
+    @AuraEnabled
+    public List<VersionRow> versions = new List<VersionRow>();
+  }
+
+  public class ValidationResult {
+    @AuraEnabled
+    public Boolean valid;
+    @AuraEnabled
+    public List<ODTemplateCompiler.TemplateError> errors = new List<ODTemplateCompiler.TemplateError>();
+    @AuraEnabled
+    public List<String> warnings = new List<String>();
+  }
+
+  public class FieldNode {
+    @AuraEnabled
+    public String apiName;
+    @AuraEnabled
+    public String label;
+    @AuraEnabled
+    public String type;
+    @AuraEnabled
+    public String path;
+    @AuraEnabled
+    public String referenceTo;
+    @AuraEnabled
+    public String relationshipName;
+    @AuraEnabled
+    public Boolean isChild = false;
+  }
+
+  public class RecordOption {
+    @AuraEnabled
+    public Id id;
+    @AuraEnabled
+    public String name;
+  }
+
+  public class ObjectOption {
+    @AuraEnabled
+    public String apiName;
+    @AuraEnabled
+    public String label;
+  }
+
+  // ------------------------------------------------------------------ templates
+
+  @AuraEnabled
+  public static List<TemplateRow> listTemplates() {
+    try {
+      List<TemplateRow> out = new List<TemplateRow>();
+      for (Document_Template__c t : [
+        SELECT
+          Id,
+          Name,
+          Root_Object__c,
+          Description__c,
+          Active__c,
+          Active_Version__r.Version_Number__c,
+          LastModifiedDate
+        FROM Document_Template__c
+        WITH USER_MODE
+        ORDER BY Name
+        LIMIT 2000
+      ]) {
+        TemplateRow r = new TemplateRow();
+        r.id = t.Id;
+        r.name = t.Name;
+        r.rootObject = t.Root_Object__c;
+        r.description = t.Description__c;
+        r.active = t.Active__c;
+        r.activeVersionNumber = t.Active_Version__r
+          ?.Version_Number__c
+          ?.intValue();
+        r.lastModified = t.LastModifiedDate;
+        out.add(r);
+      }
+      return out;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  @AuraEnabled
+  public static TemplateDetail getTemplate(Id templateId) {
+    try {
+      List<Document_Template__c> ts = [
+        SELECT
+          Id,
+          Name,
+          Root_Object__c,
+          Description__c,
+          Page_Size__c,
+          Orientation__c,
+          Margin_mm__c,
+          File_Name_Pattern__c,
+          Preferred_Renderer__c,
+          Active__c,
+          Active_Version__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (ts.isEmpty()) {
+        throw new ODException(
+          'Template not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template__c t = ts[0];
+      TemplateDetail d = new TemplateDetail();
+      TemplateInfo i = new TemplateInfo();
+      i.id = t.Id;
+      i.name = t.Name;
+      i.rootObject = t.Root_Object__c;
+      i.description = t.Description__c;
+      i.pageSize = t.Page_Size__c;
+      i.orientation = t.Orientation__c;
+      i.marginMm = t.Margin_mm__c;
+      i.fileNamePattern = t.File_Name_Pattern__c;
+      i.preferredRenderer = t.Preferred_Renderer__c;
+      i.active = t.Active__c;
+      i.activeVersionId = t.Active_Version__c;
+      d.template = i;
+      // List versions without their bodies (up to 128 KB each), then load one body.
+      Id draftId;
+      Id latestId;
+      for (Document_Template_Version__c v : [
+        SELECT Id, Version_Number__c, Status__c, Published_Date__c
+        FROM Document_Template_Version__c
+        WHERE Template__c = :templateId
+        WITH USER_MODE
+        ORDER BY Version_Number__c DESC
+        LIMIT 500
+      ]) {
+        latestId = latestId == null ? v.Id : latestId;
+        if (v.Status__c == 'Draft') {
+          draftId = draftId == null ? v.Id : draftId;
+          continue;
+        }
+        VersionRow vr = new VersionRow();
+        vr.id = v.Id;
+        vr.versionNumber = v.Version_Number__c?.intValue();
+        vr.status = v.Status__c;
+        vr.publishedDate = v.Published_Date__c;
+        d.versions.add(vr);
+      }
+      d.draft = draftInfo(
+        draftId != null ? draftId : latestId,
+        draftId != null
+      );
+      return d;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  @AuraEnabled
+  public static Id createTemplate(
+    String name,
+    String rootObject,
+    String pageSize,
+    String orientation
+  ) {
+    try {
+      if (String.isBlank(name)) {
+        throw new ODException('Give the template a name.');
+      }
+      String objectName = readableObject(rootObject);
+      Document_Template__c t = new Document_Template__c(
+        Name = name.trim().left(80),
+        Root_Object__c = objectName,
+        Page_Size__c = PAGE_SIZES.contains(pageSize) ? pageSize : 'A4',
+        Orientation__c = ORIENTATIONS.contains(orientation)
+          ? orientation
+          : 'Portrait',
+        Margin_mm__c = 20,
+        Preferred_Renderer__c = 'Auto',
+        Active__c = true
+      );
+      Database.insert(t, AccessLevel.USER_MODE);
+      Document_Template_Version__c v = new Document_Template_Version__c(
+        Template__c = t.Id,
+        Version_Number__c = 1,
+        Status__c = 'Draft',
+        Body_Html__c = STARTER_BODY,
+        Css__c = 'body { font-family: sans-serif; font-size: 11pt; }\n'
+      );
+      Database.insert(v, AccessLevel.USER_MODE);
+      return t.Id;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  @AuraEnabled
+  public static Id saveDraft(Id templateId, String bodyHtml, String css) {
+    try {
+      if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
+        throw new ODException(
+          'The template HTML is longer than 131,072 characters.'
+        );
+      }
+      if (css != null && css.length() > MAX_BODY) {
+        throw new ODException('The CSS is longer than 131,072 characters.');
+      }
+      List<Document_Template_Version__c> versions = [
+        SELECT Id, Version_Number__c, Status__c
+        FROM Document_Template_Version__c
+        WHERE Template__c = :templateId
+        WITH USER_MODE
+        ORDER BY Version_Number__c DESC
+        LIMIT 1
+      ];
+      Document_Template_Version__c v;
+      if (!versions.isEmpty() && versions[0].Status__c == 'Draft') {
+        v = new Document_Template_Version__c(
+          Id = versions[0].Id,
+          Body_Html__c = bodyHtml,
+          Css__c = css
+        );
+        Database.update(v, AccessLevel.USER_MODE);
+      } else {
+        Decimal next = versions.isEmpty() ||
+          versions[0].Version_Number__c == null
+          ? 1
+          : versions[0].Version_Number__c + 1;
+        v = new Document_Template_Version__c(
+          Template__c = templateId,
+          Version_Number__c = next,
+          Status__c = 'Draft',
+          Body_Html__c = bodyHtml,
+          Css__c = css
+        );
+        Database.insert(v, AccessLevel.USER_MODE);
+      }
+      return v.Id;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** Validates, publishes, archives the previous published version, activates and caches the query plan. */
+  @AuraEnabled
+  public static Id publish(Id versionId) {
+    try {
+      List<Document_Template_Version__c> vs = [
+        SELECT
+          Id,
+          Template__c,
+          Body_Html__c,
+          Status__c,
+          Template__r.Root_Object__c,
+          Template__r.File_Name_Pattern__c
+        FROM Document_Template_Version__c
+        WHERE Id = :versionId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (vs.isEmpty()) {
+        throw new ODException(
+          'Version not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template_Version__c v = vs[0];
+      ODTemplateCompiler.Template body = ODTemplateCompiler.compile(
+        v.Body_Html__c
+      );
+      if (!body.isValid()) {
+        List<String> msgs = new List<String>();
+        for (Integer i = 0; i < Math.min(5, body.errors.size()); i++) {
+          msgs.add(body.errors[i].toString());
+        }
+        throw new ODException(
+          'Fix the template errors before publishing. ' + String.join(msgs, ' ')
+        );
+      }
+      Map<String, Set<String>> paths = body.collectFieldPaths();
+      String pattern = v.Template__r.File_Name_Pattern__c;
+      ODTemplateCompiler.Template fileTpl = ODTemplateCompiler.compile(
+        String.isBlank(pattern)
+          ? ODMergeService.DEFAULT_FILE_NAME_PATTERN
+          : pattern
+      );
+      if (fileTpl.isValid()) {
+        paths.get('').addAll(fileTpl.collectFieldPaths().get(''));
+      }
+      ODQueryPlanner.Plan plan = ODQueryPlanner.plan(
+        v.Template__r.Root_Object__c,
+        paths
+      );
+
+      List<Document_Template_Version__c> changes = new List<Document_Template_Version__c>();
+      for (Document_Template_Version__c old : [
+        SELECT Id
+        FROM Document_Template_Version__c
+        WHERE
+          Template__c = :v.Template__c
+          AND Status__c = 'Published'
+          AND Id != :v.Id
+        WITH USER_MODE
+      ]) {
+        changes.add(
+          new Document_Template_Version__c(Id = old.Id, Status__c = 'Archived')
+        );
+      }
+      changes.add(
+        new Document_Template_Version__c(
+          Id = v.Id,
+          Status__c = 'Published',
+          Published_Date__c = Datetime.now(),
+          Query_Tree__c = JSON.serialize(plan)
+        )
+      );
+      Database.update(changes, AccessLevel.USER_MODE);
+      Database.update(
+        new Document_Template__c(Id = v.Template__c, Active_Version__c = v.Id),
+        AccessLevel.USER_MODE
+      );
+      return v.Id;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  @AuraEnabled
+  public static void saveSettings(Id templateId, Map<String, Object> settings) {
+    try {
+      if (settings == null || settings.isEmpty()) {
+        return;
+      }
+      Document_Template__c t = new Document_Template__c(Id = templateId);
+      for (String key : settings.keySet()) {
+        Object v = settings.get(key);
+        String s = v == null ? null : String.valueOf(v).trim();
+        switch on key {
+          when 'Name' {
+            if (String.isBlank(s)) {
+              throw new ODException('Give the template a name.');
+            }
+            t.Name = s.left(80);
+          }
+          when 'Description__c' {
+            t.Description__c = s;
+          }
+          when 'Page_Size__c' {
+            t.Page_Size__c = checkValue(s, PAGE_SIZES, 'page size');
+          }
+          when 'Orientation__c' {
+            t.Orientation__c = checkValue(s, ORIENTATIONS, 'orientation');
+          }
+          when 'Preferred_Renderer__c' {
+            t.Preferred_Renderer__c = checkValue(s, RENDERERS, 'renderer');
+          }
+          when 'Margin_mm__c' {
+            Decimal d = ODMergeEngine.toDecimal(v);
+            if (d == null || d < 0 || d > 100) {
+              throw new ODException(
+                'The margin must be a number from 0 to 100 mm.'
+              );
+            }
+            t.Margin_mm__c = d;
+          }
+          when 'File_Name_Pattern__c' {
+            if (String.isNotBlank(s)) {
+              List<ODTemplateCompiler.TemplateError> errs = ODTemplateCompiler.validate(
+                s
+              );
+              if (!errs.isEmpty()) {
+                throw new ODException('File name pattern: ' + errs[0].message);
+              }
+            }
+            t.File_Name_Pattern__c = String.isBlank(s) ? null : s.left(255);
+          }
+          when 'Active__c' {
+            t.Active__c = v instanceof Boolean
+              ? (Boolean) v
+              : 'true'.equalsIgnoreCase(s);
+          }
+          when else {
+            throw new ODException(
+              '"' +
+                key +
+                '" is not a template setting that can be changed here.'
+            );
+          }
+        }
+      }
+      Database.update(t, AccessLevel.USER_MODE);
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  // ------------------------------------------------------------------ validation and preview
+
+  @AuraEnabled
+  public static ValidationResult validate(String bodyHtml) {
+    try {
+      ODTemplateCompiler.Template t = ODTemplateCompiler.compile(bodyHtml);
+      ValidationResult r = new ValidationResult();
+      r.errors = t.errors;
+      r.valid = t.errors.isEmpty();
+      if (t.usesQr) {
+        r.warnings.add(
+          'QR codes are drawn only by the in-browser renderer. Server-side PDFs leave them out.'
+        );
+      }
+      if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
+        r.valid = false;
+        r.warnings.add(
+          'The template HTML is longer than 131,072 characters and cannot be saved.'
+        );
+      }
+      return r;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  @AuraEnabled
+  public static ODMergeService.MergeResult previewDraft(
+    String bodyHtml,
+    String css,
+    String rootObject,
+    Id recordId
+  ) {
+    try {
+      return ODMergeService.mergeDraft(bodyHtml, css, rootObject, recordId);
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  // ------------------------------------------------------------------ schema helpers
+
+  /**
+   * Fields, lookups and child relationships for the field picker. `objectApiName` is an object
+   * (Opportunity) or an object followed by a relationship path (Opportunity.Account,
+   * Opportunity.OpportunityLineItems.Product2). `path` on each node is the merge path to insert:
+   * lookups add a prefix (Account.Name); a child relationship starts a new loop context, so the
+   * paths of its fields are relative to the loop (Quantity).
+   */
+  @AuraEnabled(cacheable=true)
+  public static List<FieldNode> describeFields(String objectApiName) {
+    try {
+      if (String.isBlank(objectApiName)) {
+        throw new ODException('Choose an object.');
+      }
+      List<String> segs = objectApiName.trim().split('\\.');
+      ODQueryPlanner.ObjectInfo cur = ODQueryPlanner.info(segs[0]);
+      if (cur == null || !cur.describe.isAccessible()) {
+        throw new ODException(
+          'Object "' + segs[0] + '" does not exist or you can\'t read it.'
+        );
+      }
+      String prefix = '';
+      for (Integer i = 1; i < segs.size(); i++) {
+        String s = segs[i];
+        Schema.DescribeFieldResult rel = cur.parentRel(s);
+        if (rel != null) {
+          prefix += rel.getRelationshipName() + '.';
+          List<Schema.SObjectType> refs = rel.getReferenceTo();
+          cur = ODQueryPlanner.info(
+            refs.size() == 1 && !rel.isNamePointing()
+              ? String.valueOf(refs[0])
+              : 'Name'
+          );
+        } else {
+          Schema.ChildRelationship cr = cur.childRel(s);
+          if (cr == null) {
+            throw new ODException(
+              '"' + s + '" is not a relationship on ' + cur.name + '.'
+            );
+          }
+          prefix = '';
+          cur = ODQueryPlanner.info(String.valueOf(cr.getChildSObject()));
+        }
+        if (cur == null) {
+          throw new ODException('The related object is not available.');
+        }
+      }
+      return describeNodes(cur, prefix);
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  private static List<FieldNode> describeNodes(
+    ODQueryPlanner.ObjectInfo info,
+    String prefix
+  ) {
+    List<FieldNode> fields = new List<FieldNode>();
+    for (String k : info.fieldMap.keySet()) {
+      Schema.DescribeFieldResult d = info.field(k);
+      if (!d.isAccessible()) {
+        continue;
+      }
+      FieldNode n = new FieldNode();
+      n.apiName = d.getName();
+      n.label = d.getLabel();
+      n.type = String.valueOf(d.getType()).toLowerCase();
+      n.path = prefix + d.getName();
+      if (
+        d.getType() == Schema.DisplayType.REFERENCE &&
+        d.getRelationshipName() != null
+      ) {
+        List<Schema.SObjectType> refs = d.getReferenceTo();
+        n.relationshipName = d.getRelationshipName();
+        n.referenceTo = refs.size() == 1 && !d.isNamePointing()
+          ? String.valueOf(refs[0])
+          : 'Name';
+      }
+      fields.add(n);
+    }
+    List<FieldNode> children = new List<FieldNode>();
+    for (Schema.ChildRelationship cr : info.childRelationships()) {
+      Schema.DescribeSObjectResult cd = cr.getChildSObject()
+        .getDescribe(SObjectDescribeOptions.DEFERRED);
+      if (
+        cr.getRelationshipName() == null ||
+        !cd.isAccessible() ||
+        !cd.isQueryable()
+      ) {
+        continue;
+      }
+      FieldNode n = new FieldNode();
+      n.apiName = cr.getRelationshipName();
+      n.label = cd.getLabelPlural() + ' (' + cr.getRelationshipName() + ')';
+      n.type = 'child';
+      n.path = cr.getRelationshipName();
+      n.referenceTo = cd.getName();
+      n.relationshipName = cr.getRelationshipName();
+      n.isChild = true;
+      children.add(n);
+    }
+    List<FieldNode> out = sortByLabel(fields);
+    out.addAll(sortByLabel(children));
+    return out;
+  }
+
+  private static List<FieldNode> sortByLabel(List<FieldNode> nodes) {
+    Map<String, FieldNode> byKey = new Map<String, FieldNode>();
+    for (FieldNode n : nodes) {
+      byKey.put(n.label.toLowerCase() + '\u0000' + n.apiName, n);
+    }
+    List<String> keys = new List<String>(byKey.keySet());
+    keys.sort();
+    List<FieldNode> out = new List<FieldNode>();
+    for (String k : keys) {
+      out.add(byKey.get(k));
+    }
+    return out;
+  }
+
+  /** Up to 20 records of the object whose name matches `term` (most recently changed first). */
+  @AuraEnabled(cacheable=true)
+  public static List<RecordOption> searchRecords(
+    String objectApiName,
+    String term
+  ) {
+    try {
+      String objectName = readableObject(objectApiName);
+      ODQueryPlanner.ObjectInfo info = ODQueryPlanner.info(objectName);
+      String nameField = nameFieldOf(info);
+      String soql = 'SELECT Id, ' + nameField + ' FROM ' + info.name;
+      Map<String, Object> binds = new Map<String, Object>();
+      if (String.isNotBlank(term)) {
+        soql += ' WHERE ' + nameField + ' LIKE :term';
+        binds.put('term', '%' + term.trim() + '%');
+      }
+      if (info.field('LastModifiedDate') != null) {
+        soql += ' ORDER BY LastModifiedDate DESC';
+      }
+      soql += ' LIMIT 20';
+      List<RecordOption> out = new List<RecordOption>();
+      for (
+        SObject s : Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE)
+      ) {
+        RecordOption o = new RecordOption();
+        o.id = s.Id;
+        Object n = s.get(nameField);
+        o.name = n == null ? String.valueOf(s.Id) : String.valueOf(n);
+        out.add(o);
+      }
+      return out;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** Queryable, non-setup objects the user can read, sorted by label. */
+  @AuraEnabled(cacheable=true)
+  public static List<ObjectOption> listObjects() {
+    try {
+      Map<String, ObjectOption> byKey = new Map<String, ObjectOption>();
+      for (Schema.SObjectType t : Schema.getGlobalDescribe().values()) {
+        Schema.DescribeSObjectResult d = t.getDescribe(
+          SObjectDescribeOptions.DEFERRED
+        );
+        String name = d.getName();
+        if (
+          !d.isQueryable() ||
+          !d.isAccessible() ||
+          d.isCustomSetting() ||
+          !d.isUpdateable() ||
+          d.isDeprecatedAndHidden() ||
+          hiddenName(name)
+        ) {
+          continue;
+        }
+        ObjectOption o = new ObjectOption();
+        o.apiName = name;
+        o.label = d.getLabel();
+        byKey.put(o.label.toLowerCase() + '\u0000' + name, o);
+      }
+      List<String> keys = new List<String>(byKey.keySet());
+      keys.sort();
+      List<ObjectOption> out = new List<ObjectOption>();
+      for (String k : keys) {
+        out.add(byKey.get(k));
+      }
+      return out;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  // ------------------------------------------------------------------ helpers
+
+  /**
+   * The editor's starting content: the Draft version, or (isDraft false) the latest version's
+   * HTML and CSS with id and versionNumber null, so saving creates a new draft. Null when there is no version.
+   */
+  private static DraftInfo draftInfo(Id versionId, Boolean isDraft) {
+    if (versionId == null) {
+      return null;
+    }
+    Document_Template_Version__c v = [
+      SELECT Id, Version_Number__c, Body_Html__c, Css__c
+      FROM Document_Template_Version__c
+      WHERE Id = :versionId
+      WITH USER_MODE
+    ];
+    DraftInfo di = new DraftInfo();
+    di.id = isDraft ? v.Id : null;
+    di.versionNumber = isDraft ? v.Version_Number__c?.intValue() : null;
+    di.bodyHtml = v.Body_Html__c;
+    di.css = v.Css__c;
+    return di;
+  }
+
+  private static Boolean hiddenName(String name) {
+    for (String suffix : HIDDEN_SUFFIXES) {
+      if (name.endsWith(suffix)) {
+        return true;
+      }
+    }
+    return name.startsWith('Document_');
+  }
+
+  private static String readableObject(String objectApiName) {
+    ODQueryPlanner.ObjectInfo info = ODQueryPlanner.info(objectApiName);
+    if (
+      info == null ||
+      !info.describe.isAccessible() ||
+      !info.describe.isQueryable()
+    ) {
+      throw new ODException(
+        'Object "' + objectApiName + '" does not exist or you can\'t read it.'
+      );
+    }
+    return info.name;
+  }
+
+  private static String nameFieldOf(ODQueryPlanner.ObjectInfo info) {
+    if (info.field('Name') != null && info.field('Name').isNameField()) {
+      return 'Name';
+    }
+    for (String k : info.fieldMap.keySet()) {
+      Schema.DescribeFieldResult d = info.field(k);
+      if (d.isNameField()) {
+        return d.getName();
+      }
+    }
+    return 'Id';
+  }
+
+  private static String checkValue(
+    String value,
+    Set<String> allowed,
+    String label
+  ) {
+    if (String.isBlank(value)) {
+      return null;
+    }
+    for (String a : allowed) {
+      if (a.equalsIgnoreCase(value)) {
+        return a;
+      }
+    }
+    throw new ODException('"' + value + '" is not a valid ' + label + '.');
+  }
+}

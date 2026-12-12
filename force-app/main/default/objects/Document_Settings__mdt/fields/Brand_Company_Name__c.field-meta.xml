@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Brand_Company_Name__c</fullName>
+    <description
+  >Overrides the company name that templates get from {{$Brand.CompanyName}}. Leave blank to use the organization name.</description>
+    <inlineHelpText
+  >Overrides the company name that templates get from {{$Brand.CompanyName}}. Leave blank to use the organization name.</inlineHelpText>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <label>Brand Company Name</label>
+    <length>120</length>
+    <required>false</required>
+    <type>Text</type>
+    <unique>false</unique>
+    <externalId>false</externalId>
+</CustomField>
