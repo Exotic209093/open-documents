@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Open Documents Companion settings</title>
+    <link rel="stylesheet" href="css/ui.css" />
+  </head>
+  <body>
+    <main class="page">
+      <h1>Open Documents Companion settings</h1>
+      <p class="muted">
+        Image generation is optional. It uses your own provider account. The key
+        is stored only in this browser (<code>chrome.storage.local</code>), is
+        never synced, and is sent only to the endpoint you enter below.
+      </p>
+
+      <form id="provider-form" autocomplete="off">
+        <fieldset>
+          <legend>Image provider</legend>
+
+          <label for="kind">Provider type</label>
+          <select id="kind">
+            <option value="">Not set up</option>
+            <option value="openai">OpenAI-compatible images endpoint</option>
+            <option value="custom">Custom HTTP endpoint</option>
+          </select>
+
+          <div id="group-openai" hidden>
+            <label for="openai-url">Endpoint URL</label>
+            <input
+              type="url"
+              id="openai-url"
+              value="https://api.openai.com/v1/images/generations"
+            />
+            <label for="openai-model">Model</label>
+            <input type="text" id="openai-model" value="gpt-image-1" />
+            <label for="openai-key">API key</label>
+            <input
+              type="password"
+              id="openai-key"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+
+          <div id="group-custom" hidden>
+            <label for="custom-url">Endpoint URL</label>
+            <input
+              type="url"
+              id="custom-url"
+              placeholder="https://images.example.com/v1/generate"
+            />
+            <label for="custom-header-name">Header name (optional)</label>
+            <input
+              type="text"
+              id="custom-header-name"
+              placeholder="Authorization"
+              autocomplete="off"
+            />
+            <label for="custom-header-value">Header value (optional)</label>
+            <input
+              type="password"
+              id="custom-header-value"
+              placeholder="Bearer …"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <label for="custom-body">JSON body template</label>
+            <textarea id="custom-body" rows="5" spellcheck="false">
+{"prompt": "{{prompt}}", "width": {{width}}, "height": {{height}}}</textarea>
+            <p class="muted">
+              <code>{{prompt}}</code> is replaced with the prompt, escaped for
+              JSON. <code>{{width}}</code> and <code>{{height}}</code> are the
+              chosen size.
+            </p>
+            <label for="custom-path">Response path to the image</label>
+            <input
+              type="text"
+              id="custom-path"
+              placeholder="data[0].b64_json"
+              autocomplete="off"
+            />
+            <p class="muted">
+              The value found there can be base64, a data URL or an image link.
+              Use dots and brackets, for example
+              <code>output.images[0]</code>.
+            </p>
+          </div>
+        </fieldset>
+
+        <div class="row">
+          <button type="submit" class="primary">Save settings</button>
+          <button type="button" id="clear-provider">
+            Remove provider and key
+          </button>
+        </div>
+        <p id="options-status" class="status" role="status"></p>
+      </form>
+
+      <fieldset>
+        <legend>Saved data</legend>
+        <p class="muted">
+          History holds only file names and Ids of images you saved to
+          Salesforce. No images are kept.
+        </p>
+        <div class="row">
+          <button type="button" id="clear-history">Clear history</button>
+        </div>
+        <p id="history-status" class="status" role="status"></p>
+      </fieldset>
+    </main>
+    <script type="module" src="js/options.js"></script>
+  </body>
+</html>

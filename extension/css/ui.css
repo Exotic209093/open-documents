@@ -1,0 +1,327 @@
+/*
+ * Neutral system UI. No brand colours of its own: surfaces and text use the browser's system colours,
+ * and --accent is set at runtime from the Salesforce page's brand colour (neutral blue-grey if none is readable).
+ */
+:root {
+  color-scheme: light dark;
+  --accent: #5b6b7f;
+  --accent-ink: #ffffff;
+  --line: color-mix(in srgb, CanvasText 22%, transparent);
+  --soft: color-mix(in srgb, CanvasText 6%, Canvas);
+  --muted: color-mix(in srgb, CanvasText 68%, Canvas);
+  --radius: 6px;
+  --danger: #b3261e;
+  font:
+    14px/1.45 system-ui,
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --danger: #ff8a80;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+}
+
+body {
+  padding: 0 12px 24px;
+  min-width: 320px;
+  max-width: 560px;
+}
+
+.skip {
+  position: absolute;
+  left: -999px;
+}
+.skip:focus {
+  left: 8px;
+  top: 8px;
+  background: Canvas;
+  padding: 4px 8px;
+  z-index: 10;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 0 6px;
+}
+h1 {
+  font-size: 15px;
+  margin: 0;
+}
+h2 {
+  font-size: 14px;
+  margin: 0 0 8px;
+}
+h3 {
+  font-size: 13px;
+  margin: 8px 0;
+}
+
+.context {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--soft);
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+.context p {
+  margin: 0;
+}
+.muted {
+  color: var(--muted);
+  font-size: 13px;
+}
+.muted:not(.context p) {
+  margin: 4px 0 8px;
+}
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  padding: 8px 10px;
+  color: inherit;
+  cursor: pointer;
+}
+.tabs button[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.panel {
+  padding: 12px 0;
+}
+
+label {
+  display: block;
+  margin: 8px 0 3px;
+  font-weight: 600;
+  font-size: 13px;
+}
+label.inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+}
+label input[type="number"] {
+  display: block;
+  margin-top: 3px;
+}
+
+input[type="text"],
+input[type="number"],
+input[type="url"],
+input[type="password"],
+select,
+textarea {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: Canvas;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 6px 8px;
+}
+input[type="color"] {
+  width: 44px;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: Canvas;
+}
+textarea {
+  resize: vertical;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 6px 12px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+button.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+button.quiet {
+  background: transparent;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.grid2,
+.grid3,
+.grid4 {
+  display: grid;
+  gap: 8px;
+}
+.grid2 {
+  grid-template-columns: 1fr 1fr;
+}
+.grid3 {
+  grid-template-columns: 1fr 1fr auto;
+}
+.grid4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.status {
+  min-height: 1.4em;
+  margin: 8px 0 0;
+}
+.status.error {
+  color: var(--danger);
+}
+
+canvas {
+  max-width: 100%;
+}
+#sig-canvas {
+  width: 100%;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  /* Light checkerboard in both themes: images are made for white paper, so dark ink must stay visible. */
+  background: repeating-conic-gradient(#e4e4e4 0 25%, #ffffff 0 50%) 0 0 / 16px
+    16px;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.editor {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 12px;
+}
+.stage {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+  border: 1px solid var(--line);
+  background: repeating-conic-gradient(#e4e4e4 0 25%, #ffffff 0 50%) 0 0 / 16px
+    16px;
+  cursor: crosshair;
+}
+#preview {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.crop-box {
+  position: absolute;
+  border: 2px solid var(--accent);
+  outline: 1px solid color-mix(in srgb, Canvas 80%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  pointer-events: none;
+}
+
+details {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  margin: 8px 0;
+}
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 12px 0;
+}
+
+.copy-row {
+  display: flex;
+  gap: 6px;
+}
+.copy-row input {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+
+.history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.history li {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+}
+.history .name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.history .meta {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Options page */
+.page {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 16px;
+}
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin: 12px 0;
+  padding: 8px 12px 12px;
+}
+legend {
+  font-weight: 600;
+  padding: 0 4px;
+}

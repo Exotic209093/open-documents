@@ -1,0 +1,11 @@
+{
+  "name": "open-documents-companion",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Open Documents Companion browser extension. No dependencies and no build step.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}

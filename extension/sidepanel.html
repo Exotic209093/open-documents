@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Open Documents Companion</title>
+    <link rel="stylesheet" href="css/ui.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="bar">
+      <h1>Open Documents Companion</h1>
+      <button type="button" id="open-options" class="quiet">Settings</button>
+    </header>
+
+    <section
+      id="context"
+      class="context"
+      aria-live="polite"
+      aria-label="Save destination"
+    >
+      <p id="org-line" class="muted"></p>
+      <p id="save-line">
+        <strong>Save to:</strong> <span id="save-target">My Files</span>
+      </p>
+      <label id="force-files-row" class="inline" hidden>
+        <input type="checkbox" id="force-files" />
+        Save to My Files instead of this record
+      </label>
+    </section>
+
+    <main id="main">
+      <div class="tabs" role="tablist" aria-label="Image source">
+        <button
+          type="button"
+          role="tab"
+          id="tab-capture"
+          aria-controls="panel-capture"
+          aria-selected="true"
+        >
+          Capture
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="tab-generate"
+          aria-controls="panel-generate"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          Generate
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="tab-make"
+          aria-controls="panel-make"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          Make
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="tab-history"
+          aria-controls="panel-history"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          History
+        </button>
+      </div>
+
+      <!-- Capture -->
+      <section
+        id="panel-capture"
+        role="tabpanel"
+        aria-labelledby="tab-capture"
+        class="panel"
+      >
+        <p class="muted">
+          Take a picture of the current tab. The image opens in the editor
+          below.
+        </p>
+        <div class="row">
+          <button type="button" id="capture-visible" class="primary">
+            Capture visible tab
+          </button>
+          <button type="button" id="capture-region">Select a region</button>
+        </div>
+        <p id="capture-status" class="status" role="status"></p>
+        <div class="row">
+          <button type="button" id="capture-allow" hidden>
+            Allow capture on any tab
+          </button>
+        </div>
+      </section>
+
+      <!-- Generate -->
+      <section
+        id="panel-generate"
+        role="tabpanel"
+        aria-labelledby="tab-generate"
+        class="panel"
+        hidden
+      >
+        <div id="generate-unconfigured" hidden>
+          <p>
+            No image provider is set up. Add your own provider key in the
+            settings to generate images.
+          </p>
+          <button type="button" id="generate-open-options">
+            Open settings
+          </button>
+        </div>
+        <form id="generate-form" autocomplete="off">
+          <label for="gen-prompt">Describe the image</label>
+          <textarea
+            id="gen-prompt"
+            rows="4"
+            maxlength="2000"
+            required
+            placeholder="A flat, minimal logo mark for a design studio"
+          ></textarea>
+          <label for="gen-size">Size</label>
+          <select id="gen-size"></select>
+          <label class="inline"
+            ><input type="checkbox" id="gen-resize" checked /> Resize the result
+            to this size</label
+          >
+          <div class="row">
+            <button type="submit" class="primary" id="gen-submit">
+              Generate
+            </button>
+          </div>
+          <p class="muted" id="gen-provider-note"></p>
+          <p id="gen-status" class="status" role="status"></p>
+        </form>
+      </section>
+
+      <!-- Make -->
+      <section
+        id="panel-make"
+        role="tabpanel"
+        aria-labelledby="tab-make"
+        class="panel"
+        hidden
+      >
+        <label for="make-kind">What do you want to make?</label>
+        <select id="make-kind">
+          <option value="signature">Signature</option>
+          <option value="banner">Text banner</option>
+          <option value="qr">QR code</option>
+          <option value="placeholder">Placeholder product image</option>
+        </select>
+
+        <div id="make-signature" class="make-group">
+          <p class="muted">
+            Draw with a mouse, finger or pen. The image has a transparent
+            background.
+          </p>
+          <canvas
+            id="sig-canvas"
+            width="700"
+            height="260"
+            aria-label="Signature drawing area"
+          ></canvas>
+          <div class="row">
+            <label class="inline"
+              >Ink <input type="color" id="sig-colour" value="#1a1a1a"
+            /></label>
+            <button type="button" id="sig-undo">Undo</button>
+            <button type="button" id="sig-clear">Clear</button>
+          </div>
+          <label for="sig-typed">Or type your name</label>
+          <input type="text" id="sig-typed" maxlength="60" autocomplete="off" />
+          <div class="row">
+            <button type="button" id="sig-use" class="primary">
+              Use signature
+            </button>
+          </div>
+          <p id="sig-status" class="status" role="status"></p>
+        </div>
+
+        <form id="make-banner" class="make-group" hidden>
+          <label for="banner-text">Text</label>
+          <input
+            type="text"
+            id="banner-text"
+            maxlength="120"
+            value="Your company"
+            required
+          />
+          <label for="banner-sub">Second line (optional)</label>
+          <input type="text" id="banner-sub" maxlength="160" />
+          <label for="banner-size">Size</label>
+          <select id="banner-size"></select>
+          <label for="banner-align">Alignment</label>
+          <select id="banner-align">
+            <option value="left">Left</option>
+            <option value="center">Centre</option>
+            <option value="right">Right</option>
+          </select>
+          <label for="banner-bg">Background colour</label>
+          <input type="color" id="banner-bg" value="#5b6b7f" />
+          <p class="muted">
+            Starts with the colour read from your Salesforce page.
+          </p>
+          <div class="row">
+            <button type="submit" class="primary">Create banner</button>
+          </div>
+        </form>
+
+        <form id="make-qr" class="make-group" hidden>
+          <label for="qr-text">Text or link</label>
+          <input
+            type="text"
+            id="qr-text"
+            maxlength="1000"
+            required
+            placeholder="https://example.com"
+          />
+          <label for="qr-ec">Error correction</label>
+          <select id="qr-ec">
+            <option value="L">Low (7%)</option>
+            <option value="M" selected>Medium (15%)</option>
+            <option value="Q">Quartile (25%)</option>
+            <option value="H">High (30%)</option>
+          </select>
+          <label for="qr-size">Size in pixels</label>
+          <input
+            type="number"
+            id="qr-size"
+            min="64"
+            max="2048"
+            step="1"
+            value="512"
+          />
+          <label class="inline"
+            ><input type="checkbox" id="qr-transparent" /> Transparent
+            background</label
+          >
+          <div class="row">
+            <button type="submit" class="primary">Create QR code</button>
+          </div>
+          <p id="qr-status" class="status" role="status"></p>
+        </form>
+
+        <form id="make-placeholder" class="make-group" hidden>
+          <label for="ph-label">Label</label>
+          <input
+            type="text"
+            id="ph-label"
+            maxlength="60"
+            value="Product image"
+          />
+          <label for="ph-size">Size</label>
+          <select id="ph-size"></select>
+          <div class="row">
+            <button type="submit" class="primary">Create placeholder</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- History -->
+      <section
+        id="panel-history"
+        role="tabpanel"
+        aria-labelledby="tab-history"
+        class="panel"
+        hidden
+      >
+        <p id="history-empty" class="muted">
+          Nothing saved yet. Saved images appear here, newest first (last 20).
+        </p>
+        <ul id="history-list" class="history"></ul>
+        <div class="row">
+          <button type="button" id="history-clear" hidden>Clear history</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Editor -->
+    <section id="editor" class="editor" hidden aria-labelledby="editor-h">
+      <h2 id="editor-h">Edit and save</h2>
+      <div class="stage" id="stage">
+        <canvas id="preview" aria-label="Image preview"></canvas>
+        <div id="crop-box" class="crop-box" hidden></div>
+      </div>
+      <p id="image-info" class="muted" aria-live="polite"></p>
+
+      <details open>
+        <summary>Crop</summary>
+        <p class="muted">Drag on the preview, or type the numbers.</p>
+        <div class="grid4">
+          <label
+            >Left <input type="number" id="crop-x" min="0" step="1"
+          /></label>
+          <label
+            >Top <input type="number" id="crop-y" min="0" step="1"
+          /></label>
+          <label
+            >Width <input type="number" id="crop-w" min="1" step="1"
+          /></label>
+          <label
+            >Height <input type="number" id="crop-h" min="1" step="1"
+          /></label>
+        </div>
+        <div class="row">
+          <button type="button" id="crop-apply">Apply crop</button>
+          <button type="button" id="crop-reset">Clear selection</button>
+        </div>
+      </details>
+
+      <details>
+        <summary>Resize</summary>
+        <div class="grid2">
+          <label
+            >Width <input type="number" id="size-w" min="1" max="4096" step="1"
+          /></label>
+          <label
+            >Height
+            <input type="number" id="size-h" min="1" max="4096" step="1"
+          /></label>
+        </div>
+        <label class="inline"
+          ><input type="checkbox" id="size-lock" checked /> Keep
+          proportions</label
+        >
+        <label for="size-mode">When the shape changes</label>
+        <select id="size-mode">
+          <option value="exact">Stretch to the exact size</option>
+          <option value="fit">Fit inside the size</option>
+          <option value="cover">Fill the size and trim the edges</option>
+        </select>
+        <label for="size-preset">Document preset</label>
+        <select id="size-preset">
+          <option value="">Choose a preset…</option>
+        </select>
+        <div class="row">
+          <button type="button" id="size-apply">Apply size</button>
+        </div>
+      </details>
+
+      <details>
+        <summary>Border and corners</summary>
+        <div class="grid3">
+          <label
+            >Border (px)
+            <input
+              type="number"
+              id="fin-border"
+              min="0"
+              max="200"
+              step="1"
+              value="0"
+          /></label>
+          <label
+            >Corner radius (px)
+            <input
+              type="number"
+              id="fin-radius"
+              min="0"
+              max="2048"
+              step="1"
+              value="0"
+          /></label>
+          <label
+            >Border colour <input type="color" id="fin-colour" value="#5b6b7f"
+          /></label>
+        </div>
+      </details>
+
+      <div class="row">
+        <button type="button" id="undo" disabled>Undo</button>
+        <button type="button" id="discard">Discard image</button>
+      </div>
+
+      <hr />
+      <label for="file-title">File name</label>
+      <input type="text" id="file-title" maxlength="80" autocomplete="off" />
+      <div class="row">
+        <button type="button" id="save" class="primary">
+          Save to Salesforce
+        </button>
+        <button type="button" id="download">Download PNG</button>
+      </div>
+      <p id="save-status" class="status" role="status"></p>
+
+      <div id="result" hidden>
+        <h3>Saved. Copy into a template:</h3>
+        <label for="snip-img">HTML</label>
+        <div class="copy-row">
+          <input type="text" id="snip-img" readonly />
+          <button type="button" data-copy="snip-img">Copy</button>
+        </div>
+        <label for="snip-tag">Merge tag</label>
+        <div class="copy-row">
+          <input type="text" id="snip-tag" readonly />
+          <button type="button" data-copy="snip-tag">Copy</button>
+        </div>
+        <p>
+          <a id="open-file" href="#" target="_blank" rel="noopener noreferrer"
+            >Open the file in Salesforce</a
+          >
+        </p>
+      </div>
+    </section>
+
+    <script type="module" src="js/sidepanel.js"></script>
+  </body>
+</html>
