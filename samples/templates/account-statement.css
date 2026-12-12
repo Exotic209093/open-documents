@@ -1,0 +1,146 @@
+/* Account statement. CSS 2.1 only: table layout, no flex, no grid, no border-radius. */
+
+.od-header,
+.od-footer {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 8pt;
+  color: #5c5c5c;
+}
+.chrome {
+  width: 100%;
+  border-collapse: collapse;
+}
+.chrome td {
+  vertical-align: middle;
+  padding: 0;
+}
+.chrome-right {
+  text-align: right;
+}
+.chrome-brand img {
+  height: 10mm;
+}
+.company {
+  font-size: 12pt;
+  font-weight: bold;
+}
+
+.doc {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 9.5pt;
+  line-height: 1.4;
+  color: #181818;
+}
+.doc table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.doc th,
+.doc td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0;
+}
+.doc h2 {
+  font-size: 12pt;
+  margin: 8mm 0 2mm 0;
+  page-break-after: avoid;
+}
+.strong {
+  font-weight: bold;
+}
+.big {
+  font-size: 12pt;
+}
+.muted {
+  color: #5c5c5c;
+  font-size: 8.5pt;
+}
+.label {
+  color: #5c5c5c;
+  font-size: 8pt;
+  text-transform: uppercase;
+  margin-bottom: 1mm;
+}
+.lines {
+  white-space: pre-line;
+}
+.nowrap {
+  white-space: nowrap;
+}
+
+.head {
+  margin-bottom: 6mm;
+}
+.head-title {
+  width: 55%;
+}
+.head-meta {
+  width: 45%;
+}
+.doc-title {
+  font-size: 24pt;
+  font-weight: bold;
+  line-height: 1.1;
+}
+.meta th {
+  width: 40%;
+  color: #5c5c5c;
+  font-weight: normal;
+  padding: 0.5mm 0;
+}
+.meta td {
+  padding: 0.5mm 0;
+}
+
+.details {
+  margin-bottom: 6mm;
+}
+.detail-col {
+  width: 33%;
+  padding: 3mm 4mm 0 0;
+}
+
+.summary {
+  margin-bottom: 4mm;
+  border-top: 1px solid #dddddd;
+  border-bottom: 1px solid #dddddd;
+}
+.summary-cell {
+  width: 33%;
+  padding: 3mm 0;
+}
+.summary-number {
+  font-size: 16pt;
+  font-weight: bold;
+}
+
+.rows th {
+  font-size: 8pt;
+  text-transform: uppercase;
+  color: #5c5c5c;
+  padding: 2mm 1.5mm;
+  border-bottom: 1px solid #444444;
+}
+.rows td {
+  padding: 2mm 1.5mm;
+  border-bottom: 1px solid #dddddd;
+}
+.rows tr {
+  page-break-inside: avoid;
+}
+.rows thead {
+  display: table-header-group;
+}
+.rows .c-num {
+  text-align: right;
+  white-space: nowrap;
+}
+.empty {
+  text-align: center;
+  color: #5c5c5c;
+  padding: 5mm 0;
+}
+.note {
+  margin-top: 1.5mm;
+}

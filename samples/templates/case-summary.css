@@ -1,0 +1,101 @@
+/* Case summary. CSS 2.1 only: table layout, no flex, no grid, no border-radius. */
+
+.od-header,
+.od-footer {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 8pt;
+  color: #5c5c5c;
+}
+.chrome {
+  width: 100%;
+  border-collapse: collapse;
+}
+.chrome td {
+  vertical-align: middle;
+  padding: 0;
+}
+.chrome-right {
+  text-align: right;
+}
+.chrome-brand img {
+  height: 10mm;
+}
+.company {
+  font-size: 12pt;
+  font-weight: bold;
+}
+
+.doc {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 9.5pt;
+  line-height: 1.4;
+  color: #181818;
+}
+.doc table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.doc th,
+.doc td {
+  text-align: left;
+  vertical-align: top;
+}
+.doc h2 {
+  font-size: 12pt;
+  margin: 8mm 0 2mm 0;
+  page-break-after: avoid;
+}
+.strong {
+  font-weight: bold;
+}
+.muted {
+  color: #5c5c5c;
+  font-size: 8.5pt;
+}
+.label {
+  color: #5c5c5c;
+  font-size: 8pt;
+  text-transform: uppercase;
+  margin-bottom: 1mm;
+}
+.doc-title {
+  font-size: 20pt;
+  font-weight: bold;
+  line-height: 1.15;
+  margin-bottom: 1.5mm;
+}
+
+.facts {
+  margin-top: 6mm;
+}
+.facts th {
+  width: 14%;
+  color: #5c5c5c;
+  font-weight: normal;
+  padding: 1.5mm 2mm 1.5mm 0;
+  border-bottom: 1px solid #dddddd;
+}
+.facts td {
+  width: 36%;
+  padding: 1.5mm 2mm 1.5mm 0;
+  border-bottom: 1px solid #dddddd;
+}
+
+.body-text {
+  white-space: pre-line;
+}
+.comment {
+  margin-bottom: 3mm;
+  page-break-inside: avoid;
+  border-bottom: 1px solid #dddddd;
+}
+.comment-meta {
+  width: 28%;
+  padding: 0 3mm 2mm 0;
+}
+.comment-body {
+  padding: 0 0 2mm 0;
+}
+.note {
+  margin-top: 3mm;
+}

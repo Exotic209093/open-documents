@@ -1,0 +1,180 @@
+{{!--
+  Edge cases. Root object: Opportunity. FOR TESTING ONLY: this template is not offered to users and is not in samples.json.
+
+  Run it against these demo records (scripts/seed/seed-demo-data.apex):
+    "[OD Demo] Edge cases ..."       unsafe HTML, quotes and unicode in names, a very long word, two contact roles
+    "[OD Demo] No amount"            null Amount, no line items (every else branch)
+    "[OD Demo] Credit note (negative)" negative line amount
+    "[OD Demo] Zero value"           zero amount
+    "[OD Demo] Quote 1000 lines"     1,000-row table split across pages
+
+  Exercises every tag and helper in docs/contracts.md:
+    fields, parents (Account.Owner.Name), triple-brace raw output with sanitising, each with else, @index @number @first @last,
+    ../ in nested each, if with else, unless, eq ne gt gte lt lte and or not, date number currency percent,
+    sum count (also through subexpressions), default, upper lower, image, qr, $Org $User $Brand $Today $Now,
+    od-page od-pages, manual page break, comments.
+
+  Expected warnings: exactly one, for Bogus_Field__c in section 11 (a field that does not exist).
+--}}
+<div class="od-header">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-left">
+        {{#if $Brand.LogoUrl}}{{image $Brand.LogoUrl}}{{else}}<b style="color: {{$Brand.PrimaryColor}}">{{$Brand.CompanyName}}</b>{{/if}}
+      </td>
+      <td class="chrome-right">EDGE CASES | {{Name}}</td>
+    </tr>
+  </table>
+</div>
+<div class="od-footer">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-left">{{$Org.Name}} | {{$User.Name}} | {{date $Now "yyyy-MM-dd HH:mm"}}</td>
+      <td class="chrome-right">Page <span class="od-page"></span> of <span class="od-pages"></span></td>
+    </tr>
+  </table>
+</div>
+
+<div class="doc" style="color: {{$Brand.TextColor}}">
+  <h1 style="color: {{$Brand.PrimaryColor}}">Edge cases</h1>
+
+  <h2>1. Fields, escaping and parents</h2>
+  <table class="kv">
+    <tr><th>Name (escaped)</th><td>{{Name}}</td></tr>
+    <tr><th>Account.Name</th><td>{{Account.Name}}</td></tr>
+    <tr><th>Account.Owner.Name (two parents)</th><td>{{Account.Owner.Name}}</td></tr>
+    <tr><th>Owner.Name</th><td>{{Owner.Name}}</td></tr>
+    <tr><th>Literal braces and tags in text</th><td>&lt;b&gt;not bold&lt;/b&gt; &amp; "quotes" 'apostrophes' 100% &#123;&#123;not a tag&#125;&#125;</td></tr>
+  </table>
+
+  <h2>2. Null and blank values</h2>
+  <table class="kv">
+    <tr><th>Amount (may be null)</th><td>[{{currency Amount}}]</td></tr>
+    <tr><th>Description (may be null)</th><td>[{{Description}}]</td></tr>
+    <tr><th>NextStep (often null)</th><td>[{{NextStep}}]</td></tr>
+    <tr><th>default NextStep</th><td>{{default NextStep "n/a"}}</td></tr>
+    <tr><th>if NextStep / else</th><td>{{#if NextStep}}has next step{{else}}no next step{{/if}}</td></tr>
+    <tr><th>unless NextStep</th><td>{{#unless NextStep}}next step is blank{{/unless}}</td></tr>
+    <tr><th>Account.BillingStreet (may be null)</th><td>[{{Account.BillingStreet}}]</td></tr>
+    <tr><th>default (nested null)</th><td>{{default Account.BillingStreet "no street"}}</td></tr>
+  </table>
+
+  <h2>3. Rich text with unsafe HTML (triple braces must sanitise)</h2>
+  <div class="box">{{{Description}}}</div>
+  <p class="muted">Above: bold, italic and the list stay. Script tags, on* handlers and javascript: links are removed.</p>
+
+  <h2>4. Formatting helpers</h2>
+  <table class="kv">
+    <tr><th>date (locale short)</th><td>{{date CloseDate}}</td></tr>
+    <tr><th>date d MMMM yyyy</th><td>{{date CloseDate "d MMMM yyyy"}}</td></tr>
+    <tr><th>date EEE, dd-MMM-yy</th><td>{{date CloseDate "EEE, dd-MMM-yy"}}</td></tr>
+    <tr><th>datetime CreatedDate</th><td>{{date CreatedDate "yyyy-MM-dd HH:mm:ss"}}</td></tr>
+    <tr><th>$Today / $Now</th><td>{{date $Today "d MMMM yyyy"}} / {{date $Now "HH:mm"}}</td></tr>
+    <tr><th>number Probability 2</th><td>{{number Probability 2}}</td></tr>
+    <tr><th>number Amount 0</th><td>{{number Amount 0}}</td></tr>
+    <tr><th>percent Probability</th><td>{{percent Probability}}</td></tr>
+    <tr><th>currency Amount</th><td>{{currency Amount}}</td></tr>
+    <tr><th>upper / lower Name</th><td>{{upper Name}} / {{lower Name}}</td></tr>
+  </table>
+
+  <h2>5. Conditions and comparison helpers</h2>
+  <table class="kv">
+    <tr><th>eq StageName "Closed Won"</th><td>{{#if (eq StageName "Closed Won")}}yes{{else}}no{{/if}}</td></tr>
+    <tr><th>ne StageName "Closed Won"</th><td>{{#if (ne StageName "Closed Won")}}yes{{else}}no{{/if}}</td></tr>
+    <tr><th>gt Amount 0</th><td>{{#if (gt Amount 0)}}yes{{else}}no{{/if}}</td></tr>
+    <tr><th>gte Amount 1000</th><td>{{#if (gte Amount 1000)}}yes{{else}}no{{/if}}</td></tr>
+    <tr><th>lt Amount 0 (negative?)</th><td>{{#if (lt Amount 0)}}yes{{else}}no{{/if}}</td></tr>
+    <tr><th>lte Amount 100000</th><td>{{#if (lte Amount 100000)}}yes{{else}}no{{/if}}</td></tr>
+    <tr><th>and (gt Amount 0) (not (eq StageName "Closed Lost"))</th><td>{{#if (and (gt Amount 0) (not (eq StageName "Closed Lost")))}}yes{{else}}no{{/if}}</td></tr>
+    <tr><th>or (eq StageName "Prospecting") (eq StageName "Qualification")</th><td>{{#if (or (eq StageName "Prospecting") (eq StageName "Qualification"))}}yes{{else}}no{{/if}}</td></tr>
+    <tr><th>if Amount (0 and null are falsy)</th><td>{{#if Amount}}truthy{{else}}falsy{{/if}}</td></tr>
+  </table>
+
+  <h2>6. Aggregates</h2>
+  <table class="kv">
+    <tr><th>count OpportunityLineItems</th><td>{{count OpportunityLineItems}}</td></tr>
+    <tr><th>sum TotalPrice (raw)</th><td>{{sum OpportunityLineItems "TotalPrice"}}</td></tr>
+    <tr><th>currency (sum ...)</th><td>{{currency (sum OpportunityLineItems "TotalPrice")}}</td></tr>
+    <tr><th>number (sum Quantity) 0</th><td>{{number (sum OpportunityLineItems "Quantity") 0}}</td></tr>
+  </table>
+
+  <h2>7. Empty list: else branch</h2>
+  {{#each Tasks}}
+  <p>Task: {{Subject}}</p>
+  {{else}}
+  <p class="muted">No tasks on this opportunity (expected: this is the else branch).</p>
+  {{/each}}
+
+  <h2>8. Nested each with ../</h2>
+  {{#each OpportunityContactRoles}}
+  <div class="box">
+    <b>{{@number}}. {{Contact.Name}}</b> ({{default Role "no role"}}){{#if IsPrimary}}, primary{{/if}}
+    <div class="muted">Opportunity: {{../Name}} | Account: {{../Account.Name}}</div>
+  </div>
+  {{else}}
+  <p class="muted">No contact roles (expected on every record except the edge-case one).</p>
+  {{/each}}
+
+  <h2>9. Very long words and unicode</h2>
+  <div class="box">
+    <p class="longword">Pneumonoultramicroscopicsilicovolcanoconiosis_Pneumonoultramicroscopicsilicovolcanoconiosis_Pneumonoultramicroscopicsilicovolcanoconiosis_Pneumonoultramicroscopicsilicovolcanoconiosis_0123456789</p>
+    <p>Latin extended: Zoë Ærøskøbing Łódź Ñandú Çiğ köfte Þingvellir Ångström</p>
+    <p>CJK: 東京 京都 大阪 | 한국어 | 简体中文 | 繁體中文</p>
+    <p>Thai: สวัสดีชาวโลก | Hindi: नमस्ते दुनिया</p>
+    <p dir="rtl" class="rtl">Arabic: مرحبا بالعالم 123 | العربية (RTL paragraph)</p>
+    <p dir="rtl" class="rtl">Hebrew: שלום עולם | עברית (RTL paragraph)</p>
+    <p>Mixed direction in an LTR line: the word مرحبا appears inside English, then 東京 and שלום.</p>
+    <p>Combining marks: e&#769; a&#776; n&#771; | Symbols: &euro; &pound; &yen; &copy; &reg; &trade; &deg; &plusmn; &frac12;</p>
+    <p>Emoji: &#128512; &#128512;&#128077;</p>
+  </div>
+
+  <h2>10. Images and QR codes</h2>
+  <table class="kv">
+    <tr><th>image $Brand.LogoUrl</th><td>{{#if $Brand.LogoUrl}}{{image $Brand.LogoUrl}}{{else}}(no brand logo set){{/if}}</td></tr>
+    <tr><th>qr Id</th><td class="qr">{{qr Id}}</td></tr>
+    <tr><th>$Org</th><td>{{$Org.Name}} | {{$Org.Street}} | {{$Org.City}} | {{$Org.PostalCode}} | {{$Org.Country}} | {{$Org.Phone}}</td></tr>
+    <tr><th>$User</th><td>{{$User.Name}} | {{$User.Email}} | {{$User.Title}}</td></tr>
+    <tr><th>$Brand</th><td>{{$Brand.CompanyName}} | {{$Brand.PrimaryColor}} | {{$Brand.TextColor}}</td></tr>
+  </table>
+
+  <h2>11. Missing field (expected warning, renders blank)</h2>
+  <p>Bogus value: [{{Bogus_Field__c}}]</p>
+
+  <div style="page-break-after: always"></div>
+
+  <h2>12. Loop position tags over the line items</h2>
+  <p class="muted">With 1,000 line items this table splits across dozens of pages; the header row repeats on each page.</p>
+  <table class="rows">
+    <thead>
+      <tr>
+        <th>@index</th>
+        <th>@number</th>
+        <th>@first</th>
+        <th>@last</th>
+        <th>Product</th>
+        <th>Description</th>
+        <th class="c-num">Qty</th>
+        <th class="c-num">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each OpportunityLineItems}}
+      <tr>
+        <td>{{@index}}</td>
+        <td>{{@number}}</td>
+        <td>{{@first}}</td>
+        <td>{{@last}}</td>
+        <td>{{Product2.Name}}</td>
+        <td>{{Description}}</td>
+        <td class="c-num">{{number Quantity 2}}</td>
+        <td class="c-num">{{currency TotalPrice}}</td>
+      </tr>
+      {{else}}
+      <tr>
+        <td colspan="8" class="muted">No line items (expected: else branch).</td>
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
+  <p>End of document. Total: {{currency (sum OpportunityLineItems "TotalPrice")}} for {{count OpportunityLineItems}} lines.</p>
+</div>

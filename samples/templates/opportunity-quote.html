@@ -1,0 +1,163 @@
+{{!-- Opportunity quote. Root object: Opportunity. Table layout and plain block CSS only, so it renders the same in both engines. --}}
+<div class="od-header">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-brand">
+        {{#if $Brand.LogoUrl}}{{image $Brand.LogoUrl}}{{else}}<span class="company" style="color: {{$Brand.PrimaryColor}}">{{$Brand.CompanyName}}</span>{{/if}}
+      </td>
+      <td class="chrome-right">Quote {{Name}}</td>
+    </tr>
+  </table>
+</div>
+<div class="od-footer">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-left">{{$Org.Name}}{{#if $Org.Phone}} | {{$Org.Phone}}{{/if}}</td>
+      <td class="chrome-right">Page <span class="od-page"></span> of <span class="od-pages"></span></td>
+    </tr>
+  </table>
+</div>
+
+<div class="doc" style="color: {{$Brand.TextColor}}">
+  <table class="head">
+    <tr>
+      <td class="head-title">
+        <div class="doc-title" style="color: {{$Brand.PrimaryColor}}">Quote</div>
+        <div class="muted">{{Name}}</div>
+      </td>
+      <td class="head-meta">
+        <table class="meta">
+          <tr>
+            <th>Date</th>
+            <td>{{date $Today "d MMMM yyyy"}}</td>
+          </tr>
+          <tr>
+            <th>Valid until</th>
+            <td>{{date CloseDate "d MMMM yyyy"}}</td>
+          </tr>
+          <tr>
+            <th>Status</th>
+            <td>{{StageName}}</td>
+          </tr>
+          <tr>
+            <th>Prepared by</th>
+            <td>{{Owner.Name}}</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <table class="parties" style="border-top: 2px solid {{$Brand.PrimaryColor}}">
+    <tr>
+      <td class="party">
+        <div class="label">Prepared for</div>
+        <div class="strong">{{Account.Name}}</div>
+        {{#if Account.BillingStreet}}<div class="lines">{{Account.BillingStreet}}</div>{{/if}}
+        {{#if Account.BillingCity}}<div>{{Account.BillingCity}}{{#if Account.BillingState}}, {{Account.BillingState}}{{/if}} {{Account.BillingPostalCode}}</div>{{/if}}
+        {{#if Account.BillingCountry}}<div>{{Account.BillingCountry}}</div>{{/if}}
+      </td>
+      <td class="party">
+        <div class="label">From</div>
+        <div class="strong">{{$Org.Name}}</div>
+        {{#if $Org.Street}}<div class="lines">{{$Org.Street}}</div>{{/if}}
+        {{#if $Org.City}}<div>{{$Org.City}} {{$Org.PostalCode}}</div>{{/if}}
+        {{#if $Org.Country}}<div>{{$Org.Country}}</div>{{/if}}
+        {{#if Owner.Email}}<div>{{Owner.Email}}</div>{{/if}}
+        {{#if Owner.Phone}}<div>{{Owner.Phone}}</div>{{/if}}
+      </td>
+    </tr>
+  </table>
+
+  {{#if Description}}
+  <div class="lines intro">{{Description}}</div>
+  {{/if}}
+
+  <table class="items">
+    <thead>
+      <tr>
+        <th class="c-n" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">#</th>
+        <th style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Item</th>
+        <th class="c-num" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Qty</th>
+        <th class="c-num" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Unit price</th>
+        <th class="c-num" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each OpportunityLineItems}}
+      <tr>
+        <td class="c-n">{{@number}}</td>
+        <td>
+          <div class="strong">{{Product2.Name}}</div>
+          {{#if Product2.ProductCode}}<div class="muted">{{Product2.ProductCode}}</div>{{/if}}
+          {{#if Description}}<div class="muted">{{Description}}</div>{{/if}}
+        </td>
+        <td class="c-num">{{number Quantity 0}}</td>
+        <td class="c-num">{{currency UnitPrice}}</td>
+        <td class="c-num">{{currency TotalPrice}}</td>
+      </tr>
+      {{else}}
+      <tr>
+        <td colspan="5" class="empty">No products have been added to this opportunity yet.</td>
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
+
+  <table class="totals-wrap">
+    <tr>
+      <td class="totals-gap"></td>
+      <td>
+        <table class="totals">
+          <tr>
+            <td>Subtotal ({{count OpportunityLineItems}} items)</td>
+            <td class="c-num">{{currency (sum OpportunityLineItems "TotalPrice")}}</td>
+          </tr>
+          <tr>
+            <td class="muted">Tax</td>
+            <td class="c-num muted">Added at invoicing</td>
+          </tr>
+          <tr class="grand">
+            <td style="border-top: 2px solid {{$Brand.PrimaryColor}}">Total</td>
+            <td class="c-num" style="border-top: 2px solid {{$Brand.PrimaryColor}}">{{currency Amount}}</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <div class="terms">
+    <h2 style="color: {{$Brand.PrimaryColor}}">Terms</h2>
+    <ol>
+      <li>This quote is valid until {{date CloseDate "d MMMM yyyy"}}. Prices may change after that date.</li>
+      <li>Prices exclude any applicable sales tax, VAT or duties unless stated otherwise.</li>
+      <li>Payment is due within 30 days of the invoice date.</li>
+      <li>Delivery dates are estimates and start once we receive the signed quote.</li>
+      <li>Either party may end this agreement with 30 days' written notice.</li>
+    </ol>
+  </div>
+
+  <table class="sign">
+    <tr>
+      <td class="sign-col">
+        <div class="sign-title">Accepted for {{Account.Name}}</div>
+        <div class="sign-line"></div>
+        <div class="sign-label">Signature</div>
+        <div class="sign-line"></div>
+        <div class="sign-label">Name and title</div>
+        <div class="sign-line"></div>
+        <div class="sign-label">Date</div>
+      </td>
+      <td class="sign-gap"></td>
+      <td class="sign-col">
+        <div class="sign-title">For {{$Brand.CompanyName}}</div>
+        <div class="sign-line"></div>
+        <div class="sign-label">Signature</div>
+        <div class="sign-line sign-prefilled">{{$User.Name}}{{#if $User.Title}}, {{$User.Title}}{{/if}}</div>
+        <div class="sign-label">Name and title</div>
+        <div class="sign-line sign-prefilled">{{date $Today "d MMMM yyyy"}}</div>
+        <div class="sign-label">Date</div>
+      </td>
+    </tr>
+  </table>
+</div>

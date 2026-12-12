@@ -1,0 +1,85 @@
+{{!-- Case summary. Root object: Case. Shows the description, then public comments when the user can read them. --}}
+<div class="od-header">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-brand">
+        {{#if $Brand.LogoUrl}}{{image $Brand.LogoUrl}}{{else}}<span class="company" style="color: {{$Brand.PrimaryColor}}">{{$Brand.CompanyName}}</span>{{/if}}
+      </td>
+      <td class="chrome-right">Case {{CaseNumber}}</td>
+    </tr>
+  </table>
+</div>
+<div class="od-footer">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-left">{{$Org.Name}}{{#if $Org.Phone}} | {{$Org.Phone}}{{/if}}</td>
+      <td class="chrome-right">Page <span class="od-page"></span> of <span class="od-pages"></span></td>
+    </tr>
+  </table>
+</div>
+
+<div class="doc" style="color: {{$Brand.TextColor}}">
+  <div class="label">Case summary</div>
+  <div class="doc-title" style="color: {{$Brand.PrimaryColor}}">{{default Subject "No subject"}}</div>
+  <div class="muted">Case {{CaseNumber}} | Printed {{date $Now "d MMMM yyyy HH:mm"}} by {{$User.Name}}</div>
+
+  <table class="facts" style="border-top: 2px solid {{$Brand.PrimaryColor}}">
+    <tr>
+      <th>Status</th>
+      <td>{{Status}}{{#if IsClosed}} (closed){{/if}}</td>
+      <th>Priority</th>
+      <td>{{default Priority "Not set"}}</td>
+    </tr>
+    <tr>
+      <th>Opened</th>
+      <td>{{date CreatedDate "d MMM yyyy HH:mm"}}</td>
+      <th>Closed</th>
+      <td>{{#if ClosedDate}}{{date ClosedDate "d MMM yyyy HH:mm"}}{{else}}Still open{{/if}}</td>
+    </tr>
+    <tr>
+      <th>Account</th>
+      <td>{{default Account.Name "None"}}</td>
+      <th>Contact</th>
+      <td>{{default Contact.Name "None"}}</td>
+    </tr>
+    <tr>
+      <th>Case owner</th>
+      <td>{{Owner.Name}}</td>
+      <th>Origin</th>
+      <td>{{default Origin "Not set"}}</td>
+    </tr>
+    {{#if Contact.Email}}
+    <tr>
+      <th>Email</th>
+      <td>{{Contact.Email}}</td>
+      <th>Phone</th>
+      <td>{{default Contact.Phone "Not set"}}</td>
+    </tr>
+    {{/if}}
+  </table>
+
+  <h2 style="color: {{$Brand.PrimaryColor}}">Description</h2>
+  {{#if Description}}
+  <div class="body-text">{{Description}}</div>
+  {{else}}
+  <div class="muted">No description was entered for this case.</div>
+  {{/if}}
+
+  <h2 style="color: {{$Brand.PrimaryColor}}">Comments</h2>
+  {{#each CaseComments}}
+  {{#if IsPublished}}
+  <table class="comment">
+    <tr>
+      <td class="comment-meta">
+        <div class="strong">{{CreatedBy.Name}}</div>
+        <div class="muted">{{date CreatedDate "d MMM yyyy HH:mm"}}</div>
+      </td>
+      <td class="comment-body body-text">{{CommentBody}}</td>
+    </tr>
+  </table>
+  {{/if}}
+  {{else}}
+  <div class="muted">There are no comments on this case, or you do not have access to them.</div>
+  {{/each}}
+  <div class="note muted">Internal comments are not included.</div>
+</div>

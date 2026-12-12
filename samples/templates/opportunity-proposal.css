@@ -1,0 +1,204 @@
+/* Multi-page proposal. CSS 2.1 only: table layout, no flex, no grid, no border-radius. */
+
+.od-header,
+.od-footer {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 8pt;
+  color: #5c5c5c;
+}
+.chrome {
+  width: 100%;
+  border-collapse: collapse;
+}
+.chrome td {
+  vertical-align: middle;
+  padding: 0;
+}
+.chrome-right {
+  text-align: right;
+}
+.chrome-brand img {
+  height: 10mm;
+}
+.company {
+  font-size: 12pt;
+  font-weight: bold;
+}
+
+.doc {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 10pt;
+  line-height: 1.45;
+  color: #181818;
+}
+.doc table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.doc th,
+.doc td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0;
+}
+.doc h1 {
+  font-size: 15pt;
+  margin: 8mm 0 3mm 0;
+  page-break-after: avoid;
+}
+.strong {
+  font-weight: bold;
+}
+.muted {
+  color: #5c5c5c;
+  font-size: 8.5pt;
+}
+.label {
+  color: #5c5c5c;
+  font-size: 8pt;
+  text-transform: uppercase;
+  margin-bottom: 1mm;
+}
+.body-text {
+  white-space: pre-line;
+}
+
+/* Cover page. The block is padded rather than given a fixed height, so it never forces an extra page. */
+.cover {
+  padding-top: 45mm;
+}
+.cover-bar {
+  width: 30mm;
+  height: 3mm;
+  margin-bottom: 10mm;
+}
+.cover-label {
+  font-size: 12pt;
+  text-transform: uppercase;
+  color: #5c5c5c;
+}
+.cover-title {
+  font-size: 34pt;
+  font-weight: bold;
+  line-height: 1.1;
+  margin: 3mm 0 18mm 0;
+}
+.cover-for {
+  color: #5c5c5c;
+}
+.cover-account {
+  font-size: 18pt;
+  font-weight: bold;
+}
+.cover-meta {
+  margin-top: 40mm;
+}
+.cover-meta td {
+  width: 33%;
+  padding-right: 4mm;
+}
+.cover-qr {
+  text-align: right;
+}
+.cover-qr img {
+  width: 30mm;
+  height: 30mm;
+}
+
+.facts {
+  margin: 5mm 0;
+}
+.facts th {
+  width: 20%;
+  color: #5c5c5c;
+  font-weight: normal;
+  padding: 2mm 2mm 2mm 0;
+  border-bottom: 1px solid #dddddd;
+}
+.facts td {
+  width: 30%;
+  padding: 2mm 2mm 2mm 0;
+  border-bottom: 1px solid #dddddd;
+}
+
+.items th {
+  font-size: 8pt;
+  text-transform: uppercase;
+  color: #5c5c5c;
+  padding: 2mm 1.5mm;
+}
+.items td {
+  padding: 2.5mm 1.5mm;
+  border-bottom: 1px solid #dddddd;
+}
+.items tr {
+  page-break-inside: avoid;
+}
+.items thead {
+  display: table-header-group;
+}
+.items .c-num,
+.totals .c-num {
+  text-align: right;
+  white-space: nowrap;
+}
+.items th.c-num {
+  text-align: right;
+}
+.empty {
+  text-align: center;
+  color: #5c5c5c;
+  padding: 6mm 0;
+}
+
+.totals-wrap {
+  page-break-inside: avoid;
+}
+.totals-gap {
+  width: 55%;
+}
+.totals td {
+  padding: 1.5mm;
+}
+.totals .grand td {
+  font-weight: bold;
+  font-size: 12pt;
+}
+
+.steps,
+.terms {
+  margin: 0;
+  padding-left: 6mm;
+}
+.steps li,
+.terms li {
+  margin-bottom: 1.5mm;
+}
+.terms {
+  font-size: 9pt;
+}
+
+.sign {
+  margin-top: 12mm;
+  page-break-inside: avoid;
+}
+.sign-col {
+  width: 48%;
+}
+.sign-gap {
+  width: 4%;
+}
+.sign-title {
+  font-weight: bold;
+  margin-bottom: 9mm;
+}
+.sign-line {
+  border-bottom: 1px solid #444444;
+  height: 7mm;
+  line-height: 7mm;
+  margin-bottom: 1mm;
+}
+.sign-label {
+  font-size: 7.5pt;
+  color: #5c5c5c;
+}

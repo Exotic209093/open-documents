@@ -13,3 +13,6 @@ LICENSE
 
 # Hand-formatted Visualforce with inline script
 force-app/main/default/pages/ODUploadBridge.page
+
+# Sample templates: Prettier rewrites merge tags
+samples/templates/*.html

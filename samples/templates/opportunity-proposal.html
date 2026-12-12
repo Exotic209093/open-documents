@@ -1,0 +1,158 @@
+{{!-- Multi-page proposal. Root object: Opportunity. Cover page, then summary, products, investment, next steps and terms. --}}
+<div class="od-header">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-brand">
+        {{#if $Brand.LogoUrl}}{{image $Brand.LogoUrl}}{{else}}<span class="company" style="color: {{$Brand.PrimaryColor}}">{{$Brand.CompanyName}}</span>{{/if}}
+      </td>
+      <td class="chrome-right">Proposal for {{Account.Name}}</td>
+    </tr>
+  </table>
+</div>
+<div class="od-footer">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-left">{{$Org.Name}}{{#if $Org.Phone}} | {{$Org.Phone}}{{/if}} | Confidential</td>
+      <td class="chrome-right">Page <span class="od-page"></span> of <span class="od-pages"></span></td>
+    </tr>
+  </table>
+</div>
+
+<div class="doc" style="color: {{$Brand.TextColor}}">
+  {{!-- Page 1: cover --}}
+  <div class="cover">
+    <div class="cover-bar" style="background-color: {{$Brand.PrimaryColor}}"></div>
+    <div class="cover-label">Proposal</div>
+    <div class="cover-title" style="color: {{$Brand.PrimaryColor}}">{{Name}}</div>
+    <div class="cover-for">Prepared for</div>
+    <div class="cover-account">{{Account.Name}}</div>
+    {{#if Account.BillingCity}}<div class="muted">{{Account.BillingCity}}{{#if Account.BillingCountry}}, {{Account.BillingCountry}}{{/if}}</div>{{/if}}
+
+    <table class="cover-meta">
+      <tr>
+        <td>
+          <div class="label">Prepared by</div>
+          <div class="strong">{{Owner.Name}}</div>
+          {{#if Owner.Email}}<div>{{Owner.Email}}</div>{{/if}}
+        </td>
+        <td>
+          <div class="label">Date</div>
+          <div class="strong">{{date $Today "d MMMM yyyy"}}</div>
+          <div>Valid until {{date CloseDate "d MMMM yyyy"}}</div>
+        </td>
+        <td class="cover-qr">
+          {{!-- The QR code carries the record Id. A full record URL needs a base-URL tag the language does not have yet. --}}
+          {{qr Id}}
+          <div class="muted">Reference {{Id}}</div>
+        </td>
+      </tr>
+    </table>
+  </div>
+
+  <div style="page-break-after: always"></div>
+
+  {{!-- Page 2: summary --}}
+  <h1 style="color: {{$Brand.PrimaryColor}}">1. Summary</h1>
+  {{#if Description}}
+  <div class="body-text">{{Description}}</div>
+  {{else}}
+  <p>This proposal sets out the products and services we recommend for {{Account.Name}}, with pricing and the next steps.</p>
+  {{/if}}
+
+  <table class="facts" style="border-top: 2px solid {{$Brand.PrimaryColor}}">
+    <tr>
+      <th>Stage</th>
+      <td>{{StageName}}</td>
+      <th>Expected decision</th>
+      <td>{{date CloseDate "d MMMM yyyy"}}</td>
+    </tr>
+    <tr>
+      <th>Products</th>
+      <td>{{count OpportunityLineItems}}</td>
+      <th>Total investment</th>
+      <td class="strong">{{currency Amount}}</td>
+    </tr>
+  </table>
+
+  <h1 style="color: {{$Brand.PrimaryColor}}">2. What we recommend</h1>
+  <table class="items">
+    <thead>
+      <tr>
+        <th style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Product</th>
+        <th style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Description</th>
+        <th class="c-num" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Qty</th>
+        <th class="c-num" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Unit price</th>
+        <th class="c-num" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each OpportunityLineItems}}
+      <tr>
+        <td class="strong">{{Product2.Name}}</td>
+        <td>{{#if Description}}{{Description}}{{else}}{{Product2.Description}}{{/if}}</td>
+        <td class="c-num">{{number Quantity 0}}</td>
+        <td class="c-num">{{currency UnitPrice}}</td>
+        <td class="c-num">{{currency TotalPrice}}</td>
+      </tr>
+      {{else}}
+      <tr>
+        <td colspan="5" class="empty">Products will be added once the scope is agreed.</td>
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
+
+  <div style="page-break-after: always"></div>
+
+  {{!-- Page 3: investment, next steps, terms --}}
+  <h1 style="color: {{$Brand.PrimaryColor}}">3. Investment</h1>
+  <table class="totals-wrap">
+    <tr>
+      <td class="totals-gap"></td>
+      <td>
+        <table class="totals">
+          <tr>
+            <td>Subtotal</td>
+            <td class="c-num">{{currency (sum OpportunityLineItems "TotalPrice")}}</td>
+          </tr>
+          <tr class="grand">
+            <td style="border-top: 2px solid {{$Brand.PrimaryColor}}">Total</td>
+            <td class="c-num" style="border-top: 2px solid {{$Brand.PrimaryColor}}">{{currency Amount}}</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+  <div class="muted">All prices exclude applicable taxes.</div>
+
+  <h1 style="color: {{$Brand.PrimaryColor}}">4. Next steps</h1>
+  <ol class="steps">
+    <li>Review this proposal and send us your questions.</li>
+    <li>Confirm the scope and the start date with {{Owner.Name}}.</li>
+    <li>Sign the proposal. We then schedule kick-off within five working days.</li>
+  </ol>
+
+  <h1 style="color: {{$Brand.PrimaryColor}}">5. Terms</h1>
+  <ol class="terms">
+    <li>This proposal is valid until {{date CloseDate "d MMMM yyyy"}}.</li>
+    <li>Payment is due within 30 days of the invoice date.</li>
+    <li>Work outside the agreed scope is quoted separately and needs written approval.</li>
+    <li>Both parties keep the other's confidential information confidential.</li>
+  </ol>
+
+  <table class="sign">
+    <tr>
+      <td class="sign-col">
+        <div class="sign-title">Accepted for {{Account.Name}}</div>
+        <div class="sign-line"></div>
+        <div class="sign-label">Signature, name and date</div>
+      </td>
+      <td class="sign-gap"></td>
+      <td class="sign-col">
+        <div class="sign-title">For {{$Brand.CompanyName}}</div>
+        <div class="sign-line sign-prefilled">{{$User.Name}}, {{date $Today "d MMMM yyyy"}}</div>
+        <div class="sign-label">Signature, name and date</div>
+      </td>
+    </tr>
+  </table>
+</div>

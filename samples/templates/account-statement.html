@@ -1,0 +1,149 @@
+{{!-- Account statement. Root object: Account. Lists open Opportunities and open Cases. --}}
+<div class="od-header">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-brand">
+        {{#if $Brand.LogoUrl}}{{image $Brand.LogoUrl}}{{else}}<span class="company" style="color: {{$Brand.PrimaryColor}}">{{$Brand.CompanyName}}</span>{{/if}}
+      </td>
+      <td class="chrome-right">Account statement | {{Name}}</td>
+    </tr>
+  </table>
+</div>
+<div class="od-footer">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-left">{{$Org.Name}}{{#if $Org.Phone}} | {{$Org.Phone}}{{/if}}</td>
+      <td class="chrome-right">Page <span class="od-page"></span> of <span class="od-pages"></span></td>
+    </tr>
+  </table>
+</div>
+
+<div class="doc" style="color: {{$Brand.TextColor}}">
+  <table class="head">
+    <tr>
+      <td class="head-title">
+        <div class="doc-title" style="color: {{$Brand.PrimaryColor}}">Account statement</div>
+        <div class="muted">As at {{date $Today "d MMMM yyyy"}}</div>
+      </td>
+      <td class="head-meta">
+        <table class="meta">
+          <tr>
+            <th>Account owner</th>
+            <td>{{Owner.Name}}</td>
+          </tr>
+          {{#if Owner.Email}}
+          <tr>
+            <th>Email</th>
+            <td>{{Owner.Email}}</td>
+          </tr>
+          {{/if}}
+          <tr>
+            <th>Prepared by</th>
+            <td>{{$User.Name}}</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <table class="details" style="border-top: 2px solid {{$Brand.PrimaryColor}}">
+    <tr>
+      <td class="detail-col">
+        <div class="label">Account</div>
+        <div class="strong big">{{Name}}</div>
+        {{#if AccountNumber}}<div>Account number: {{AccountNumber}}</div>{{/if}}
+        {{#if Type}}<div>{{Type}}</div>{{/if}}
+        {{#if Industry}}<div>{{Industry}}</div>{{/if}}
+      </td>
+      <td class="detail-col">
+        <div class="label">Billing address</div>
+        {{#if BillingStreet}}<div class="lines">{{BillingStreet}}</div>{{/if}}
+        {{#if BillingCity}}<div>{{BillingCity}}{{#if BillingState}}, {{BillingState}}{{/if}} {{BillingPostalCode}}</div>{{/if}}
+        {{#if BillingCountry}}<div>{{BillingCountry}}</div>{{/if}}
+        {{#unless BillingCity}}{{#unless BillingStreet}}<div class="muted">No billing address on file</div>{{/unless}}{{/unless}}
+      </td>
+      <td class="detail-col">
+        <div class="label">Contact</div>
+        <div>{{default Phone "No phone on file"}}</div>
+        {{#if Website}}<div>{{Website}}</div>{{/if}}
+      </td>
+    </tr>
+  </table>
+
+  <table class="summary">
+    <tr>
+      <td class="summary-cell">
+        <div class="summary-number" style="color: {{$Brand.PrimaryColor}}">{{count Opportunities}}</div>
+        <div class="label">Opportunities on record</div>
+      </td>
+      <td class="summary-cell">
+        <div class="summary-number" style="color: {{$Brand.PrimaryColor}}">{{currency (sum Opportunities "Amount")}}</div>
+        <div class="label">Total value on record</div>
+      </td>
+      <td class="summary-cell">
+        <div class="summary-number" style="color: {{$Brand.PrimaryColor}}">{{count Cases}}</div>
+        <div class="label">Cases on record</div>
+      </td>
+    </tr>
+  </table>
+
+  <h2 style="color: {{$Brand.PrimaryColor}}">Open opportunities</h2>
+  <table class="rows">
+    <thead>
+      <tr>
+        <th>Opportunity</th>
+        <th>Stage</th>
+        <th>Close date</th>
+        <th class="c-num">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each Opportunities}}
+      {{#unless IsClosed}}
+      <tr>
+        <td class="strong">{{Name}}</td>
+        <td>{{StageName}}</td>
+        <td class="nowrap">{{date CloseDate "d MMM yyyy"}}</td>
+        <td class="c-num">{{currency Amount}}</td>
+      </tr>
+      {{/unless}}
+      {{else}}
+      <tr>
+        <td colspan="4" class="empty">No opportunities on record for this account.</td>
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
+  <div class="note muted">Closed opportunities are not listed. Totals above include every opportunity on record.</div>
+
+  <h2 style="color: {{$Brand.PrimaryColor}}">Open cases</h2>
+  <table class="rows">
+    <thead>
+      <tr>
+        <th>Case</th>
+        <th>Subject</th>
+        <th>Status</th>
+        <th>Priority</th>
+        <th>Opened</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each Cases}}
+      {{#unless IsClosed}}
+      <tr>
+        <td class="nowrap">{{CaseNumber}}</td>
+        <td class="strong">{{Subject}}</td>
+        <td>{{Status}}</td>
+        <td>{{default Priority "Not set"}}</td>
+        <td class="nowrap">{{date CreatedDate "d MMM yyyy"}}</td>
+      </tr>
+      {{/unless}}
+      {{else}}
+      <tr>
+        <td colspan="5" class="empty">No cases on record for this account.</td>
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
+  <div class="note muted">Closed cases are not listed.</div>
+</div>

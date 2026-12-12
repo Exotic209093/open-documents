@@ -1,0 +1,93 @@
+/* Edge cases (test template). CSS 2.1 only: table layout, no flex, no grid. */
+
+.od-header,
+.od-footer {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 8pt;
+  color: #5c5c5c;
+}
+.chrome {
+  width: 100%;
+  border-collapse: collapse;
+}
+.chrome td {
+  vertical-align: middle;
+  padding: 0;
+}
+.chrome-right {
+  text-align: right;
+}
+.chrome-left img {
+  height: 8mm;
+}
+
+.doc {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 9pt;
+  line-height: 1.35;
+  color: #181818;
+}
+.doc table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.doc th,
+.doc td {
+  text-align: left;
+  vertical-align: top;
+  padding: 1mm 1.5mm;
+  border-bottom: 1px solid #dddddd;
+}
+.doc h1 {
+  font-size: 18pt;
+  margin: 0 0 3mm 0;
+}
+.doc h2 {
+  font-size: 11pt;
+  margin: 6mm 0 2mm 0;
+  page-break-after: avoid;
+}
+.muted {
+  color: #5c5c5c;
+  font-size: 8pt;
+}
+.kv th {
+  width: 38%;
+  font-weight: normal;
+  color: #5c5c5c;
+}
+.box {
+  border: 1px solid #bbbbbb;
+  padding: 2mm 3mm;
+  margin-bottom: 2mm;
+}
+.rtl {
+  text-align: right;
+}
+.qr img,
+.kv img {
+  height: 25mm;
+}
+.longword {
+  /* CSS 2.1 has no overflow-wrap: the native renderer may overflow this line. The in-browser renderer wraps it. */
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+.rows th {
+  font-size: 7.5pt;
+  background-color: #eeeeee;
+}
+.rows td {
+  font-size: 8pt;
+}
+.rows tr {
+  page-break-inside: avoid;
+}
+.rows thead {
+  display: table-header-group;
+}
+.rows .c-num {
+  text-align: right;
+  white-space: nowrap;
+}

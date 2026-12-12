@@ -1,0 +1,54 @@
+{{!-- Formal letter. Root object: Contact. Edit the body paragraphs for your own use. --}}
+<div class="od-header">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-brand">
+        {{#if $Brand.LogoUrl}}{{image $Brand.LogoUrl}}{{else}}<span class="company" style="color: {{$Brand.PrimaryColor}}">{{$Brand.CompanyName}}</span>{{/if}}
+      </td>
+      <td class="chrome-right">
+        <div class="strong">{{$Org.Name}}</div>
+        {{#if $Org.Street}}<div class="lines">{{$Org.Street}}</div>{{/if}}
+        {{#if $Org.City}}<div>{{$Org.City}} {{$Org.PostalCode}}</div>{{/if}}
+        {{#if $Org.Country}}<div>{{$Org.Country}}</div>{{/if}}
+        {{#if $Org.Phone}}<div>{{$Org.Phone}}</div>{{/if}}
+      </td>
+    </tr>
+  </table>
+  <div class="rule" style="border-top: 2px solid {{$Brand.PrimaryColor}}"></div>
+</div>
+<div class="od-footer">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-left">{{$Org.Name}}</td>
+      <td class="chrome-right">Page <span class="od-page"></span> of <span class="od-pages"></span></td>
+    </tr>
+  </table>
+</div>
+
+<div class="doc" style="color: {{$Brand.TextColor}}">
+  <div class="date">{{date $Today "d MMMM yyyy"}}</div>
+
+  <div class="address">
+    <div class="strong">{{Name}}</div>
+    {{#if Title}}<div>{{Title}}</div>{{/if}}
+    {{#if Account.Name}}<div>{{Account.Name}}</div>{{/if}}
+    {{#if MailingStreet}}<div class="lines">{{MailingStreet}}</div>{{/if}}
+    {{#if MailingCity}}<div>{{MailingCity}}{{#if MailingState}}, {{MailingState}}{{/if}} {{MailingPostalCode}}</div>{{/if}}
+    {{#if MailingCountry}}<div>{{upper MailingCountry}}</div>{{/if}}
+  </div>
+
+  <p class="salutation">{{#if Salutation}}Dear {{Salutation}} {{LastName}},{{else}}{{#if FirstName}}Dear {{FirstName}} {{LastName}},{{else}}Dear {{LastName}},{{/if}}{{/if}}</p>
+
+  <p class="subject">Your account with {{default Account.Name "us"}}</p>
+
+  <p>Thank you for your continued custom. I am writing to confirm the arrangements we discussed and to set out the next steps.</p>
+  <p>Please review the details enclosed with this letter. If anything is unclear, or if you would like to change an arrangement, reply to this letter or contact me directly and I will be glad to help.</p>
+  <p>We value our relationship with {{default Account.Name "you"}} and look forward to working with you in the year ahead.</p>
+
+  <p class="closing">Yours sincerely,</p>
+  <div class="signature-space"></div>
+  <div class="strong">{{$User.Name}}</div>
+  {{#if $User.Title}}<div>{{$User.Title}}</div>{{/if}}
+  <div>{{$Org.Name}}</div>
+  {{#if $User.Email}}<div>{{$User.Email}}</div>{{/if}}
+</div>

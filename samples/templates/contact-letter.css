@@ -1,0 +1,65 @@
+/* Formal letter. CSS 2.1 only: block layout and one table, no flex, no grid. */
+
+.od-header,
+.od-footer {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 8.5pt;
+  color: #5c5c5c;
+}
+.chrome {
+  width: 100%;
+  border-collapse: collapse;
+}
+.chrome td {
+  vertical-align: top;
+  padding: 0;
+}
+.chrome-right {
+  text-align: right;
+}
+.chrome-brand img {
+  height: 14mm;
+}
+.company {
+  font-size: 16pt;
+  font-weight: bold;
+}
+.rule {
+  height: 0;
+  margin-top: 3mm;
+}
+.strong {
+  font-weight: bold;
+}
+.lines {
+  white-space: pre-line;
+}
+
+.doc {
+  font-family: Georgia, "Times New Roman", Times, serif;
+  font-size: 11pt;
+  line-height: 1.5;
+  color: #181818;
+}
+.doc p {
+  margin: 0 0 4mm 0;
+}
+.date {
+  margin-bottom: 10mm;
+}
+.address {
+  margin-bottom: 10mm;
+}
+.salutation {
+  margin-bottom: 4mm;
+}
+.subject {
+  font-weight: bold;
+}
+.closing {
+  margin-top: 8mm;
+  margin-bottom: 0;
+}
+.signature-space {
+  height: 18mm;
+}

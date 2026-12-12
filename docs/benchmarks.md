@@ -1,0 +1,222 @@
+# Benchmarks
+
+Status: targets set 12 December 2026, before the renderer was measured end to end. Competitor figures and their sources are in [competitors.md](competitors.md) (source ids `S1` to `S24`). Read them with the same tags:
+
+- **[V]** vendor-published, **[C]** community-reported (unverified), **[E]** our estimate.
+- **Measured** means we ran it, on the date and setup given.
+
+Most vendors publish no performance figures at all. Where a number is missing, the target is set against the closest published limit or a reviewer's report, and the method below says how to measure the competitor ourselves if we want a head-to-head. A target is a number to beat, not a promise. If a measurement misses its target, change the product or change the target in the same pull request, with the reason.
+
+## How to measure, in general
+
+- Use a fresh scratch org (`config/project-scratch-def.json`, Developer edition) with the package deployed and the demo data loaded: `scripts/seed/seed-demo-data.apex`. Scripts and commands are in [scripts/bench/README.md](../scripts/bench/README.md).
+- One run discards the first (cold) result, then takes at least 5 measured runs. Report the **median** and **p95** (nearest rank). Report the cold run separately where it matters.
+- Record: date, org edition, API version, package build or commit, browser and version, machine, and network (location and speed). Do not compare numbers taken on different setups.
+- Never put an org Id, a login URL or customer data in a result.
+- Competitor trials: use the same Developer org and the same quote shape (see [the demo quote](#the-reference-document)). Record the product version.
+
+## The reference document
+
+All document benchmarks use the `Opportunity Quote` sample (`samples/templates/opportunity-quote`) merged against the demo data (`[OD Demo] Quote N lines`):
+
+| Scenario      | Record                       | Line items | Pages (estimate) |
+| ------------- | ---------------------------- | ---------- | ---------------- |
+| 1-page quote  | `[OD Demo] Quote 1 line`     | 1          | 1                |
+| 10-page quote | `[OD Demo] Quote 150 lines`  | 150        | 10               |
+| Large quote   | `[OD Demo] Quote 200 lines`  | 200        | 13               |
+| Stress quote  | `[OD Demo] Quote 1000 lines` | 1,000      | 60               |
+
+Page counts are **[E]** from rendering the sample in headless Chrome with a mock merge on 12 December 2026 (150 lines gave 10 pages, 200 gave 13, 1,000 gave 60). The real count depends on the renderer. Record the `data-pages` value the component reports and, if the 150-line quote is not 10 pages, pick the line count that is and say so in the results.
+
+## Metrics
+
+### 1. Time to first document from install
+
+| Competitor     | Figure                                                                                                                                    |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Conga Composer | n/p. Free trial "with setup help" and a subscription [V S1]. A solution needs a template, queries and a button [C S7]                     |
+| PDF Butler     | n/p. 30-day trial "with guided help at the start". Setup steps: permissions, templates, field mapping, automation rules, test run [C S13] |
+| S-Docs, Nintex | n/p                                                                                                                                       |
+
+No vendor publishes a time. Both leaders need a Word template built and fields mapped before the first document, so we expect them to take well over ten minutes. **[E]**, unmeasured.
+
+**Target:** 5 minutes or less from "package install finished" to "first PDF saved in Files", with 8 clicks or fewer, using a bundled sample template.
+
+**Method:**
+
+1. Fresh Developer Edition org. Install the package (unmanaged or managed build under test). Start the stopwatch when the installer reports success.
+2. Assign the **Open Documents Admin** permission set. Open the **Open Documents** app. On the home page, install the sample templates.
+3. Open an Opportunity with line items. Click **Generate Document**, pick **Opportunity Quote**, click **Generate**.
+4. Stop when the PDF appears in the record's Files.
+5. Screen-record each run. Count clicks and screens. Do 3 runs in 3 fresh orgs and report the median time and the click count.
+6. Optional head-to-head: do the same with a Conga Composer trial and a PDF Butler trial, starting from the same moment. Include the time to build or import their first template, since our samples come with the package.
+
+### 2. Click-to-PDF latency
+
+The time from clicking **Generate** to the PDF being saved and ready to open.
+
+| Competitor     | Figure                                                                                                                                                                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Conga Composer | None published. Reviewers: proposal generation "about ten to twenty seconds" [C S12 PeerSpot]; "a few seconds" once a template is set [C S12 TrustRadius]; sluggish for large multi-page documents and at peak hours [C S12 AWS Marketplace, Capterra] |
+| PDF Butler     | n/p                                                                                                                                                                                                                                                    |
+| S-Docs, Nintex | n/p. Nintex runs automated jobs through a first-in, first-out queue [C S20]                                                                                                                                                                            |
+
+**Target (median, warm, in-browser renderer):**
+
+| Scenario      | Target      |
+| ------------- | ----------- |
+| 1-page quote  | 2 s or less |
+| 10-page quote | 6 s or less |
+
+Rationale **[E]**: the only reported Composer figure is 10 to 20 seconds for a proposal. Halving the low end of that gives a number we can defend.
+
+**Method:**
+
+1. Seed the demo data and activate the Opportunity Quote template in the test org.
+2. Run `node scripts/bench/bench-browser.mjs --org <alias> --record-name "<record>" --template "Opportunity Quote" --runs 10 --warmup 1` for each scenario. It logs in headlessly, reloads the record page for each run, clicks **Generate** and waits for `data-od-state="done"`.
+3. `summary.clickToDoneMs` is the click-to-PDF latency, measured in the script. `summary.steps.merge`, `render`, `save` and `total` are the component's own step timings (selector contract in [contracts.md](contracts.md)).
+4. Report median and p95 for the click-to-done time and for each step, and the `data-pages` value.
+5. Server-side check for the same record: `ODMergeService` returns `queryMs`, `mergeMs`, `cpuMs` and `heapBytes`. Record them for the 1-page and 10-page quotes. CPU must stay under 10,000 ms and heap under 10 MB (synchronous limits; see below).
+6. Run with the native renderer (`generateNative`) too and report both. They have different trade-offs, so show both.
+7. Competitor trial: time with a stopwatch from the click to the file appearing, 10 runs, same record shape. Say so when the competitor figure was measured by hand.
+
+**Measured so far (baseline only, not the product):** native renderer, `Blob.toPdf`, an inlined minimal merge, scratch Developer org, median of 3 transactions, 12 December 2026:
+
+| Lines | Total CPU ms | Total wall ms | Merge CPU ms | PDF bytes | Heap bytes |
+| ----- | ------------ | ------------- | ------------ | --------- | ---------- |
+| 1     | 402          | 449           | 2            | 2,159     | 6,237      |
+| 25    | 85           | 100           | 14           | 6,964     | 19,843     |
+| 200   | 346          | 374           | 56           | 42,303    | 105,509    |
+| 1,000 | 625          | 662           | 264          | 202,774   | 499,487    |
+
+The 1-line row includes the renderer's warm-up (about 0.4 s). A warm render of a tiny document cost about 8 ms of CPU each over 20 documents. This baseline uses a simpler template than the sample quote, so treat it as a floor for the native path and replace it with `ODMergeService` numbers once that exists. It uses the same limits as production: 10,000 ms CPU and 10,000,000 bytes of heap in a synchronous transaction (`Limits.getLimitCpuTime()` and `Limits.getLimitHeapSize()` in the scratch org).
+
+### 3. Bulk throughput (documents per minute)
+
+| Competitor                     | Figure                                                                                                                            |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| Salesforce Document Generation | 2,500 documents per hour per org for files under 1 MB, which is about 42 per minute [V S23]                                       |
+| Conga Batch                    | Per run: 200 records consolidated, 1,000 distributed [V S4 excerpt]. Throughput n/p                                               |
+| PDF Butler BULK Butler         | Recommended batch size 5 to 10. 25 records in non-production. Over 50 documents use Batch Backend. Throughput n/p [V S15 excerpt] |
+| S-Docs                         | About 200 records per mass merge, set by governor limits [V S18]. Throughput n/p                                                  |
+| Nintex DocGen                  | No document-count limit published, but a run over 15 minutes fails [V S21, old]. Throughput n/p                                   |
+
+The only derivable rate is Salesforce's own, about 42 per minute.
+
+**Target:** at least **120 documents per minute** (7,200 per hour, nearly three times Salesforce's published hourly limit) for 1-page quotes with the native renderer through `ODBatchGenerate`, sustained over a 1,000-record run with no failures. For the hosted renderer, at least 60 per minute. **[E]**: warm native rendering cost about 8 ms of CPU per tiny document in our baseline, so rendering is not the constraint. The limits that will bind are the batch scope, ContentVersion inserts and how many batch jobs Salesforce runs at once.
+
+**Method:**
+
+1. Create 1,000 Opportunities that each have 5 line items (copy `[OD Demo] Quote 5 lines`, or insert from a script, using the `[OD Demo]` prefix so cleanup finds them).
+2. Start `ODBatchGenerate` with the Opportunity Quote template, scope 20 (and again with scope 1, 5 and 10 to see the effect), for all 1,000 records.
+3. Throughput = 1,000 divided by the minutes between the first `Document_Generation__c.CreatedDate` and the last record reaching `Succeeded`. Query both from `Document_Generation__c`.
+4. Report documents per minute, failures, and the p95 per-document `Duration_ms__c`. Note the org's batch queue position at the start, because other jobs affect the result.
+5. Repeat three times on different days (queue and platform load vary). Report the median run and the spread.
+6. Competitor trial: use the same 1,000 records and each product's batch tool at the documented batch size.
+
+### 4. Max line items
+
+| Competitor                      | Figure                                                                                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Conga Composer 8                | 5,000 rows per report; per query 5,000 (Business) or 25,000 (Enterprise); per solution 25,000 or 50,000 [V S3 excerpt]                      |
+| Conga Composer 7                | 1,500 rows per report [V excerpt]                                                                                                           |
+| S-Docs                          | PDF: no row limit published; response under 15 MB and PDF under 60 MB [V S18]. DOCX or PPTX uploads: 10 related lists, 20 pages out [V S18] |
+| PDF Butler, Nintex              | n/p                                                                                                                                         |
+| Open Documents today (contract) | 2,000 rows per child relationship, with a warning on truncation [contracts.md]                                                              |
+
+**Target:** render **5,000 line items** correctly in one document, in-browser and native, with no truncation and no limit error, matching Conga's per-report limit. This needs the 2,000-row cap in `contracts.md` raised to a setting with a default of 5,000.
+
+Headroom **[E]**: in the baseline above, 1,000 lines used about 0.5 MB of heap and 264 ms of merge CPU in the native path, and scaled roughly linearly (200 lines: 56 ms; 1,000 lines: 264 ms). Five thousand lines would be about 2.5 MB and 1.3 s of CPU, well inside 10 MB and 10 s, but the data-resolver tree and the HTML string add to it. Measure it.
+
+**Method:**
+
+1. Add a stress Opportunity with N line items. Use the seed script's pattern (`Quote 1000 lines`), inserting in chunks of 200, and raise N through 1,000, 2,000, 5,000, 10,000 (insert more than one batch of 5,000 per script run).
+2. Generate the Opportunity Quote with both renderers. Record: whether it completes, `warnings` (truncation), `cpuMs`, `heapBytes`, HTML size, PDF size, pages, click-to-done time.
+3. Verify the last row of the PDF is line N (open the PDF and check the last row and the total).
+4. The **max line items** result is the largest N that completes, is not truncated and stays under 80% of the CPU and heap limits.
+
+### 5. Max document size
+
+| Competitor                      | Figure                                                                                                                       |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Conga Composer 8                | Template 10 MB; aggregate output 40 MB; templates per operation 20 or 40 [V S3 excerpt]. Mail Merge output 40 MB [V excerpt] |
+| S-Docs                          | PDF up to 60 MB, response under 15 MB, images up to 30 MB in total. DOCX or PPTX via Jobs about 120 KB [V S18]               |
+| Salesforce Document Generation  | PDF up to 10 MB standard; 10 to 200 MB only for large-file generation with extra licences, at 50 documents per hour [V S23]  |
+| PDF Butler, Nintex              | n/p                                                                                                                          |
+| Open Documents today (contract) | PDFs up to 3 MB through `complete`; larger through `odDocify.uploadPdf` and `completeUploaded` [contracts.md]                |
+
+**Target:** generate and save a **40 MB** PDF, matching Conga's aggregate output limit, with the in-browser renderer, without the browser tab crashing. 40 MB must go through the upload path, not the 3 MB path.
+
+**Method:**
+
+1. Build a document that reaches the size: line items (the stress quote) and large images (`{{image}}` with a ContentVersion Id of a multi-megabyte picture) until the PDF is about 5, 10, 20, 40 and 60 MB.
+2. Generate each in-browser. Record: PDF bytes, whether it saves (`Succeeded`), whether it opens from Files, click-to-done time, peak browser memory (Chrome task manager or `performance.measureUserAgentSpecificMemory()`), and which path was used (`complete` or `completeUploaded`).
+3. The result is the largest PDF that saves and opens correctly. Report the memory used at that size, because memory is the realistic ceiling in a browser.
+4. Check separately that the merged HTML that Apex returns to the browser stays under the Lightning response limit (about 4 MB; our estimate from the contract). The stress quote's HTML was about 216 KB for 1,000 lines in the baseline, so about 18,000 lines would reach 4 MB **[E]**; image-heavy templates reach it sooner unless images are fetched in the browser.
+
+### 6. Engine download size
+
+Competitors render on a server (Conga, PDF Butler, Nintex) or inside Apex (S-Docs), so none sends a rendering engine to the user's browser. For them the comparable figure is bytes that reach the browser for a document, which is the finished file. This metric exists because our in-browser renderer is the one thing we ship that they do not.
+
+| Competitor                        | Figure                                                                                                                                                                                    |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Conga, PDF Butler, Nintex, S-Docs | No client-side engine. Download is the output file only                                                                                                                                   |
+| Open Documents today              | Static resources in the working tree on 12 December 2026: `odDocify.resource` 4,316,149 bytes and `odDocifyFonts.resource` 455,731 bytes, about 4.77 MB together (on-disk size; measured) |
+
+**Target:**
+
+- First load (cold cache): at most **5 MB transferred** for the engine and fonts together, and under 4 s on a 50 Mbit/s connection **[E]**.
+- Later loads: 0 bytes (served from the browser cache) and `engineInfo().loadMs` of 1 s or less.
+- No engine download on pages that do not generate (the engine loads on first use, not on page load).
+
+**Method:**
+
+1. Fresh browser profile, cache disabled for the first run. Open a record page that hosts `odGenerateDocument`, but do not click anything. Record the bytes transferred for `/resource/odDocify*` in the network panel (Playwright: sum `response.body().length` for URLs containing `/resource/`). It should be 0 here.
+2. Click **Generate**. Record the bytes transferred for the engine and fonts (transfer size, not on-disk size) and `engineInfo().loadMs`.
+3. Reload and generate again with the cache enabled. Record bytes (expect 0) and `loadMs`.
+4. Report the on-disk size of `vendor/docify/` and the static resources at the commit tested.
+
+### 7. Data that leaves the org
+
+| Competitor                     | Figure                                                                                                                                                                                          |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Conga Composer                 | Not stated by Conga on the pages read [V S2]. **[E]**: merged data goes to Conga's cloud. A credential-store incident in November 2026 led Salesforce to disable the Conga connected app [C S6] |
+| PDF Butler                     | Callout from Salesforce to PDF Butler [V S16 excerpt]. In memory, nothing stored, per the vendor [C S13, S14]                                                                                   |
+| Nintex DocGen                  | Back-end engine run by Nintex. In memory for the request, purged afterwards [V S22 excerpt]                                                                                                     |
+| S-Docs                         | None. Native, processed only in the org [V S17]                                                                                                                                                 |
+| Salesforce Document Generation | None (platform feature)                                                                                                                                                                         |
+
+**Target:** **0 bytes of record data leave the org** on the default paths (in-browser and native renderers), proven by network capture. For the hosted renderer (opt-in): the request body is the merged HTML only, it is never stored, and it is logged as exactly one callout per document.
+
+**Method:**
+
+1. Open a record page with the component, start a network capture (Playwright `page.on("request")`, or the browser's network panel), and generate the Opportunity Quote with the in-browser renderer.
+2. List every request host during the run. Pass: every host is a Salesforce domain of the org (`*.salesforce.com`, `*.force.com`, `*.salesforce-sites.com`, the org's `*.my.salesforce.com`), and the total bytes sent to any other host is **0**.
+3. Native path: run `generateNative` and read `Limits.getCallouts()` in the transaction (or the debug log). Pass: 0 callouts.
+4. Hosted path: with `Hosted_Renderer_Enabled__c` on, record the callout count (1 per document) and the request body size (the merged HTML). Pass: only the configured Named Credential host receives anything, and nothing is written back to the hosted service's disk (a statement we can only back with the renderer's own tests).
+5. Competitor trial: repeat step 1 against a trial of each product, from a record page, and list hosts and bytes sent. Where the merge is server-side, capture it from Salesforce's side with the debug log's callout lines, since the browser will not see it.
+
+## Results
+
+Fill in the **Open Documents** column from the measurements above. Leave a cell blank until it is measured. Competitor figures are the best published number found (see the sections above for sources and tags).
+
+| Metric                       | Scenario                     | Best competitor figure                                      | Target                                   | Open Documents | Measured on (date, org, build) | Notes |
+| ---------------------------- | ---------------------------- | ----------------------------------------------------------- | ---------------------------------------- | -------------- | ------------------------------ | ----- |
+| Time to first document       | Install to first PDF         | n/p                                                         | 5 min or less, 8 clicks or fewer         |                |                                |       |
+| Click-to-PDF latency, median | 1-page quote (1 line)        | Composer: 10 to 20 s for a proposal [C S12]                 | 2 s or less                              |                |                                |       |
+| Click-to-PDF latency, p95    | 1-page quote (1 line)        | n/p                                                         | 4 s or less                              |                |                                |       |
+| Click-to-PDF latency, median | 10-page quote (150 lines)    | Composer: 10 to 20 s for a proposal [C S12]                 | 6 s or less                              |                |                                |       |
+| Click-to-PDF latency, p95    | 10-page quote (150 lines)    | n/p                                                         | 10 s or less                             |                |                                |       |
+| Bulk throughput              | 1,000 quotes, native         | Salesforce Document Generation: about 42 per minute [V S23] | 120 per minute or more                   |                |                                |       |
+| Bulk throughput              | 1,000 quotes, hosted         | n/p                                                         | 60 per minute or more                    |                |                                |       |
+| Max line items               | One document, both renderers | Composer 8: 5,000 per report [V S3 excerpt]                 | 5,000 or more                            |                |                                |       |
+| Max document size            | In-browser                   | Composer 8: 40 MB aggregate output [V S3 excerpt]           | 40 MB or more                            |                |                                |       |
+| Engine download size         | Cold cache, on first use     | No competitor ships a client engine                         | 5 MB or less; 0 on warm loads            |                |                                |       |
+| Data that leaves the org     | In-browser and native        | S-Docs and Salesforce: none. Others: vendor cloud           | 0 bytes to non-Salesforce hosts          |                |                                |       |
+| Data that leaves the org     | Hosted renderer (opt-in)     | PDF Butler, Nintex: merged data, in memory                  | Merged HTML only, 1 callout per document |                |                                |       |
+
+## Salesforce limits that bound these numbers
+
+From the scratch org, API 68.0, measured on 12 December 2026 (`Limits.getLimitCpuTime()`, `Limits.getLimitHeapSize()` in a synchronous anonymous transaction): CPU 10,000 ms, heap 10,000,000 bytes. A third party also reports that Salesforce raised asynchronous heap to 25 MB in Winter '27 [C]; confirm in the current Apex limits documentation before relying on it. The contract's note that a Lightning request carries about 4 MB of base64 is our working assumption and is not re-verified here.
+
+An uncatchable `System.LimitException` aborts a whole transaction, so `scripts/bench/run-native.mjs` runs each size in its own transaction.
