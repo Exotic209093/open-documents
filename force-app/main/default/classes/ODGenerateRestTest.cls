@@ -17,71 +17,79 @@ private class ODGenerateRestTest {
 
   @IsTest
   static void generatesByNameIdOrUrl() {
-    Account a = new Account(Name = 'Rest Co');
-    insert a;
-    Document_Template__c t = ODTestFactory.template(
-      'Rest Quote',
-      'Account',
-      '<p>{{Name}}</p>'
-    );
-    ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Rest Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Rest Quote',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
 
-    Map<String, Object> byName = call(
-      '/services/apexrest/opendocs/v1/generate',
-      '{"templateName":"Rest Quote","recordId":"' +
-        a.Id +
-        '","fileName":"api","attachToRecord":true}'
-    );
-    Assert.areEqual(200, byName.get('_status'));
-    Assert.areEqual(true, byName.get('success'));
-    Assert.isNotNull(byName.get('contentDocumentId'));
+      Map<String, Object> byName = call(
+        '/services/apexrest/opendocs/v1/generate',
+        '{"templateName":"Rest Quote","recordId":"' +
+          a.Id +
+          '","fileName":"api","attachToRecord":true}'
+      );
+      Assert.areEqual(200, byName.get('_status'));
+      Assert.areEqual(true, byName.get('success'));
+      Assert.isNotNull(byName.get('contentDocumentId'));
 
-    Map<String, Object> byId = call(
-      '/services/apexrest/opendocs/v1/generate',
-      '{"templateId":"' + t.Id + '","recordId":"' + a.Id + '"}'
-    );
-    Assert.areEqual(200, byId.get('_status'));
+      Map<String, Object> byId = call(
+        '/services/apexrest/opendocs/v1/generate',
+        '{"templateId":"' + t.Id + '","recordId":"' + a.Id + '"}'
+      );
+      Assert.areEqual(200, byId.get('_status'));
 
-    Map<String, Object> byUrl = call(
-      '/services/apexrest/opendocs/v1/generate/Rest%20Quote',
-      '{"recordId":"' + a.Id + '"}'
-    );
-    Assert.areEqual(200, byUrl.get('_status'), String.valueOf(byUrl));
-    Assert.areEqual(
-      3,
-      [SELECT COUNT() FROM Document_Generation__c WHERE Status__c = 'Succeeded']
-    );
+      Map<String, Object> byUrl = call(
+        '/services/apexrest/opendocs/v1/generate/Rest%20Quote',
+        '{"recordId":"' + a.Id + '"}'
+      );
+      Assert.areEqual(200, byUrl.get('_status'), String.valueOf(byUrl));
+      Assert.areEqual(
+        3,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Status__c = 'Succeeded'
+        ]
+      );
+    }
   }
 
   @IsTest
   static void rejectsBadRequests() {
-    Account a = new Account(Name = 'Bad Co');
-    insert a;
-    Assert.areEqual(
-      400,
-      call('/services/apexrest/opendocs/v1/generate', '[1,2]').get('_status')
-    );
-    Assert.areEqual(
-      400,
-      call(
-          '/services/apexrest/opendocs/v1/generate',
-          '{"templateName":"X","recordId":"nope"}'
-        )
-        .get('_status')
-    );
-    Map<String, Object> missing = call(
-      '/services/apexrest/opendocs/v1/generate',
-      null
-    );
-    Assert.areEqual(400, missing.get('_status'));
-    Assert.isTrue(
-      ((String) missing.get('message')).contains('Provide recordId')
-    );
-    Map<String, Object> notFound = call(
-      '/services/apexrest/opendocs/v1/generate',
-      '{"templateName":"Nope","recordId":"' + a.Id + '"}'
-    );
-    Assert.areEqual(422, notFound.get('_status'));
-    Assert.areEqual(false, notFound.get('success'));
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Bad Co');
+      insert a;
+      Assert.areEqual(
+        400,
+        call('/services/apexrest/opendocs/v1/generate', '[1,2]').get('_status')
+      );
+      Assert.areEqual(
+        400,
+        call(
+            '/services/apexrest/opendocs/v1/generate',
+            '{"templateName":"X","recordId":"nope"}'
+          )
+          .get('_status')
+      );
+      Map<String, Object> missing = call(
+        '/services/apexrest/opendocs/v1/generate',
+        null
+      );
+      Assert.areEqual(400, missing.get('_status'));
+      Assert.isTrue(
+        ((String) missing.get('message')).contains('Provide recordId')
+      );
+      Map<String, Object> notFound = call(
+        '/services/apexrest/opendocs/v1/generate',
+        '{"templateName":"Nope","recordId":"' + a.Id + '"}'
+      );
+      Assert.areEqual(422, notFound.get('_status'));
+      Assert.areEqual(false, notFound.get('success'));
+    }
   }
 }

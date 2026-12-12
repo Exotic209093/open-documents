@@ -2,70 +2,78 @@
 private class ODGenerateDocumentActionTest {
   @IsTest
   static void generatesForTwoHundredRecordsInBulk() {
-    List<Account> accs = ODTestFactory.accounts(200);
-    ODTestFactory.template('Invoice', 'Account', '<h1>{{Name}}</h1>');
-    ODTestFactory.FakeRenderer fake = new ODTestFactory.FakeRenderer();
-    ODGenerationService.rendererOverride = fake;
-    List<ODGenerateDocumentAction.Input> inputs = new List<ODGenerateDocumentAction.Input>();
-    for (Account a : accs) {
-      ODGenerateDocumentAction.Input i = new ODGenerateDocumentAction.Input();
-      i.templateName = 'Invoice';
-      i.recordId = a.Id;
-      inputs.add(i);
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(200);
+      ODTestFactory.template('Invoice', 'Account', '<h1>{{Name}}</h1>');
+      ODTestFactory.FakeRenderer fake = new ODTestFactory.FakeRenderer();
+      ODGenerationService.rendererOverride = fake;
+      List<ODGenerateDocumentAction.Input> inputs = new List<ODGenerateDocumentAction.Input>();
+      for (Account a : accs) {
+        ODGenerateDocumentAction.Input i = new ODGenerateDocumentAction.Input();
+        i.templateName = 'Invoice';
+        i.recordId = a.Id;
+        inputs.add(i);
+      }
+      Test.startTest();
+      List<ODGenerateDocumentAction.Output> outs = ODGenerateDocumentAction.generate(
+        inputs
+      );
+      Test.stopTest();
+      Assert.areEqual(200, outs.size());
+      for (ODGenerateDocumentAction.Output o : outs) {
+        Assert.isTrue(o.success, o.message);
+        Assert.isNotNull(o.contentDocumentId);
+        Assert.isNotNull(o.contentVersionId);
+        Assert.isNotNull(o.generationId);
+        Assert.isTrue(o.downloadUrl.contains(o.contentDocumentId));
+      }
+      Assert.areEqual(200, fake.calls);
+      Assert.areEqual(
+        200,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Status__c = 'Succeeded'
+        ]
+      );
     }
-    Test.startTest();
-    List<ODGenerateDocumentAction.Output> outs = ODGenerateDocumentAction.generate(
-      inputs
-    );
-    Test.stopTest();
-    Assert.areEqual(200, outs.size());
-    for (ODGenerateDocumentAction.Output o : outs) {
-      Assert.isTrue(o.success, o.message);
-      Assert.isNotNull(o.contentDocumentId);
-      Assert.isNotNull(o.contentVersionId);
-      Assert.isNotNull(o.generationId);
-      Assert.isTrue(o.downloadUrl.contains(o.contentDocumentId));
-    }
-    Assert.areEqual(200, fake.calls);
-    Assert.areEqual(
-      200,
-      [SELECT COUNT() FROM Document_Generation__c WHERE Status__c = 'Succeeded']
-    );
   }
 
   @IsTest
   static void nativeRenderWithFileNameAndNoAttach() {
-    Account a = new Account(Name = 'Action Co');
-    insert a;
-    Document_Template__c t = ODTestFactory.template(
-      'Letter',
-      'Account',
-      '<p>{{Name}}</p>'
-    );
-    ODGenerateDocumentAction.Input i = new ODGenerateDocumentAction.Input();
-    i.templateId = t.Id;
-    i.recordId = a.Id;
-    i.fileName = 'Welcome';
-    i.attachToRecord = false;
-    ODGenerateDocumentAction.Output o = ODGenerateDocumentAction.generate(
-      new List<ODGenerateDocumentAction.Input>{ i }
-    )[0];
-    Assert.isTrue(o.success, o.message);
-    ContentVersion cv = [
-      SELECT PathOnClient, FirstPublishLocationId
-      FROM ContentVersion
-      WHERE Id = :o.contentVersionId
-    ];
-    Assert.areEqual('Welcome.pdf', cv.PathOnClient);
-    Assert.areNotEqual(a.Id, cv.FirstPublishLocationId);
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Action Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Letter',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODGenerateDocumentAction.Input i = new ODGenerateDocumentAction.Input();
+      i.templateId = t.Id;
+      i.recordId = a.Id;
+      i.fileName = 'Welcome';
+      i.attachToRecord = false;
+      ODGenerateDocumentAction.Output o = ODGenerateDocumentAction.generate(
+        new List<ODGenerateDocumentAction.Input>{ i }
+      )[0];
+      Assert.isTrue(o.success, o.message);
+      ContentVersion cv = [
+        SELECT PathOnClient, FirstPublishLocationId
+        FROM ContentVersion
+        WHERE Id = :o.contentVersionId
+      ];
+      Assert.areEqual('Welcome.pdf', cv.PathOnClient);
+      Assert.areNotEqual(a.Id, cv.FirstPublishLocationId);
 
-    ODGenerateDocumentAction.Input bad = new ODGenerateDocumentAction.Input();
-    bad.templateName = 'Missing';
-    bad.recordId = a.Id;
-    ODGenerateDocumentAction.Output failed = ODGenerateDocumentAction.generate(
-      new List<ODGenerateDocumentAction.Input>{ bad }
-    )[0];
-    Assert.isFalse(failed.success);
-    Assert.isTrue(failed.message.contains('was not found'));
+      ODGenerateDocumentAction.Input bad = new ODGenerateDocumentAction.Input();
+      bad.templateName = 'Missing';
+      bad.recordId = a.Id;
+      ODGenerateDocumentAction.Output failed = ODGenerateDocumentAction.generate(
+        new List<ODGenerateDocumentAction.Input>{ bad }
+      )[0];
+      Assert.isFalse(failed.success);
+      Assert.isTrue(failed.message.contains('was not found'));
+    }
   }
 }

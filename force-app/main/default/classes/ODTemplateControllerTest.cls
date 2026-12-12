@@ -4,135 +4,148 @@ private class ODTemplateControllerTest {
 
   @IsTest
   static void createEditPublishLifecycle() {
-    Id tid = ODTemplateController.createTemplate(
-      ' Quote ',
-      'opportunity',
-      'Letter',
-      'Landscape'
-    );
-    Document_Template__c t = [
-      SELECT
-        Name,
-        Root_Object__c,
-        Page_Size__c,
-        Orientation__c,
-        Active__c,
-        Active_Version__c
-      FROM Document_Template__c
-      WHERE Id = :tid
-    ];
-    Assert.areEqual('Quote', t.Name);
-    Assert.areEqual('Opportunity', t.Root_Object__c);
-    Assert.areEqual('Letter', t.Page_Size__c);
-    Assert.areEqual('Landscape', t.Orientation__c);
-    Assert.isTrue(t.Active__c);
-    Assert.isNull(t.Active_Version__c);
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        ' Quote ',
+        'opportunity',
+        'Letter',
+        'Landscape'
+      );
+      Document_Template__c t = [
+        SELECT
+          Name,
+          Root_Object__c,
+          Page_Size__c,
+          Orientation__c,
+          Active__c,
+          Active_Version__c
+        FROM Document_Template__c
+        WHERE Id = :tid
+      ];
+      Assert.areEqual('Quote', t.Name);
+      Assert.areEqual('Opportunity', t.Root_Object__c);
+      Assert.areEqual('Letter', t.Page_Size__c);
+      Assert.areEqual('Landscape', t.Orientation__c);
+      Assert.isTrue(t.Active__c);
+      Assert.isNull(t.Active_Version__c);
 
-    ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
-      tid
-    );
-    Assert.areEqual('Quote', d.template.name);
-    Assert.areEqual(1, d.draft.versionNumber);
-    Assert.areEqual(ODTemplateController.STARTER_BODY, d.draft.bodyHtml);
-    Assert.areEqual(0, d.versions.size());
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        tid
+      );
+      Assert.areEqual('Quote', d.template.name);
+      Assert.areEqual(1, d.draft.versionNumber);
+      Assert.areEqual(ODTemplateController.STARTER_BODY, d.draft.bodyHtml);
+      Assert.areEqual(0, d.versions.size());
 
-    Id draftId = ODTemplateController.saveDraft(
-      tid,
-      '<h1>{{Name}}</h1>{{#each OpportunityLineItems}}{{Quantity}}{{/each}}',
-      'h1{}'
-    );
-    Assert.areEqual(d.draft.id, draftId, 'updates the existing draft');
-    Id v1 = ODTemplateController.publish(draftId);
-    Document_Template_Version__c pub = [
-      SELECT Status__c, Published_Date__c, Query_Tree__c
-      FROM Document_Template_Version__c
-      WHERE Id = :v1
-    ];
-    Assert.areEqual('Published', pub.Status__c);
-    Assert.isNotNull(pub.Published_Date__c);
-    ODQueryPlanner.Plan plan = (ODQueryPlanner.Plan) JSON.deserialize(
-      pub.Query_Tree__c,
-      ODQueryPlanner.Plan.class
-    );
-    Assert.areEqual('Opportunity', plan.objectName);
-    Assert.areEqual('OpportunityLineItems', plan.children[0].relationshipName);
-    Assert.areEqual(
-      v1,
-      [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :tid]
-      .Active_Version__c
-    );
-
-    Id draft2 = ODTemplateController.saveDraft(tid, '<h2>{{Name}}</h2>', null);
-    Assert.areNotEqual(v1, draft2, 'a new draft after publishing');
-    Assert.areEqual(
-      2,
-      [
-        SELECT Version_Number__c
+      Id draftId = ODTemplateController.saveDraft(
+        tid,
+        '<h1>{{Name}}</h1>{{#each OpportunityLineItems}}{{Quantity}}{{/each}}',
+        'h1{}'
+      );
+      Assert.areEqual(d.draft.id, draftId, 'updates the existing draft');
+      Id v1 = ODTemplateController.publish(draftId);
+      Document_Template_Version__c pub = [
+        SELECT Status__c, Published_Date__c, Query_Tree__c
         FROM Document_Template_Version__c
-        WHERE Id = :draft2
-      ]
-      .Version_Number__c
-    );
-    ODTemplateController.publish(draft2);
-    Assert.areEqual(
-      'Archived',
-      [SELECT Status__c FROM Document_Template_Version__c WHERE Id = :v1]
-      .Status__c
-    );
+        WHERE Id = :v1
+      ];
+      Assert.areEqual('Published', pub.Status__c);
+      Assert.isNotNull(pub.Published_Date__c);
+      ODQueryPlanner.Plan plan = (ODQueryPlanner.Plan) JSON.deserialize(
+        pub.Query_Tree__c,
+        ODQueryPlanner.Plan.class
+      );
+      Assert.areEqual('Opportunity', plan.objectName);
+      Assert.areEqual(
+        'OpportunityLineItems',
+        plan.children[0].relationshipName
+      );
+      Assert.areEqual(
+        v1,
+        [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :tid]
+        .Active_Version__c
+      );
 
-    d = ODTemplateController.getTemplate(tid);
-    Assert.isNull(
-      d.draft.id,
-      'no draft: the editor opens on the latest version'
-    );
-    Assert.isNull(d.draft.versionNumber);
-    Assert.areEqual('<h2>{{Name}}</h2>', d.draft.bodyHtml);
-    Assert.areEqual(2, d.versions.size());
-    Assert.areEqual(2, d.versions[0].versionNumber);
+      Id draft2 = ODTemplateController.saveDraft(
+        tid,
+        '<h2>{{Name}}</h2>',
+        null
+      );
+      Assert.areNotEqual(v1, draft2, 'a new draft after publishing');
+      Assert.areEqual(
+        2,
+        [
+          SELECT Version_Number__c
+          FROM Document_Template_Version__c
+          WHERE Id = :draft2
+        ]
+        .Version_Number__c
+      );
+      ODTemplateController.publish(draft2);
+      Assert.areEqual(
+        'Archived',
+        [SELECT Status__c FROM Document_Template_Version__c WHERE Id = :v1]
+        .Status__c
+      );
 
-    List<ODTemplateController.TemplateRow> rows = ODTemplateController.listTemplates();
-    Assert.areEqual(1, rows.size());
-    Assert.areEqual(2, rows[0].activeVersionNumber);
-    Assert.areEqual('Opportunity', rows[0].rootObject);
+      d = ODTemplateController.getTemplate(tid);
+      Assert.isNull(
+        d.draft.id,
+        'no draft: the editor opens on the latest version'
+      );
+      Assert.isNull(d.draft.versionNumber);
+      Assert.areEqual('<h2>{{Name}}</h2>', d.draft.bodyHtml);
+      Assert.areEqual(2, d.versions.size());
+      Assert.areEqual(2, d.versions[0].versionNumber);
+
+      List<ODTemplateController.TemplateRow> rows = ODTemplateController.listTemplates();
+      Assert.areEqual(1, rows.size());
+      Assert.areEqual(2, rows[0].activeVersionNumber);
+      Assert.areEqual('Opportunity', rows[0].rootObject);
+    }
   }
 
   @IsTest
   static void publishRejectsTemplateErrors() {
-    Id tid = ODTemplateController.createTemplate(
-      'Broken',
-      'Account',
-      null,
-      null
-    );
-    Id draftId = ODTemplateController.saveDraft(
-      tid,
-      '{{#if Name}}\n{{bogus X}}',
-      null
-    );
-    try {
-      ODTemplateController.publish(draftId);
-      Assert.fail('expected error');
-    } catch (AuraHandledException e) {
-      Assert.isTrue(
-        e.getMessage().contains('Fix the template errors'),
-        e.getMessage()
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Broken',
+        'Account',
+        null,
+        null
       );
-      Assert.isTrue(
-        e.getMessage().contains('Line 2, column 1'),
-        e.getMessage()
+      Id draftId = ODTemplateController.saveDraft(
+        tid,
+        '{{#if Name}}\n{{bogus X}}',
+        null
       );
+      try {
+        ODTemplateController.publish(draftId);
+        Assert.fail('expected error');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('Fix the template errors'),
+          e.getMessage()
+        );
+        Assert.isTrue(
+          e.getMessage().contains('Line 2, column 1'),
+          e.getMessage()
+        );
+      }
+      expectError('Version not found', 'publishMissing');
     }
-    expectError('Version not found', 'publishMissing');
   }
 
   @IsTest
   static void createAndSaveValidation() {
-    expectError('Give the template a name', 'noName');
-    expectError('does not exist', 'badObject');
-    expectError('longer than 131,072', 'longBody');
-    expectError('longer than 131,072', 'longCss');
-    expectError('Template not found', 'getMissing');
-    Assert.areEqual(5, checks, 'every check ran');
+    System.runAs(ODTestFactory.adminUser()) {
+      expectError('Give the template a name', 'noName');
+      expectError('does not exist', 'badObject');
+      expectError('longer than 131,072', 'longBody');
+      expectError('longer than 131,072', 'longCss');
+      expectError('Template not found', 'getMissing');
+      Assert.areEqual(5, checks, 'every check ran');
+    }
   }
 
   private static void expectError(String fragment, String scenario) {
@@ -178,161 +191,167 @@ private class ODTemplateControllerTest {
 
   @IsTest
   static void saveSettingsUpdatesWhitelistedFields() {
-    Id tid = ODTemplateController.createTemplate(
-      'Settings',
-      'Account',
-      null,
-      null
-    );
-    ODTemplateController.saveSettings(
-      tid,
-      new Map<String, Object>{
-        'Name' => 'Renamed',
-        'Description__c' => 'About it',
-        'Page_Size__c' => 'legal',
-        'Orientation__c' => 'Landscape',
-        'Margin_mm__c' => '12.5',
-        'File_Name_Pattern__c' => 'Doc {{Name}}',
-        'Preferred_Renderer__c' => 'Native',
-        'Active__c' => false
-      }
-    );
-    Document_Template__c t = [
-      SELECT
-        Name,
-        Description__c,
-        Page_Size__c,
-        Orientation__c,
-        Margin_mm__c,
-        File_Name_Pattern__c,
-        Preferred_Renderer__c,
-        Active__c
-      FROM Document_Template__c
-      WHERE Id = :tid
-    ];
-    Assert.areEqual('Renamed', t.Name);
-    Assert.areEqual('About it', t.Description__c);
-    Assert.areEqual('Legal', t.Page_Size__c);
-    Assert.areEqual('Landscape', t.Orientation__c);
-    Assert.areEqual(12.5, t.Margin_mm__c);
-    Assert.areEqual('Doc {{Name}}', t.File_Name_Pattern__c);
-    Assert.areEqual('Native', t.Preferred_Renderer__c);
-    Assert.isFalse(t.Active__c);
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Settings',
+        'Account',
+        null,
+        null
+      );
+      ODTemplateController.saveSettings(
+        tid,
+        new Map<String, Object>{
+          'Name' => 'Renamed',
+          'Description__c' => 'About it',
+          'Page_Size__c' => 'legal',
+          'Orientation__c' => 'Landscape',
+          'Margin_mm__c' => '12.5',
+          'File_Name_Pattern__c' => 'Doc {{Name}}',
+          'Preferred_Renderer__c' => 'Native',
+          'Active__c' => false
+        }
+      );
+      Document_Template__c t = [
+        SELECT
+          Name,
+          Description__c,
+          Page_Size__c,
+          Orientation__c,
+          Margin_mm__c,
+          File_Name_Pattern__c,
+          Preferred_Renderer__c,
+          Active__c
+        FROM Document_Template__c
+        WHERE Id = :tid
+      ];
+      Assert.areEqual('Renamed', t.Name);
+      Assert.areEqual('About it', t.Description__c);
+      Assert.areEqual('Legal', t.Page_Size__c);
+      Assert.areEqual('Landscape', t.Orientation__c);
+      Assert.areEqual(12.5, t.Margin_mm__c);
+      Assert.areEqual('Doc {{Name}}', t.File_Name_Pattern__c);
+      Assert.areEqual('Native', t.Preferred_Renderer__c);
+      Assert.isFalse(t.Active__c);
 
-    ODTemplateController.saveSettings(
-      tid,
-      new Map<String, Object>{
-        'Active__c' => 'true',
-        'File_Name_Pattern__c' => '',
-        'Page_Size__c' => null
-      }
-    );
-    t = [
-      SELECT Active__c, File_Name_Pattern__c, Page_Size__c
-      FROM Document_Template__c
-      WHERE Id = :tid
-    ];
-    Assert.isTrue(t.Active__c);
-    Assert.isNull(t.File_Name_Pattern__c);
-    Assert.isNull(t.Page_Size__c);
-    ODTemplateController.saveSettings(tid, null);
+      ODTemplateController.saveSettings(
+        tid,
+        new Map<String, Object>{
+          'Active__c' => 'true',
+          'File_Name_Pattern__c' => '',
+          'Page_Size__c' => null
+        }
+      );
+      t = [
+        SELECT Active__c, File_Name_Pattern__c, Page_Size__c
+        FROM Document_Template__c
+        WHERE Id = :tid
+      ];
+      Assert.isTrue(t.Active__c);
+      Assert.isNull(t.File_Name_Pattern__c);
+      Assert.isNull(t.Page_Size__c);
+      ODTemplateController.saveSettings(tid, null);
 
-    Map<Map<String, Object>, String> bad = new Map<Map<String, Object>, String>{
-      new Map<String, Object>{
-        'Root_Object__c' => 'Contact'
-      } => 'not a template setting',
-      new Map<String, Object>{ 'Name' => ' ' } => 'Give the template a name',
-      new Map<String, Object>{
-        'Page_Size__c' => 'A9'
-      } => 'not a valid page size',
-      new Map<String, Object>{
-        'Margin_mm__c' => 'wide'
-      } => 'margin must be a number',
-      new Map<String, Object>{
-        'Margin_mm__c' => 500
-      } => 'margin must be a number',
-      new Map<String, Object>{
-        'File_Name_Pattern__c' => '{{#if Name}}'
-      } => 'File name pattern'
-    };
-    for (Map<String, Object> settings : bad.keySet()) {
-      try {
-        ODTemplateController.saveSettings(tid, settings);
-        Assert.fail('expected error for ' + settings);
-      } catch (AuraHandledException e) {
-        Assert.isTrue(
-          e.getMessage().contains(bad.get(settings)),
-          e.getMessage()
-        );
+      Map<Map<String, Object>, String> bad = new Map<Map<String, Object>, String>{
+        new Map<String, Object>{
+          'Root_Object__c' => 'Contact'
+        } => 'not a template setting',
+        new Map<String, Object>{ 'Name' => ' ' } => 'Give the template a name',
+        new Map<String, Object>{
+          'Page_Size__c' => 'A9'
+        } => 'not a valid page size',
+        new Map<String, Object>{
+          'Margin_mm__c' => 'wide'
+        } => 'margin must be a number',
+        new Map<String, Object>{
+          'Margin_mm__c' => 500
+        } => 'margin must be a number',
+        new Map<String, Object>{
+          'File_Name_Pattern__c' => '{{#if Name}}'
+        } => 'File name pattern'
+      };
+      for (Map<String, Object> settings : bad.keySet()) {
+        try {
+          ODTemplateController.saveSettings(tid, settings);
+          Assert.fail('expected error for ' + settings);
+        } catch (AuraHandledException e) {
+          Assert.isTrue(
+            e.getMessage().contains(bad.get(settings)),
+            e.getMessage()
+          );
+        }
       }
     }
   }
 
   @IsTest
   static void validateReportsErrorsAndWarnings() {
-    ODTemplateController.ValidationResult ok = ODTemplateController.validate(
-      '{{Name}} {{qr Id}}'
-    );
-    Assert.isTrue(ok.valid);
-    Assert.isTrue(ok.warnings[0].contains('QR codes'));
-    ODTemplateController.ValidationResult bad = ODTemplateController.validate(
-      'ok\n {{#each}}'
-    );
-    Assert.isFalse(bad.valid);
-    Assert.areEqual(2, bad.errors[0].line);
-    Assert.areEqual(2, bad.errors[0].column);
-    ODTemplateController.ValidationResult tooLong = ODTemplateController.validate(
-      'x'.repeat(131073)
-    );
-    Assert.isFalse(tooLong.valid);
+    System.runAs(ODTestFactory.adminUser()) {
+      ODTemplateController.ValidationResult ok = ODTemplateController.validate(
+        '{{Name}} {{qr Id}}'
+      );
+      Assert.isTrue(ok.valid);
+      Assert.isTrue(ok.warnings[0].contains('QR codes'));
+      ODTemplateController.ValidationResult bad = ODTemplateController.validate(
+        'ok\n {{#each}}'
+      );
+      Assert.isFalse(bad.valid);
+      Assert.areEqual(2, bad.errors[0].line);
+      Assert.areEqual(2, bad.errors[0].column);
+      ODTemplateController.ValidationResult tooLong = ODTemplateController.validate(
+        'x'.repeat(131073)
+      );
+      Assert.isFalse(tooLong.valid);
+    }
   }
 
   @IsTest
   static void describeFieldsWalksRelationships() {
-    Map<String, ODTemplateController.FieldNode> byPath = index(
-      ODTemplateController.describeFields('Opportunity')
-    );
-    Assert.areEqual('string', byPath.get('Name').type);
-    Assert.areEqual('currency', byPath.get('Amount').type);
-    ODTemplateController.FieldNode acc = byPath.get('AccountId');
-    Assert.areEqual('reference', acc.type);
-    Assert.areEqual('Account', acc.referenceTo);
-    Assert.areEqual('Account', acc.relationshipName);
-    ODTemplateController.FieldNode lines = byPath.get('OpportunityLineItems');
-    Assert.isTrue(lines.isChild);
-    Assert.areEqual('child', lines.type);
-    Assert.areEqual('OpportunityLineItem', lines.referenceTo);
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, ODTemplateController.FieldNode> byPath = index(
+        ODTemplateController.describeFields('Opportunity')
+      );
+      Assert.areEqual('string', byPath.get('Name').type);
+      Assert.areEqual('currency', byPath.get('Amount').type);
+      ODTemplateController.FieldNode acc = byPath.get('AccountId');
+      Assert.areEqual('reference', acc.type);
+      Assert.areEqual('Account', acc.referenceTo);
+      Assert.areEqual('Account', acc.relationshipName);
+      ODTemplateController.FieldNode lines = byPath.get('OpportunityLineItems');
+      Assert.isTrue(lines.isChild);
+      Assert.areEqual('child', lines.type);
+      Assert.areEqual('OpportunityLineItem', lines.referenceTo);
 
-    Map<String, ODTemplateController.FieldNode> parent = index(
-      ODTemplateController.describeFields('Opportunity.Account.Owner')
-    );
-    Assert.isTrue(
-      parent.containsKey('Account.Owner.Email'),
-      'lookup paths accumulate'
-    );
-    Map<String, ODTemplateController.FieldNode> child = index(
-      ODTemplateController.describeFields('Opportunity.OpportunityLineItems')
-    );
-    Assert.isTrue(
-      child.containsKey('Quantity'),
-      'child paths restart inside the loop'
-    );
-    Map<String, ODTemplateController.FieldNode> poly = index(
-      ODTemplateController.describeFields('Case')
-    );
-    Assert.areEqual(
-      'Name',
-      poly.get('OwnerId').referenceTo,
-      'polymorphic lookups point at Name'
-    );
-    Assert.isTrue(
-      index(ODTemplateController.describeFields('Case.Owner'))
-        .containsKey('Owner.Name')
-    );
+      Map<String, ODTemplateController.FieldNode> parent = index(
+        ODTemplateController.describeFields('Opportunity.Account.Owner')
+      );
+      Assert.isTrue(
+        parent.containsKey('Account.Owner.Email'),
+        'lookup paths accumulate'
+      );
+      Map<String, ODTemplateController.FieldNode> child = index(
+        ODTemplateController.describeFields('Opportunity.OpportunityLineItems')
+      );
+      Assert.isTrue(
+        child.containsKey('Quantity'),
+        'child paths restart inside the loop'
+      );
+      Map<String, ODTemplateController.FieldNode> poly = index(
+        ODTemplateController.describeFields('Case')
+      );
+      Assert.areEqual(
+        'Name',
+        poly.get('OwnerId').referenceTo,
+        'polymorphic lookups point at Name'
+      );
+      Assert.isTrue(
+        index(ODTemplateController.describeFields('Case.Owner'))
+          .containsKey('Owner.Name')
+      );
 
-    expectError('does not exist', 'describeMissing');
-    expectError('Choose an object', 'describeBlank');
-    expectError('not a relationship', 'describeBadRel');
+      expectError('does not exist', 'describeMissing');
+      expectError('Choose an object', 'describeBlank');
+      expectError('not a relationship', 'describeBadRel');
+    }
   }
 
   private static Map<String, ODTemplateController.FieldNode> index(
@@ -347,62 +366,66 @@ private class ODTemplateControllerTest {
 
   @IsTest
   static void searchRecordsAndObjects() {
-    insert new List<Account>{
-      new Account(Name = 'Alpha One'),
-      new Account(Name = 'Beta Two')
-    };
-    insert new Case(Subject = 'Case one');
-    List<ODTemplateController.RecordOption> hits = ODTemplateController.searchRecords(
-      'Account',
-      'alp'
-    );
-    Assert.areEqual(1, hits.size());
-    Assert.areEqual('Alpha One', hits[0].name);
-    Assert.areEqual(
-      2,
-      ODTemplateController.searchRecords('Account', '').size()
-    );
-    List<ODTemplateController.RecordOption> cases = ODTemplateController.searchRecords(
-      'Case',
-      null
-    );
-    Assert.areEqual(1, cases.size());
-    Assert.isNotNull(cases[0].name, 'uses the CaseNumber name field');
-    expectError('does not exist', 'searchMissing');
-
-    List<ODTemplateController.ObjectOption> objs = ODTemplateController.listObjects();
-    Set<String> names = new Set<String>();
-    for (ODTemplateController.ObjectOption o : objs) {
-      names.add(o.apiName);
-    }
-    Assert.isTrue(
-      names.contains('Account') &&
-        names.contains('Opportunity') &&
-        names.contains('Contact')
-    );
-    Assert.isFalse(names.contains('AccountHistory'));
-    Assert.isFalse(names.contains('Document_Template__c'));
-    for (Integer i = 1; i < objs.size(); i++) {
-      Assert.isTrue(
-        objs[i - 1]
-          .label.toLowerCase()
-          .compareTo(objs[i].label.toLowerCase()) <= 0,
-        'sorted by label'
+    System.runAs(ODTestFactory.adminUser()) {
+      insert new List<Account>{
+        new Account(Name = 'Alpha One'),
+        new Account(Name = 'Beta Two')
+      };
+      insert new Case(Subject = 'Case one');
+      List<ODTemplateController.RecordOption> hits = ODTemplateController.searchRecords(
+        'Account',
+        'alp'
       );
+      Assert.areEqual(1, hits.size());
+      Assert.areEqual('Alpha One', hits[0].name);
+      Assert.areEqual(
+        2,
+        ODTemplateController.searchRecords('Account', '').size()
+      );
+      List<ODTemplateController.RecordOption> cases = ODTemplateController.searchRecords(
+        'Case',
+        null
+      );
+      Assert.areEqual(1, cases.size());
+      Assert.isNotNull(cases[0].name, 'uses the CaseNumber name field');
+      expectError('does not exist', 'searchMissing');
+
+      List<ODTemplateController.ObjectOption> objs = ODTemplateController.listObjects();
+      Set<String> names = new Set<String>();
+      for (ODTemplateController.ObjectOption o : objs) {
+        names.add(o.apiName);
+      }
+      Assert.isTrue(
+        names.contains('Account') &&
+          names.contains('Opportunity') &&
+          names.contains('Contact')
+      );
+      Assert.isFalse(names.contains('AccountHistory'));
+      Assert.isFalse(names.contains('Document_Template__c'));
+      for (Integer i = 1; i < objs.size(); i++) {
+        Assert.isTrue(
+          objs[i - 1]
+            .label.toLowerCase()
+            .compareTo(objs[i].label.toLowerCase()) <= 0,
+          'sorted by label'
+        );
+      }
     }
   }
 
   @IsTest
   static void previewDraftMerges() {
-    Account a = new Account(Name = 'Preview Co');
-    insert a;
-    ODMergeService.MergeResult r = ODTemplateController.previewDraft(
-      '<b>{{Name}}</b>',
-      'b{}',
-      'Account',
-      a.Id
-    );
-    Assert.isTrue(r.html.contains('<b>Preview Co</b>'));
-    expectError('is for Contact records', 'previewWrongObject');
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Preview Co');
+      insert a;
+      ODMergeService.MergeResult r = ODTemplateController.previewDraft(
+        '<b>{{Name}}</b>',
+        'b{}',
+        'Account',
+        a.Id
+      );
+      Assert.isTrue(r.html.contains('<b>Preview Co</b>'));
+      expectError('is for Contact records', 'previewWrongObject');
+    }
   }
 }

@@ -160,6 +160,63 @@ public class ODTestFactory {
     return u;
   }
 
+  private static User cachedAdmin;
+  private static User cachedBasic;
+
+  /**
+   * A Standard User holding Open_Documents_Admin, created once per test. Tests run their
+   * Open Documents code inside System.runAs(ODTestFactory.adminUser()), so they pass
+   * whoever runs them (a package version build runs as an admin without our permission sets).
+   */
+  public static User adminUser() {
+    if (cachedAdmin == null) {
+      cachedAdmin = standardUser('Open_Documents_Admin', 'admin');
+    }
+    return cachedAdmin;
+  }
+
+  /** A Standard User holding Open_Documents_User, created once per test. */
+  public static User basicUser() {
+    if (cachedBasic == null) {
+      cachedBasic = standardUser('Open_Documents_User', 'user');
+    }
+    return cachedBasic;
+  }
+
+  private static User standardUser(String permissionSetName, String tag) {
+    User u;
+    // The inserts run as the current user inside runAs, which avoids MIXED_DML_OPERATION.
+    System.runAs(new User(Id = UserInfo.getUserId())) {
+      userCounter++;
+      Profile p = [SELECT Id FROM Profile WHERE Name = 'Standard User' LIMIT 1];
+      String uniq =
+        String.valueOf(Math.abs(Crypto.getRandomLong())) + userCounter;
+      u = new User(
+        Alias = 'od' + tag.left(1) + userCounter,
+        Email = 'od-test@example.com',
+        EmailEncodingKey = 'UTF-8',
+        LastName = 'OD ' + tag + ' ' + userCounter,
+        LanguageLocaleKey = 'en_US',
+        LocaleSidKey = 'en_US',
+        ProfileId = p.Id,
+        TimeZoneSidKey = 'Europe/London',
+        Username = 'od-' + tag + '-' + uniq + '@example.com.opendocs'
+      );
+      insert u;
+      insert new PermissionSetAssignment(
+        AssigneeId = u.Id,
+        PermissionSetId = [
+          SELECT Id
+          FROM PermissionSet
+          WHERE Name = :permissionSetName
+          LIMIT 1
+        ]
+        .Id
+      );
+    }
+    return u;
+  }
+
   /** A syntactically valid Id for `t` that matches no record. */
   public static Id fakeId(Schema.SObjectType t) {
     return Id.valueOf(t.getDescribe().getKeyPrefix() + '000000000000');

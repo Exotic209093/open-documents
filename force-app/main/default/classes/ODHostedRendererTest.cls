@@ -15,66 +15,79 @@ private class ODHostedRendererTest {
 
   @IsTest
   static void postsHtmlAndPageOptionsAndReturnsPdf() {
-    ODSettings.testOverride = ODTestFactory.hostedSettings();
-    ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
-    Test.setMock(HttpCalloutMock.class, mock);
-    ODHostedRenderer r = new ODHostedRenderer();
-    Test.startTest();
-    Blob pdf = r.render(merged());
-    Test.stopTest();
-    Assert.areEqual('%PDF-1.7 hosted', pdf.toString());
-    Assert.areEqual(3, r.lastPageCount);
-    Assert.areEqual('Hosted', r.name());
-    Assert.areEqual(
-      'callout:OD_Renderer/v1/render',
-      mock.lastRequest.getEndpoint()
-    );
-    Assert.areEqual('POST', mock.lastRequest.getMethod());
-    Assert.areEqual(
-      'application/json',
-      mock.lastRequest.getHeader('Content-Type')
-    );
-    Map<String, Object> body = (Map<String, Object>) JSON.deserializeUntyped(
-      mock.lastRequest.getBody()
-    );
-    Assert.areEqual('Letter', body.get('pageSize'));
-    Assert.areEqual('Landscape', body.get('orientation'));
-    Assert.areEqual(15, body.get('marginMm'));
-    Assert.areEqual('Doc.pdf', body.get('fileName'));
-    Assert.isTrue(((String) body.get('html')).contains('<p>x</p>'));
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
+      Test.setMock(HttpCalloutMock.class, mock);
+      ODHostedRenderer r = new ODHostedRenderer();
+      Test.startTest();
+      Blob pdf = r.render(merged());
+      Test.stopTest();
+      Assert.areEqual('%PDF-1.7 hosted', pdf.toString());
+      Assert.areEqual(3, r.lastPageCount);
+      Assert.areEqual('Hosted', r.name());
+      Assert.areEqual(
+        'callout:OD_Renderer/v1/render',
+        mock.lastRequest.getEndpoint()
+      );
+      Assert.areEqual('POST', mock.lastRequest.getMethod());
+      Assert.areEqual(
+        'application/json',
+        mock.lastRequest.getHeader('Content-Type')
+      );
+      Map<String, Object> body = (Map<String, Object>) JSON.deserializeUntyped(
+        mock.lastRequest.getBody()
+      );
+      Assert.areEqual('Letter', body.get('pageSize'));
+      Assert.areEqual('Landscape', body.get('orientation'));
+      Assert.areEqual(15, body.get('marginMm'));
+      Assert.areEqual('Doc.pdf', body.get('fileName'));
+      Assert.isTrue(((String) body.get('html')).contains('<p>x</p>'));
+    }
   }
 
   @IsTest
   static void reportsServiceErrors() {
-    ODSettings.testOverride = ODTestFactory.hostedSettings();
-    ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
-    mock.status = 503;
-    Test.setMock(HttpCalloutMock.class, mock);
-    assertThrows('returned 503: Engine overloaded');
-    mock.body = 'plain text failure';
-    assertThrows('plain text failure');
-    mock.body = '{"other":1}';
-    assertThrows('{"other":1}');
-    mock.body = '';
-    assertThrows('returned 503: Error');
-    Assert.areEqual(4, checks, 'every check ran');
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
+      mock.status = 503;
+      Test.setMock(HttpCalloutMock.class, mock);
+      // startTest lets callouts follow the DML that created the user.
+      Test.startTest();
+      assertThrows('returned 503: Engine overloaded');
+      mock.body = 'plain text failure';
+      assertThrows('plain text failure');
+      mock.body = '{"other":1}';
+      assertThrows('{"other":1}');
+      mock.body = '';
+      assertThrows('returned 503: Error');
+      Test.stopTest();
+      Assert.areEqual(4, checks, 'every check ran');
+    }
   }
 
   @IsTest
   static void needsNamedCredential() {
-    ODSettings.testOverride = new Document_Settings__mdt(
-      Hosted_Renderer_Enabled__c = true
-    );
-    assertThrows('no Named Credential');
-    Assert.areEqual(1, checks, 'every check ran');
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = new Document_Settings__mdt(
+        Hosted_Renderer_Enabled__c = true
+      );
+      assertThrows('no Named Credential');
+      Assert.areEqual(1, checks, 'every check ran');
+    }
   }
 
   @IsTest
   static void reportsUnreachableService() {
-    ODSettings.testOverride = ODTestFactory.hostedSettings();
-    Test.setMock(HttpCalloutMock.class, new FailingMock());
-    assertThrows('could not be reached');
-    Assert.areEqual(1, checks, 'every check ran');
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      Test.setMock(HttpCalloutMock.class, new FailingMock());
+      Test.startTest();
+      assertThrows('could not be reached');
+      Test.stopTest();
+      Assert.areEqual(1, checks, 'every check ran');
+    }
   }
 
   private class FailingMock implements HttpCalloutMock {

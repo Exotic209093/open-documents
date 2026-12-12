@@ -15,104 +15,122 @@ private class ODNativeRendererTest {
 
   @IsTest
   static void rendersPdf() {
-    ODMergeService.MergeResult m = merged('<p>Hello</p>');
-    m.warnings = null;
-    ODNativeRenderer r = new ODNativeRenderer();
-    Blob pdf = r.render(m);
-    Assert.isNotNull(pdf);
-    Assert.isTrue(pdf.size() > 0);
-    Assert.areEqual('Native', r.name());
-    Assert.isNotNull(m.warnings);
+    System.runAs(ODTestFactory.adminUser()) {
+      ODMergeService.MergeResult m = merged('<p>Hello</p>');
+      m.warnings = null;
+      ODNativeRenderer r = new ODNativeRenderer();
+      Blob pdf = r.render(m);
+      Assert.isNotNull(pdf);
+      Assert.isTrue(pdf.size() > 0);
+      Assert.areEqual('Native', r.name());
+      Assert.isNotNull(m.warnings);
+    }
   }
 
   @IsTest
   static void movesRunningElementsDropsQrAndWarnsOnModernCss() {
-    List<String> warnings = new List<String>();
-    String html = ODNativeRenderer.prepareHtml(
-      '<html><body class="b"><p>Body</p><div class="x od-footer y"><div>Page <span class="od-page"></span></div></div>' +
-        '<div class="od-header">Head</div><img class="od-qr" src="od-qr:1" data-od-qr="v" alt="QR code">' +
-        '<div style="display: flex">f</div></body></html>',
-      warnings
-    );
-    Assert.isTrue(
-      html.startsWith(
-        '<html><body class="b"><div class="od-header">Head</div><div class="x od-footer y"><div>Page <span class="od-page"></span></div></div><p>Body</p>'
-      ),
-      html
-    );
-    Assert.isFalse(html.contains('od-qr'), html);
-    String all = String.join(warnings, ' ');
-    Assert.isTrue(all.contains('QR codes'), all);
-    Assert.isTrue(all.contains('flexbox or grid'), all);
+    System.runAs(ODTestFactory.adminUser()) {
+      List<String> warnings = new List<String>();
+      String html = ODNativeRenderer.prepareHtml(
+        '<html><body class="b"><p>Body</p><div class="x od-footer y"><div>Page <span class="od-page"></span></div></div>' +
+          '<div class="od-header">Head</div><img class="od-qr" src="od-qr:1" data-od-qr="v" alt="QR code">' +
+          '<div style="display: flex">f</div></body></html>',
+        warnings
+      );
+      Assert.isTrue(
+        html.startsWith(
+          '<html><body class="b"><div class="od-header">Head</div><div class="x od-footer y"><div>Page <span class="od-page"></span></div></div><p>Body</p>'
+        ),
+        html
+      );
+      Assert.isFalse(html.contains('od-qr'), html);
+      String all = String.join(warnings, ' ');
+      Assert.isTrue(all.contains('QR codes'), all);
+      Assert.isTrue(all.contains('flexbox or grid'), all);
 
-    ODSettings.testOverride = new Document_Settings__mdt(
-      Warn_On_Native_Fallback__c = false
-    );
-    List<String> quiet = new List<String>();
-    ODNativeRenderer.prepareHtml(
-      '<body><div style="display:grid"></div></body>',
-      quiet
-    );
-    Assert.isTrue(quiet.isEmpty(), 'warning can be switched off');
+      ODSettings.testOverride = new Document_Settings__mdt(
+        Warn_On_Native_Fallback__c = false
+      );
+      List<String> quiet = new List<String>();
+      ODNativeRenderer.prepareHtml(
+        '<body><div style="display:grid"></div></body>',
+        quiet
+      );
+      Assert.isTrue(quiet.isEmpty(), 'warning can be switched off');
+    }
   }
 
   @IsTest
   static void leavesUnbalancedOrBodylessHtmlAlone() {
-    Assert.areEqual(
-      '<div class="od-header">x',
-      ODNativeRenderer.moveToBodyStart('<div class="od-header">x', 'od-header')
-    );
-    Assert.areEqual(
-      '<p class="od-header-like">',
-      ODNativeRenderer.moveToBodyStart(
+    System.runAs(ODTestFactory.adminUser()) {
+      Assert.areEqual(
+        '<div class="od-header">x',
+        ODNativeRenderer.moveToBodyStart(
+          '<div class="od-header">x',
+          'od-header'
+        )
+      );
+      Assert.areEqual(
         '<p class="od-header-like">',
-        'od-header'
-      )
-    );
-    Assert.areEqual(
-      '<div class="od-footer">f</div><p>a</p>',
-      ODNativeRenderer.moveToBodyStart(
-        '<p>a</p><div class="od-footer">f</div>',
-        'od-footer'
-      )
-    );
-    Assert.areEqual('', ODNativeRenderer.prepareHtml(null, new List<String>()));
+        ODNativeRenderer.moveToBodyStart(
+          '<p class="od-header-like">',
+          'od-header'
+        )
+      );
+      Assert.areEqual(
+        '<div class="od-footer">f</div><p>a</p>',
+        ODNativeRenderer.moveToBodyStart(
+          '<p>a</p><div class="od-footer">f</div>',
+          'od-footer'
+        )
+      );
+      Assert.areEqual(
+        '',
+        ODNativeRenderer.prepareHtml(null, new List<String>())
+      );
+    }
   }
 
   @IsTest
   static void inlinesFilesImagesAsDataUris() {
-    ContentVersion img = new ContentVersion(
-      Title = 'logo',
-      PathOnClient = 'logo.png',
-      VersionData = EncodingUtil.base64Decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
-      )
-    );
-    ContentVersion txt = new ContentVersion(
-      Title = 'notes',
-      PathOnClient = 'notes.txt',
-      VersionData = Blob.valueOf('hi')
-    );
-    insert new List<ContentVersion>{ img, txt };
-    img = [SELECT Id, ContentDocumentId FROM ContentVersion WHERE Id = :img.Id];
-    txt = [SELECT Id FROM ContentVersion WHERE Id = :txt.Id];
-    List<String> warnings = new List<String>();
-    String html = ODNativeRenderer.prepareHtml(
-      '<body><img src="/sfc/servlet.shepherd/version/download/' +
-        img.Id +
-        '">' +
-        '<img src="/sfc/servlet.shepherd/document/download/' +
-        img.ContentDocumentId +
-        '">' +
-        '<img src="/sfc/servlet.shepherd/version/download/' +
-        txt.Id +
-        '"></body>',
-      warnings
-    );
-    Assert.areEqual(2, html.countMatches('data:image/png;base64,'), html);
-    Assert.isTrue(
-      String.join(warnings, ' ').contains('could not be included'),
-      String.valueOf(warnings)
-    );
+    System.runAs(ODTestFactory.adminUser()) {
+      ContentVersion img = new ContentVersion(
+        Title = 'logo',
+        PathOnClient = 'logo.png',
+        VersionData = EncodingUtil.base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+        )
+      );
+      ContentVersion txt = new ContentVersion(
+        Title = 'notes',
+        PathOnClient = 'notes.txt',
+        VersionData = Blob.valueOf('hi')
+      );
+      insert new List<ContentVersion>{ img, txt };
+      img = [
+        SELECT Id, ContentDocumentId
+        FROM ContentVersion
+        WHERE Id = :img.Id
+      ];
+      txt = [SELECT Id FROM ContentVersion WHERE Id = :txt.Id];
+      List<String> warnings = new List<String>();
+      String html = ODNativeRenderer.prepareHtml(
+        '<body><img src="/sfc/servlet.shepherd/version/download/' +
+          img.Id +
+          '">' +
+          '<img src="/sfc/servlet.shepherd/document/download/' +
+          img.ContentDocumentId +
+          '">' +
+          '<img src="/sfc/servlet.shepherd/version/download/' +
+          txt.Id +
+          '"></body>',
+        warnings
+      );
+      Assert.areEqual(2, html.countMatches('data:image/png;base64,'), html);
+      Assert.isTrue(
+        String.join(warnings, ' ').contains('could not be included'),
+        String.valueOf(warnings)
+      );
+    }
   }
 }
