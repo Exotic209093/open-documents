@@ -17,6 +17,11 @@ private class ODEmailServiceTest {
 
   @IsTest
   static void sendsAttachmentAndLogsOnGeneration() {
+    if (!ODTestFactory.canSendEmail()) {
+      // This org has email switched off (common in sandboxes). The switched-off path is
+      // covered by ODEmailServiceTest.deliverabilityOffReturnsReadableMessage.
+      return;
+    }
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'Mail Co');
       insert a;
@@ -74,6 +79,11 @@ private class ODEmailServiceTest {
 
   @IsTest
   static void sendAllUsesOneInvocationForManyMessages() {
+    if (!ODTestFactory.canSendEmail()) {
+      // This org has email switched off (common in sandboxes). The switched-off path is
+      // covered by ODEmailServiceTest.deliverabilityOffReturnsReadableMessage.
+      return;
+    }
     System.runAs(ODTestFactory.adminUser()) {
       Contact c = new Contact(LastName = 'Person', Email = 'p@example.com');
       insert c;
@@ -194,7 +204,10 @@ private class ODEmailServiceTest {
       Assert.areEqual(0, Limits.getEmailInvocations());
       Assert.isFalse(ODEmailService.deliverabilityEnabled());
       ODEmailService.deliverabilityOverride = null;
-      Assert.isTrue(ODEmailService.deliverabilityEnabled());
+      Assert.areEqual(
+        ODTestFactory.canSendEmail(),
+        ODEmailService.deliverabilityEnabled()
+      );
     }
   }
 
@@ -226,6 +239,11 @@ private class ODEmailServiceTest {
 
   @IsTest
   static void transactionEmailLimitIsReported() {
+    if (!ODTestFactory.canSendEmail()) {
+      // This org has email switched off (common in sandboxes). The switched-off path is
+      // covered by ODEmailServiceTest.deliverabilityOffReturnsReadableMessage.
+      return;
+    }
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'Limit Co');
       insert a;

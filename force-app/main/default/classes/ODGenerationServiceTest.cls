@@ -456,6 +456,11 @@ private class ODGenerationServiceTest {
 
   @IsTest
   static void generatesAndEmailsInOneStep() {
+    if (!ODTestFactory.canSendEmail()) {
+      // This org has email switched off (common in sandboxes). The switched-off path is
+      // covered by ODEmailServiceTest.deliverabilityOffReturnsReadableMessage.
+      return;
+    }
     System.runAs(ODTestFactory.adminUser()) {
       List<Account> accs = ODTestFactory.accounts(3);
       Document_Template__c t = ODTestFactory.template(
@@ -588,6 +593,11 @@ private class ODGenerationServiceTest {
 
   @IsTest
   static void queuedRequestsKeepEmailAndPack() {
+    if (!ODTestFactory.canSendEmail()) {
+      // This org has email switched off (common in sandboxes). The switched-off path is
+      // covered by ODEmailServiceTest.deliverabilityOffReturnsReadableMessage.
+      return;
+    }
     System.runAs(ODTestFactory.adminUser()) {
       List<Account> accs = ODTestFactory.accounts(2);
       Document_Template__c t = ODTestFactory.template(

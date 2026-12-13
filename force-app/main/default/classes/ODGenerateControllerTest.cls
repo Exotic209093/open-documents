@@ -542,6 +542,10 @@ private class ODGenerateControllerTest {
         (String) cd.get('subject')
       );
       Assert.isTrue(((String) cd.get('body')).contains('attached'));
+      if (!ODTestFactory.canSendEmail()) {
+        // Email is switched off in this org; the defaults above are what this test is about.
+        return;
+      }
 
       Test.startTest();
       ODGenerateController.emailDocument(

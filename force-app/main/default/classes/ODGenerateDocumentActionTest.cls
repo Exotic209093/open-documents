@@ -79,6 +79,11 @@ private class ODGenerateDocumentActionTest {
 
   @IsTest
   static void generatesAndEmails() {
+    if (!ODTestFactory.canSendEmail()) {
+      // This org has email switched off (common in sandboxes). The switched-off path is
+      // covered by ODEmailServiceTest.deliverabilityOffReturnsReadableMessage.
+      return;
+    }
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'Flow Mail');
       insert a;

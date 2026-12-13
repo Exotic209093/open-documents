@@ -296,4 +296,14 @@ public class ODTestFactory {
       Max_Child_Rows__c = 5000
     );
   }
+
+  /** True when this org can send single emails (deliverability on). Sandboxes often can't. */
+  public static Boolean canSendEmail() {
+    try {
+      Messaging.reserveSingleEmailCapacity(1);
+      return true;
+    } catch (Exception e) {
+      return false;
+    }
+  }
 }
