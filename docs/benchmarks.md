@@ -198,22 +198,46 @@ Competitors render on a server (Conga, PDF Butler, Nintex) or inside Apex (S-Doc
 
 ## Results
 
-Fill in the **Open Documents** column from the measurements above. Leave a cell blank until it is measured. Competitor figures are the best published number found (see the sections above for sources and tags).
+The **Open Documents** column holds measured results. Cells say so where something is not measured yet. Competitor figures are the best published number found (see the sections above for sources and tags).
 
-| Metric                       | Scenario                     | Best competitor figure                                      | Target                                   | Open Documents | Measured on (date, org, build) | Notes |
-| ---------------------------- | ---------------------------- | ----------------------------------------------------------- | ---------------------------------------- | -------------- | ------------------------------ | ----- |
-| Time to first document       | Install to first PDF         | n/p                                                         | 5 min or less, 8 clicks or fewer         |                |                                |       |
-| Click-to-PDF latency, median | 1-page quote (1 line)        | Composer: 10 to 20 s for a proposal [C S12]                 | 2 s or less                              |                |                                |       |
-| Click-to-PDF latency, p95    | 1-page quote (1 line)        | n/p                                                         | 4 s or less                              |                |                                |       |
-| Click-to-PDF latency, median | 10-page quote (150 lines)    | Composer: 10 to 20 s for a proposal [C S12]                 | 6 s or less                              |                |                                |       |
-| Click-to-PDF latency, p95    | 10-page quote (150 lines)    | n/p                                                         | 10 s or less                             |                |                                |       |
-| Bulk throughput              | 1,000 quotes, native         | Salesforce Document Generation: about 42 per minute [V S23] | 120 per minute or more                   |                |                                |       |
-| Bulk throughput              | 1,000 quotes, hosted         | n/p                                                         | 60 per minute or more                    |                |                                |       |
-| Max line items               | One document, both renderers | Composer 8: 5,000 per report [V S3 excerpt]                 | 5,000 or more                            |                |                                |       |
-| Max document size            | In-browser                   | Composer 8: 40 MB aggregate output [V S3 excerpt]           | 40 MB or more                            |                |                                |       |
-| Engine download size         | Cold cache, on first use     | No competitor ships a client engine                         | 5 MB or less; 0 on warm loads            |                |                                |       |
-| Data that leaves the org     | In-browser and native        | S-Docs and Salesforce: none. Others: vendor cloud           | 0 bytes to non-Salesforce hosts          |                |                                |       |
-| Data that leaves the org     | Hosted renderer (opt-in)     | PDF Butler, Nintex: merged data, in memory                  | Merged HTML only, 1 callout per document |                |                                |       |
+| Metric                       | Scenario                     | Best competitor figure                                      | Target                                   | Open Documents                                                                                      | Measured on (date, org, build)                 | Notes                                                                                            |
+| ---------------------------- | ---------------------------- | ----------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Time to first document       | Install to first PDF         | n/p                                                         | 5 min or less, 8 clicks or fewer         | 4 clicks after install: Install sample templates, open a record, pick a template, Generate          | 13 Dec 2026, Developer sandbox                 | Time not measured: there is no installable package yet                                           |
+| Click-to-PDF latency, median | 1-page quote (1 line)        | Composer: 10 to 20 s for a proposal [C S12]                 | 2 s or less                              | **0.98 s**                                                                                          | 13 Dec 2026, Developer sandbox, Docify e6de438 | In-browser, 5 runs after 1 warm-up, headless Chromium. Merge 61 ms, render 5 ms, save 825 ms     |
+| Click-to-PDF latency, p95    | 1-page quote (1 line)        | n/p                                                         | 4 s or less                              | **1.40 s**                                                                                          | same                                           |                                                                                                  |
+| Click-to-PDF latency, median | 10-page quote (150 lines)    | Composer: 10 to 20 s for a proposal [C S12]                 | 6 s or less                              | **1.41 s** (12 pages)                                                                               | same                                           | 4 of 5 runs; one run timed out in the harness waiting for the button. Merge 170 ms, render 28 ms |
+| Click-to-PDF latency, p95    | 10-page quote (150 lines)    | n/p                                                         | 10 s or less                             | **1.50 s**                                                                                          | same                                           |                                                                                                  |
+| Bulk throughput              | 1,000 quotes, native         | Salesforce Document Generation: about 42 per minute [V S23] | 120 per minute or more                   | **171–230 per minute** in one synchronous transaction (12 quotes, 2 DML statements, 9 queries)      | 13 Dec 2026, Developer sandbox                 | `scripts/bench/bench-bulk.apex`. A 1,000-record `ODBatchGenerate` run has not been measured yet  |
+| Bulk throughput              | 1,000 quotes, hosted         | n/p                                                         | 60 per minute or more                    | Not built yet                                                                                       |                                                | The hosted renderer is an interface plus a tested callout; no service exists yet                 |
+| Max line items               | One document, both renderers | Composer 8: 5,000 per report [V S3 excerpt]                 | 5,000 or more                            | **1,000 tested** (74 pages): in-browser 1.55 s click-to-PDF, native 2.3 s server-side               | 13 Dec 2026, Developer sandbox                 | The cap is a setting (`Max_Child_Rows__c`, default 5,000). 5,000 rows not yet tested             |
+| Max document size            | In-browser                   | Composer 8: 40 MB aggregate output [V S3 excerpt]           | 40 MB or more                            | **520 KB tested** through `complete`; the upload bridge (over 3 MB) is tested with small files only | 13 Dec 2026                                    | The REST multipart insert the bridge uses accepts up to 2 GB                                     |
+| Engine download size         | Cold cache, on first use     | No competitor ships a client engine                         | 5 MB or less; 0 on warm loads            | **4.77 MB** zipped (engine 4.32 MB + fonts 0.46 MB); warm loads come from the browser cache         | 13 Dec 2026                                    | Engine start: 300–750 ms cold, 180–260 ms warm (WebAssembly compile)                             |
+| Data that leaves the org     | In-browser and native        | S-Docs and Salesforce: none. Others: vendor cloud           | 0 bytes to non-Salesforce hosts          | **0 bytes by design**                                                                               | Code review, 13 Dec 2026                       | Neither path makes a callout. Not yet confirmed with a network capture                           |
+| Data that leaves the org     | Hosted renderer (opt-in)     | PDF Butler, Nintex: merged data, in memory                  | Merged HTML only, 1 callout per document | Merged HTML only, 1 callout per document (by design)                                                | Code review                                    | Not deployed                                                                                     |
+
+### Measured detail (13 December 2026)
+
+In-browser renderer, Developer sandbox, headless Chromium, median of 3 runs after 1 warm-up (`scripts/bench/bench-browser.mjs`):
+
+| Quote       | Pages | Click to PDF saved | Merge (Apex query + merge) | Render (in browser) | Save (Salesforce File) |
+| ----------- | ----- | ------------------ | -------------------------- | ------------------- | ---------------------- |
+| 1 line      | 1     | 1.02 s             | 73 ms                      | 6 ms                | 639 ms                 |
+| 25 lines    | 3     | 0.89 s             | 72 ms                      | 11 ms               | 776 ms                 |
+| 200 lines   | 16    | 0.90 s             | 169 ms                     | 32 ms               | 766 ms                 |
+| 1,000 lines | 74    | 1.55 s             | 682 ms                     | 133 ms              | 1,176 ms               |
+
+Saving the File is the largest step. About 225 ms of it is the `ContentVersion` insert on the server; the rest is the Lightning request round trip.
+
+Native renderer, server-side end to end (merge, render, save the File, log the generation), median of 3 (`scripts/bench/bench-native-service.apex`):
+
+| Quote       | Wall time | CPU      | PDF bytes | Queries |
+| ----------- | --------- | -------- | --------- | ------- |
+| 1 line      | 0.80 s    | 230 ms   | 2,608     | 10      |
+| 25 lines    | 0.68 s    | 316 ms   | 8,779     | 10      |
+| 200 lines   | 0.85 s    | 510 ms   | 49,795    | 10      |
+| 1,000 lines | 2.34 s    | 1,865 ms | 237,055   | 10      |
+
+The native renderer is CSS 2.1 only, so the same template looks plainer than in the browser; the browser engine is the default whenever a user is present.
 
 ## Salesforce limits that bound these numbers
 

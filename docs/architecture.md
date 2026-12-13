@@ -114,13 +114,13 @@ Two permission sets: **Open Documents Admin** (manage templates, see every gener
 
 ## Phases
 
-| Phase | Scope                                                                                                                                             |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0     | Spikes: WebAssembly in an LWC under Lightning Web Security; zipped static resource size limits; which Apex contexts can call native PDF rendering |
-| 1     | Template objects (done), data resolver, merge engine with tests, in-browser rendering with native fallback, Template Studio, output to Files      |
-| 2     | Flow action, batch generation, REST resource, hosted renderer and setup wizard, email delivery, Word import                                       |
-| 3     | AppExchange: namespace, managed 2GP, Code Analyzer clean, security review                                                                         |
-| 4     | DOCX output, images from Files, barcodes and QR codes, document packs                                                                             |
+| Phase | Scope                                                                                                                                                                       |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | **Done.** WebAssembly runs in an LWC under Lightning Web Security; the 4.3 MB zipped engine fits the 5 MB static resource limit; native rendering contexts are listed above |
+| 1     | **Done.** Template objects, data resolver, merge engine with tests, in-browser rendering with native fallback, Template Studio, output to Files                             |
+| 2     | **Mostly done.** Flow and Agentforce actions, batch generation, REST resource. Still to do: hosted renderer service and setup wizard, email delivery, Word import           |
+| 3     | AppExchange: namespace, managed 2GP, Code Analyzer clean, security review                                                                                                   |
+| 4     | DOCX output, images from Files, barcodes and QR codes, document packs                                                                                                       |
 
 ## Open questions
 
