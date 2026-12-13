@@ -340,4 +340,14 @@ describe("c-od-docify", () => {
     await renderPdf(MERGED.replace("Hello", "见积书 견적서"), {});
     expect(__mocks.doc.withFallbackFont.mock.calls.length).toBe(latinCalls + 2);
   });
+
+  it("registers images and codes used only in the header or footer", () => {
+    const html =
+      '<html><body><div class="od-header"><img src="/resource/logo"><img class="od-qr" src="od-qr:9" data-od-qr="x"></div><p>Body</p><div class="od-footer"><img class="od-barcode" src="od-bc:2" data-od-barcode="B-1"></div></body></html>';
+    const parts = extractChrome(html);
+    expect(parts.images).toEqual(["/resource/logo"]);
+    expect(parts.qrs).toEqual([{ name: "od-qr:9", value: "x" }]);
+    expect(parts.barcodes).toEqual([{ name: "od-bc:2", value: "B-1" }]);
+    expect(parts.header).toContain("/resource/logo");
+  });
 });

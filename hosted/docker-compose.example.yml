@@ -1,0 +1,16 @@
+services:
+  renderer:
+    build:
+      context: ..
+      dockerfile: hosted/Dockerfile
+    environment:
+      OD_API_KEYS: "${OD_API_KEYS:?Set OD_API_KEYS before starting the renderer}"
+      OD_WORKERS: "${OD_WORKERS:-2}"
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 100s

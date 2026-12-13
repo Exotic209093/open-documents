@@ -1,0 +1,239 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { request } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
+import { test } from "node:test";
+import { WasmLaidOut } from "../engine/docifyGlue.mjs";
+import { readConfig } from "../src/config.mjs";
+import { createService } from "../src/server.mjs";
+
+const key = "test-token-a";
+const version = "test-version";
+const engine = "docify test-engine";
+const auth = { Authorization: `Bearer ${key}` };
+const sample = {
+  html: "<!doctype html><style>h1 { color: #285; }</style><h1>Sample</h1>",
+  pageSize: "Letter",
+  orientation: "Landscape",
+  marginMm: 12,
+  fileName: "Example.pdf"
+};
+
+async function launch(t, env = {}, workerUrl) {
+  const lines = [];
+  const config = readConfig({
+    OD_API_KEYS: `${key}, test-token-b`,
+    OD_WORKERS: "1",
+    ...env
+  });
+  const service = createService(config, {
+    version,
+    engine,
+    log: (line) => lines.push(line),
+    workerUrl
+  });
+  t.after(() => service.close());
+  service.server.listen(0, "127.0.0.1");
+  await once(service.server, "listening");
+  const url = `http://127.0.0.1:${service.server.address().port}`;
+  const health = () => fetch(url + "/v1/health", { headers: auth });
+  const ready = async () => {
+    for (let i = 0; i < 100; i++) {
+      const response = await health();
+      await response.arrayBuffer();
+      if (response.ok) return;
+      await delay(20);
+    }
+    assert.fail("Render worker did not become ready");
+  };
+  const render = (body = sample, headers = auth) =>
+    fetch(url + "/v1/render", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body)
+    });
+  await ready();
+  return { url, render, health, ready, lines };
+}
+
+async function assertError(response, status) {
+  assert.equal(response.status, status);
+  assert.match(response.headers.get("content-type"), /^application\/json/);
+  assert.equal(typeof (await response.json()).error, "string");
+}
+
+async function assertPdf(response, pages = 1) {
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "application/pdf");
+  assert.equal(response.headers.get("x-page-count"), String(pages));
+  assert.match(response.headers.get("x-render-ms"), /^\d+$/);
+  const pdf = Buffer.from(await response.arrayBuffer());
+  assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
+  return pdf;
+}
+
+test("requires a valid bearer key for render and health", async (t) => {
+  const { render, url, lines } = await launch(t);
+  await assertError(await render(sample, {}), 401);
+  await assertError(
+    await render(sample, { Authorization: "Bearer wrong" }),
+    401
+  );
+  await assertError(await fetch(url + "/v1/health"), 401);
+
+  await assertPdf(await render(sample, { Authorization: `bearer ${key}` }));
+  assert.ok(
+    lines.every((line) => !line.includes(key) && !line.includes(sample.html))
+  );
+  assert.deepEqual(Object.keys(JSON.parse(lines.at(-1))), [
+    "method",
+    "path",
+    "status",
+    "ms",
+    "bytes",
+    "keyId"
+  ]);
+  assert.equal(JSON.parse(lines.at(-1)).keyId, "key-1");
+});
+
+test("returns the service and engine versions from authenticated health", async (t) => {
+  const { health } = await launch(t);
+  const response = await health();
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, version, engine });
+});
+
+test("limits render requests per key and sets Retry-After", async (t) => {
+  const { render, health } = await launch(t, { OD_RATE_PER_MINUTE: "1" });
+  await assertPdf(await render());
+  const limited = await render();
+  await assertError(limited, 429);
+  assert.ok(Number(limited.headers.get("retry-after")) > 0);
+  assert.ok((await health()).ok);
+  await assertPdf(
+    await render(sample, { Authorization: "Bearer test-token-b" })
+  );
+});
+
+test("rejects oversized fixed-length and streamed bodies", async (t) => {
+  const { url, render } = await launch(t, { OD_MAX_BODY_BYTES: "256" });
+  await assertError(await render({ html: "x".repeat(256) }), 413);
+  const streamed = await new Promise((resolve, reject) => {
+    const req = request(
+      url + "/v1/render",
+      { method: "POST", headers: auth },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.once("error", reject);
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode,
+            body: JSON.parse(Buffer.concat(chunks))
+          })
+        );
+      }
+    );
+    req.once("error", reject);
+    req.write('{"html":"');
+    req.write("x".repeat(256));
+    req.end('"}');
+  });
+  assert.equal(streamed.status, 413);
+  assert.match(streamed.body.error, /too large/);
+  await assertPdf(await render());
+});
+
+test("renders the Apex request shape and returns PDF and page headers", async (t) => {
+  const { render } = await launch(t);
+  const pdf = await assertPdf(await render());
+  assert.match(pdf.toString("latin1"), /\/MediaBox\s*\[0 0 792 612\]/);
+});
+
+test("returns the DOCX MIME type or an explicit 501 for the bundled engine", async (t) => {
+  const { render } = await launch(t);
+  const response = await render({ ...sample, format: "docx" });
+  if (typeof WasmLaidOut.prototype.toDocx !== "function") {
+    await assertError(response, 501);
+  } else {
+    assert.equal(response.status, 200);
+    assert.equal(
+      response.headers.get("content-type"),
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    );
+    assert.equal(response.headers.get("x-page-count"), "1");
+    assert.equal(
+      Buffer.from(await response.arrayBuffer())
+        .subarray(0, 2)
+        .toString(),
+      "PK"
+    );
+  }
+});
+
+test("renders QR, Code 128 and inline image assets", async (t) => {
+  const { render } = await launch(t);
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
+  for (const html of [
+    '<img src="od-qr:1" data-od-qr="Open Documents">',
+    '<img src="od-bc:1" data-od-barcode="OD12345">',
+    `<img src="data:image/png;base64,${png}">`
+  ]) {
+    const pdf = await assertPdf(await render({ html }));
+    assert.match(
+      pdf.toString("latin1"),
+      /\/Subtype\s*\/Image/,
+      html.slice(0, 30)
+    );
+  }
+});
+
+test("reports skipped relative and disabled remote images without leaking URLs", async (t) => {
+  const { render, lines } = await launch(t);
+  const response = await render({
+    html: '<img src="/sfc/servlet.shepherd/test"><img src="https://example.org/p.png?secret=example">'
+  });
+  await assertPdf(response);
+  assert.match(response.headers.get("x-warnings"), /Salesforce session/);
+  assert.match(
+    response.headers.get("x-warnings"),
+    /remote images are disabled/
+  );
+  assert.doesNotMatch(
+    response.headers.get("x-warnings"),
+    /shepherd|secret|example/
+  );
+  assert.ok(
+    lines.every(
+      (line) => !line.includes("shepherd") && !line.includes("secret")
+    )
+  );
+});
+
+test("replaces a crashed worker and a timed-out worker", async (t) => {
+  const workerUrl = new URL(
+    "data:text/javascript," +
+      encodeURIComponent(`
+    import { parentPort } from "node:worker_threads";
+    parentPort.on("message", ({ html }) => {
+      if (html === "crash") process.exit(1);
+      if (html === "hang") { for (;;) {} }
+      parentPort.postMessage({
+        bytes: new TextEncoder().encode("%PDF fixture"), pageCount: 1, ms: 0, warnings: []
+      });
+    });
+    parentPort.postMessage("ready");
+  `)
+  );
+  const { render, ready } = await launch(
+    t,
+    { OD_RENDER_TIMEOUT_MS: "250" },
+    workerUrl
+  );
+  await assertError(await render({ html: "crash" }), 503);
+  await ready();
+  await assertError(await render({ html: "hang" }), 504);
+  await ready();
+  await assertPdf(await render());
+});

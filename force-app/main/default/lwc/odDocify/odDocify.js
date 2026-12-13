@@ -201,8 +201,8 @@ export function extractChrome(html) {
     // eslint-disable-next-line @lwc/lwc/no-inner-html
     return el.outerHTML;
   };
-  const header = take(".od-header");
-  const footer = take(".od-footer");
+  // Collect images, QR codes and barcodes before the header and footer are lifted out, so assets
+  // used only in running chrome are registered too.
   const images = Array.from(doc.querySelectorAll("img[src]"))
     .map((img) => img.getAttribute("src"))
     .filter(
@@ -224,6 +224,8 @@ export function extractChrome(html) {
       value: img.getAttribute("data-od-barcode")
     })
   );
+  const header = take(".od-header");
+  const footer = take(".od-footer");
   return {
     // Serialises the DOMParser document, not component DOM.
     // eslint-disable-next-line @lwc/lwc/no-inner-html
