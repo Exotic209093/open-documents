@@ -34,7 +34,8 @@ public with sharing class ODBranding {
         'primarycolor' => primaryColor,
         'textcolor' => textColor,
         'logourl' => logoUrl,
-        'companyname' => companyName
+        'companyname' => companyName,
+        'source' => source
       };
     }
   }

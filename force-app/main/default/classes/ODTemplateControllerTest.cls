@@ -428,4 +428,189 @@ private class ODTemplateControllerTest {
       expectError('is for Contact records', 'previewWrongObject');
     }
   }
+
+  @IsTest
+  static void settingsCoverFormatAndEmail() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Mail settings',
+        'Account',
+        'A4',
+        'Portrait'
+      );
+      ODTemplateController.saveSettings(
+        tid,
+        new Map<String, Object>{
+          'Output_Format__c' => 'docx',
+          'Email_Subject__c' => 'Quote {{Name}}',
+          'Email_Body__c' => '<p>Hi {{Name}}</p>'
+        }
+      );
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        tid
+      );
+      Assert.areEqual('DOCX', d.template.outputFormat);
+      Assert.areEqual('Quote {{Name}}', d.template.emailSubject);
+      Assert.areEqual('<p>Hi {{Name}}</p>', d.template.emailBody);
+
+      ODTemplateController.saveSettings(
+        tid,
+        new Map<String, Object>{
+          'Email_Subject__c' => ' ',
+          'Email_Body__c' => null
+        }
+      );
+      d = ODTemplateController.getTemplate(tid);
+      Assert.isNull(d.template.emailSubject);
+      Assert.isNull(d.template.emailBody);
+
+      Map<String, String> bad = new Map<String, String>{
+        'Output_Format__c' => 'XLSX',
+        'Email_Subject__c' => '{{#if Name}}',
+        'Email_Body__c' => 'x'.repeat(32769)
+      };
+      for (String k : bad.keySet()) {
+        try {
+          ODTemplateController.saveSettings(
+            tid,
+            new Map<String, Object>{ k => bad.get(k) }
+          );
+          Assert.fail(k + ' should be rejected');
+        } catch (AuraHandledException e) {
+          Assert.isTrue(String.isNotBlank(e.getMessage()), k);
+        }
+      }
+    }
+  }
+
+  @IsTest
+  static void validateWarnsAboutBarcodes() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODTemplateController.ValidationResult r = ODTemplateController.validate(
+        '{{barcode Name}}'
+      );
+      Assert.isTrue(r.valid);
+      Assert.isTrue(
+        String.join(r.warnings, ' ').contains('Barcodes'),
+        String.valueOf(r.warnings)
+      );
+    }
+  }
+
+  @IsTest
+  static void savesSourceWordFile() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Imported',
+        'Account',
+        'A4',
+        'Portrait'
+      );
+      Id vid = [
+        SELECT Id
+        FROM Document_Template_Version__c
+        WHERE Template__c = :tid
+      ]
+      .Id;
+      Id cvId = ODTemplateController.saveSourceDocx(
+        vid,
+        'Letter: final?.docx',
+        EncodingUtil.base64Encode(Blob.valueOf('PK word'))
+      );
+      ContentVersion cv = [
+        SELECT ContentDocumentId, PathOnClient, Title, FirstPublishLocationId
+        FROM ContentVersion
+        WHERE Id = :cvId
+      ];
+      Assert.areEqual('Letter- final-.docx', cv.PathOnClient);
+      Assert.areEqual('Letter- final-', cv.Title);
+      Assert.areEqual(vid, cv.FirstPublishLocationId);
+      Assert.areEqual(
+        String.valueOf(cv.ContentDocumentId),
+        [
+          SELECT Source_Docx_Id__c
+          FROM Document_Template_Version__c
+          WHERE Id = :vid
+        ]
+        .Source_Docx_Id__c
+      );
+      Id second = ODTemplateController.saveSourceDocx(
+        vid,
+        null,
+        EncodingUtil.base64Encode(Blob.valueOf('PK 2'))
+      );
+      ContentVersion secondCv = [
+        SELECT PathOnClient, ContentDocumentId
+        FROM ContentVersion
+        WHERE Id = :second
+      ];
+      Assert.areEqual('Imported.docx', secondCv.PathOnClient);
+      Assert.areEqual(
+        cv.ContentDocumentId,
+        secondCv.ContentDocumentId,
+        're-import adds a version to the same file'
+      );
+      Assert.areEqual(
+        2,
+        [
+          SELECT COUNT()
+          FROM ContentVersion
+          WHERE ContentDocumentId = :cv.ContentDocumentId
+        ]
+      );
+      // A stale or invalid stored Id starts a new file.
+      update new Document_Template_Version__c(
+        Id = vid,
+        Source_Docx_Id__c = 'not-an-id'
+      );
+      Id third = ODTemplateController.saveSourceDocx(
+        vid,
+        'n.docx',
+        EncodingUtil.base64Encode(Blob.valueOf('PK 3'))
+      );
+      Assert.areNotEqual(
+        cv.ContentDocumentId,
+        [SELECT ContentDocumentId FROM ContentVersion WHERE Id = :third]
+        .ContentDocumentId
+      );
+      update new Document_Template_Version__c(
+        Id = vid,
+        Source_Docx_Id__c = vid
+      );
+      Id fourth = ODTemplateController.saveSourceDocx(
+        vid,
+        'm.docx',
+        EncodingUtil.base64Encode(Blob.valueOf('PK 4'))
+      );
+      Assert.areEqual(
+        vid,
+        [SELECT FirstPublishLocationId FROM ContentVersion WHERE Id = :fourth]
+        .FirstPublishLocationId
+      );
+
+      ODTemplateController.maxDocxBytes = 2;
+      Map<String, String> bad = new Map<String, String>{
+        'empty' => '',
+        '3 MB' => EncodingUtil.base64Encode(Blob.valueOf('PK big'))
+      };
+      for (String k : bad.keySet()) {
+        try {
+          ODTemplateController.saveSourceDocx(vid, 'x.docx', bad.get(k));
+          Assert.fail(k);
+        } catch (AuraHandledException e) {
+          Assert.isTrue(e.getMessage().contains(k), e.getMessage());
+        }
+      }
+      try {
+        ODTemplateController.saveSourceDocx(
+          ODTestFactory.fakeId(Document_Template_Version__c.SObjectType),
+          'x.docx',
+          'UEs='
+        );
+        Assert.fail('missing version');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('not found'), e.getMessage());
+      }
+    }
+  }
 }

@@ -52,7 +52,8 @@ public with sharing class ODTemplateCompiler {
     'sub' => new List<Integer>{ 2, 2 },
     'mul' => new List<Integer>{ 2, 2 },
     'div' => new List<Integer>{ 2, 2 },
-    'round' => new List<Integer>{ 1, 2 }
+    'round' => new List<Integer>{ 1, 2 },
+    'barcode' => new List<Integer>{ 1, 1 }
   };
 
   /** Helper name => integer code used by ODMergeEngine's dispatch (cheaper than string switches). */
@@ -81,7 +82,8 @@ public with sharing class ODTemplateCompiler {
     'sub' => 22,
     'mul' => 23,
     'div' => 24,
-    'round' => 25
+    'round' => 25,
+    'barcode' => 26
   };
 
   private static final Set<String> GLOBAL_ROOTS = new Set<String>{
@@ -139,6 +141,7 @@ public with sharing class ODTemplateCompiler {
     public List<TemplateError> errors = new List<TemplateError>();
     public Set<String> globals = new Set<String>();
     public Boolean usesQr = false;
+    public Boolean usesBarcode = false;
 
     public Boolean isValid() {
       return errors.isEmpty();
@@ -601,6 +604,8 @@ public with sharing class ODTemplateCompiler {
       } else if (e.kind == EXPR_CALL) {
         if (e.helper == 'qr') {
           tpl.usesQr = true;
+        } else if (e.helper == 'barcode') {
+          tpl.usesBarcode = true;
         }
         for (Expr a : e.args) {
           noteGlobals(a);

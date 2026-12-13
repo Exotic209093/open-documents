@@ -22,7 +22,7 @@ public with sharing class ODGenerationJob implements Queueable, Database.AllowsC
   }
 
   /** Marks still-Queued generations Failed when the job ends with an unhandled exception. */
-  public class Cleanup implements Finalizer {
+  public with sharing class Cleanup implements Finalizer {
     private Set<Id> generationIds;
 
     public Cleanup(Set<Id> generationIds) {

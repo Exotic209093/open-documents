@@ -1,9 +1,14 @@
 /**
  * Merges a template version (or an unsaved draft) with a record and returns a full HTML
  * document ready for any renderer, plus the file name, page options, warnings and timings.
+ *
+ * mergeShared merges several sources of the same root object (a document pack, or a document
+ * plus its email subject and body) with one query plan and one query set.
  */
 public with sharing class ODMergeService {
   public static final String DEFAULT_FILE_NAME_PATTERN = '{{Name}}';
+  public static final String FORMAT_PDF = 'PDF';
+  public static final String FORMAT_DOCX = 'DOCX';
   private static final Pattern TAGS = Pattern.compile('<[^>]*>');
   private static final Pattern UNSAFE_FILE_CHARS = Pattern.compile(
     '[\\\\/:*?"<>|\\u0000-\\u001F]'
@@ -15,6 +20,9 @@ public with sharing class ODMergeService {
     public String html;
     @AuraEnabled
     public String fileName;
+    /** PDF or DOCX: the template's output format (fileName ends with the matching extension). */
+    @AuraEnabled
+    public String outputFormat;
     @AuraEnabled
     public String pageSize;
     @AuraEnabled
@@ -31,6 +39,9 @@ public with sharing class ODMergeService {
     public Integer cpuMs;
     @AuraEnabled
     public Integer heapBytes;
+    /** The template this part came from (packs). */
+    @AuraEnabled
+    public String templateName;
   }
 
   /** Everything needed to merge: template source plus page options. */
@@ -42,12 +53,21 @@ public with sharing class ODMergeService {
     public String orientation = 'Portrait';
     public Decimal marginMm = 20;
     public String fileNamePattern;
+    public String outputFormat = FORMAT_PDF;
     public String cacheKey;
     public ODQueryPlanner.Plan plan;
     public Id versionId;
     public Id templateId;
     public String templateName;
     public String preferredRenderer;
+    public String emailSubject;
+    public String emailBody;
+  }
+
+  /** Result of mergeShared: per record, one MergeResult per source (in order) and the merged texts. */
+  public class Shared {
+    public Map<Id, List<MergeResult>> parts = new Map<Id, List<MergeResult>>();
+    public Map<Id, Map<String, String>> texts = new Map<Id, Map<String, String>>();
   }
 
   // ------------------------------------------------------------------ contract API
@@ -74,7 +94,23 @@ public with sharing class ODMergeService {
 
   /** Loads a template version (user mode) as a merge source. */
   public static Source loadVersion(Id templateVersionId) {
-    List<Document_Template_Version__c> vs = [
+    Source src = loadVersions(new Set<Id>{ templateVersionId })
+      .get(templateVersionId);
+    if (src == null) {
+      throw new ODException(
+        'Template version not found, or you don\'t have access to it.'
+      );
+    }
+    return src;
+  }
+
+  /** Loads several template versions (user mode, one query). Missing or inaccessible ones are left out. */
+  public static Map<Id, Source> loadVersions(Set<Id> templateVersionIds) {
+    Map<Id, Source> out = new Map<Id, Source>();
+    if (templateVersionIds == null || templateVersionIds.isEmpty()) {
+      return out;
+    }
+    for (Document_Template_Version__c v : [
       SELECT
         Id,
         Body_Html__c,
@@ -88,18 +124,20 @@ public with sharing class ODMergeService {
         Template__r.Orientation__c,
         Template__r.Margin_mm__c,
         Template__r.File_Name_Pattern__c,
-        Template__r.Preferred_Renderer__c
+        Template__r.Preferred_Renderer__c,
+        Template__r.Output_Format__c,
+        Template__r.Email_Subject__c,
+        Template__r.Email_Body__c
       FROM Document_Template_Version__c
-      WHERE Id = :templateVersionId
+      WHERE Id IN :templateVersionIds
       WITH USER_MODE
-      LIMIT 1
-    ];
-    if (vs.isEmpty()) {
-      throw new ODException(
-        'Template version not found, or you don\'t have access to it.'
-      );
+    ]) {
+      out.put(v.Id, toSource(v));
     }
-    Document_Template_Version__c v = vs[0];
+    return out;
+  }
+
+  private static Source toSource(Document_Template_Version__c v) {
     Source src = new Source();
     src.versionId = v.Id;
     src.templateId = v.Template__c;
@@ -118,6 +156,9 @@ public with sharing class ODMergeService {
       : v.Template__r.Margin_mm__c;
     src.fileNamePattern = v.Template__r.File_Name_Pattern__c;
     src.preferredRenderer = v.Template__r.Preferred_Renderer__c;
+    src.outputFormat = normaliseFormat(v.Template__r.Output_Format__c);
+    src.emailSubject = v.Template__r.Email_Subject__c;
+    src.emailBody = v.Template__r.Email_Body__c;
     src.cacheKey =
       String.valueOf(v.Id) + String.valueOf(v.SystemModstamp.getTime());
     if (String.isNotBlank(v.Query_Tree__c)) {
@@ -138,41 +179,86 @@ public with sharing class ODMergeService {
    * Records that don't exist or that the user can't see are missing from the result map.
    */
   public static Map<Id, MergeResult> mergeMany(Source src, List<Id> recordIds) {
+    Shared s = mergeShared(new List<Source>{ src }, recordIds, null, null);
+    Map<Id, MergeResult> results = new Map<Id, MergeResult>();
+    for (Id rid : s.parts.keySet()) {
+      results.put(rid, s.parts.get(rid)[0]);
+    }
+    return results;
+  }
+
+  private class Compiled {
+    Source src;
+    ODTemplateCompiler.Template body;
+    ODTemplateCompiler.Template fileTpl;
+    List<String> warnings = new List<String>();
+    String head;
+  }
+
+  /**
+   * Merges several sources of the same root object with many records, from one query plan and
+   * one query set. `plainTexts` (merged without HTML escaping, for subjects and file names) and
+   * `htmlTexts` (escaped, for email bodies) are extra snippets merged against the same records;
+   * their results are in Shared.texts under the same keys. A snippet with template errors is
+   * returned unmerged.
+   */
+  public static Shared mergeShared(
+    List<Source> srcs,
+    List<Id> recordIds,
+    Map<String, String> plainTexts,
+    Map<String, String> htmlTexts
+  ) {
     Integer cpu0 = Limits.getCpuTime();
     Long t0 = System.currentTimeMillis();
-    if (String.isBlank(src.rootObject)) {
+    if (srcs == null || srcs.isEmpty()) {
+      throw new ODException('Nothing to merge.');
+    }
+    String rootObject = srcs[0].rootObject;
+    if (String.isBlank(rootObject)) {
       throw new ODException('The template has no root object.');
     }
-    ODTemplateCompiler.Template body = ODTemplateCompiler.compileCached(
-      src.cacheKey,
-      src.bodyHtml
-    );
-    if (!body.isValid()) {
-      throw new ODException(
-        'The template has errors. ' + body.errors[0].toString()
-      );
+    Map<String, Set<String>> paths = new Map<String, Set<String>>{
+      '' => new Set<String>()
+    };
+    Set<String> used = new Set<String>();
+    List<Compiled> compiled = new List<Compiled>();
+    for (Source src : srcs) {
+      if (!rootObject.equalsIgnoreCase(src.rootObject)) {
+        throw new ODException(
+          'Template "' +
+            src.templateName +
+            '" is for ' +
+            src.rootObject +
+            ' records, not ' +
+            rootObject +
+            '.'
+        );
+      }
+      Compiled c = compileSource(src, srcs.size() > 1);
+      addPaths(paths, c.body.collectFieldPaths());
+      addPaths(paths, c.fileTpl.collectFieldPaths());
+      used.addAll(c.body.globals);
+      used.addAll(c.fileTpl.globals);
+      compiled.add(c);
     }
-    List<String> setupWarnings = new List<String>();
-    String pattern = String.isBlank(src.fileNamePattern)
-      ? DEFAULT_FILE_NAME_PATTERN
-      : src.fileNamePattern;
-    ODTemplateCompiler.Template fileTpl = ODTemplateCompiler.compileCached(
-      src.cacheKey == null ? null : src.cacheKey + 'fn',
-      pattern
+    Map<String, ODTemplateCompiler.Template> plainTpls = compileTexts(
+      plainTexts,
+      paths,
+      used
     );
-    if (!fileTpl.isValid()) {
-      setupWarnings.add(
-        'The file name pattern has errors, so {{Name}} was used. ' +
-        fileTpl.errors[0].toString()
-      );
-      fileTpl = ODTemplateCompiler.compile(DEFAULT_FILE_NAME_PATTERN);
-    }
-    Map<String, Set<String>> paths = body.collectFieldPaths();
-    paths.get('').addAll(fileTpl.collectFieldPaths().get(''));
-
-    ODQueryPlanner.Plan plan = src.plan != null
-      ? src.plan
-      : ODQueryPlanner.plan(src.rootObject, paths);
+    Map<String, ODTemplateCompiler.Template> htmlTpls = compileTexts(
+      htmlTexts,
+      paths,
+      used
+    );
+    Boolean storedPlan =
+      srcs.size() == 1 &&
+      srcs[0].plan != null &&
+      plainTpls.isEmpty() &&
+      htmlTpls.isEmpty();
+    ODQueryPlanner.Plan plan = storedPlan
+      ? srcs[0].plan
+      : ODQueryPlanner.plan(rootObject, paths);
     Set<Id> ids = new Set<Id>();
     for (Id rid : recordIds) {
       if (rid != null) {
@@ -183,66 +269,174 @@ public with sharing class ODMergeService {
     try {
       data = ODDataResolver.resolve(plan, ids);
     } catch (QueryException e) {
-      if (src.plan == null) {
+      if (!storedPlan) {
         throw e;
       }
       // Stored plan is stale (schema changed since publish): plan again.
-      plan = ODQueryPlanner.plan(src.rootObject, paths);
+      plan = ODQueryPlanner.plan(rootObject, paths);
       data = ODDataResolver.resolve(plan, ids);
     }
+    Integer parts = srcs.size();
+    Integer n = Math.max(1, data.records.size());
     Long setupMs = System.currentTimeMillis() - t0 - data.queryMs;
     Integer setupCpu = Limits.getCpuTime() - cpu0;
+    Integer share = n * parts;
 
-    Set<String> used = new Set<String>(body.globals);
-    used.addAll(fileTpl.globals);
     Map<String, Object> globals = ODMergeEngine.defaultGlobals(used);
     ODMergeEngine.Options htmlOpts = new ODMergeEngine.Options();
-    ODMergeEngine.Options fileOpts = new ODMergeEngine.Options();
-    fileOpts.escape = false;
-    String head = documentHead(src, body);
+    ODMergeEngine.Options plainOpts = new ODMergeEngine.Options();
+    plainOpts.escape = false;
+    for (Compiled c : compiled) {
+      c.head = documentHead(c.src, c.body);
+    }
 
-    Map<Id, MergeResult> results = new Map<Id, MergeResult>();
-    Integer n = Math.max(1, data.records.size());
+    Shared out = new Shared();
     for (Id rid : data.records.keySet()) {
-      Integer c0 = Limits.getCpuTime();
-      Long m0 = System.currentTimeMillis();
       Map<String, Object> rec = data.records.get(rid);
       if (used.contains('record')) {
         globals.put('record', recordGlobal(rid, plan.objectName));
       }
-      ODMergeEngine.Output out = ODMergeEngine.render(
-        body,
-        rec,
-        globals,
-        htmlOpts
-      );
-      ODMergeEngine.Output fn = ODMergeEngine.render(
-        fileTpl,
-        rec,
-        globals,
-        fileOpts
-      );
-
-      MergeResult r = new MergeResult();
-      r.html = head + out.html + '</body></html>';
-      r.fileName = safeFileName(fn.html);
-      r.pageSize = src.pageSize;
-      r.orientation = src.orientation;
-      r.marginMm = src.marginMm;
-      r.warnings = new List<String>();
-      r.warnings.addAll(setupWarnings);
-      r.warnings.addAll(plan.warnings);
-      r.warnings.addAll(data.warnings);
-      // Record data comes from SObjects, so the engine only reports $ variables and
-      // helper problems here; invalid fields were already reported by the planner.
-      r.warnings.addAll(out.warnings);
-      r.queryMs = data.queryMs / n;
-      r.mergeMs = (Integer) ((System.currentTimeMillis() - m0) + setupMs / n);
-      r.cpuMs = (Limits.getCpuTime() - c0) + setupCpu / n;
-      r.heapBytes = Limits.getHeapSize();
-      results.put(rid, r);
+      List<MergeResult> recParts = new List<MergeResult>();
+      for (Compiled c : compiled) {
+        Integer c0 = Limits.getCpuTime();
+        Long m0 = System.currentTimeMillis();
+        ODMergeEngine.Output o = ODMergeEngine.render(
+          c.body,
+          rec,
+          globals,
+          htmlOpts
+        );
+        ODMergeEngine.Output fn = ODMergeEngine.render(
+          c.fileTpl,
+          rec,
+          globals,
+          plainOpts
+        );
+        MergeResult r = new MergeResult();
+        r.html = c.head + o.html + '</body></html>';
+        r.outputFormat = c.src.outputFormat;
+        r.fileName = safeFileName(fn.html, c.src.outputFormat);
+        r.templateName = c.src.templateName;
+        r.pageSize = c.src.pageSize;
+        r.orientation = c.src.orientation;
+        r.marginMm = c.src.marginMm;
+        r.warnings = new List<String>();
+        r.warnings.addAll(c.warnings);
+        r.warnings.addAll(plan.warnings);
+        r.warnings.addAll(data.warnings);
+        // Record data comes from SObjects, so the engine only reports $ variables and
+        // helper problems here; invalid fields were already reported by the planner.
+        r.warnings.addAll(o.warnings);
+        r.queryMs = data.queryMs / share;
+        r.mergeMs = (Integer) ((System.currentTimeMillis() - m0) +
+        setupMs / share);
+        r.cpuMs = (Limits.getCpuTime() - c0) + setupCpu / share;
+        recParts.add(r);
+      }
+      out.parts.put(rid, recParts);
+      if (!plainTpls.isEmpty() || !htmlTpls.isEmpty()) {
+        Map<String, String> texts = new Map<String, String>();
+        renderTexts(plainTpls, plainTexts, rec, globals, plainOpts, texts);
+        renderTexts(htmlTpls, htmlTexts, rec, globals, htmlOpts, texts);
+        out.texts.put(rid, texts);
+      }
     }
-    return results;
+    Integer heap = Limits.getHeapSize();
+    for (List<MergeResult> rs : out.parts.values()) {
+      for (MergeResult r : rs) {
+        r.heapBytes = heap;
+      }
+    }
+    return out;
+  }
+
+  private static Compiled compileSource(Source src, Boolean named) {
+    Compiled c = new Compiled();
+    c.src = src;
+    String prefix = named && String.isNotBlank(src.templateName)
+      ? 'Template "' + src.templateName + '": '
+      : '';
+    c.body = ODTemplateCompiler.compileCached(src.cacheKey, src.bodyHtml);
+    if (!c.body.isValid()) {
+      throw new ODException(
+        prefix + 'The template has errors. ' + c.body.errors[0].toString()
+      );
+    }
+    String pattern = String.isBlank(src.fileNamePattern)
+      ? DEFAULT_FILE_NAME_PATTERN
+      : src.fileNamePattern;
+    c.fileTpl = ODTemplateCompiler.compileCached(
+      src.cacheKey == null ? null : src.cacheKey + 'fn',
+      pattern
+    );
+    if (!c.fileTpl.isValid()) {
+      c.warnings.add(
+        'The file name pattern has errors, so {{Name}} was used. ' +
+        c.fileTpl.errors[0].toString()
+      );
+      c.fileTpl = ODTemplateCompiler.compile(DEFAULT_FILE_NAME_PATTERN);
+    }
+    return c;
+  }
+
+  private static Map<String, ODTemplateCompiler.Template> compileTexts(
+    Map<String, String> texts,
+    Map<String, Set<String>> paths,
+    Set<String> used
+  ) {
+    Map<String, ODTemplateCompiler.Template> out = new Map<String, ODTemplateCompiler.Template>();
+    if (texts == null) {
+      return out;
+    }
+    for (String k : texts.keySet()) {
+      String t = texts.get(k);
+      if (String.isBlank(t) || !t.contains('{{')) {
+        out.put(k, null);
+        continue;
+      }
+      ODTemplateCompiler.Template tpl = ODTemplateCompiler.compile(t);
+      if (!tpl.isValid()) {
+        out.put(k, null);
+        continue;
+      }
+      addPaths(paths, tpl.collectFieldPaths());
+      used.addAll(tpl.globals);
+      out.put(k, tpl);
+    }
+    return out;
+  }
+
+  private static void renderTexts(
+    Map<String, ODTemplateCompiler.Template> tpls,
+    Map<String, String> raw,
+    Map<String, Object> rec,
+    Map<String, Object> globals,
+    ODMergeEngine.Options opts,
+    Map<String, String> out
+  ) {
+    for (String k : tpls.keySet()) {
+      ODTemplateCompiler.Template t = tpls.get(k);
+      out.put(
+        k,
+        t == null
+          ? raw.get(k)
+          : ODMergeEngine.render(t, rec, globals, opts).html
+      );
+    }
+  }
+
+  private static void addPaths(
+    Map<String, Set<String>> target,
+    Map<String, Set<String>> more
+  ) {
+    for (String ctx : more.keySet()) {
+      Set<String> s = target.get(ctx);
+      if (s == null) {
+        target.put(ctx, new Set<String>(more.get(ctx)));
+      } else {
+        s.addAll(more.get(ctx));
+      }
+    }
   }
 
   private static MergeResult single(Source src, Id recordId) {
@@ -361,8 +555,26 @@ public with sharing class ODMergeService {
     };
   }
 
-  /** Makes a merged file name safe for file systems and appends .pdf. */
+  /** Makes a merged file name safe for file systems; keeps a .docx extension, otherwise appends .pdf. */
   public static String safeFileName(String merged) {
+    return safeFileName(merged, formatOf(merged));
+  }
+
+  /** PDF or DOCX, from a file name's extension (anything but .docx is PDF). */
+  public static String formatOf(String fileName) {
+    return fileName != null && fileName.trim().toLowerCase().endsWith('.docx')
+      ? FORMAT_DOCX
+      : FORMAT_PDF;
+  }
+
+  /** PDF or DOCX; blank and unknown values are PDF. */
+  public static String normaliseFormat(String format) {
+    return FORMAT_DOCX.equalsIgnoreCase(format) ? FORMAT_DOCX : FORMAT_PDF;
+  }
+
+  /** Makes a merged file name safe for file systems and appends the format's extension (.pdf or .docx). */
+  public static String safeFileName(String merged, String format) {
+    String ext = normaliseFormat(format) == FORMAT_DOCX ? '.docx' : '.pdf';
     String s = merged == null ? '' : TAGS.matcher(merged).replaceAll('');
     s = s.replace('&amp;', '&')
       .replace('&lt;', '')
@@ -371,12 +583,15 @@ public with sharing class ODMergeService {
       .replace('&#39;', '\'');
     s = UNSAFE_FILE_CHARS.matcher(s).replaceAll('-');
     s = s.normalizeSpace().removeEnd('.');
-    if (s.toLowerCase().endsWith('.pdf')) {
+    String lower = s.toLowerCase();
+    if (lower.endsWith('.pdf')) {
       s = s.left(s.length() - 4).trim();
+    } else if (lower.endsWith('.docx')) {
+      s = s.left(s.length() - 5).trim();
     }
     if (String.isBlank(s)) {
       s = 'Document';
     }
-    return s.left(200).trim() + '.pdf';
+    return s.left(200).trim() + ext;
   }
 }

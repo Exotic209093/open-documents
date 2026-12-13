@@ -1,15 +1,17 @@
 /**
  * Hosted renderer: POSTs the merged HTML and page options as JSON to the renderer service
- * through the Named Credential in Document_Settings__mdt, and receives PDF bytes.
+ * through the Named Credential in Document_Settings__mdt, and receives PDF or DOCX bytes.
  *
  * Request:  POST callout:<NamedCredential>/v1/render
- *           { "html", "pageSize", "orientation", "marginMm", "fileName" }
- * Response: 200 application/pdf (optional header X-Page-Count), or an error status with a
+ *           { "html", "pageSize", "orientation", "marginMm", "fileName", "format" }
+ *           format is "pdf" or "docx" (from MergeResult.outputFormat)
+ * Response: 200 with the document bytes (optional header X-Page-Count), or an error status with a
  *           JSON body { "error": "..." }.
  */
 public with sharing class ODHostedRenderer implements ODRenderer {
   public static final String RENDER_PATH = '/v1/render';
   private static final Integer TIMEOUT_MS = 120000;
+  private static final String DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
   /** Page count reported by the last successful render, or null. */
   public Integer lastPageCount;
@@ -26,7 +28,10 @@ public with sharing class ODHostedRenderer implements ODRenderer {
     req.setMethod('POST');
     req.setTimeout(TIMEOUT_MS);
     req.setHeader('Content-Type', 'application/json');
-    req.setHeader('Accept', 'application/pdf');
+    Boolean docx = ODMergeService.FORMAT_DOCX.equalsIgnoreCase(
+      merged.outputFormat
+    );
+    req.setHeader('Accept', docx ? DOCX_TYPE : 'application/pdf');
     req.setBody(
       JSON.serialize(
         new Map<String, Object>{
@@ -34,7 +39,8 @@ public with sharing class ODHostedRenderer implements ODRenderer {
           'pageSize' => merged.pageSize,
           'orientation' => merged.orientation,
           'marginMm' => merged.marginMm,
-          'fileName' => merged.fileName
+          'fileName' => merged.fileName,
+          'format' => docx ? 'docx' : 'pdf'
         }
       )
     );
@@ -54,7 +60,7 @@ public with sharing class ODHostedRenderer implements ODRenderer {
           errorText(res)
       );
     }
-    String pages = res.getHeader('X-Page-Count');
+    String pages = header(res, 'X-Page-Count');
     lastPageCount = String.isNotBlank(pages) && pages.isNumeric()
       ? Integer.valueOf(pages)
       : null;
@@ -63,6 +69,25 @@ public with sharing class ODHostedRenderer implements ODRenderer {
 
   public String name() {
     return 'Hosted';
+  }
+
+  /** Header value by name, ignoring case (proxies may lower-case header names). */
+  @TestVisible
+  private static String header(HttpResponse res, String name) {
+    String v = res.getHeader(name);
+    if (v != null) {
+      return v;
+    }
+    List<String> keys = res.getHeaderKeys();
+    if (keys == null) {
+      return null;
+    }
+    for (String k : keys) {
+      if (k != null && k.equalsIgnoreCase(name)) {
+        return res.getHeader(k);
+      }
+    }
+    return null;
   }
 
   private static String errorText(HttpResponse res) {

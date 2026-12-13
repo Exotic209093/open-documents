@@ -76,4 +76,33 @@ private class ODGenerateDocumentActionTest {
       Assert.isTrue(failed.message.contains('was not found'));
     }
   }
+
+  @IsTest
+  static void generatesAndEmails() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Flow Mail');
+      insert a;
+      ODTestFactory.template('Flow letter', 'Account', '<p>{{Name}}</p>');
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerateDocumentAction.Input i = new ODGenerateDocumentAction.Input();
+      i.templateName = 'Flow letter';
+      i.recordId = a.Id;
+      i.emailTo = new List<String>{ 'flow@example.com' };
+      i.emailSubject = 'From Flow';
+      i.emailBody = 'Body text';
+      Test.startTest();
+      ODGenerateDocumentAction.Output o = ODGenerateDocumentAction.generate(
+        new List<ODGenerateDocumentAction.Input>{ i }
+      )[0];
+      Integer invocations = Limits.getEmailInvocations();
+      Test.stopTest();
+      Assert.isTrue(o.success, o.message);
+      Assert.isTrue(o.emailed, o.message);
+      Assert.areEqual(1, invocations);
+      Assert.isTrue(
+        o.message.contains('Emailed to flow@example.com'),
+        o.message
+      );
+    }
+  }
 }

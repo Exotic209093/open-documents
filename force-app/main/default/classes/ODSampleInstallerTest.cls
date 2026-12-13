@@ -107,4 +107,15 @@ private class ODSampleInstallerTest {
       }
     }
   }
+
+  @IsTest
+  static void listsSampleNames() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSampleInstaller.overrideJson = '[{"name":"A"},{"name":" "},{"name":"B"}]';
+      Assert.areEqual(
+        new Set<String>{ 'A', 'B' },
+        ODSampleInstaller.sampleNames()
+      );
+    }
+  }
 }

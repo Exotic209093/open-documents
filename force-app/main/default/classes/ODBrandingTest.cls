@@ -11,6 +11,7 @@ private class ODBrandingTest {
       Assert.areEqual(UserInfo.getOrganizationName(), b.companyName);
       Assert.isNull(b.logoUrl);
       Assert.areEqual('default', b.source);
+      Assert.areEqual('default', b.toMap().get('source'));
       Assert.areEqual(b, ODBranding.get(), 'cached');
       Assert.areEqual(
         ODBranding.DEFAULT_PRIMARY,

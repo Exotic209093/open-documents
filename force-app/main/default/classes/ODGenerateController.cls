@@ -1,6 +1,7 @@
 /**
  * Lightning controller for generating documents from a record page (odGenerateDocument),
- * the generation history (odGenerationHistory) and the home page metrics (odHome).
+ * emailing them, document packs, the generation history (odGenerationHistory) and the home
+ * page metrics (odHome).
  */
 public with sharing class ODGenerateController {
   /** PDFs above this size must be uploaded by odDocify and finished with completeUploaded. */
@@ -21,6 +22,28 @@ public with sharing class ODGenerateController {
     public String pageSize;
     @AuraEnabled
     public String orientation;
+    /** PDF or DOCX. */
+    @AuraEnabled
+    public String outputFormat;
+  }
+
+  public class PackOption {
+    @AuraEnabled
+    public Id id;
+    @AuraEnabled
+    public String name;
+    @AuraEnabled
+    public String description;
+    /** Template names in item order. */
+    @AuraEnabled
+    public List<String> templateNames = new List<String>();
+  }
+
+  public class Recipient {
+    @AuraEnabled
+    public String label;
+    @AuraEnabled
+    public String address;
   }
 
   // PrepareResult { generationId, merge } is returned as a Map: "merge" is a reserved word in Apex,
@@ -58,6 +81,12 @@ public with sharing class ODGenerateController {
     public Id contentDocumentId;
     @AuraEnabled
     public String error;
+    @AuraEnabled
+    public String outputFormat;
+    @AuraEnabled
+    public String emailedTo;
+    @AuraEnabled
+    public Datetime emailedAt;
   }
 
   public class CountRow {
@@ -108,7 +137,8 @@ public with sharing class ODGenerateController {
           Description__c,
           Preferred_Renderer__c,
           Page_Size__c,
-          Orientation__c
+          Orientation__c,
+          Output_Format__c
         FROM Document_Template__c
         WHERE
           Active__c = TRUE
@@ -125,6 +155,7 @@ public with sharing class ODGenerateController {
         o.preferredRenderer = t.Preferred_Renderer__c;
         o.pageSize = t.Page_Size__c;
         o.orientation = t.Orientation__c;
+        o.outputFormat = ODMergeService.normaliseFormat(t.Output_Format__c);
         out.add(o);
       }
       return out;
@@ -147,7 +178,8 @@ public with sharing class ODGenerateController {
         Record_Id__c = String.valueOf(recordId),
         Renderer__c = 'In_Browser',
         Status__c = ODGenerationService.STATUS_RUNNING,
-        Merge_ms__c = m.queryMs + m.mergeMs
+        Merge_ms__c = m.queryMs + m.mergeMs,
+        Output_Format__c = m.outputFormat
       );
       Database.insert(g, AccessLevel.USER_MODE);
       return new Map<String, Object>{ 'generationId' => g.Id, 'merge' => m };
@@ -167,18 +199,20 @@ public with sharing class ODGenerateController {
     try {
       Document_Generation__c g = loadGeneration(generationId);
       if (String.isBlank(base64Pdf)) {
-        throw new ODException('The PDF is empty.');
+        throw new ODException('The file is empty.');
       }
       Blob pdf = EncodingUtil.base64Decode(base64Pdf);
       if (pdf.size() > maxInlinePdfBytes) {
         throw new ODException(
-          'The PDF is larger than 3 MB. Upload it with odDocify and call completeUploaded.'
+          'The file is larger than 3 MB. Upload it with odDocify and call completeUploaded.'
         );
       }
       Long t0 = System.currentTimeMillis();
+      // The extension (.pdf or .docx) decides the file type.
       String safeName = ODMergeService.safeFileName(fileName);
+      g.Output_Format__c = ODMergeService.formatOf(safeName);
       ContentVersion cv = new ContentVersion(
-        Title = safeName.removeEndIgnoreCase('.pdf'),
+        Title = ODGenerationService.fileTitle(safeName),
         PathOnClient = safeName,
         VersionData = pdf,
         FirstPublishLocationId = (Id) g.Record_Id__c
@@ -209,7 +243,7 @@ public with sharing class ODGenerateController {
       Document_Generation__c g = loadGeneration(generationId);
       Long t0 = System.currentTimeMillis();
       List<ContentVersion> cvs = [
-        SELECT Id, ContentDocumentId, FirstPublishLocationId
+        SELECT Id, ContentDocumentId, FirstPublishLocationId, PathOnClient
         FROM ContentVersion
         WHERE Id = :contentVersionId
         WITH USER_MODE
@@ -218,6 +252,7 @@ public with sharing class ODGenerateController {
         throw new ODException('The uploaded file was not found.');
       }
       ContentVersion cv = cvs[0];
+      g.Output_Format__c = ODMergeService.formatOf(cv.PathOnClient);
       Id recordId = (Id) g.Record_Id__c;
       if (cv.FirstPublishLocationId != recordId) {
         Integer linked = [
@@ -304,6 +339,10 @@ public with sharing class ODGenerateController {
           Id,
           Name,
           Template_Version__r.Template__r.Name,
+          Pack__r.Name,
+          Output_Format__c,
+          Emailed_To__c,
+          Emailed_At__c,
           Renderer__c,
           Status__c,
           Duration_ms__c,
@@ -381,6 +420,10 @@ public with sharing class ODGenerateController {
           Id,
           Name,
           Template_Version__r.Template__r.Name,
+          Pack__r.Name,
+          Output_Format__c,
+          Emailed_To__c,
+          Emailed_At__c,
           Renderer__c,
           Status__c,
           Duration_ms__c,
@@ -400,6 +443,434 @@ public with sharing class ODGenerateController {
         m.slowest.add(toRow(g));
       }
       return m;
+    } catch (Exception e) {
+      throw auraError(e);
+    }
+  }
+
+  // ------------------------------------------------------------------ email
+
+  /**
+   * Suggested recipients, subject and body for emailing a generation's file:
+   * { to: [ { label, address } ], subject, body }. Subject and body are the template's Email
+   * Subject and Email Body merged with the record (one query), or defaults from the file name.
+   */
+  @AuraEnabled
+  public static Map<String, Object> getEmailDefaults(Id generationId) {
+    try {
+      Document_Generation__c g = loadGeneration(generationId);
+      Id recordId = String.isBlank(g.Record_Id__c) ? null : (Id) g.Record_Id__c;
+      ContentVersion file = latestFile(g);
+      String title = file == null ? 'Document' : file.Title;
+      String subject;
+      String body;
+      if (g.Template_Version__c != null && g.Pack__c == null) {
+        ODMergeService.Source src = ODMergeService.loadVersion(
+          g.Template_Version__c
+        );
+        subject = src.emailSubject;
+        body = src.emailBody;
+        Map<String, String> plain = new Map<String, String>();
+        Map<String, String> html = new Map<String, String>();
+        if (String.isNotBlank(subject) && subject.contains('{{')) {
+          plain.put('subject', subject);
+        }
+        if (String.isNotBlank(body) && body.contains('{{')) {
+          html.put('body', body);
+        }
+        if (recordId != null && (!plain.isEmpty() || !html.isEmpty())) {
+          // Only the subject and body are merged: skip the document body and its stored plan.
+          src.bodyHtml = '';
+          src.cacheKey = null;
+          src.plan = null;
+          ODMergeService.Shared shared = ODMergeService.mergeShared(
+            new List<ODMergeService.Source>{ src },
+            new List<Id>{ recordId },
+            plain,
+            html
+          );
+          Map<String, String> texts = shared.texts.get(recordId);
+          if (texts != null) {
+            subject = texts.containsKey('subject')
+              ? texts.get('subject')
+              : subject;
+            body = texts.containsKey('body') ? texts.get('body') : body;
+          }
+        }
+      }
+      if (String.isBlank(subject)) {
+        subject = title;
+      }
+      if (String.isBlank(body)) {
+        body =
+          '<p>Please find ' +
+          ODMergeEngine.escapeHtml(title) +
+          ' attached.</p>';
+      }
+      return new Map<String, Object>{
+        'to' => recordId == null
+          ? new List<Recipient>()
+          : suggestRecipients(recordId),
+        'subject' => subject.replaceAll('[\\r\\n]+', ' ').trim(),
+        'body' => body
+      };
+    } catch (Exception e) {
+      throw auraError(e);
+    }
+  }
+
+  /** Emails the generation's file. Throws a readable error when the email can't be sent. */
+  @AuraEnabled
+  public static void emailDocument(
+    Id generationId,
+    List<String> toAddresses,
+    List<String> ccAddresses,
+    String subject,
+    String body
+  ) {
+    try {
+      Document_Generation__c g = loadGeneration(generationId);
+      ContentVersion file = latestFile(g);
+      if (file == null) {
+        throw new ODException(
+          'This generation has no file to email yet, or you don\'t have access to it.'
+        );
+      }
+      ODEmailService.Message m = new ODEmailService.Message();
+      m.contentVersionId = file.Id;
+      m.toAddresses = toAddresses;
+      m.ccAddresses = ccAddresses;
+      m.subject = subject;
+      m.htmlBody = body;
+      m.whatId = String.isBlank(g.Record_Id__c) ? null : (Id) g.Record_Id__c;
+      m.generationId = g.Id;
+      ODEmailService.Result r = ODEmailService.sendAll(
+        new List<ODEmailService.Message>{ m }
+      )[0];
+      if (r.success != true) {
+        throw new ODException(r.message);
+      }
+    } catch (Exception e) {
+      throw auraError(e);
+    }
+  }
+
+  private static ContentVersion latestFile(Document_Generation__c g) {
+    if (String.isBlank(g.Output_File_Id__c)) {
+      return null;
+    }
+    Id docId = (Id) g.Output_File_Id__c;
+    List<ContentVersion> cvs = [
+      SELECT Id, Title
+      FROM ContentVersion
+      WHERE ContentDocumentId = :docId AND IsLatest = TRUE
+      WITH USER_MODE
+      LIMIT 1
+    ];
+    return cvs.isEmpty() ? null : cvs[0];
+  }
+
+  /**
+   * The record's own email fields, its Contact lookups, and the primary contact of a contact
+   * role list (Opportunity, Account, Contract) where one exists. Fields the user can't read are skipped.
+   */
+  @TestVisible
+  private static List<Recipient> suggestRecipients(Id recordId) {
+    Map<String, Recipient> byAddress = new Map<String, Recipient>();
+    List<Recipient> out = new List<Recipient>();
+    String objectName = String.valueOf(recordId.getSObjectType());
+    ODQueryPlanner.ObjectInfo info = ODQueryPlanner.info(objectName);
+    if (info == null || !info.describe.isAccessible()) {
+      return out;
+    }
+    Boolean contactsReadable =
+      Schema.SObjectType.Contact.isAccessible() &&
+      Schema.SObjectType.Contact.fields.Email.isAccessible();
+    List<String> emailFields = new List<String>();
+    Map<String, String> labels = new Map<String, String>();
+    List<String> contactRels = new List<String>();
+    for (String k : info.fieldMap.keySet()) {
+      Schema.DescribeFieldResult d = info.field(k);
+      if (!d.isAccessible()) {
+        continue;
+      }
+      if (d.getType() == Schema.DisplayType.EMAIL) {
+        emailFields.add(d.getName());
+        labels.put(d.getName(), d.getLabel());
+      } else if (
+        contactsReadable &&
+        d.getType() == Schema.DisplayType.REFERENCE &&
+        d.getRelationshipName() != null &&
+        !d.isNamePointing() &&
+        d.getReferenceTo().size() == 1 &&
+        d.getReferenceTo()[0] == Contact.SObjectType &&
+        contactRels.size() < 5
+      ) {
+        contactRels.add(d.getRelationshipName());
+        labels.put(d.getRelationshipName(), d.getLabel());
+      }
+    }
+    if (!emailFields.isEmpty() || !contactRels.isEmpty()) {
+      List<String> cols = new List<String>{ 'Id' };
+      cols.addAll(emailFields);
+      for (String rel : contactRels) {
+        cols.add(rel + '.Name');
+        cols.add(rel + '.Email');
+      }
+      List<SObject> rows = Database.queryWithBinds(
+        'SELECT ' +
+          String.join(cols, ', ') +
+          ' FROM ' +
+          info.name +
+          ' WHERE Id = :rid LIMIT 1',
+        new Map<String, Object>{ 'rid' => recordId },
+        AccessLevel.USER_MODE
+      );
+      if (!rows.isEmpty()) {
+        SObject row = rows[0];
+        for (String f : emailFields) {
+          addRecipient(out, byAddress, labels.get(f), (String) row.get(f));
+        }
+        for (String rel : contactRels) {
+          SObject c = row.getSObject(rel);
+          if (c != null) {
+            addRecipient(
+              out,
+              byAddress,
+              c.get('Name') + ' (' + labels.get(rel) + ')',
+              (String) c.get('Email')
+            );
+          }
+        }
+      }
+    }
+    if (contactsReadable) {
+      addPrimaryContacts(info, recordId, out, byAddress);
+    }
+    return out;
+  }
+
+  private static void addPrimaryContacts(
+    ODQueryPlanner.ObjectInfo info,
+    Id recordId,
+    List<Recipient> out,
+    Map<String, Recipient> byAddress
+  ) {
+    // The first contact role list (OpportunityContactRole, AccountContactRole, ...) with a primary flag.
+    Schema.DescribeSObjectResult roleObject;
+    String parentField;
+    for (Schema.ChildRelationship cr : info.childRelationships()) {
+      if (!String.valueOf(cr.getChildSObject()).endsWith('ContactRole')) {
+        continue;
+      }
+      Schema.DescribeSObjectResult cd = cr.getChildSObject()
+        .getDescribe(SObjectDescribeOptions.DEFERRED);
+      Map<String, Schema.SObjectField> fields = cd.fields.getMap();
+      if (
+        cd.isAccessible() &&
+        cd.isQueryable() &&
+        fields.containsKey('isprimary') &&
+        fields.containsKey('contactid')
+      ) {
+        roleObject = cd;
+        parentField = cr.getField().getDescribe().getName();
+        break;
+      }
+    }
+    if (roleObject == null) {
+      return;
+    }
+    List<SObject> roles = Database.queryWithBinds(
+      'SELECT Contact.Name, Contact.Email FROM ' +
+        roleObject.getName() +
+        ' WHERE ' +
+        parentField +
+        ' = :rid AND IsPrimary = TRUE LIMIT 1',
+      new Map<String, Object>{ 'rid' => recordId },
+      AccessLevel.USER_MODE
+    );
+    SObject c = roles.isEmpty() ? null : roles[0].getSObject('Contact');
+    if (c != null) {
+      addRecipient(
+        out,
+        byAddress,
+        c.get('Name') + ' (Primary contact)',
+        (String) c.get('Email')
+      );
+    }
+  }
+
+  private static void addRecipient(
+    List<Recipient> out,
+    Map<String, Recipient> byAddress,
+    String label,
+    String address
+  ) {
+    if (
+      String.isBlank(address) || byAddress.containsKey(address.toLowerCase())
+    ) {
+      return;
+    }
+    Recipient r = new Recipient();
+    r.label = label;
+    r.address = address;
+    byAddress.put(address.toLowerCase(), r);
+    out.add(r);
+  }
+
+  // ------------------------------------------------------------------ packs
+
+  /** Active packs for the record's object that contain at least one template. */
+  @AuraEnabled(cacheable=true)
+  public static List<PackOption> getPacks(Id recordId) {
+    try {
+      List<PackOption> out = new List<PackOption>();
+      if (recordId == null) {
+        return out;
+      }
+      String objectName = String.valueOf(recordId.getSObjectType());
+      for (Document_Pack__c p : [
+        SELECT
+          Id,
+          Name,
+          Description__c,
+          (
+            SELECT Template__r.Name
+            FROM Items__r
+            WHERE Template__c != NULL
+            ORDER BY Order__c ASC NULLS LAST, Name ASC
+          )
+        FROM Document_Pack__c
+        WHERE Active__c = TRUE AND Root_Object__c = :objectName
+        WITH USER_MODE
+        ORDER BY Name
+        LIMIT 200
+      ]) {
+        if (p.Items__r.isEmpty()) {
+          continue;
+        }
+        PackOption o = new PackOption();
+        o.id = p.Id;
+        o.name = p.Name;
+        o.description = p.Description__c;
+        for (Document_Pack_Item__c item : p.Items__r) {
+          o.templateNames.add(item.Template__r.Name);
+        }
+        out.add(o);
+      }
+      return out;
+    } catch (Exception e) {
+      throw auraError(e);
+    }
+  }
+
+  /**
+   * Merges every template of a pack for the record in one transaction and one query set:
+   * { generationId, fileName, parts: [ MergeResult ] } in item order. The browser renders each
+   * part, joins them with odDocify.mergePdfs and calls complete with the generationId.
+   */
+  @AuraEnabled
+  public static Map<String, Object> preparePack(Id packId, Id recordId) {
+    try {
+      Document_Pack__c pack = ODGenerationService.loadPack(packId, recordId);
+      List<Id> templateIds = new List<Id>();
+      for (Document_Pack_Item__c item : pack.Items__r) {
+        if (item.Template__c != null) {
+          templateIds.add(item.Template__c);
+        }
+      }
+      Map<Id, Document_Template__c> templates = new Map<Id, Document_Template__c>(
+        [
+          SELECT Id, Name, Active__c, Active_Version__c
+          FROM Document_Template__c
+          WHERE Id IN :templateIds
+          WITH USER_MODE
+        ]
+      );
+      Set<Id> versionIds = new Set<Id>();
+      for (Id tid : templateIds) {
+        Document_Template__c t = templates.get(tid);
+        if (t == null || t.Active_Version__c == null || t.Active__c != true) {
+          throw new ODException(
+            'A template in pack "' +
+              pack.Name +
+              '" is missing, inactive or unpublished' +
+              (t == null ? '.' : ': ' + t.Name + '.')
+          );
+        }
+        versionIds.add(t.Active_Version__c);
+      }
+      Map<Id, ODMergeService.Source> sources = ODMergeService.loadVersions(
+        versionIds
+      );
+      List<ODMergeService.Source> srcs = new List<ODMergeService.Source>();
+      List<String> formatWarnings = new List<String>();
+      for (Id tid : templateIds) {
+        ODMergeService.Source src = sources.get(
+          templates.get(tid).Active_Version__c
+        );
+        if (src == null) {
+          throw new ODException(
+            'A template version in pack "' +
+              pack.Name +
+              '" was not found, or you don\'t have access to it.'
+          );
+        }
+        if (src.outputFormat == ODMergeService.FORMAT_DOCX) {
+          formatWarnings.add(
+            'Template "' +
+              src.templateName +
+              '" makes Word files; in a pack it is rendered as PDF so the parts can be joined.'
+          );
+          src.outputFormat = ODMergeService.FORMAT_PDF;
+        }
+        srcs.add(src);
+      }
+      String pattern = String.isBlank(pack.File_Name_Pattern__c)
+        ? null
+        : pack.File_Name_Pattern__c;
+      Map<String, String> plain = new Map<String, String>();
+      plain.put(
+        'fileName',
+        pattern == null ? ODMergeService.DEFAULT_FILE_NAME_PATTERN : pattern
+      );
+      ODMergeService.Shared shared = ODMergeService.mergeShared(
+        srcs,
+        new List<Id>{ recordId },
+        plain,
+        null
+      );
+      List<ODMergeService.MergeResult> parts = shared.parts.get(recordId);
+      if (parts == null) {
+        throw new ODException(
+          'Record not found, or you don\'t have access to it.'
+        );
+      }
+      String merged = shared.texts.get(recordId).get('fileName');
+      String fileName = ODMergeService.safeFileName(
+        pattern == null ? pack.Name + ' - ' + merged : merged,
+        ODMergeService.FORMAT_PDF
+      );
+      Integer mergeMs = 0;
+      for (ODMergeService.MergeResult p : parts) {
+        mergeMs += p.queryMs + p.mergeMs;
+        p.warnings.addAll(formatWarnings);
+      }
+      Document_Generation__c g = new Document_Generation__c(
+        Template_Version__c = srcs[0].versionId,
+        Pack__c = pack.Id,
+        Record_Id__c = String.valueOf(recordId),
+        Renderer__c = 'In_Browser',
+        Status__c = ODGenerationService.STATUS_RUNNING,
+        Merge_ms__c = mergeMs,
+        Output_Format__c = ODMergeService.FORMAT_PDF
+      );
+      Database.insert(g, AccessLevel.USER_MODE);
+      return new Map<String, Object>{
+        'generationId' => g.Id,
+        'fileName' => fileName,
+        'parts' => parts
+      };
     } catch (Exception e) {
       throw auraError(e);
     }
@@ -438,7 +909,15 @@ public with sharing class ODGenerateController {
 
   private static Document_Generation__c loadGeneration(Id generationId) {
     List<Document_Generation__c> gs = [
-      SELECT Id, Record_Id__c, Merge_ms__c, Status__c
+      SELECT
+        Id,
+        Record_Id__c,
+        Merge_ms__c,
+        Status__c,
+        Output_Format__c,
+        Output_File_Id__c,
+        Template_Version__c,
+        Pack__c
       FROM Document_Generation__c
       WHERE Id = :generationId
       WITH USER_MODE
@@ -481,7 +960,12 @@ public with sharing class ODGenerateController {
     GenerationRow r = new GenerationRow();
     r.id = g.Id;
     r.name = g.Name;
-    r.templateName = g.Template_Version__r?.Template__r?.Name;
+    r.templateName = g.Pack__r?.Name != null
+      ? g.Pack__r.Name
+      : g.Template_Version__r?.Template__r?.Name;
+    r.outputFormat = g.Output_Format__c;
+    r.emailedTo = g.Emailed_To__c;
+    r.emailedAt = g.Emailed_At__c;
     r.renderer = g.Renderer__c;
     r.status = g.Status__c;
     r.durationMs = g.Duration_ms__c == null

@@ -382,4 +382,402 @@ private class ODGenerateControllerTest {
       Assert.areEqual(original, ODGenerateController.auraError(original));
     }
   }
+
+  @IsTest
+  static void docxFilesKeepTheirTypeAndFormat() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Docx Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Docx',
+        'Account',
+        '{{Name}}'
+      );
+      update new Document_Template__c(Id = t.Id, Output_Format__c = 'DOCX');
+      List<ODGenerateController.TemplateOption> opts = ODGenerateController.getTemplates(
+        a.Id
+      );
+      Assert.areEqual('DOCX', opts[0].outputFormat);
+
+      Map<String, Object> prep = ODGenerateController.prepare(t.Id, a.Id);
+      Id genId = (Id) prep.get('generationId');
+      ODMergeService.MergeResult m = (ODMergeService.MergeResult) prep.get(
+        'merge'
+      );
+      Assert.areEqual('Docx Co.docx', m.fileName);
+      ODGenerateController.CompleteResult done = ODGenerateController.complete(
+        genId,
+        m.fileName,
+        EncodingUtil.base64Encode(Blob.valueOf('PK docx bytes')),
+        30,
+        null
+      );
+      ContentVersion cv = [
+        SELECT Title, PathOnClient, FileExtension
+        FROM ContentVersion
+        WHERE Id = :done.contentVersionId
+      ];
+      Assert.areEqual('Docx Co', cv.Title);
+      Assert.areEqual('Docx Co.docx', cv.PathOnClient);
+      Assert.areEqual('docx', cv.FileExtension);
+      Document_Generation__c g = [
+        SELECT Output_Format__c, Status__c
+        FROM Document_Generation__c
+        WHERE Id = :genId
+      ];
+      Assert.areEqual('DOCX', g.Output_Format__c);
+      Assert.areEqual(
+        'DOCX',
+        ODGenerateController.getHistory(a.Id, 5)[0].outputFormat
+      );
+
+      // An uploaded .docx marks its generation DOCX too.
+      Id gen2 = (Id) ODGenerateController.prepare(t.Id, a.Id)
+        .get('generationId');
+      ContentVersion big = new ContentVersion(
+        Title = 'big',
+        PathOnClient = 'big.docx',
+        VersionData = Blob.valueOf('PK big'),
+        FirstPublishLocationId = a.Id
+      );
+      insert big;
+      ODGenerateController.completeUploaded(gen2, big.Id, 10, null);
+      Assert.areEqual(
+        'DOCX',
+        [SELECT Output_Format__c FROM Document_Generation__c WHERE Id = :gen2]
+        .Output_Format__c
+      );
+      try {
+        ODGenerateController.complete(genId, 'x.docx', '', 1, 1);
+        Assert.fail('empty file');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('empty'), e.getMessage());
+      }
+    }
+  }
+
+  @IsTest
+  static void emailDefaultsMergeTemplateAndSuggestRecipients() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Recipients Co');
+      insert a;
+      Contact c = new Contact(
+        LastName = 'Buyer',
+        FirstName = 'Ann',
+        Email = 'ann@example.com',
+        AccountId = a.Id
+      );
+      Contact c2 = new Contact(
+        LastName = 'Second',
+        Email = 'second@example.com',
+        AccountId = a.Id
+      );
+      insert new List<Contact>{ c, c2 };
+      Opportunity o = new Opportunity(
+        Name = 'Big Deal',
+        StageName = 'Prospecting',
+        CloseDate = Date.today(),
+        AccountId = a.Id
+      );
+      insert o;
+      insert new OpportunityContactRole(
+        OpportunityId = o.Id,
+        ContactId = c2.Id,
+        IsPrimary = true,
+        Role = 'Decision Maker'
+      );
+      Document_Template__c t = ODTestFactory.template(
+        'Quote mail',
+        'Opportunity',
+        '<p>{{Name}}</p>'
+      );
+      update new Document_Template__c(
+        Id = t.Id,
+        Email_Subject__c = 'Quote for {{Name}} & {{Account.Name}}',
+        Email_Body__c = '<p>Dear {{Account.Name}},</p><p>{{Name}}</p>'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerateController.CompleteResult done = ODGenerateController.generateNative(
+        t.Id,
+        o.Id
+      );
+
+      Integer q0 = Limits.getQueries();
+      Map<String, Object> d = ODGenerateController.getEmailDefaults(
+        done.generationId
+      );
+      Integer queries = Limits.getQueries() - q0;
+      Assert.areEqual('Quote for Big Deal & Recipients Co', d.get('subject'));
+      Assert.areEqual(
+        '<p>Dear Recipients Co,</p><p>Big Deal</p>',
+        d.get('body')
+      );
+      List<ODGenerateController.Recipient> to = (List<ODGenerateController.Recipient>) d.get(
+        'to'
+      );
+      Assert.areEqual(1, to.size(), String.valueOf(to));
+      Assert.areEqual('second@example.com', to[0].address);
+      Assert.isTrue(to[0].label.contains('Primary contact'), to[0].label);
+      Assert.isTrue(queries <= 7, 'getEmailDefaults queries: ' + queries);
+
+      // A Contact record suggests its own email field.
+      Document_Template__c ct = ODTestFactory.template(
+        'Contact letter',
+        'Contact',
+        '{{Name}}'
+      );
+      ODGenerateController.CompleteResult cDone = ODGenerateController.generateNative(
+        ct.Id,
+        c.Id
+      );
+      Map<String, Object> cd = ODGenerateController.getEmailDefaults(
+        cDone.generationId
+      );
+      List<ODGenerateController.Recipient> cto = (List<ODGenerateController.Recipient>) cd.get(
+        'to'
+      );
+      Assert.areEqual('ann@example.com', cto[0].address);
+      Assert.isTrue(
+        ((String) cd.get('subject')).contains('Ann Buyer'),
+        (String) cd.get('subject')
+      );
+      Assert.isTrue(((String) cd.get('body')).contains('attached'));
+
+      Test.startTest();
+      ODGenerateController.emailDocument(
+        done.generationId,
+        new List<String>{ 'second@example.com' },
+        null,
+        (String) d.get('subject'),
+        (String) d.get('body')
+      );
+      Integer invocations = Limits.getEmailInvocations();
+      Test.stopTest();
+      Assert.areEqual(1, invocations);
+      Document_Generation__c g = [
+        SELECT Emailed_To__c, Emailed_At__c
+        FROM Document_Generation__c
+        WHERE Id = :done.generationId
+      ];
+      Assert.areEqual('second@example.com', g.Emailed_To__c);
+      Assert.isNotNull(g.Emailed_At__c);
+      try {
+        ODGenerateController.emailDocument(
+          done.generationId,
+          new List<String>(),
+          null,
+          's',
+          'b'
+        );
+        Assert.fail('no recipients');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('recipient'), e.getMessage());
+      }
+    }
+  }
+
+  @IsTest
+  static void emailWithoutFileIsRefused() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'No File Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Pending',
+        'Account',
+        '{{Name}}'
+      );
+      Id genId = (Id) ODGenerateController.prepare(t.Id, a.Id)
+        .get('generationId');
+      try {
+        ODGenerateController.emailDocument(
+          genId,
+          new List<String>{ 'a@example.com' },
+          null,
+          's',
+          'b'
+        );
+        Assert.fail('no file yet');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('no file'), e.getMessage());
+      }
+      Map<String, Object> d = ODGenerateController.getEmailDefaults(genId);
+      Assert.areEqual('Document', d.get('subject'));
+    }
+  }
+
+  @IsTest
+  static void packOfFiveTemplatesMergesInOneQuerySet() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = ODTestFactory.accountWithContacts('Pack Co', 20);
+      List<String> bodies = new List<String>{
+        '<h1>{{Name}}</h1><p>{{BillingStreet}}, {{BillingCity}}</p>',
+        '<table>{{#each Contacts}}<tr><td>{{@number}}</td><td>{{LastName}}</td></tr>{{/each}}</table>',
+        '<p>{{Phone}} {{upper Name}}</p>{{barcode Name}}',
+        '<p>{{count Contacts}} contacts for {{Name}}</p><p>{{date $Today "d MMMM yyyy"}}</p>',
+        '<div class="od-footer">Page <span class="od-page"></span></div><p>{{Owner.Name}}</p>'
+      };
+      Document_Pack__c pack = new Document_Pack__c(
+        Name = 'Welcome Pack',
+        Root_Object__c = 'Account',
+        Active__c = true,
+        File_Name_Pattern__c = 'Welcome {{Name}}'
+      );
+      insert pack;
+      List<Document_Pack_Item__c> items = new List<Document_Pack_Item__c>();
+      for (Integer i = 0; i < bodies.size(); i++) {
+        Document_Template__c t = ODTestFactory.template(
+          'Part ' + i,
+          'Account',
+          bodies[i]
+        );
+        // Reverse Order__c to check the parts come back in item order, not insert order.
+        items.add(
+          new Document_Pack_Item__c(
+            Pack__c = pack.Id,
+            Template__c = t.Id,
+            Order__c = 10 - i
+          )
+        );
+      }
+      update new Document_Template__c(
+        Id = items[0].Template__c,
+        Output_Format__c = 'DOCX'
+      );
+      items.add(new Document_Pack_Item__c(Pack__c = pack.Id, Order__c = 99));
+      insert items;
+      insert new Document_Pack__c(
+        Name = 'Inactive',
+        Root_Object__c = 'Account',
+        Active__c = false
+      );
+      insert new Document_Pack__c(
+        Name = 'Empty',
+        Root_Object__c = 'Account',
+        Active__c = true
+      );
+
+      List<ODGenerateController.PackOption> packs = ODGenerateController.getPacks(
+        a.Id
+      );
+      Assert.areEqual(1, packs.size());
+      Assert.areEqual('Welcome Pack', packs[0].name);
+      Assert.areEqual(
+        new List<String>{ 'Part 4', 'Part 3', 'Part 2', 'Part 1', 'Part 0' },
+        packs[0].templateNames
+      );
+      Assert.areEqual(0, ODGenerateController.getPacks(null).size());
+
+      Integer cpu0 = Limits.getCpuTime();
+      Integer q0 = Limits.getQueries();
+      Map<String, Object> res = ODGenerateController.preparePack(pack.Id, a.Id);
+      Integer cpu = Limits.getCpuTime() - cpu0;
+      Integer queries = Limits.getQueries() - q0;
+      List<ODMergeService.MergeResult> parts = (List<ODMergeService.MergeResult>) res.get(
+        'parts'
+      );
+      System.debug(
+        LoggingLevel.ERROR,
+        'PACK5 cpuMs=' +
+          cpu +
+          ' queries=' +
+          queries +
+          ' heap=' +
+          Limits.getHeapSize()
+      );
+      Assert.areEqual(5, parts.size());
+      Assert.areEqual('Part 4', parts[0].templateName);
+      Assert.areEqual('Part 0', parts[4].templateName);
+      Assert.isTrue(
+        parts[3].html.contains('<td>20</td>') &&
+        parts[3].html.contains('Contact 19')
+      );
+      Assert.isTrue(parts[4].html.contains('<h1>Pack Co</h1>'));
+      Assert.areEqual(
+        'PDF',
+        parts[4].outputFormat,
+        'pack parts render as PDF to be joined'
+      );
+      Assert.isTrue(String.join(parts[4].warnings, ' ').contains('Word'));
+      Assert.areEqual('Welcome Pack Co.pdf', res.get('fileName'));
+      // pack + templates + versions + one record query (Contacts as subquery, Owner as parent path) + insert
+      Assert.isTrue(queries <= 5, 'preparePack queries: ' + queries);
+      Assert.isTrue(cpu < 3000, 'preparePack CPU ms: ' + cpu);
+
+      Id genId = (Id) res.get('generationId');
+      Document_Generation__c g = [
+        SELECT Pack__c, Status__c, Renderer__c
+        FROM Document_Generation__c
+        WHERE Id = :genId
+      ];
+      Assert.areEqual(pack.Id, g.Pack__c);
+      ODGenerateController.complete(
+        genId,
+        (String) res.get('fileName'),
+        EncodingUtil.base64Encode(Blob.valueOf('%PDF joined')),
+        50,
+        5
+      );
+      Assert.areEqual(
+        'Welcome Pack',
+        ODGenerateController.getHistory(a.Id, 5)[0].templateName
+      );
+    }
+  }
+
+  @IsTest
+  static void packErrorsAreReadable() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Err Co');
+      insert a;
+      Document_Template__c draft = ODTestFactory.draftTemplate(
+        'Draft part',
+        'Account',
+        '{{Name}}'
+      );
+      Document_Pack__c pack = new Document_Pack__c(
+        Name = 'Broken Pack',
+        Root_Object__c = 'Account',
+        Active__c = true
+      );
+      Document_Pack__c contactPack = new Document_Pack__c(
+        Name = 'Contact Pack',
+        Root_Object__c = 'Contact',
+        Active__c = true
+      );
+      Document_Pack__c off = new Document_Pack__c(
+        Name = 'Off Pack',
+        Root_Object__c = 'Account',
+        Active__c = false
+      );
+      Document_Pack__c empty = new Document_Pack__c(
+        Name = 'Empty Pack',
+        Root_Object__c = 'Account',
+        Active__c = true
+      );
+      insert new List<Document_Pack__c>{ pack, contactPack, off, empty };
+      insert new Document_Pack_Item__c(
+        Pack__c = pack.Id,
+        Template__c = draft.Id,
+        Order__c = 1
+      );
+      Map<Id, String> expected = new Map<Id, String>{
+        pack.Id => 'unpublished',
+        contactPack.Id => 'is for Contact records',
+        off.Id => 'not active',
+        empty.Id => 'no templates',
+        ODTestFactory.fakeId(Document_Pack__c.SObjectType) => 'not found'
+      };
+      for (Id pid : expected.keySet()) {
+        try {
+          ODGenerateController.preparePack(pid, a.Id);
+          Assert.fail('expected an error for ' + expected.get(pid));
+        } catch (AuraHandledException e) {
+          Assert.isTrue(
+            e.getMessage().contains(expected.get(pid)),
+            e.getMessage()
+          );
+        }
+      }
+    }
+  }
 }

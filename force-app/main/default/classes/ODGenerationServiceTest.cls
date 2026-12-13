@@ -367,4 +367,262 @@ private class ODGenerationServiceTest {
       Assert.isNull(ODGenerationService.downloadUrl(null));
     }
   }
+
+  @IsTest
+  static void docxOnNativeFallsBackToPdfAndHostedSendsDocx() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Format Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Format',
+        'Account',
+        '{{Name}}'
+      );
+      update new Document_Template__c(Id = t.Id, Output_Format__c = 'DOCX');
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerationService.Request r = req(t.Id, null, a.Id);
+      r.renderer = 'Native';
+      r.fileName = 'Custom.docx';
+      ODGenerationService.Result res = ODGenerationService.generate(r);
+      Assert.isTrue(res.success, res.message);
+      Assert.isTrue(
+        res.message.contains('Word (DOCX) output needs'),
+        res.message
+      );
+      ContentVersion cv = [
+        SELECT PathOnClient, Title
+        FROM ContentVersion
+        WHERE Id = :res.contentVersionId
+      ];
+      Assert.areEqual('Custom.pdf', cv.PathOnClient);
+      Assert.areEqual('Custom', cv.Title);
+      Assert.areEqual(
+        'PDF',
+        [
+          SELECT Output_Format__c
+          FROM Document_Generation__c
+          WHERE Id = :res.generationId
+        ]
+        .Output_Format__c
+      );
+    }
+  }
+
+  @IsTest
+  static void hostedRendererProducesDocx() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Hosted Docx');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Hosted Word',
+        'Account',
+        '{{Name}}'
+      );
+      update new Document_Template__c(Id = t.Id, Output_Format__c = 'DOCX');
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
+      Test.setMock(HttpCalloutMock.class, mock);
+      Test.startTest();
+      ODGenerationService.Result res = ODGenerationService.generate(
+        req(t.Id, null, a.Id)
+      );
+      Test.stopTest();
+      Assert.isTrue(res.success, res.message);
+      Map<String, Object> body = (Map<String, Object>) JSON.deserializeUntyped(
+        mock.lastRequest.getBody()
+      );
+      Assert.areEqual('docx', body.get('format'));
+      Assert.areEqual('Hosted Docx.docx', body.get('fileName'));
+      Assert.areEqual(
+        'Hosted Docx.docx',
+        [
+          SELECT PathOnClient
+          FROM ContentVersion
+          WHERE Id = :res.contentVersionId
+        ]
+        .PathOnClient
+      );
+      Assert.areEqual(
+        'DOCX',
+        [
+          SELECT Output_Format__c
+          FROM Document_Generation__c
+          WHERE Id = :res.generationId
+        ]
+        .Output_Format__c
+      );
+    }
+  }
+
+  @IsTest
+  static void generatesAndEmailsInOneStep() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(3);
+      Document_Template__c t = ODTestFactory.template(
+        'Mailed',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      update new Document_Template__c(
+        Id = t.Id,
+        Email_Subject__c = 'Statement for {{Name}}',
+        Email_Body__c = 'Hello {{Name}}\nRegards'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
+      for (Account a : accs) {
+        ODGenerationService.Request r = req(t.Id, null, a.Id);
+        r.emailTo = new List<String>{ 'ops@example.com' };
+        reqs.add(r);
+      }
+      reqs[2].emailSubject = 'Override';
+      reqs[2].emailBody = '<p>Custom</p>';
+      ODGenerationService.Request noMail = req(t.Id, null, accs[0].Id);
+      noMail.emailTo = new List<String>{ ' ' };
+      reqs.add(noMail);
+      ODGenerationService.Request badMail = req(t.Id, null, accs[1].Id);
+      badMail.emailTo = new List<String>{ 'not-an-address' };
+      reqs.add(badMail);
+
+      Test.startTest();
+      Integer q0 = Limits.getQueries();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        reqs
+      );
+      Integer queries = Limits.getQueries() - q0;
+      Integer invocations = Limits.getEmailInvocations();
+      Test.stopTest();
+
+      Assert.areEqual(1, invocations, 'all emails in one sendEmail call');
+      for (Integer i = 0; i < 3; i++) {
+        Assert.isTrue(rs[i].success && rs[i].emailed, rs[i].message);
+        Assert.isTrue(
+          rs[i].message.contains('Emailed to ops@example.com'),
+          rs[i].message
+        );
+      }
+      Assert.isTrue(rs[3].success);
+      Assert.isFalse(rs[3].emailed, 'blank addresses mean no email');
+      Assert.isTrue(rs[4].success, 'the document is still generated');
+      Assert.isFalse(rs[4].emailed);
+      Assert.isTrue(
+        rs[4].message.contains('not a valid email address'),
+        rs[4].message
+      );
+      Assert.isTrue(queries <= 10, 'generate + email queries: ' + queries);
+      Assert.areEqual(
+        3,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Emailed_To__c = 'ops@example.com'
+        ]
+      );
+    }
+  }
+
+  @IsTest
+  static void generatePackSavesOneFilePerPart() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = ODTestFactory.accountWithContacts('Pack Native', 3);
+      Document_Pack__c pack = new Document_Pack__c(
+        Name = 'Native Pack',
+        Root_Object__c = 'Account',
+        Active__c = true
+      );
+      insert pack;
+      List<Document_Pack_Item__c> items = new List<Document_Pack_Item__c>();
+      for (Integer i = 0; i < 3; i++) {
+        Document_Template__c t = ODTestFactory.template(
+          'Native part ' + i,
+          'Account',
+          '<p>' + i + ' {{Name}}</p>{{#each Contacts}}{{LastName}}{{/each}}'
+        );
+        update new Document_Template__c(
+          Id = t.Id,
+          File_Name_Pattern__c = 'Part ' + i + ' {{Name}}'
+        );
+        items.add(
+          new Document_Pack_Item__c(
+            Pack__c = pack.Id,
+            Template__c = t.Id,
+            Order__c = i
+          )
+        );
+      }
+      insert items;
+      ODTestFactory.FakeRenderer fake = new ODTestFactory.FakeRenderer();
+      ODGenerationService.rendererOverride = fake;
+      Integer q0 = Limits.getQueries();
+      List<ODGenerationService.Result> rs = ODGenerationService.generatePack(
+        pack.Id,
+        a.Id
+      );
+      Integer queries = Limits.getQueries() - q0;
+      Assert.areEqual(3, rs.size());
+      for (Integer i = 0; i < 3; i++) {
+        Assert.isTrue(rs[i].success, rs[i].message);
+        Assert.isTrue(
+          rs[i].message.contains('Part ' + i + ' Pack Native.pdf'),
+          rs[i].message
+        );
+      }
+      Assert.areEqual(3, fake.calls);
+      Assert.areEqual(
+        3,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Pack__c = :pack.Id AND Status__c = 'Succeeded'
+        ]
+      );
+      Assert.isTrue(queries <= 8, 'generatePack queries: ' + queries);
+      try {
+        ODGenerationService.generatePack(pack.Id, null);
+        Assert.fail('record required');
+      } catch (ODException e) {
+        Assert.isTrue(e.getMessage().contains('record'), e.getMessage());
+      }
+    }
+  }
+
+  @IsTest
+  static void queuedRequestsKeepEmailAndPack() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'Queue mail',
+        'Account',
+        '{{Name}}'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerationService.maxSyncDocuments = 1;
+      List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
+      for (Account a : accs) {
+        ODGenerationService.Request r = req(t.Id, null, a.Id);
+        r.emailTo = new List<String>{ 'q@example.com' };
+        r.emailSubject = 'Queued subject';
+        reqs.add(r);
+      }
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        reqs
+      );
+      Assert.isTrue(rs[0].emailed, rs[0].message);
+      Assert.isTrue(rs[1].message.startsWith('Queued'), rs[1].message);
+      ODGenerationService.maxSyncDocuments = null;
+      Test.stopTest();
+      Document_Generation__c g = [
+        SELECT Status__c, Emailed_To__c
+        FROM Document_Generation__c
+        WHERE Id = :rs[1].generationId
+      ];
+      Assert.areEqual('Succeeded', g.Status__c);
+      Assert.areEqual(
+        'q@example.com',
+        g.Emailed_To__c,
+        'the background job emails too'
+      );
+    }
+  }
 }

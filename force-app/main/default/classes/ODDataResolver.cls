@@ -210,28 +210,72 @@ public with sharing class ODDataResolver {
     }
   }
 
+  private static final Integer KIND_PLAIN = 0;
+  private static final Integer KIND_LIST = 1;
+  private static final Integer KIND_SOBJECT = 2;
+  private static final Integer KIND_ADDRESS = 3;
+  private static final Integer KIND_LOCATION = 4;
+
+  /** Lowercase key and value kind of one field of one SObject type, learned from the first value seen. */
+  private class FieldKey {
+    String lower;
+    Integer kind;
+  }
+
+  // Object type => field name => FieldKey. A field's value kind is fixed by its type (a lookup is
+  // always an SObject, a child relationship always a list), so it is worked out once per
+  // transaction instead of with toLowerCase and four instanceof checks per field per row.
+  private static Map<String, Map<String, FieldKey>> fieldKeys = new Map<String, Map<String, FieldKey>>();
+
   /** Converts an SObject (with parents and child lists) to a lowercase-keyed map. */
   public static Map<String, Object> toMap(SObject s) {
     Map<String, Object> pop = s.getPopulatedFieldsAsMap();
     Map<String, Object> m = new Map<String, Object>();
-    m.put('@type', typeName(s));
+    String type = typeName(s);
+    m.put('@type', type);
+    Map<String, FieldKey> keys = fieldKeys.get(type);
+    if (keys == null) {
+      keys = new Map<String, FieldKey>();
+      fieldKeys.put(type, keys);
+    }
     for (String k : pop.keySet()) {
       Object v = pop.get(k);
-      String lk = k.toLowerCase();
-      if (v instanceof List<SObject>) {
-        // Check lists first: a List<SObject> also passes "instanceof SObject".
-        m.put(lk, v);
-      } else if (v instanceof SObject) {
-        m.put(lk, toMap((SObject) v));
-      } else if (v instanceof Address) {
-        m.put(lk, addressMap((Address) v));
-      } else if (v instanceof Location) {
-        m.put(lk, locationMap((Location) v));
+      FieldKey fk = keys.get(k);
+      if (fk == null) {
+        fk = new FieldKey();
+        fk.lower = k.toLowerCase();
+        fk.kind = kindOf(v);
+        keys.put(k, fk);
+      }
+      Integer kind = fk.kind;
+      if (kind == KIND_PLAIN || kind == KIND_LIST) {
+        m.put(fk.lower, v);
+      } else if (kind == KIND_SOBJECT) {
+        m.put(fk.lower, toMap((SObject) v));
+      } else if (kind == KIND_ADDRESS) {
+        m.put(fk.lower, addressMap((Address) v));
       } else {
-        m.put(lk, v);
+        m.put(fk.lower, locationMap((Location) v));
       }
     }
     return m;
+  }
+
+  private static Integer kindOf(Object v) {
+    // Check lists first: a List<SObject> also passes "instanceof SObject".
+    if (v instanceof List<SObject>) {
+      return KIND_LIST;
+    }
+    if (v instanceof SObject) {
+      return KIND_SOBJECT;
+    }
+    if (v instanceof Address) {
+      return KIND_ADDRESS;
+    }
+    if (v instanceof Location) {
+      return KIND_LOCATION;
+    }
+    return KIND_PLAIN;
   }
 
   private static String typeName(SObject s) {

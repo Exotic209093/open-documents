@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Output_Format__c</fullName>
+    <description>File format of the generated document.</description>
+    <inlineHelpText>File format of the generated document.</inlineHelpText>
+    <label>Output Format</label>
+    <required>false</required>
+    <type>Picklist</type>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetDefinition>
+            <sorted>false</sorted>
+            <value>
+                <fullName>PDF</fullName>
+                <default>true</default>
+                <label>PDF</label>
+            </value>
+            <value>
+                <fullName>DOCX</fullName>
+                <default>false</default>
+                <label>Word (DOCX)</label>
+            </value>
+        </valueSetDefinition>
+    </valueSet>
+</CustomField>

@@ -188,6 +188,7 @@ Server-side generation uses the hosted renderer when `Document_Settings__mdt.Hos
 
 - `ODGenerateDocumentAction` — `@InvocableMethod(label='Generate Document' category='Open Documents')`, with descriptions on every variable written for Agentforce (an agent action can call it directly). Inputs: `templateName` or `templateId`, `recordId`, optional `fileName`. Outputs: `success`, `contentDocumentId`, `downloadUrl`, `generationId`, `message`.
 - `ODFindTemplatesAction` — `@InvocableMethod(label='Find Document Templates')` for Agentforce: returns active templates for an object.
+- `ODFindRecordsAction` — `@InvocableMethod(label='Find Records by Name' category='Open Documents')` for Agentforce and Flow. Inputs: `objectApiName`, `searchText`, optional `limitSize` (default 5, max 20). Outputs: `matches` (`[ { recordId, name, objectApiName } ]`, sorted by name), `recordIds`, `message`. Searches the object's name field (plus `Subject` when the name is an auto-number, as on Case) with `LIKE` in user mode; wildcards in the search text match literally. Requests for one object share queries (20 search texts per query).
 - `ODBatchGenerate` — `Database.Batchable<Id>` + `Database.AllowsCallouts`, scope 1–20, one template, many records.
 - `ODGenerateRest` — `@RestResource(urlMapping='/opendocs/v1/generate/*')` POST `{templateName|templateId, recordId}` → `Result`.
 
@@ -282,6 +283,8 @@ Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they 
 - DOCX is produced by the in-browser and hosted renderers only. The native renderer always produces PDF; a DOCX request on the native path falls back to PDF with a warning.
 - `ODGenerateController.complete(...)` and `completeUploaded(...)` accept either format; the file extension of `fileName` (`.pdf` or `.docx`) decides the File's type. `MergeResult.fileName` ends with the template's format extension.
 - `odDocify.renderDocx(html, opts)` → `{ bytes, ms, diagnostics, warnings }` (same options as `renderPdf`).
+- `MergeResult` gains `outputFormat` (`PDF` or `DOCX`) and `templateName` (the part's template, for packs). `TemplateOption.outputFormat`, `GenerationRow.outputFormat` and `ODTemplateController.TemplateDetail.template.outputFormat` carry the same values; `ODTemplateController.saveSettings` accepts `Output_Format__c`, `Email_Subject__c` and `Email_Body__c` (subject and body are validated like templates).
+- `ODHostedRenderer` sends `format` (`pdf` or `docx`, from `MergeResult.outputFormat`) and reads `X-Page-Count` case-insensitively.
 
 ### Email delivery
 
@@ -290,6 +293,9 @@ Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they 
 - `@AuraEnabled ODGenerateController.getEmailDefaults(Id generationId)` → `{ to: [ { label, address } ], subject, body }`. Suggested recipients are the record's own email fields, plus its Contact or the primary Contact Role where one exists.
 - `@AuraEnabled ODGenerateController.emailDocument(Id generationId, List<String> toAddresses, List<String> ccAddresses, String subject, String body)` → `void`.
 - `ODGenerationService.Request` gains `emailTo` (`List<String>`), `emailSubject` and `emailBody` (when blank, the template's merged values are used). `ODGenerateDocumentAction` gains matching optional inputs, so Flow and Agentforce can generate and email in one step.
+- `ODEmailService.send` returns `Result { success, message, recipients }` and never throws for delivery problems; it finds the generation to log on by the File's ContentDocument (`Output_File_Id__c`). `ODEmailService.sendAll(List<Message>)` sends many in one `sendEmail` invocation (`Message`: `contentVersionId, toAddresses, ccAddresses, subject, htmlBody, whatId, generationId`). Limits: 100 To and 25 CC addresses; addresses may be comma- or semicolon-separated; the body is sanitised like `{{{ }}}` and plain text keeps its line breaks. `whatId` is ignored for Contacts, Leads and Users.
+- `ODGenerationService.Result` and `ODGenerateDocumentAction`'s output gain `emailed` (Boolean); the email outcome is appended to `message`. A failed email doesn't fail the generation.
+- `getEmailDefaults` recipients: `{ label, address }` (`ODGenerateController.Recipient`). Blank template subject and body fall back to the file title and a one-line message. `GenerationRow` gains `emailedTo` and `emailedAt`.
 
 ### Document packs
 
@@ -297,12 +303,13 @@ Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they 
 - `@AuraEnabled(cacheable=true) ODGenerateController.getPacks(Id recordId)` → packs for the record's object: `[ { id, name, description, templateNames } ]`. The Generate card lists them after the templates as `Pack: <name>`; packs are always PDF.
 - `@AuraEnabled ODGenerateController.preparePack(Id packId, Id recordId)` → `{ generationId, fileName, parts: [ MergeResult ] }`, in item order.
 - In the browser, `odDocify.mergePdfs(listOfBytes)` → `Uint8Array` joins the rendered parts into one PDF (pdf-lib, vendored in the static resource `odPdfLib`). The UI then calls `complete`.
-- Server side, `ODGenerationService.generatePack(Id packId, Id recordId)` renders each part natively and saves one File per part.
+- Server side, `ODGenerationService.generatePack(Id packId, Id recordId)` → `List<Result>` renders each part natively and saves one File per part.
+- `Document_Generation__c.Pack__c` (lookup) links pack generations; `GenerationRow.templateName` is the pack name for them. `preparePack` inserts one Running generation (`Template_Version__c` = the first part's version). All parts merge from one query plan and one query set; parts whose template is DOCX are merged as PDF with a warning. The default file name is `<pack name> - <record name>.pdf` when `File_Name_Pattern__c` is blank.
 
 ### Word import
 
 - `odDocify.importDocx(bytes)` → `{ html, css, warnings: [string], tags: [ { text, field } ] }`. Docify's importer converts the document to HTML and reports the merge fields it detected (Word `MERGEFIELD`s and `«Field»`/`{{Field}}` text). Template Studio rewrites detected fields as `{{Field}}` and lets the author map any it can't match.
-- `@AuraEnabled ODTemplateController.saveSourceDocx(Id versionId, String fileName, String base64Docx)` → `Id` (ContentVersion). It stores the original Word file and sets `Document_Template_Version__c.Source_Docx_Id__c`.
+- `@AuraEnabled ODTemplateController.saveSourceDocx(Id versionId, String fileName, String base64Docx)` → `Id` (ContentVersion). It stores the original Word file and sets `Document_Template_Version__c.Source_Docx_Id__c` to its ContentDocument Id. When the version already has a source file the user can see, the upload becomes a new version of that file instead of a second file. Files over 3 MB are refused.
 
 ### Setup
 
@@ -310,9 +317,10 @@ Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they 
 
 - `@AuraEnabled getStatus()` → `{ adminCount, userCount, templateCount, hasSamples, settings: { hostedEnabled, namedCredential, warnOnNativeFallback, brandPrimaryColor, brandLogoUrl, brandCompanyName }, branding: <ODBranding.get() resolved values>, emailDeliverability: Boolean }`.
 - `@AuraEnabled searchUsers(String term)` → `[ { id, name, email, hasAdmin, hasUser } ]`.
-- `@AuraEnabled assignPermissionSet(List<Id> userIds, String which)`: `which` is `Admin` or `User`. Admin users only (the caller needs the Manage Users or Assign Permission Sets permission).
+- `getStatus().settings` also has `maxChildRows`; `branding` is `ODBranding.Brand.toMap()` (`primarycolor`, `textcolor`, `logourl`, `companyname`, `source` = `settings`, `theme` or `default`). `adminCount` and `userCount` are null when the user can't read permission set assignments.
+- `@AuraEnabled assignPermissionSet(List<Id> userIds, String which)` → `Integer` (new assignments; users who already have it are skipped): `which` is `Admin` or `User`. Admin users only (the caller needs the Manage Users or Assign Permission Sets permission).
 - `@AuraEnabled saveSettings(Map<String, Object> values)` → deployment Id. It writes the `Document_Settings.Default` custom metadata record through `Metadata.Operations.enqueueDeployment`. Keys are the camelCase names used in `getStatus().settings` (`hostedEnabled`, `namedCredential`, `warnOnNativeFallback`, `brandPrimaryColor`, `brandLogoUrl`, `brandCompanyName`, `maxChildRows`); a blank value clears the override. The wizard polls `getDeploymentStatus` every second for up to 90 seconds.
-- `@AuraEnabled getDeploymentStatus(Id deploymentId)` → `Pending`, `Succeeded` or `Failed: <message>`.
+- `@AuraEnabled getDeploymentStatus(Id deploymentId)` → `Pending`, `Succeeded` or `Failed: <message>`. The `Metadata.DeployCallback` (`ODSetupController.DeployCallback`) records each result in the protected list custom setting `Document_Setup_Status__c` (Name = deployment Id; `Status__c`, `Message__c`; the 50 most recent are kept). `saveSettings` also needs Customize Application or Modify Metadata.
 - `@AuraEnabled testHostedConnection()` → `{ ok, status, ms, message }`. It calls `GET callout:<NamedCredential>/v1/health`.
 
 ### Hosted renderer service

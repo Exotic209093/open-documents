@@ -1,12 +1,15 @@
 /**
  * Native renderer: Salesforce's built-in PDF engine through Blob.toPdf (CSS 2.1 only).
  * Before rendering it moves running headers and footers to the top of the body (the engine
- * needs running elements before the content), drops QR codes (with a warning) and inlines
+ * needs running elements before the content), drops QR codes and barcodes (with a warning) and inlines
  * Salesforce Files images as data URIs.
  */
 public with sharing class ODNativeRenderer implements ODRenderer {
   private static final Pattern QR_IMG = Pattern.compile(
     '(?i)<img\\b[^>]*\\bclass\\s*=\\s*"od-qr"[^>]*>'
+  );
+  private static final Pattern BARCODE_IMG = Pattern.compile(
+    '(?i)<img\\b[^>]*\\bclass\\s*=\\s*"od-barcode"[^>]*>'
   );
   private static final Pattern MODERN_CSS = Pattern.compile(
     '(?i)display\\s*:\\s*(flex|inline-flex|grid|inline-grid)'
@@ -50,6 +53,15 @@ public with sharing class ODNativeRenderer implements ODRenderer {
         out = QR_IMG.matcher(out).replaceAll('');
         warnings.add(
           'QR codes are drawn only by the in-browser renderer, so they were left out of this PDF.'
+        );
+      }
+    }
+    if (out.contains('od-barcode')) {
+      Matcher m = BARCODE_IMG.matcher(out);
+      if (m.find()) {
+        out = m.replaceAll('');
+        warnings.add(
+          'Barcodes are drawn by the in-browser and hosted renderers only, so they were left out of this PDF.'
         );
       }
     }

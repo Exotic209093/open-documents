@@ -34,6 +34,14 @@ public with sharing class ODGenerationService {
     public String renderer;
     /** Set by ODGenerationJob: the Queued Document_Generation__c this request completes. */
     public Id generationId;
+    /** Optional: email the generated file to these addresses. */
+    public List<String> emailTo;
+    /** Optional email subject. Blank uses the template's Email Subject, merged with the record. */
+    public String emailSubject;
+    /** Optional email body (HTML or plain text). Blank uses the template's Email Body, merged with the record. */
+    public String emailBody;
+    /** Internal: the Document_Pack__c this request is a part of (set by generatePack). */
+    public Id packId;
   }
 
   public class Result {
@@ -51,6 +59,9 @@ public with sharing class ODGenerationService {
     public String message;
     @AuraEnabled
     public Integer durationMs;
+    /** True when the file was also emailed (Request.emailTo). */
+    @AuraEnabled
+    public Boolean emailed = false;
   }
 
   private class Item {
@@ -70,6 +81,11 @@ public with sharing class ODGenerationService {
     Boolean queued = false;
     ContentVersion cv;
     Document_Generation__c gen;
+    String format = ODMergeService.FORMAT_PDF;
+    String emailSubject;
+    String emailBody;
+    String emailMessage;
+    Boolean emailed = false;
   }
 
   public static Result generate(Request req) {
@@ -91,12 +107,90 @@ public with sharing class ODGenerationService {
     mergeAll(items);
     renderAll(items);
     saveAll(items);
+    emailAll(items);
     queueRemainder(items);
     List<Result> results = new List<Result>();
     for (Item it : items) {
       results.add(toResult(it));
     }
     return results;
+  }
+
+  /**
+   * Generates every template of a document pack for one record with the native renderer and
+   * saves one File per part, in item order. All parts merge from one query set.
+   */
+  public static List<Result> generatePack(Id packId, Id recordId) {
+    Document_Pack__c pack = loadPack(packId, recordId);
+    List<Request> reqs = new List<Request>();
+    for (Document_Pack_Item__c item : pack.Items__r) {
+      if (item.Template__c == null) {
+        continue;
+      }
+      Request r = new Request();
+      r.templateId = item.Template__c;
+      r.recordId = recordId;
+      r.renderer = RENDERER_NATIVE;
+      r.packId = pack.Id;
+      reqs.add(r);
+    }
+    return generateAll(reqs);
+  }
+
+  /**
+   * An active pack with its items in order (user mode). Throws ODException when the pack is
+   * missing, inactive, empty or for another object than the record's.
+   */
+  public static Document_Pack__c loadPack(Id packId, Id recordId) {
+    List<Document_Pack__c> packs = [
+      SELECT
+        Id,
+        Name,
+        Active__c,
+        Root_Object__c,
+        File_Name_Pattern__c,
+        (
+          SELECT Id, Order__c, Template__c, Template__r.Name
+          FROM Items__r
+          ORDER BY Order__c ASC NULLS LAST, Name ASC
+        )
+      FROM Document_Pack__c
+      WHERE Id = :packId
+      WITH USER_MODE
+      LIMIT 1
+    ];
+    if (packs.isEmpty()) {
+      throw new ODException('Pack not found, or you don\'t have access to it.');
+    }
+    Document_Pack__c pack = packs[0];
+    if (pack.Active__c != true) {
+      throw new ODException('Pack "' + pack.Name + '" is not active.');
+    }
+    if (recordId == null) {
+      throw new ODException(
+        'Provide the Id of the record to generate the pack for.'
+      );
+    }
+    String recordType = String.valueOf(recordId.getSObjectType());
+    if (!recordType.equalsIgnoreCase(pack.Root_Object__c)) {
+      throw new ODException(
+        'Pack "' +
+          pack.Name +
+          '" is for ' +
+          pack.Root_Object__c +
+          ' records, not ' +
+          recordType +
+          '.'
+      );
+    }
+    Boolean hasTemplate = false;
+    for (Document_Pack_Item__c item : pack.Items__r) {
+      hasTemplate = hasTemplate || item.Template__c != null;
+    }
+    if (!hasTemplate) {
+      throw new ODException('Pack "' + pack.Name + '" has no templates.');
+    }
+    return pack;
   }
 
   // ------------------------------------------------------------------ steps
@@ -121,7 +215,8 @@ public with sharing class ODGenerationService {
           Active__c,
           Active_Version__c,
           Root_Object__c,
-          Preferred_Renderer__c
+          Preferred_Renderer__c,
+          Output_Format__c
         FROM Document_Template__c
         WHERE Id IN :ids OR Name IN :names
         WITH USER_MODE
@@ -201,47 +296,178 @@ public with sharing class ODGenerationService {
   }
 
   private static void mergeAll(List<Item> items) {
-    Map<Id, List<Item>> byVersion = new Map<Id, List<Item>>();
+    // Parts of one pack for one record merge together (one query set); other items group by version.
+    Map<String, List<Item>> groups = new Map<String, List<Item>>();
+    Set<Id> versionIds = new Set<Id>();
     for (Item it : items) {
       if (it.error != null) {
         continue;
       }
-      if (!byVersion.containsKey(it.versionId)) {
-        byVersion.put(it.versionId, new List<Item>());
+      String key = it.req.packId != null
+        ? 'p' + it.req.packId + it.req.recordId
+        : 'v' + it.versionId;
+      if (!groups.containsKey(key)) {
+        groups.put(key, new List<Item>());
       }
-      byVersion.get(it.versionId).add(it);
+      groups.get(key).add(it);
+      versionIds.add(it.versionId);
     }
-    for (Id vid : byVersion.keySet()) {
-      List<Item> grp = byVersion.get(vid);
-      List<Id> recordIds = new List<Id>();
-      for (Item it : grp) {
-        recordIds.add(it.req.recordId);
-      }
-      Map<Id, ODMergeService.MergeResult> merged;
-      try {
-        ODMergeService.Source src = ODMergeService.loadVersion(vid);
-        merged = ODMergeService.mergeMany(src, recordIds);
-      } catch (Exception e) {
+    if (groups.isEmpty()) {
+      return;
+    }
+    Map<Id, ODMergeService.Source> sources;
+    try {
+      sources = ODMergeService.loadVersions(versionIds);
+    } catch (Exception e) {
+      for (List<Item> grp : groups.values()) {
         for (Item it : grp) {
           it.error = e.getMessage();
         }
-        continue;
       }
-      for (Item it : grp) {
-        it.merged = merged.get(it.req.recordId);
-        if (it.merged == null) {
-          it.error =
-            'Record ' +
-            it.req.recordId +
-            ' was not found, or you don\'t have access to it.';
-          continue;
+      return;
+    }
+    for (String key : groups.keySet()) {
+      List<Item> grp = groups.get(key);
+      try {
+        if (key.startsWith('p')) {
+          mergePackGroup(grp, sources);
+        } else {
+          mergeVersionGroup(grp, sources.get(grp[0].versionId));
         }
-        it.mergeMs = it.merged.queryMs + it.merged.mergeMs;
-        it.fileName = String.isNotBlank(it.req.fileName)
-          ? ODMergeService.safeFileName(it.req.fileName)
-          : it.merged.fileName;
+      } catch (Exception e) {
+        for (Item it : grp) {
+          it.error = e.getMessage();
+          it.merged = null;
+        }
       }
     }
+  }
+
+  private static void mergeVersionGroup(
+    List<Item> grp,
+    ODMergeService.Source src
+  ) {
+    if (src == null) {
+      throw new ODException(
+        'Template version not found, or you don\'t have access to it.'
+      );
+    }
+    List<Id> recordIds = new List<Id>();
+    Boolean email = false;
+    for (Item it : grp) {
+      recordIds.add(it.req.recordId);
+      email = email || wantsEmail(it.req);
+    }
+    // The email subject and body merge in the same query set as the document.
+    Map<String, String> plain = new Map<String, String>();
+    Map<String, String> html = new Map<String, String>();
+    if (email) {
+      putIfTagged(plain, 'subject', src.emailSubject);
+      putIfTagged(html, 'body', src.emailBody);
+    }
+    ODMergeService.Shared shared = ODMergeService.mergeShared(
+      new List<ODMergeService.Source>{ src },
+      recordIds,
+      plain,
+      html
+    );
+    for (Item it : grp) {
+      List<ODMergeService.MergeResult> parts = shared.parts.get(
+        it.req.recordId
+      );
+      if (parts == null) {
+        it.error = recordMissing(it.req.recordId);
+        continue;
+      }
+      applyMerge(it, parts[0]);
+      if (wantsEmail(it.req)) {
+        Map<String, String> texts = shared.texts.get(it.req.recordId);
+        it.emailSubject = String.isNotBlank(it.req.emailSubject)
+          ? it.req.emailSubject
+          : textOr(texts, 'subject', src.emailSubject);
+        it.emailBody = String.isNotBlank(it.req.emailBody)
+          ? it.req.emailBody
+          : textOr(texts, 'body', src.emailBody);
+      }
+    }
+  }
+
+  private static void mergePackGroup(
+    List<Item> grp,
+    Map<Id, ODMergeService.Source> sources
+  ) {
+    List<ODMergeService.Source> srcs = new List<ODMergeService.Source>();
+    for (Item it : grp) {
+      ODMergeService.Source src = sources.get(it.versionId);
+      if (src == null) {
+        throw new ODException(
+          'Template "' +
+            it.tpl.Name +
+            '" was not found, or you don\'t have access to it.'
+        );
+      }
+      srcs.add(src);
+    }
+    Id recordId = grp[0].req.recordId;
+    ODMergeService.Shared shared = ODMergeService.mergeShared(
+      srcs,
+      new List<Id>{ recordId },
+      null,
+      null
+    );
+    List<ODMergeService.MergeResult> parts = shared.parts.get(recordId);
+    for (Integer i = 0; i < grp.size(); i++) {
+      if (parts == null) {
+        grp[i].error = recordMissing(recordId);
+      } else {
+        applyMerge(grp[i], parts[i]);
+      }
+    }
+  }
+
+  private static void applyMerge(Item it, ODMergeService.MergeResult m) {
+    it.merged = m;
+    it.mergeMs = m.queryMs + m.mergeMs;
+    it.format = ODMergeService.normaliseFormat(m.outputFormat);
+    it.fileName = String.isNotBlank(it.req.fileName)
+      ? ODMergeService.safeFileName(it.req.fileName, it.format)
+      : m.fileName;
+  }
+
+  private static String recordMissing(Id recordId) {
+    return 'Record ' +
+      recordId +
+      ' was not found, or you don\'t have access to it.';
+  }
+
+  private static Boolean wantsEmail(Request r) {
+    if (r.emailTo == null) {
+      return false;
+    }
+    for (String a : r.emailTo) {
+      if (String.isNotBlank(a)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static void putIfTagged(
+    Map<String, String> target,
+    String key,
+    String text
+  ) {
+    if (String.isNotBlank(text) && text.contains('{{')) {
+      target.put(key, text);
+    }
+  }
+
+  private static String textOr(
+    Map<String, String> texts,
+    String key,
+    String fallback
+  ) {
+    return texts != null && texts.containsKey(key) ? texts.get(key) : fallback;
   }
 
   private static void renderAll(List<Item> items) {
@@ -275,6 +501,18 @@ public with sharing class ODGenerationService {
         }
       }
       ODRenderer r = hosted ? hostedRenderer : nativeRenderer;
+      if (!hosted && it.format == ODMergeService.FORMAT_DOCX) {
+        it.format = ODMergeService.FORMAT_PDF;
+        it.fileName = ODMergeService.safeFileName(
+          it.fileName,
+          ODMergeService.FORMAT_PDF
+        );
+        it.merged.warnings.add(
+          'Word (DOCX) output needs the in-browser or hosted renderer, so the native renderer produced a PDF.'
+        );
+      }
+      it.merged.outputFormat = it.format;
+      it.merged.fileName = it.fileName;
       Integer c0 = Limits.getCpuTime();
       Long t0 = System.currentTimeMillis();
       try {
@@ -298,7 +536,7 @@ public with sharing class ODGenerationService {
     for (Item it : items) {
       if (it.error == null && it.pdf != null) {
         it.cv = new ContentVersion(
-          Title = it.fileName.removeEndIgnoreCase('.pdf'),
+          Title = fileTitle(it.fileName),
           PathOnClient = it.fileName,
           VersionData = it.pdf,
           FirstPublishLocationId = it.req.attachToRecord == false
@@ -359,7 +597,9 @@ public with sharing class ODGenerationService {
         Merge_ms__c = it.mergeMs,
         Render_ms__c = it.renderMs,
         Duration_ms__c = it.mergeMs + it.renderMs + it.saveMs,
-        Page_Count__c = it.pageCount
+        Page_Count__c = it.pageCount,
+        Output_Format__c = it.format,
+        Pack__c = it.req.packId
       );
       if (it.error != null) {
         g.Status__c = STATUS_FAILED;
@@ -387,6 +627,41 @@ public with sharing class ODGenerationService {
     }
   }
 
+  private static void emailAll(List<Item> items) {
+    List<ODEmailService.Message> msgs = new List<ODEmailService.Message>();
+    List<Item> emailing = new List<Item>();
+    for (Item it : items) {
+      if (
+        it.error != null ||
+        it.queued ||
+        it.cv == null ||
+        it.gen == null ||
+        !wantsEmail(it.req)
+      ) {
+        continue;
+      }
+      ODEmailService.Message m = new ODEmailService.Message();
+      m.contentVersionId = it.cv.Id;
+      m.toAddresses = it.req.emailTo;
+      m.subject = String.isBlank(it.emailSubject)
+        ? fileTitle(it.fileName)
+        : it.emailSubject;
+      m.htmlBody = it.emailBody;
+      m.whatId = it.req.recordId;
+      m.generationId = it.gen.Id;
+      msgs.add(m);
+      emailing.add(it);
+    }
+    if (msgs.isEmpty()) {
+      return;
+    }
+    List<ODEmailService.Result> sent = ODEmailService.sendAll(msgs);
+    for (Integer i = 0; i < sent.size(); i++) {
+      emailing[i].emailed = sent[i].success;
+      emailing[i].emailMessage = sent[i].message;
+    }
+  }
+
   private static void queueRemainder(List<Item> items) {
     List<Request> queued = new List<Request>();
     List<Item> queuedItems = new List<Item>();
@@ -399,6 +674,10 @@ public with sharing class ODGenerationService {
         r.attachToRecord = it.req.attachToRecord;
         r.renderer = it.req.renderer;
         r.generationId = it.gen.Id;
+        r.emailTo = it.req.emailTo;
+        r.emailSubject = it.req.emailSubject;
+        r.emailBody = it.req.emailBody;
+        r.packId = it.req.packId;
         queued.add(r);
         queuedItems.add(it);
       }
@@ -455,7 +734,19 @@ public with sharing class ODGenerationService {
         it.fileName +
         ' with warnings: ' +
         String.join(warnings, ' ').left(2000);
+    r.emailed = it.emailed;
+    if (it.emailMessage != null) {
+      r.message += ' ' + it.emailMessage;
+    }
     return r;
+  }
+
+  /** File title: the file name without its .pdf or .docx extension. */
+  public static String fileTitle(String fileName) {
+    if (fileName == null) {
+      return null;
+    }
+    return fileName.removeEndIgnoreCase('.pdf').removeEndIgnoreCase('.docx');
   }
 
   /** Absolute download link for a ContentDocument. */

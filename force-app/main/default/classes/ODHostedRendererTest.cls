@@ -105,4 +105,37 @@ private class ODHostedRendererTest {
       Assert.isTrue(e.getMessage().contains(fragment), e.getMessage());
     }
   }
+
+  @IsTest
+  static void readsLowerCasePageCountAndSendsDocxFormat() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
+      mock.pageCountHeader = 'x-page-count';
+      Test.setMock(HttpCalloutMock.class, mock);
+      ODMergeService.MergeResult m = merged();
+      m.fileName = 'Doc.docx';
+      m.outputFormat = 'DOCX';
+      ODHostedRenderer r = new ODHostedRenderer();
+      Test.startTest();
+      r.render(m);
+      Test.stopTest();
+      Assert.areEqual(3, r.lastPageCount, 'header lookup ignores case');
+      Map<String, Object> body = (Map<String, Object>) JSON.deserializeUntyped(
+        mock.lastRequest.getBody()
+      );
+      Assert.areEqual('docx', body.get('format'));
+      Assert.isTrue(
+        mock.lastRequest.getHeader('Accept').contains('wordprocessingml')
+      );
+    }
+  }
+
+  @IsTest
+  static void headerLookupWithoutMatchIsNull() {
+    HttpResponse res = new HttpResponse();
+    res.setHeader('Other', 'x');
+    Assert.isNull(ODHostedRenderer.header(res, 'X-Page-Count'));
+    Assert.areEqual('x', ODHostedRenderer.header(res, 'other'));
+  }
 }

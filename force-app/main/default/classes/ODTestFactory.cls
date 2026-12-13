@@ -183,12 +183,37 @@ public class ODTestFactory {
     return cachedBasic;
   }
 
+  private static User cachedSysAdmin;
+
+  /**
+   * A System Administrator holding Open_Documents_Admin, for setup tasks that need Manage Users
+   * and Customize Application (ODSetupController).
+   */
+  public static User sysAdminUser() {
+    if (cachedSysAdmin == null) {
+      cachedSysAdmin = standardUser(
+        'Open_Documents_Admin',
+        'sysadmin',
+        'System Administrator'
+      );
+    }
+    return cachedSysAdmin;
+  }
+
   private static User standardUser(String permissionSetName, String tag) {
+    return standardUser(permissionSetName, tag, 'Standard User');
+  }
+
+  private static User standardUser(
+    String permissionSetName,
+    String tag,
+    String profileName
+  ) {
     User u;
     // The inserts run as the current user inside runAs, which avoids MIXED_DML_OPERATION.
     System.runAs(new User(Id = UserInfo.getUserId())) {
       userCounter++;
-      Profile p = [SELECT Id FROM Profile WHERE Name = 'Standard User' LIMIT 1];
+      Profile p = [SELECT Id FROM Profile WHERE Name = :profileName LIMIT 1];
       String uniq =
         String.valueOf(Math.abs(Crypto.getRandomLong())) + userCounter;
       u = new User(
@@ -243,13 +268,15 @@ public class ODTestFactory {
     public Integer status = 200;
     public String body;
     public HttpRequest lastRequest;
+    /** Name the page count header is sent under (proxies may lower-case it). */
+    public String pageCountHeader = 'X-Page-Count';
     public HTTPResponse respond(HttpRequest req) {
       lastRequest = req;
       HttpResponse res = new HttpResponse();
       res.setStatusCode(status);
       if (status == 200) {
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('X-Page-Count', '3');
+        res.setHeader(pageCountHeader, '3');
         res.setBodyAsBlob(Blob.valueOf('%PDF-1.7 hosted'));
       } else {
         res.setStatus('Error');

@@ -60,6 +60,7 @@ public with sharing class ODMergeEngine {
   private static final Pattern URL_ATTR = Pattern.compile(
     '(?i)(\\s(?:href|src|action|formaction|xlink:href|background|poster|data|style)\\s*=\\s*)("[^"]*"|\'[^\']*\'|[^\\s>]+)'
   );
+  private static final Pattern NON_ASCII = Pattern.compile('[^\\x00-\\x7F]');
   private static final Pattern ENTITY = Pattern.compile(
     '&#(x?)([0-9a-fA-F]+);?'
   );
@@ -519,6 +520,7 @@ public with sharing class ODMergeEngine {
     Map<String, Object> globals;
     Options opts;
     Integer qrCounter = 0;
+    Integer barcodeCounter = 0;
     Boolean lastSafe = false;
     // Set by evalPath: SObject type and field of the last resolved value.
     String lastType;
@@ -957,6 +959,9 @@ public with sharing class ODMergeEngine {
             System.RoundingMode.HALF_UP
           );
         }
+        when 26 {
+          return barcode(toText(eval(a[0], f)));
+        }
         when else {
           // qr (the only remaining helper; the compiler rejects unknown names)
           String value = toText(eval(a[0], f));
@@ -973,6 +978,27 @@ public with sharing class ODMergeEngine {
           );
         }
       }
+    }
+
+    /** Code 128 barcode placeholder; the in-browser renderer draws it, the native renderer drops it. */
+    Object barcode(String value) {
+      if (String.isEmpty(value)) {
+        return '';
+      }
+      if (NON_ASCII.matcher(value).find()) {
+        warnings.add(
+          'Barcodes can only hold ASCII characters, so a barcode was left out.'
+        );
+        return '';
+      }
+      barcodeCounter++;
+      return new SafeHtml(
+        '<img class="od-barcode" src="od-bc:' +
+          barcodeCounter +
+          '" data-od-barcode="' +
+          escapeHtml(value) +
+          '" alt="Barcode">'
+      );
     }
 
     Decimal arithmetic(String op, Decimal x, Decimal y) {

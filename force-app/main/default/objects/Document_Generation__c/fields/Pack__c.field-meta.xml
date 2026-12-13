@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Pack__c</fullName>
+    <description
+  >The document pack this generation belongs to, if any.</description>
+    <inlineHelpText
+  >The document pack this generation belongs to, if any.</inlineHelpText>
+    <label>Pack</label>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <referenceTo>Document_Pack__c</referenceTo>
+    <relationshipLabel>Generations</relationshipLabel>
+    <relationshipName>Generations</relationshipName>
+    <required>false</required>
+    <type>Lookup</type>
+</CustomField>

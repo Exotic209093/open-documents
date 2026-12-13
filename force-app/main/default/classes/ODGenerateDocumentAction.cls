@@ -1,6 +1,6 @@
 /**
- * Invocable action for Flow and Agentforce: generates a PDF from an Open Documents template
- * for a record and saves it to the record's Files.
+ * Invocable action for Flow and Agentforce: generates a document from an Open Documents template
+ * for a record, saves it to the record's Files and optionally emails it.
  */
 public with sharing class ODGenerateDocumentAction {
   public class Input {
@@ -34,6 +34,24 @@ public with sharing class ODGenerateDocumentAction {
       description='True (default) saves the PDF to the record\'s Files. False saves it only to the running user\'s files.'
     )
     public Boolean attachToRecord;
+
+    @InvocableVariable(
+      label='Email To'
+      description='Optional email addresses to send the generated document to, as an attachment. Leave empty to only save the file. Example: ["jane@example.com"].'
+    )
+    public List<String> emailTo;
+
+    @InvocableVariable(
+      label='Email Subject'
+      description='Optional email subject. Leave blank to use the template\'s Email Subject (merged with the record), or the file name if the template has none. Used only when Email To is set.'
+    )
+    public String emailSubject;
+
+    @InvocableVariable(
+      label='Email Body'
+      description='Optional email message, as HTML or plain text. Leave blank to use the template\'s Email Body (merged with the record). Used only when Email To is set.'
+    )
+    public String emailBody;
   }
 
   public class Output {
@@ -69,14 +87,20 @@ public with sharing class ODGenerateDocumentAction {
 
     @InvocableVariable(
       label='Message'
-      description='What happened, in plain language: the file name, any warnings, or why generation failed.'
+      description='What happened, in plain language: the file name, any warnings, whether the email was sent, or why generation failed.'
     )
     public String message;
+
+    @InvocableVariable(
+      label='Emailed'
+      description='True when the document was also emailed to the Email To addresses.'
+    )
+    public Boolean emailed;
   }
 
   @InvocableMethod(
     label='Generate Document'
-    description='Generates a PDF from an Open Documents template for a record and saves it to the record\'s Files. Returns the file Id and a download link.'
+    description='Generates a document (PDF, or Word when the template and renderer allow) from an Open Documents template for a record and saves it to the record\'s Files. Can also email it. Returns the file Id and a download link.'
     category='Open Documents'
   )
   public static List<Output> generate(List<Input> inputs) {
@@ -88,6 +112,9 @@ public with sharing class ODGenerateDocumentAction {
       r.recordId = i.recordId;
       r.fileName = i.fileName;
       r.attachToRecord = i.attachToRecord != false;
+      r.emailTo = i.emailTo;
+      r.emailSubject = i.emailSubject;
+      r.emailBody = i.emailBody;
       reqs.add(r);
     }
     List<Output> outs = new List<Output>();
@@ -101,6 +128,7 @@ public with sharing class ODGenerateDocumentAction {
       o.downloadUrl = res.downloadUrl;
       o.generationId = res.generationId;
       o.message = res.message;
+      o.emailed = res.emailed;
       outs.add(o);
     }
     return outs;

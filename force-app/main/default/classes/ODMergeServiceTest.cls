@@ -271,4 +271,177 @@ private class ODMergeServiceTest {
       );
     }
   }
+
+  @IsTest
+  static void fileNamesFollowTheOutputFormat() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Assert.areEqual('Quote.docx', ODMergeService.safeFileName('Quote.docx'));
+      Assert.areEqual(
+        'Quote.docx',
+        ODMergeService.safeFileName('Quote.pdf', 'DOCX')
+      );
+      Assert.areEqual(
+        'Quote.pdf',
+        ODMergeService.safeFileName('Quote.DOCX', 'PDF')
+      );
+      Assert.areEqual(
+        'Document.docx',
+        ODMergeService.safeFileName(null, 'docx')
+      );
+      Assert.areEqual('DOCX', ODMergeService.formatOf('a.DocX '));
+      Assert.areEqual('PDF', ODMergeService.formatOf('a.txt'));
+      Assert.areEqual('PDF', ODMergeService.formatOf(null));
+      Assert.areEqual('PDF', ODMergeService.normaliseFormat('xlsx'));
+
+      Account a = new Account(Name = 'Word Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Word',
+        'Account',
+        '{{Name}}'
+      );
+      update new Document_Template__c(Id = t.Id, Output_Format__c = 'DOCX');
+      t = [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :t.Id];
+      ODMergeService.MergeResult r = ODMergeService.mergeVersion(
+        t.Active_Version__c,
+        a.Id
+      );
+      Assert.areEqual('Word Co.docx', r.fileName);
+      Assert.areEqual('DOCX', r.outputFormat);
+      Assert.areEqual('Word', r.templateName);
+    }
+  }
+
+  @IsTest
+  static void mergeSharedUsesOneQuerySetForPartsAndTexts() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = ODTestFactory.accountWithContacts('Shared Co', 3);
+      ODMergeService.Source one = new ODMergeService.Source();
+      one.rootObject = 'Account';
+      one.templateName = 'One';
+      one.bodyHtml = '<h1>{{Name}}</h1>';
+      ODMergeService.Source two = new ODMergeService.Source();
+      two.rootObject = 'account';
+      two.templateName = 'Two';
+      two.bodyHtml = '{{#each Contacts}}<p>{{LastName}}</p>{{/each}}{{BillingCity}}';
+      two.fileNamePattern = 'Two {{Name}}';
+      two.outputFormat = 'DOCX';
+
+      Integer q0 = Limits.getQueries();
+      ODMergeService.Shared s = ODMergeService.mergeShared(
+        new List<ODMergeService.Source>{ one, two },
+        new List<Id>{ a.Id, null },
+        new Map<String, String>{
+          'subject' => 'Hi {{Name}} & co',
+          'bad' => '{{#if}}',
+          'plain' => 'No tags'
+        },
+        new Map<String, String>{
+          'body' => '<p>{{Name}} in {{BillingCity}}</p>'
+        }
+      );
+      Integer queries = Limits.getQueries() - q0;
+      Assert.areEqual(
+        1,
+        queries,
+        'one root query with the Contacts subquery for both parts and texts'
+      );
+      List<ODMergeService.MergeResult> parts = s.parts.get(a.Id);
+      Assert.areEqual(2, parts.size());
+      Assert.isTrue(parts[0].html.contains('<h1>Shared Co</h1>'));
+      Assert.isTrue(
+        parts[1].html.contains('<p>Contact 2</p>') &&
+        parts[1].html.contains('London')
+      );
+      Assert.areEqual('Shared Co.pdf', parts[0].fileName);
+      Assert.areEqual('Two Shared Co.docx', parts[1].fileName);
+      Map<String, String> texts = s.texts.get(a.Id);
+      Assert.areEqual(
+        'Hi Shared Co & co',
+        texts.get('subject'),
+        'plain texts are not escaped'
+      );
+      Assert.areEqual(
+        '{{#if}}',
+        texts.get('bad'),
+        'invalid snippets come back unmerged'
+      );
+      Assert.areEqual('No tags', texts.get('plain'));
+      Assert.areEqual('<p>Shared Co in London</p>', texts.get('body'));
+
+      ODMergeService.Source contactSrc = new ODMergeService.Source();
+      contactSrc.rootObject = 'Contact';
+      contactSrc.templateName = 'Wrong';
+      contactSrc.bodyHtml = 'x';
+      try {
+        ODMergeService.mergeShared(
+          new List<ODMergeService.Source>{ one, contactSrc },
+          new List<Id>{ a.Id },
+          null,
+          null
+        );
+        Assert.fail('mixed root objects must fail');
+      } catch (ODException e) {
+        Assert.isTrue(e.getMessage().contains('Wrong'), e.getMessage());
+      }
+      ODMergeService.Source broken = new ODMergeService.Source();
+      broken.rootObject = 'Account';
+      broken.templateName = 'Broken';
+      broken.bodyHtml = '{{#each}}';
+      try {
+        ODMergeService.mergeShared(
+          new List<ODMergeService.Source>{ one, broken },
+          new List<Id>{ a.Id },
+          null,
+          null
+        );
+        Assert.fail('template errors must fail');
+      } catch (ODException e) {
+        Assert.isTrue(
+          e.getMessage().startsWith('Template "Broken"'),
+          e.getMessage()
+        );
+      }
+      try {
+        ODMergeService.mergeShared(
+          new List<ODMergeService.Source>(),
+          new List<Id>(),
+          null,
+          null
+        );
+        Assert.fail('nothing to merge');
+      } catch (ODException e) {
+        Assert.isTrue(e.getMessage().contains('Nothing'));
+      }
+    }
+  }
+
+  @IsTest
+  static void loadVersionsSkipsMissingVersions() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.template(
+        'Loader',
+        'Account',
+        '{{Name}}'
+      );
+      update new Document_Template__c(
+        Id = t.Id,
+        Email_Subject__c = 'Subject {{Name}}',
+        Email_Body__c = 'Body'
+      );
+      t = [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :t.Id];
+      Id missing = ODTestFactory.fakeId(
+        Document_Template_Version__c.SObjectType
+      );
+      Map<Id, ODMergeService.Source> srcs = ODMergeService.loadVersions(
+        new Set<Id>{ t.Active_Version__c, missing }
+      );
+      Assert.areEqual(1, srcs.size());
+      ODMergeService.Source src = srcs.get(t.Active_Version__c);
+      Assert.areEqual('Subject {{Name}}', src.emailSubject);
+      Assert.areEqual('Body', src.emailBody);
+      Assert.areEqual('PDF', src.outputFormat);
+      Assert.areEqual(0, ODMergeService.loadVersions(null).size());
+    }
+  }
 }

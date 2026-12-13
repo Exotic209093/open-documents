@@ -191,4 +191,11 @@ private class ODTemplateCompilerTest {
     Assert.isTrue(ODTemplateCompiler.compile('{{qr Id}}').usesQr);
     Assert.isFalse(ODTemplateCompiler.compile('{{Id}}').usesQr);
   }
+
+  @IsTest
+  static void notesBarcodeUseAndChecksArity() {
+    Assert.isTrue(ODTemplateCompiler.compile('{{barcode Id}}').usesBarcode);
+    Assert.isFalse(ODTemplateCompiler.compile('{{qr Id}}').usesBarcode);
+    Assert.isFalse(ODTemplateCompiler.compile('{{barcode Id Name}}').isValid());
+  }
 }

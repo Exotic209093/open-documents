@@ -40,6 +40,17 @@ public with sharing class ODSampleInstaller {
     }
   }
 
+  /** Names of the sample templates in the odSamples resource. */
+  public static Set<String> sampleNames() {
+    Set<String> names = new Set<String>();
+    for (Sample s : readSamples()) {
+      if (String.isNotBlank(s.name)) {
+        names.add(s.name);
+      }
+    }
+    return names;
+  }
+
   private static List<Sample> readSamples() {
     String raw = overrideJson;
     if (raw == null) {

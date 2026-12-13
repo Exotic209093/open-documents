@@ -5,6 +5,10 @@
 public with sharing class ODTemplateController {
   public static final String STARTER_BODY = '<h1>{{Name}}</h1>\n<p>Generated on {{date $Today}}.</p>';
   private static final Integer MAX_BODY = 131072;
+  /** Word files above this size can't be sent through a Lightning request. */
+  @TestVisible
+  private static Integer maxDocxBytes = 3 * 1024 * 1024;
+  private static final Set<String> FORMATS = new Set<String>{ 'PDF', 'DOCX' };
   private static final Set<String> PAGE_SIZES = new Set<String>{
     'A4',
     'Letter',
@@ -76,6 +80,12 @@ public with sharing class ODTemplateController {
     public Boolean active;
     @AuraEnabled
     public Id activeVersionId;
+    @AuraEnabled
+    public String outputFormat;
+    @AuraEnabled
+    public String emailSubject;
+    @AuraEnabled
+    public String emailBody;
   }
 
   public class DraftInfo {
@@ -202,7 +212,10 @@ public with sharing class ODTemplateController {
           File_Name_Pattern__c,
           Preferred_Renderer__c,
           Active__c,
-          Active_Version__c
+          Active_Version__c,
+          Output_Format__c,
+          Email_Subject__c,
+          Email_Body__c
         FROM Document_Template__c
         WHERE Id = :templateId
         WITH USER_MODE
@@ -227,6 +240,9 @@ public with sharing class ODTemplateController {
       i.preferredRenderer = t.Preferred_Renderer__c;
       i.active = t.Active__c;
       i.activeVersionId = t.Active_Version__c;
+      i.outputFormat = ODMergeService.normaliseFormat(t.Output_Format__c);
+      i.emailSubject = t.Email_Subject__c;
+      i.emailBody = t.Email_Body__c;
       d.template = i;
       // List versions without their bodies (up to 128 KB each), then load one body.
       Id draftId;
@@ -478,6 +494,22 @@ public with sharing class ODTemplateController {
             }
             t.File_Name_Pattern__c = String.isBlank(s) ? null : s.left(255);
           }
+          when 'Output_Format__c' {
+            t.Output_Format__c = checkValue(s, FORMATS, 'output format');
+          }
+          when 'Email_Subject__c' {
+            checkTags(s, 'Email subject');
+            t.Email_Subject__c = String.isBlank(s) ? null : s.left(255);
+          }
+          when 'Email_Body__c' {
+            checkTags(s, 'Email body');
+            if (s != null && s.length() > 32768) {
+              throw new ODException(
+                'The email body is longer than 32,768 characters.'
+              );
+            }
+            t.Email_Body__c = String.isBlank(s) ? null : s;
+          }
           when 'Active__c' {
             t.Active__c = v instanceof Boolean
               ? (Boolean) v
@@ -498,6 +530,97 @@ public with sharing class ODTemplateController {
     }
   }
 
+  /**
+   * Stores the Word file a version was imported from (as a File linked to the version) and sets
+   * Source_Docx_Id__c to its ContentDocument Id. Returns the ContentVersion Id.
+   */
+  @AuraEnabled
+  public static Id saveSourceDocx(
+    Id versionId,
+    String fileName,
+    String base64Docx
+  ) {
+    try {
+      List<Document_Template_Version__c> vs = [
+        SELECT Id, Source_Docx_Id__c, Template__r.Name
+        FROM Document_Template_Version__c
+        WHERE Id = :versionId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (vs.isEmpty()) {
+        throw new ODException(
+          'Version not found, or you don\'t have access to it.'
+        );
+      }
+      if (String.isBlank(base64Docx)) {
+        throw new ODException('The Word file is empty.');
+      }
+      Blob docx = EncodingUtil.base64Decode(base64Docx);
+      if (docx.size() > maxDocxBytes) {
+        throw new ODException('The Word file is larger than 3 MB.');
+      }
+      String name = String.isBlank(fileName)
+        ? vs[0].Template__r.Name
+        : fileName.trim();
+      name = name.replaceAll('[\\\\/:*?"<>|\\u0000-\\u001F]', '-').left(200);
+      if (!name.toLowerCase().endsWith('.docx')) {
+        name += '.docx';
+      }
+      ContentVersion cv = new ContentVersion(
+        Title = name.removeEndIgnoreCase('.docx'),
+        PathOnClient = name,
+        VersionData = docx
+      );
+      Id existing = existingDocument(vs[0].Source_Docx_Id__c);
+      if (existing != null) {
+        // Re-import: a new version of the same file, not a second file.
+        cv.ContentDocumentId = existing;
+      } else {
+        cv.FirstPublishLocationId = versionId;
+      }
+      Database.insert(cv, AccessLevel.USER_MODE);
+      Id docId = [
+        SELECT ContentDocumentId
+        FROM ContentVersion
+        WHERE Id = :cv.Id
+        WITH USER_MODE
+      ]
+      .ContentDocumentId;
+      Database.update(
+        new Document_Template_Version__c(
+          Id = versionId,
+          Source_Docx_Id__c = docId
+        ),
+        AccessLevel.USER_MODE
+      );
+      return cv.Id;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** The ContentDocument Id when it is valid and visible to the user, else null. */
+  private static Id existingDocument(String docId) {
+    Id did;
+    try {
+      did = Id.valueOf(docId);
+    } catch (Exception e) {
+      return null;
+    }
+    if (did.getSObjectType() != ContentDocument.SObjectType) {
+      return null;
+    }
+    List<ContentDocument> docs = [
+      SELECT Id
+      FROM ContentDocument
+      WHERE Id = :did
+      WITH USER_MODE
+      LIMIT 1
+    ];
+    return docs.isEmpty() ? null : docs[0].Id;
+  }
+
   // ------------------------------------------------------------------ validation and preview
 
   @AuraEnabled
@@ -510,6 +633,11 @@ public with sharing class ODTemplateController {
       if (t.usesQr) {
         r.warnings.add(
           'QR codes are drawn only by the in-browser renderer. Server-side PDFs leave them out.'
+        );
+      }
+      if (t.usesBarcode) {
+        r.warnings.add(
+          'Barcodes are drawn by the in-browser and hosted renderers. The native renderer leaves them out.'
         );
       }
       if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
@@ -790,6 +918,18 @@ public with sharing class ODTemplateController {
       }
     }
     return 'Id';
+  }
+
+  private static void checkTags(String text, String label) {
+    if (String.isBlank(text)) {
+      return;
+    }
+    List<ODTemplateCompiler.TemplateError> errs = ODTemplateCompiler.validate(
+      text
+    );
+    if (!errs.isEmpty()) {
+      throw new ODException(label + ': ' + errs[0].toString());
+    }
   }
 
   private static String checkValue(

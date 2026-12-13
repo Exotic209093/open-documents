@@ -133,4 +133,28 @@ private class ODNativeRendererTest {
       );
     }
   }
+
+  @IsTest
+  static void dropsBarcodesWithWarning() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<String> warnings = new List<String>();
+      String html = ODNativeRenderer.prepareHtml(
+        '<html><body><p>x</p><img class="od-barcode" src="od-bc:1" data-od-barcode="A1" alt="Barcode"></body></html>',
+        warnings
+      );
+      Assert.isFalse(html.contains('od-barcode'), html);
+      Assert.isTrue(html.contains('<p>x</p>'));
+      Assert.isTrue(
+        String.join(warnings, ' ').contains('Barcodes'),
+        warnings[0]
+      );
+
+      List<String> none = new List<String>();
+      ODNativeRenderer.prepareHtml('<body>od-barcode in text</body>', none);
+      Assert.isTrue(
+        none.isEmpty(),
+        'text mentioning the class is not a barcode'
+      );
+    }
+  }
 }
