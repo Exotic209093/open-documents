@@ -1,0 +1,205 @@
+# Admin guide
+
+For Salesforce admins who install and look after Open Documents. Template authors and end users: see the [user guide](user-guide.md).
+
+## What you are installing
+
+Open Documents merges a Salesforce record into an HTML template and turns the result into a PDF (or a Word file). Salesforce data stays in your org unless you turn on the optional hosted renderer.
+
+**Package type.** Until the AppExchange listing is live, Open Documents is distributed as an **unlocked package with no namespace**. The managed version for AppExchange will use the `opendocs` namespace. When you move to it, component names gain the prefix (`opendocs__Document_Template__c`, `opendocs:odGenerateDocument`, permission sets `opendocs__Open_Documents_Admin`), and your data and templates carry over only if you export and re-import them, because a managed package is a separate install from the unlocked one. Plan on installing the managed version in a sandbox first.
+
+## Install
+
+You need a Salesforce admin user. The package works in Lightning Experience (Enterprise, Unlimited, Developer editions and sandboxes). It uses Lightning Web Security, which is on by default in new orgs. Check that **Use Lightning Web Security for Web Components and Aura Components** is on in Setup, Session Settings.
+
+**From a link.** Open one of these in a browser where you are logged in as an admin, and replace `04t…` with the package version Id from the release notes:
+
+- Production and Developer Edition: `https://login.salesforce.com/packaging/installPackage.apexp?p0=04t…`
+- Sandbox: `https://test.salesforce.com/packaging/installPackage.apexp?p0=04t…`
+
+Choose **Install for Admins Only**. That is the safe default: only admins get the components, and you grant everyone else access through the permission sets below.
+
+**From the command line.**
+
+```sh
+sf package install --package 04t… --wait 30 --target-org <your-org> --no-prompt
+```
+
+Installation takes about a minute. The package is about 5.5 MB of metadata (most of it the render engine). It adds these things:
+
+- Three custom objects (`Document_Template__c`, `Document_Template_Version__c`, `Document_Generation__c`), plus packs (`Document_Pack__c`, `Document_Pack_Item__c`) where your version includes them, and a custom metadata type (`Document_Settings__mdt`).
+- Apex classes starting with `OD`, Lightning web components starting with `od`, static resources starting with `od`, and one Visualforce page (`ODUploadBridge`).
+- A Lightning app, **Open Documents**, with tabs for Home, Template Studio, Document Templates and Document Generations.
+- Record pages and a **Generate Document** quick action for Account, Contact, Opportunity and Case.
+- Two permission sets.
+
+## Permission sets
+
+| Permission set           | Who                              | What it allows                                                                                                                                                            |
+| ------------------------ | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Open Documents Admin** | Template authors and admins      | Create and edit templates and packs, publish versions, change settings, see every generation (the **View All** and **Modify All** rights on every Open Documents object). |
+| **Open Documents User**  | Everyone who generates documents | Read templates, generate documents, see their own generations. They cannot edit templates.                                                                                |
+
+Neither permission set gives access to the records a document is built from. A user can only generate a document for records they can already see, and fields they cannot read in Salesforce print as blank (with a warning). Give users the object and field access they already need for those records.
+
+To assign: Setup, **Permission Sets**, pick the set, **Manage Assignments**, **Add Assignment**. Or from the command line:
+
+```sh
+sf org assign permset --name Open_Documents_Admin --target-org <your-org>
+```
+
+## Setup wizard
+
+Open the **Open Documents** app and look at the **Home** page. The **Getting started** panel shows four checks: permission set assigned, render engine loads, templates exist, a document generated. It also shows usage numbers for the last 30 days (documents, average, median, p95 time).
+
+The setup wizard on the same page covers the one-time settings, so you do not need to edit metadata by hand:
+
+1. **People.** Search users and assign **Open Documents Admin** or **Open Documents User**. You need the Manage Users or Assign Permission Sets permission to do this.
+2. **Branding.** Optional overrides for company name, logo URL and primary colour (see Branding below).
+3. **Hosted renderer.** Turn it on, enter the Named Credential API name, and press **Test connection** (see below).
+4. **Email.** It tells you whether your org can send email (see Email deliverability).
+
+Settings are saved to the `Document_Settings.Default` custom metadata record through a metadata deployment, so they take a few seconds to apply. The page shows when the save succeeded or failed.
+
+**Install sample templates.** Press the button on the **Getting started** panel to create five ready-made templates (Opportunity Quote, Opportunity Proposal, Account Statement, Contact Letter, Case Summary) and publish them. Running it again creates only the ones that are missing. Delete or edit them freely.
+
+## Add the Generate Document action to your layouts
+
+Users generate documents from a record. There are two ways to put the control on a record, and you can use both.
+
+### The quick action (a button)
+
+The package includes a **Generate Document** action for Account, Contact, Opportunity and Case. Add it to a page layout:
+
+1. Setup, **Object Manager**, pick the object, **Page Layouts**, edit the layout.
+2. In **Salesforce Mobile and Lightning Experience Actions**, drag **Generate Document** into the list.
+3. Save.
+
+For any other object (including custom objects), create the action yourself:
+
+1. Object Manager, the object, **Buttons, Links, and Actions**, **New Action**.
+2. **Action Type**: **Lightning Web Component**. **Lightning Web Component**: `c:odGenerateDocument` (`opendocs:odGenerateDocument` in the managed package).
+3. **Label**: Generate Document. Save, then add it to the layout as above.
+
+Templates are tied to one root object. A template made for Opportunity only appears on Opportunity records.
+
+### The record page component (a panel)
+
+The **Generate Document** component can also sit on the page. It shows the template picker, a preview of the first page, the generation timings and a link to the file.
+
+1. Open a record, then the gear, **Edit Page**.
+2. Drag **Generate Document** into a region. Optionally add **Generation History**, which lists the documents already generated for this record.
+3. Save and **Activate**.
+
+The app ships record pages for Account, Contact, Opportunity and Case (`OD_*_Record_Page`). They apply inside the Open Documents app only.
+
+## Branding
+
+Documents pick up your company colours and logo in two layers. Templates reach them with `{{$Brand.PrimaryColor}}`, `{{$Brand.TextColor}}`, `{{$Brand.LogoUrl}}` and `{{$Brand.CompanyName}}`.
+
+1. **Document Settings overrides.** If you fill in `Brand_Primary_Color__c`, `Brand_Logo_Url__c` or `Brand_Company_Name__c` on the `Default` record, that value wins. Each value is separate: you can override only the colour.
+2. **Your Lightning theme.** Otherwise Open Documents reads the brand colour and logo from your custom theme (Setup, **Themes and Branding**). Salesforce does not tell the package which theme is active, so it uses the most recently changed custom theme that has a branding set. If you keep several themes, override the values in Document Settings instead.
+3. **Fallback.** With no theme, the company name is your organisation name, the colour is `#0176d3` and the text colour `#181818`.
+
+The Open Documents screens themselves have no branding of their own. They follow your Lightning theme.
+
+To edit the overrides by hand: Setup, **Custom Metadata Types**, **Document Settings**, **Manage Records**, **Default**. The logo must be a URL the renderer can load: use a File (ContentVersion Id, as `{{image "068…"}}`) or a static resource path for the in-browser renderer.
+
+## Renderers: what runs where, and when
+
+| Renderer       | Runs in                              | Used when                                                                       | Strengths and limits                                                                                                                                           |
+| -------------- | ------------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **In-browser** | The user's browser (WebAssembly)     | A person clicks Generate on a record                                            | Modern CSS (flexbox, grid, web-style fonts), fast (a typical page in 10 to 100 ms), data never leaves the browser, PDF and Word output, QR codes and barcodes. |
+| **Native**     | Salesforce's own PDF engine, in Apex | Flow, batch, API or Agentforce when no hosted renderer is on, and as a fallback | CSS 2.1 only (no flexbox, grid or web fonts), PDF only. QR codes and barcodes are left out with a warning. Costs Apex CPU time.                                |
+| **Hosted**     | A container you run                  | Flow, batch, API or Agentforce, when you turn it on                             | Same engine and same output as the browser. Needs a Named Credential. PDF and Word output.                                                                     |
+
+The order Open Documents picks from:
+
+1. A user is present (button, quick action): **in-browser**.
+2. No user (Flow, batch, API) and the hosted renderer is on: **hosted**.
+3. Otherwise: **native**. If the template uses CSS the native renderer cannot draw, the user sees a warning.
+
+A template can name a **Preferred renderer** (Auto, In-browser, Hosted or Native) in Template Studio settings. Auto follows the order above.
+
+A template looks the same from a button and from a Flow only when both use the same engine. If a template uses flexbox or grid and you generate it from a Flow without a hosted renderer, the native renderer will not lay it out the same way. Write for both (see the [user guide](user-guide.md#tips-for-documents-that-render-well-in-both-renderers)) or turn on hosted.
+
+## Hosted renderer setup
+
+The hosted renderer is optional and off by default. It receives the merged HTML (and any images already inlined in it) over HTTPS, renders it in memory and returns the file. It stores nothing.
+
+Follow [hosted.md](hosted.md): run the container, create the External Credential and Named Credential, then in Document Settings turn on **Hosted Renderer** and enter the Named Credential API name. Press **Test connection** in the setup wizard to call the service's health endpoint.
+
+## Email deliverability
+
+Documents can be emailed straight from the Generate Document panel, and from Flow with the Generate Document action. Salesforce has to be allowed to send email:
+
+1. Setup, **Deliverability**.
+2. **Access level**: **All email**. New scratch orgs and sandboxes default to **System email only**, which blocks these messages. Sandboxes are often set to **No access** after a refresh.
+3. Save.
+
+Open Documents sends one email per request with the file attached, and logs the recipients and time on the generation record (`Emailed_To__c`, `Emailed_At__c`). It follows Salesforce's daily limit on single emails, and tells the user in plain words if the limit or the deliverability setting stops the send.
+
+## Limits
+
+| Limit                   | Value                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rows per child list     | 5,000 by default (`Max_Child_Rows__c`). Extra rows are cut off and the user gets a warning. Raise or lower it in Document Settings.                                                                                                                                                                                                    |
+| Loop depth              | Two levels: a loop inside a loop. Deeper loops are not supported.                                                                                                                                                                                                                                                                      |
+| In-browser page sizes   | A4, Letter, Legal. A3 falls back to A4 with a warning.                                                                                                                                                                                                                                                                                 |
+| File size, in-browser   | Up to about 3 MB goes straight to Apex. Larger PDFs go through the upload bridge (a Visualforce page), which supports files up to Salesforce's file limit.                                                                                                                                                                             |
+| Images, native renderer | PNG, JPEG, GIF, BMP from Salesforce Files, up to 3 MB in total per document. External URLs need a Remote Site Setting.                                                                                                                                                                                                                 |
+| Images, in-browser      | Salesforce Files, static resources or data URIs. External URLs are not loaded.                                                                                                                                                                                                                                                         |
+| Fonts                   | Bundled: Outfit, Liberation Serif and Mono, DejaVu Sans (accents, Greek, Cyrillic, Arabic and more). There are **no CJK glyphs** (Chinese, Japanese, Korean): those characters print as empty boxes in the browser and are dropped by the native renderer. The hosted renderer uses the same engine and fonts, so it has the same gap. |
+| Bulk generation         | Server-side generation renders while Apex CPU is under 70% and heap under 60% of the limit. The rest are saved as **Queued** generations and finished by a background job, which marks them **Failed** if the job dies.                                                                                                                |
+| Native renderer cost    | The first native render in a transaction costs about 500 ms of CPU. After that about 10 ms for a one-page document.                                                                                                                                                                                                                    |
+| Hosted request size     | 10 MiB of JSON by default (`OD_MAX_BODY_BYTES`).                                                                                                                                                                                                                                                                                       |
+
+## Troubleshooting
+
+### "The document engine could not load"
+
+The Home page check **Render engine loads** shows the load time, or the error. The engine is a WebAssembly file in the `odDocify` static resource, about 4 MB.
+
+- **Hard refresh** the page. A half-loaded static resource can be cached.
+- Check that **Lightning Web Security** is on (Setup, Session Settings).
+- A browser extension or a corporate proxy that blocks WebAssembly or rewrites responses can break it. Try a private window with extensions off.
+- Check that the `odDocify` and `odDocifyFonts` static resources exist and that the user can read them. Static resources are visible to all users in the org by default. If you restricted them, allow them.
+- A Content Security Policy that forbids WebAssembly compilation would also block it. Open Documents does not need any CSP Trusted Site, and Salesforce's own policy allows it. If you added a stricter policy yourself, remove or relax it.
+- Documents can still be generated server-side. Set the template's **Preferred renderer** to Native until the browser issue is fixed.
+
+### Files over 3 MB fail, or "Upload timed out" / "Upload failed"
+
+Large PDFs are uploaded by the `ODUploadBridge` Visualforce page, which the generate component loads in a hidden frame. Check:
+
+- The user can open the page: give them access in a profile or permission set (Setup, Visualforce Pages, **Security**). _(The shipped permission sets do not grant it yet. Until they do, add it to a permission set you assign to users.)_
+- **Clickjack and framing settings.** The bridge is framed by your Lightning page. If your org sets **Clickjack protection** (Setup, Session Settings) so that Visualforce pages cannot be framed by other domains, the browser blocks the frame and the upload times out. Add your Lightning domain (`<mydomain>.lightning.force.com`) to **Trusted Domains for Inline Frames** in Session Settings, and make sure **CSP Trusted Sites** does not block frames from your Visualforce domain (`<mydomain>--c.vf.force.com`). This fix has not been tested in an org with strict framing rules, so confirm the setting names in your release and keep any change as narrow as you can.
+- The user has the **API Enabled** permission and can create Files. The bridge uses the REST API with the user's own session.
+- Documents under 3 MB do not use the bridge. A quick test is to generate a small document: if that works and a big one fails, the bridge is the issue.
+
+### Native fallback warnings
+
+Yellow warnings above the preview, or in the generation record, tell you the output may differ:
+
+- **"…rendered with the native renderer"**: the hosted renderer is off, or not reachable, or the template asked for Native. Check **Preferred renderer** and the hosted settings.
+- **"CSS the engine did not understand"** (in-browser) or an unsupported-CSS note (native): the template uses a CSS feature that renderer cannot draw. Edit the template, or use a renderer that can.
+- **"QR codes and barcodes are not drawn by the native renderer"**: use the in-browser or hosted renderer for templates with `{{qr}}` or `{{barcode}}`.
+- **"A Word (DOCX) request fell back to PDF"**: only the in-browser and hosted renderers make Word files.
+- **"You don't have access to <Object>.<Field>, so it was left blank"**: the user lacks field-level security. Either give access or remove the field from the template.
+- Turn the native fallback warning off with `Warn_On_Native_Fallback__c` in Document Settings if you generate server-side on purpose.
+
+### Generation stays Queued, or shows Failed
+
+Queued rows are finished by the `ODGenerationJob` background job. Check Setup, **Apex Jobs**. If a job failed, the rows are marked Failed with the error on the **Document Generation** record (`Error__c`).
+
+### A template does not appear in the picker
+
+The template must be **Active**, have a published version, and its **Root Object** must match the record's object. Open it in Template Studio and check.
+
+## Uninstall
+
+1. Remove the **Generate Document** quick action and the Open Documents components from any layouts and Lightning record pages you edited. Salesforce will not let you uninstall while something uses them.
+2. Unassign the permission sets (Setup, Permission Sets).
+3. Setup, **Installed Packages**, **Uninstall** next to Open Documents.
+4. Choose whether to **save a copy of the data**. Template and generation records are deleted with the package objects. Files that were generated are ordinary Salesforce Files: they stay on the records.
+
+Uninstalling an unlocked package removes its components and its custom objects (they go to the recycle bin for 15 days). It does not touch your Named Credential or External Credential: delete those yourself if you created them for the hosted renderer.

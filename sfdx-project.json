@@ -2,11 +2,19 @@
   "packageDirectories": [
     {
       "path": "force-app",
-      "default": true
+      "default": true,
+      "package": "Open Documents",
+      "versionName": "Open Documents",
+      "versionDescription": "Open-source document generation: HTML templates merged in Apex, rendered to PDF in the browser or on the server.",
+      "versionNumber": "0.1.0.NEXT"
     }
   ],
   "name": "open-documents",
   "namespace": "",
   "sfdcLoginUrl": "https://login.salesforce.com",
-  "sourceApiVersion": "68.0"
+  "sourceApiVersion": "68.0",
+  "packageAliases": {
+    "Open Documents": "0Hod30000000KgHCAU",
+    "Open Documents@0.1.0-1": "04td300000OtoETAAZ"
+  }
 }
