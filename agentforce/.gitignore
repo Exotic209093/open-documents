@@ -1,0 +1,4 @@
+# Created by "sf agent publish authoring-bundle" retrieving the published agent. Derived and org-specific; not source.
+force-app/main/default/bots/
+force-app/main/default/genAiPlannerBundles/
+force-app/main/default/aiEvaluationDefinitions/

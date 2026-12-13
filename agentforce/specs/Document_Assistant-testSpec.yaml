@@ -1,0 +1,29 @@
+name: Document Assistant Tests
+description: Live test of Document Assistant with the Open Documents actions. Replace OPPORTUNITY_ID with the Id of an Opportunity before creating the test.
+subjectType: AGENT
+subjectName: Document_Assistant
+testCases:
+  - utterance: "Which document templates can I use for the opportunity with record Id OPPORTUNITY_ID?"
+    expectedTopic: documents
+    expectedActions:
+      - find_templates
+    expectedOutcome: The agent lists the active Opportunity templates, for example Opportunity Quote and Opportunity Proposal.
+    customEvaluations: []
+    conversationHistory: []
+    metrics:
+      - completeness
+      - coherence
+      - conciseness
+      - output_latency_milliseconds
+  - utterance: "Generate an Opportunity Quote for the opportunity with record Id OPPORTUNITY_ID."
+    expectedTopic: documents
+    expectedActions:
+      - generate_document
+    expectedOutcome: The agent confirms the Opportunity Quote PDF was generated, saved to the record's Files, and gives a download link.
+    customEvaluations: []
+    conversationHistory: []
+    metrics:
+      - completeness
+      - coherence
+      - conciseness
+      - output_latency_milliseconds
