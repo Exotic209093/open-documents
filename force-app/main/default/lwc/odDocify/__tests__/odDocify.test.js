@@ -56,6 +56,7 @@ jest.mock(
 );
 
 import {
+  chromeBox,
   extractChrome,
   loadEngine,
   engineInfo,
@@ -68,7 +69,7 @@ import init, { WasmDocument } from "../docifyGlue";
 
 const { __mocks } = jest.requireMock("../docifyGlue");
 
-const MERGED = `<!DOCTYPE html><html><head><style>h1 { color: red; }</style></head><body>
+const MERGED = `<!DOCTYPE html><html><head><style data-od-native="true">@page { size: A4; } .od-header { position: running(odHeader); }</style><style>h1 { color: red; }</style></head><body>
 <div class="od-header">Quote</div>
 <h1>Hello</h1>
 <img src="/sfc/servlet.shepherd/version/download/068000000000001">
@@ -94,6 +95,7 @@ describe("c-od-docify", () => {
   it("splits CSS, running chrome, images and QR codes out of the merged document", () => {
     const parts = extractChrome(MERGED);
     expect(parts.css).toContain("h1 { color: red; }");
+    expect(parts.css).not.toContain("running(");
     expect(parts.html).not.toContain("<style>");
     expect(parts.html).not.toContain("od-header");
     expect(parts.html).not.toContain("od-footer");
@@ -210,5 +212,18 @@ describe("c-od-docify", () => {
     expect(Buffer.from(encoded, "base64").equals(Buffer.from(bytes))).toBe(
       true
     );
+  });
+
+  it("wraps running chrome in a page-wide box padded by the margins", () => {
+    const a4 = chromeBox("<div>x</div>", { pageSize: "A4", marginMm: 20 });
+    expect(a4).toContain("width:794px");
+    expect(a4).toContain(`padding:0 ${(20 * 96) / 25.4}px`);
+    const legalLandscape = chromeBox("<div>x</div>", {
+      pageSize: "Legal",
+      orientation: "Landscape",
+      marginMm: 0
+    });
+    expect(legalLandscape).toContain("width:1344px");
+    expect(legalLandscape).toContain("padding:0 0px");
   });
 });

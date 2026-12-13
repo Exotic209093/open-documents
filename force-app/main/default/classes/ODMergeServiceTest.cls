@@ -25,9 +25,13 @@ private class ODMergeServiceTest {
       );
       Assert.isTrue(
         r.html.startsWith(
-          '<!doctype html><html><head><meta charset="utf-8"><style>'
+          '<!doctype html><html><head><meta charset="utf-8"><style data-od-native="true">'
         ),
         r.html.left(120)
+      );
+      Assert.isTrue(
+        r.html.contains('</style><style>'),
+        'template CSS sits in its own style element after the native-only one'
       );
       Assert.isTrue(
         r.html.contains(

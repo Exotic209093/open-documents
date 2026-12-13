@@ -281,20 +281,27 @@ public with sharing class ODMergeService {
     ODTemplateCompiler.Template body
   ) {
     String bodyText = src.bodyHtml == null ? '' : src.bodyHtml;
-    List<String> css = new List<String>();
-    css.add(pageCss(src.pageSize, src.orientation, src.marginMm, bodyText));
+    // Page setup and running header/footer CSS are for the native renderer only. They go in their
+    // own <style data-od-native> element, which the in-browser renderer skips (it sets the page and
+    // chrome through its own options).
+    List<String> nativeCss = new List<String>();
+    nativeCss.add(
+      pageCss(src.pageSize, src.orientation, src.marginMm, bodyText)
+    );
     if (
       bodyText.contains('od-header') ||
       bodyText.contains('od-footer') ||
       bodyText.contains('od-page')
     ) {
-      css.add(runningCss());
+      nativeCss.add(runningCss());
     }
-    if (String.isNotBlank(src.css)) {
-      css.add(STYLE_CLOSE.matcher(src.css).replaceAll('<\\\\/style'));
-    }
-    return '<!doctype html><html><head><meta charset="utf-8"><style>' +
-      String.join(css, '\n') +
+    String templateCss = String.isBlank(src.css)
+      ? ''
+      : STYLE_CLOSE.matcher(src.css).replaceAll('<\\\\/style');
+    return '<!doctype html><html><head><meta charset="utf-8"><style data-od-native="true">' +
+      String.join(nativeCss, '\n') +
+      '</style><style>' +
+      templateCss +
       '</style></head><body>';
   }
 

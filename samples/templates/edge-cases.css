@@ -84,9 +84,6 @@
 .rows tr {
   page-break-inside: avoid;
 }
-.rows thead {
-  display: table-header-group;
-}
 .rows .c-num {
   text-align: right;
   white-space: nowrap;

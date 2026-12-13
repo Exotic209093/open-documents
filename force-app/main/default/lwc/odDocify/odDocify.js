@@ -116,6 +116,28 @@ function pageOptions(opts = {}) {
   return page;
 }
 
+// Page widths in CSS pixels (96 per inch), portrait.
+const PAGE_WIDTH_PX = { a4: 794, letter: 816, legal: 816 };
+const PAGE_HEIGHT_PX = { a4: 1123, letter: 1056, legal: 1344 };
+
+/**
+ * Docify lays running chrome across the whole page from its left edge (like Chromium's header
+ * templates), with no definite width. Wrap it in a box as wide as the page, padded by the page
+ * margins, so it lines up with the body and percentage widths inside it resolve.
+ */
+export function chromeBox(html, opts = {}) {
+  const size = PAGE_SIZES[String(opts.pageSize || "A4").toUpperCase()] || "a4";
+  const landscape =
+    String(opts.orientation || "").toLowerCase() === "landscape";
+  const width = landscape ? PAGE_HEIGHT_PX[size] : PAGE_WIDTH_PX[size];
+  const marginMm =
+    opts.marginMm === undefined || opts.marginMm === null
+      ? 20
+      : Number(opts.marginMm);
+  const m = Math.max(0, marginMm) * PX_PER_MM;
+  return `<div style="box-sizing:border-box;width:${width}px;padding:0 ${m}px">${html}</div>`;
+}
+
 /**
  * Splits running chrome out of the merged document: .od-header and .od-footer become Docify page
  * chrome, with .od-page / .od-pages turned into the engine's {{page}} / {{pages}} counters.
@@ -125,8 +147,13 @@ export function extractChrome(html) {
   const doc = parser.parseFromString(html, "text/html");
   // Docify takes author CSS through withCss (a <style> element is treated as metadata and
   // ignored), and running header/footer chrome cascades with the same stylesheets as the body.
+  // <style data-od-native> holds page setup and running-element CSS for the native renderer only;
+  // this renderer sets page size, margins and chrome through its own options instead.
   const styleEls = Array.from(doc.querySelectorAll("style"));
-  const css = styleEls.map((s) => s.textContent).join("\n");
+  const css = styleEls
+    .filter((s) => !s.hasAttribute("data-od-native"))
+    .map((s) => s.textContent)
+    .join("\n");
   styleEls.forEach((s) => s.remove());
   const take = (selector) => {
     const el = doc.querySelector(selector);
@@ -227,10 +254,10 @@ async function buildDocument(html, opts) {
   const options = new WasmRenderOptions();
   options.setPage(pageOptions(opts));
   if (parts.header) {
-    options.setHeader(parts.header, true);
+    options.setHeader(chromeBox(parts.header, opts), true);
   }
   if (parts.footer) {
-    options.setFooter(parts.footer, true);
+    options.setFooter(chromeBox(parts.footer, opts), true);
   }
   return { doc, options, warnings };
 }

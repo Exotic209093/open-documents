@@ -1,3 +1,8 @@
+/* Long words and URLs wrap instead of running off the page (in-browser renderer). */
+body {
+  overflow-wrap: break-word;
+}
+
 /* Account statement. CSS 2.1 only: table layout, no flex, no grid, no border-radius. */
 
 .od-header,
@@ -128,9 +133,6 @@
 }
 .rows tr {
   page-break-inside: avoid;
-}
-.rows thead {
-  display: table-header-group;
 }
 .rows .c-num {
   text-align: right;

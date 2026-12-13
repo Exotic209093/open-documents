@@ -1,3 +1,8 @@
+/* Long words and URLs wrap instead of running off the page (in-browser renderer). */
+body {
+  overflow-wrap: break-word;
+}
+
 /* Multi-page proposal. CSS 2.1 only: table layout, no flex, no grid, no border-radius. */
 
 .od-header,
@@ -133,9 +138,6 @@
 }
 .items tr {
   page-break-inside: avoid;
-}
-.items thead {
-  display: table-header-group;
 }
 .items .c-num,
 .totals .c-num {

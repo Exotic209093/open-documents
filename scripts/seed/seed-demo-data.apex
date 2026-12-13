@@ -337,7 +337,20 @@ for (List<String> d : accountDefs) {
   }
 }
 if (!newAccounts.isEmpty()) {
-  insert newAccounts;
+  // Some orgs restrict Industry with a validation rule; retry those rows with 'Other'.
+  Database.SaveResult[] firstTry = Database.insert(newAccounts, false);
+  List<Account> retry = new List<Account>();
+  for (Integer i = 0; i < firstTry.size(); i++) {
+    if (!firstTry[i].isSuccess()) {
+      Account copy = newAccounts[i].clone(false, true);
+      copy.Industry = 'Other';
+      retry.add(copy);
+      newAccounts[i] = copy;
+    }
+  }
+  if (!retry.isEmpty()) {
+    insert retry;
+  }
   for (Account a : newAccounts) {
     accountsByName.put(a.Name, a);
   }
