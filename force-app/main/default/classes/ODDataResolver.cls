@@ -41,11 +41,16 @@ public with sharing class ODDataResolver {
       Map<String, Object> m = toMap(row);
       for (ODQueryPlanner.ChildPlan c : plan.children) {
         List<Object> kids = new List<Object>();
-        Object raw = m.get(c.key);
-        if (raw instanceof List<SObject>) {
+        // Large subquery results arrive in batches as they are iterated. Only a for loop
+        // directly over row.getSObjects() fetches every batch: the list inside
+        // getPopulatedFieldsAsMap() stops after the first batch (about 1,000 rows, silently
+        // dropping the rest), and assigning getSObjects() to a variable throws "Aggregate query
+        // has too many rows for direct assignment". toMap(row) has the key only when the
+        // relationship has rows.
+        if (m.containsKey(c.key)) {
           Integer i = 0;
           Map<Id, Map<String, Object>> index = levelOneById.get(c.key);
-          for (SObject child : (List<SObject>) raw) {
+          for (SObject child : row.getSObjects(c.relationshipName)) {
             if (i == cap) {
               addWarning(
                 res,

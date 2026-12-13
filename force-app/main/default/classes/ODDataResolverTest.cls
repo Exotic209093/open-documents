@@ -61,6 +61,24 @@ private class ODDataResolverTest {
   }
 
   @IsTest
+  static void keepsEveryChildRowBeyondTheFirstQueryBatch() {
+    // Large subquery results arrive in batches of about 1,000 rows. Reading them through
+    // getPopulatedFieldsAsMap() after other fields stopped after the first batch.
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = ODTestFactory.accountWithContacts('Batchy', 1500);
+      ODQueryPlanner.Plan p = plan(
+        'Account',
+        '{{Name}}{{Owner.Name}}{{#each Contacts}}{{LastName}}{{Account.Name}}{{/each}}'
+      );
+      ODDataResolver.Result r = ODDataResolver.resolve(p, new Set<Id>{ a.Id });
+      List<Object> contacts = (List<Object>) r.records.get(a.Id)
+        .get('contacts');
+      Assert.areEqual(1500, contacts.size(), String.valueOf(r.warnings));
+      Assert.isTrue(r.warnings.isEmpty(), String.valueOf(r.warnings));
+    }
+  }
+
+  @IsTest
   static void capsChildRowsWithWarning() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = ODTestFactory.accountWithContacts('Big', 5);
