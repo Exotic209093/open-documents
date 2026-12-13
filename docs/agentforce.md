@@ -1,15 +1,32 @@
 # Open Documents with Agentforce
 
-Open Documents ships two invocable Apex actions that an Agentforce agent (or a Flow) can call, and an optional agent, **Document Assistant**, that uses them. The kit is in [`agentforce/`](../agentforce/). It is separate from the main package: you deploy it only if you want the ready-made agent.
+Open Documents ships three invocable Apex actions that an Agentforce agent (or a Flow) can call, and an optional agent, **Document Assistant**, that uses them. The kit is in [`agentforce/`](../agentforce/). It is separate from the main package: you deploy it only if you want the ready-made agent.
 
 ## What the actions do
 
 | Action (label)              | Apex class                 | What it does                                                                                                                                                                                            |
 | --------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Find Records by Name**    | `ODFindRecordsAction`      | Finds records of an object whose name contains some text, and returns their Ids and names. The agent uses it when the user names a record ("the Acme opportunity") but gives no Id.                     |
 | **Find Document Templates** | `ODFindTemplatesAction`    | Lists the active templates (with a published version) for a record's object, with names, Ids and descriptions. The agent uses it to pick a template or to answer "which templates can I use".           |
 | **Generate Document**       | `ODGenerateDocumentAction` | Generates a PDF for a record from a template, saves it to the record's Files, logs a `Document_Generation__c` row, and returns the file Id and a download link. It can also email the file (see below). |
 
-Both run as the user the agent acts for, with CRUD and field-level security enforced (`WITH USER_MODE`). The user needs the `Open_Documents_User` permission set (or `Open_Documents_Admin`), which grants access to both classes.
+All three run as the user the agent acts for, with CRUD and field-level security enforced (user mode). The user needs the `Open_Documents_User` permission set (or `Open_Documents_Admin`), which grants access to all three classes.
+
+### Find Records by Name
+
+| Input (API name) | Type    | Required | Notes                                                                                                                 |
+| ---------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
+| `objectApiName`  | String  | Yes      | Object to search, for example `Opportunity`, `Account`, `Contact` or `Case`.                                          |
+| `searchText`     | String  | Yes      | Text to find in the record name. Case-insensitive, matches anywhere in the name. On Case it also matches the subject. |
+| `limitSize`      | Integer | No       | 1 to 20. Default 5.                                                                                                   |
+
+| Output (API name) | Type        | Notes                                                                                                     |
+| ----------------- | ----------- | --------------------------------------------------------------------------------------------------------- |
+| `matches`         | List<Match> | Sorted by name. Each match has `recordId`, `name` and `objectApiName`. Empty when nothing matches.        |
+| `recordIds`       | List<Id>    | The same Ids, in the same order, for Flow.                                                                |
+| `message`         | String      | How many records matched, or why the search could not run (unknown object, no access, blank search text). |
+
+The search uses SOQL in user mode: the user only finds records they can see. It is bulk-safe, so a Flow that calls it for many records shares queries.
 
 ### Find Document Templates
 
@@ -74,8 +91,8 @@ The kit holds no org Ids, usernames or org names. The agent is an employee agent
 You do not need the kit. In **Agentforce Studio / Agent Builder**:
 
 1. Open your agent and choose the topic that should generate documents (or add a new topic, for example "Documents").
-2. Add an action. Under **Apex**, search for `Find Document Templates` and add it. Repeat for `Generate Document`.
-3. Add topic instructions along these lines: _Use the record Id of the record the user is viewing, or an Id the user gives you. To list templates call Find Document Templates. To generate a document call Generate Document with the template name and the record Id. Report the file name and download link from the action result._
+2. Add an action. Under **Apex**, search for `Find Document Templates` and add it. Repeat for `Generate Document` and `Find Records by Name`.
+3. Add topic instructions along these lines: _Use the record Id of the record the user is viewing, or an Id the user gives you. If the user names a record instead, call Find Records by Name; if several records match, ask which one they mean. To list templates call Find Document Templates. To generate a document call Generate Document with the template name and the record Id. Report the file name and download link from the action result._
 4. Preview with an utterance below, then activate the new version.
 
 In Agent Script, the same actions are declared like this:
@@ -104,11 +121,12 @@ The full agent is in [`agentforce/force-app/main/default/aiAuthoringBundles/Docu
 - "Which document templates can I use for this opportunity?"
 - "Which templates are there for the opportunity with Id 006…?"
 - "Generate an Opportunity Quote for this opportunity."
+- "Generate an Opportunity Quote for [OD Demo] Quote 25 lines." (a name, no Id)
 - "Create a proposal PDF for this opportunity and save it to the record."
 - "Is there a template for a contact letter?"
 - "Make an account statement for this account."
 
-Record Ids: the agent needs a record Id. In a Lightning page with a record open, the record the user is viewing is the context; otherwise ask for or paste the Id. The kit has no record search by name, so "…for Acme" without an Id makes the agent ask for the Id rather than guess.
+Records: the agent works from a record Id. In a Lightning page with a record open, the record the user is viewing is the context. If the user gives a name instead of an Id, the agent calls **Find Records by Name**. One match: it carries on with that record. Several matches: it lists them and asks which one. No match: it says so and asks for another name or the Id. It never guesses an Id.
 
 ## Proven test run
 
@@ -139,7 +157,25 @@ Check in the org with SOQL after the run:
 | `ContentDocumentLink` on the opportunity     | 1 file, `Quote - [OD Demo] Quote 25 lines`, type PDF, 8,802 bytes                  |
 | `ContentVersion`                             | 1 version, `.pdf`, 8,802 bytes, created at the same second as the generation row   |
 
-The test ran with the opportunity's record Id in the utterance because a test session has no record page. Looking a record up by name is not part of the kit; see Limits.
+The first two cases ran with the opportunity's record Id in the utterance because a test session has no record page.
+
+### Name-only run (Find Records by Name)
+
+A third scratch org (same setup, kit deployed from this version, published and activated) ran the spec with a third case, a name and no Id:
+
+| #   | Utterance                                                    | Topic       | Actions invoked                                       | Result       | Test latency |
+| --- | ------------------------------------------------------------ | ----------- | ----------------------------------------------------- | ------------ | ------------ |
+| 1   | "Which document templates can I use…" (record Id)            | `documents` | `find_templates`                                      | PASS (all 6) | 2.2 s        |
+| 2   | "Generate an Opportunity Quote for the opportunity…" (Id)    | `documents` | `find_templates`, `generate_document`                 | PASS (all 6) | 5.4 s        |
+| 3   | "Generate an Opportunity Quote for [OD Demo] Quote 25 lines" | `documents` | `find_records`, `find_templates`, `generate_document` | PASS (all 6) | 5.4 s        |
+
+Case 3 reply: _The file Quote - [OD Demo] Quote 25 lines.pdf has been generated and saved in the Opportunity's Files. You can download it here: …_ The agent found the record from the name, with no Id in the utterance. The spec's `expectedActions` for case 3 are `find_records` and `generate_document`; the agent also called `find_templates`, which the spec allows.
+
+SOQL after the run: two `Document_Generation__c` rows for that opportunity (cases 2 and 3), both `Succeeded`, `Renderer__c` = `Native`, no error: `GEN-000000` 984 ms (merge 201 ms, render 30 ms) and `GEN-000001` 1,372 ms (merge 203 ms, render 27 ms). Two linked files on the opportunity, each a `ContentVersion` of 8,802 bytes (`.pdf`).
+
+Two further name-only checks (ad hoc, not in the shipped spec) behaved as the instructions say. "…for the opportunity named [OD Demo] Quote" called `find_records` and the agent listed the matching opportunities and asked which one. "…for Zzqx Nonexistent Deal" called `find_records` and the agent said no Opportunity matched and asked for another name or the Id. Both generated nothing. The test harness's `completeness` metric marked both as failures, because the agent asks a question rather than finishing the task; the topic and action assertions passed.
+
+Note for Agent Script authors: declare the `matches` output as `list[object]` with `complex_data_type_name: "@apexClassType/c__ODFindRecordsAction$Match"`. The earlier attempt, `object` with `lightning__recordInfoType`, validated but made publish fail with a 500 from the authoring service.
 
 ## Limits
 
@@ -147,5 +183,6 @@ The test ran with the opportunity's record Id in the utterance because a test se
 - **CSS 2.1.** The native renderer draws CSS 2.1: no flexbox, grid, modern fonts or CJK text. A template written for the in-browser renderer can look different. Check the Generate Document `message` output for renderer warnings.
 - **Full fidelity: connect the hosted renderer.** The hosted renderer runs the same Docify engine as the browser, so agent output matches what users get from the Generate button. See [hosted.md](hosted.md).
 - **PDF from agents.** Word (DOCX) output needs the in-browser or hosted renderer; with the native renderer the agent gets a PDF and a message saying so.
-- **Record Id needed.** The agent works from a record Id (the record page the user is on, or an Id the user gives). It does not search records by name.
+- **Name search is a name match.** Find Records by Name matches the object's name field (and, on Case, the subject) with "contains". It does not search other fields, and it returns at most 5 matches unless the agent asks for more (maximum 20). With a very common name the list the agent shows can be shorter than the real set of matches; the user should then give more of the name. In the multi-match check above, six opportunities matched "[OD Demo] Quote" and the agent listed five, without saying the list was cut.
+- **One object per search.** The agent infers the object from the request ("the Acme opportunity" means Opportunity). A request that does not name the object can lead it to ask.
 - **Not tested.** The run used an admin user. Running as a user with only `Open_Documents_User`, and with an open record page as context (rather than an Id typed in the utterance), has not been tested.

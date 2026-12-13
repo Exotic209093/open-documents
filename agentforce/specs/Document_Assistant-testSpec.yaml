@@ -27,3 +27,16 @@ testCases:
       - coherence
       - conciseness
       - output_latency_milliseconds
+  - utterance: "Generate an Opportunity Quote for [OD Demo] Quote 25 lines"
+    expectedTopic: documents
+    expectedActions:
+      - find_records
+      - generate_document
+    expectedOutcome: The agent finds the opportunity by name without asking for a record Id, then confirms the Opportunity Quote PDF was generated, saved to the record's Files, and gives a download link.
+    customEvaluations: []
+    conversationHistory: []
+    metrics:
+      - completeness
+      - coherence
+      - conciseness
+      - output_latency_milliseconds

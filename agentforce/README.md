@@ -1,6 +1,6 @@
 # Open Documents Agentforce kit
 
-An optional Agentforce employee agent, **Document Assistant**, that finds Open Documents templates for a record and generates a PDF from one. It calls the two invocable actions in the main package: `ODFindTemplatesAction` and `ODGenerateDocumentAction`.
+An optional Agentforce employee agent, **Document Assistant**, that finds Open Documents templates for a record and generates a PDF from one. It calls three invocable actions in the main package: `ODFindRecordsAction` (find a record by name), `ODFindTemplatesAction` and `ODGenerateDocumentAction`.
 
 Install Open Documents first, then deploy and publish the agent. Full steps, inputs and outputs, and limits are in [docs/agentforce.md](../docs/agentforce.md).
 

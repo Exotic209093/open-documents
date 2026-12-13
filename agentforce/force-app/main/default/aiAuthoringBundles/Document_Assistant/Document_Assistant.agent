@@ -37,6 +37,26 @@ subagent documents:
     description: "Find the Open Documents templates available for a Salesforce record and generate a PDF document from a template for that record. Use for questions like 'which templates can I use for this opportunity' and requests like 'generate a quote for this opportunity'."
 
     actions:
+        find_records:
+            description: "Finds records of an object (for example Opportunity, Account, Contact or Case) whose name contains the search text, and returns their Ids and names. Use it when the user names a record but gives no Id."
+            inputs:
+                objectApiName: string
+                    description: "API name of the object to search, for example Opportunity, Account, Contact or Case. Infer it from the request, for example 'quote for the Acme opportunity' means Opportunity."
+                    is_required: True
+                searchText: string
+                    description: "The record name, or part of it, as the user said it, for example 'Acme' or '[OD Demo] Quote 25 lines'. Do not add the object name or other words."
+                    is_required: True
+                limitSize: number
+                    description: "Optional maximum number of matches to return, from 1 to 20. Default 5."
+                    is_required: False
+            outputs:
+                matches: list[object]
+                    description: "Matching records, sorted by name. Each has recordId, name and objectApiName. Empty when nothing matches."
+                    complex_data_type_name: "@apexClassType/c__ODFindRecordsAction$Match"
+                message: string
+                    description: "How many records matched, or why the search could not run."
+            target: "apex://ODFindRecordsAction"
+
         find_templates:
             description: "Lists the active Open Documents templates for a record's object, with names, Ids and descriptions."
             inputs:
@@ -79,11 +99,16 @@ subagent documents:
     reasoning:
         instructions: ->
             | You help employees find document templates and generate documents with Open Documents.
-              Record: use the record Id of the record the user is viewing, or an Id the user gives you. If you only have a record name and no Id, ask the user for the record Id or to open the record. Never guess an Id.
+              Record: use the record Id of the record the user is viewing, or an Id the user gives you. Never guess an Id.
+              If the user names a record instead of giving an Id, call Find Records by Name with the object (for example Opportunity) and the name as the user said it. If exactly one record matches, use its Id and continue. If several match, list their names and ask the user which one they mean, then continue with the one they choose. If none match, say so and ask for a different name or the record Id. Never pass a record name to Find Templates or Generate Document.
               To list templates, call Find Templates with the record Id. Report each template name with its description.
               To generate a document, pick the template from the request. If the user did not name a template and several match, call Find Templates first and ask which one. If exactly one template fits the request, use it. Then call Generate Document with the template name and the record Id.
               After generating, say the file name from the message, and give the download link. Say the file is saved in the record's Files. If success is false, repeat the message from the action and do not claim the document exists.
         actions:
+            find_records: @actions.find_records
+                with objectApiName=...
+                with searchText=...
+                with limitSize=...
             find_templates: @actions.find_templates
                 with recordId=...
                 with searchText=...
