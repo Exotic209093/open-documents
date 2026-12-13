@@ -6,7 +6,7 @@
       "package": "Open Documents",
       "versionName": "Open Documents",
       "versionDescription": "Open-source document generation: HTML templates merged in Apex, rendered to PDF in the browser or on the server.",
-      "versionNumber": "0.1.0.NEXT"
+      "versionNumber": "0.2.0.NEXT"
     }
   ],
   "name": "open-documents",
