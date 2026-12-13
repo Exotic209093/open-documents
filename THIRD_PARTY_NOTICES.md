@@ -8,4 +8,5 @@ Open Documents is licensed under Apache-2.0. It ships these third-party componen
 | Outfit typeface                                                    | `staticresources/odDocifyFonts.resource`                          | SIL Open Font License 1.1                        |
 | DejaVu Sans typeface                                               | `staticresources/odDocifyFonts.resource`                          | DejaVu Fonts License (Bitstream Vera derivative) |
 | Liberation fonts (built into the engine)                           | `staticresources/odDocify.resource`                               | SIL Open Font License 1.1                        |
+| Noto Sans SC and Noto Sans KR (subsets)                            | `staticresources/odDocifyFontsCjk.resource`                       | SIL Open Font License 1.1                        |
 | pdf-lib 1.17.1                                                     | `staticresources/odPdfLib.resource`                               | MIT                                              |

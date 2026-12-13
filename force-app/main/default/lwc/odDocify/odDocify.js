@@ -7,6 +7,7 @@
  */
 import ENGINE_URL from "@salesforce/resourceUrl/odDocify";
 import FONTS_URL from "@salesforce/resourceUrl/odDocifyFonts";
+import CJK_FONTS_URL from "@salesforce/resourceUrl/odDocifyFontsCjk";
 import PDF_LIB_URL from "@salesforce/resourceUrl/odPdfLib";
 import { loadScript } from "lightning/platformResourceLoader";
 import init, {
@@ -64,6 +65,36 @@ async function loadFonts() {
     })
   );
   return fonts;
+}
+
+// Han, kana, hangul, CJK punctuation and full-width forms.
+const CJK_TEXT =
+  /[\u1100-\u11ff\u3000-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]/;
+let cjkFontsPromise;
+
+/**
+ * Chinese, Japanese and Korean fallback fonts (Noto Sans subsets, 2.6 MB zipped). Loaded only the
+ * first time a document contains such text.
+ */
+function loadCjkFonts() {
+  if (!cjkFontsPromise) {
+    cjkFontsPromise = Promise.all(
+      ["NotoSansCJK-OD.ttf", "NotoSansKR-OD.ttf"].map((file) =>
+        fetchBytes(`${CJK_FONTS_URL}/${file}`).then(
+          (bytes) => new WasmFont(bytes)
+        )
+      )
+    ).catch((e) => {
+      cjkFontsPromise = undefined;
+      throw e;
+    });
+  }
+  return cjkFontsPromise;
+}
+
+/** True when the HTML contains Chinese, Japanese or Korean characters. */
+export function needsCjkFonts(html) {
+  return CJK_TEXT.test(String(html || ""));
 }
 
 /**
@@ -246,6 +277,18 @@ async function buildDocument(html, opts) {
   }
   if (fonts.dejaVu) {
     doc = doc.withFallbackFont(fonts.dejaVu);
+  }
+  if (needsCjkFonts(html)) {
+    try {
+      const cjk = await loadCjkFonts();
+      cjk.forEach((font) => {
+        doc = doc.withFallbackFont(font);
+      });
+    } catch (e) {
+      warnings.push(
+        `Chinese, Japanese or Korean fonts could not be loaded: ${e.message}`
+      );
+    }
   }
   const images = await Promise.all(
     parts.images.map(async (src) => {

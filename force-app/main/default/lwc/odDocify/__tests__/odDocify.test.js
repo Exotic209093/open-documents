@@ -105,6 +105,7 @@ import {
   importDocx,
   docxBodyToTemplate,
   mergePdfs,
+  needsCjkFonts,
   toBase64
 } from "c/odDocify";
 import init, { WasmDocument } from "../docifyGlue";
@@ -322,5 +323,21 @@ describe("c-od-docify", () => {
     const one = new Uint8Array([1, 2, 3]);
     await expect(mergePdfs([one], {})).resolves.toBe(one);
     await expect(mergePdfs([], {})).rejects.toThrow("Nothing to merge");
+  });
+
+  it("detects Chinese, Japanese and Korean text", () => {
+    expect(needsCjkFonts("<p>东京有限公司</p>")).toBe(true);
+    expect(needsCjkFonts("<p>トウキョウ</p>")).toBe(true);
+    expect(needsCjkFonts("<p>서울 주식회사</p>")).toBe(true);
+    expect(needsCjkFonts("<p>Zoë Ærøskøbing مرحبا</p>")).toBe(false);
+  });
+
+  it("adds the CJK fallback fonts only for documents that need them", async () => {
+    __mocks.doc.withFallbackFont.mockClear();
+    await renderPdf(MERGED, {});
+    const latinCalls = __mocks.doc.withFallbackFont.mock.calls.length;
+    __mocks.doc.withFallbackFont.mockClear();
+    await renderPdf(MERGED.replace("Hello", "见积书 견적서"), {});
+    expect(__mocks.doc.withFallbackFont.mock.calls.length).toBe(latinCalls + 2);
   });
 });
