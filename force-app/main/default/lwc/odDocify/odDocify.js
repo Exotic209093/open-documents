@@ -10,6 +10,7 @@ import FONTS_URL from "@salesforce/resourceUrl/odDocifyFonts";
 import CJK_FONTS_URL from "@salesforce/resourceUrl/odDocifyFontsCjk";
 import PDF_LIB_URL from "@salesforce/resourceUrl/odPdfLib";
 import { loadScript } from "lightning/platformResourceLoader";
+import TEMPLATE_OBJECT from "@salesforce/schema/Document_Template__c";
 import init, {
   importDocx as importDocxJson,
   WasmDocument,
@@ -583,6 +584,47 @@ export function toBase64(bytes) {
 }
 
 /**
+ * "opendocs__" when installed from the managed package, "" otherwise. Read from a schema import,
+ * which Salesforce rewrites with the package namespace.
+ */
+export function namespacePrefix() {
+  const name = TEMPLATE_OBJECT && TEMPLATE_OBJECT.objectApiName;
+  const at = name ? name.indexOf("__Document_Template__c") : -1;
+  return at > 0 ? name.substring(0, at) + "__" : "";
+}
+
+/**
+ * True when origin is this org's own Visualforce domain. A Lightning host
+ * "mydomain[--sandbox].[sandbox.|scratch.]lightning.force.com" serves Visualforce from
+ * "mydomain[--sandbox]--<namespace or c>.[sandbox.|scratch.]vf.force.com".
+ */
+export function isOwnVisualforceOrigin(origin, lightningHost) {
+  let host;
+  try {
+    const url = new URL(origin);
+    if (url.protocol !== "https:") {
+      return false;
+    }
+    host = url.hostname;
+  } catch {
+    return false;
+  }
+  const lightning = String(lightningHost || "");
+  const first = lightning.split(".")[0];
+  const rest = lightning.substring(first.length + 1);
+  if (!first || !/lightning\.force\.com$/.test(rest)) {
+    return false;
+  }
+  const vfRest = rest.replace(/lightning\.force\.com$/, "vf.force.com");
+  const label = host.split(".")[0];
+  return (
+    host.substring(label.length + 1) === vfRest &&
+    label.startsWith(first + "--") &&
+    /^[A-Za-z0-9_]+$/.test(label.substring(first.length + 2))
+  );
+}
+
+/**
  * Uploads a large PDF (over 3 MB) as a Salesforce File linked to the record.
  * Implemented by the upload bridge; see docs/contracts.md.
  */
@@ -609,7 +651,7 @@ export function uploadPdf(
     onMessage = (event) => {
       if (
         event.source !== frame.contentWindow ||
-        !/\.force\.com$/.test(new URL(event.origin).hostname)
+        !isOwnVisualforceOrigin(event.origin, window.location.hostname)
       ) {
         return;
       }
@@ -640,7 +682,7 @@ export function uploadPdf(
       cleanup();
       reject(new Error("Upload timed out"));
     }, timeoutMs);
-    frame.src = "/apex/ODUploadBridge";
+    frame.src = `/apex/${namespacePrefix()}ODUploadBridge`;
     document.body.appendChild(frame);
   });
 }

@@ -15,14 +15,17 @@
   var SESSION = "{!JSENCODE($Api.Session_ID)}";
 
   function lightningOrigin() {
-    // mydomain--c.vf.force.com -> mydomain.lightning.force.com
-    // mydomain--sbx--c.sandbox.vf.force.com -> mydomain--sbx.sandbox.lightning.force.com
+    // The last "--" segment of the first label is the package namespace ("c" when unpackaged):
+    // mydomain--c.vf.force.com                  -> mydomain.lightning.force.com
+    // mydomain--opendocs.vf.force.com           -> mydomain.lightning.force.com
+    // mydomain--sbx--c.sandbox.vf.force.com     -> mydomain--sbx.sandbox.lightning.force.com
     var host = window.location.hostname;
-    var at = host.indexOf("--c.");
-    if (at < 0) { return null; }
-    var prefix = host.substring(0, at);
-    var rest = host.substring(at + 4).replace(/vf\.force\.com$/, "lightning.force.com");
-    return "https://" + prefix + "." + rest;
+    if (!/\.vf\.force\.com$/.test(host)) { return null; }
+    var first = host.split(".")[0];
+    var at = first.lastIndexOf("--");
+    if (at <= 0) { return null; }
+    var rest = host.substring(first.length + 1).replace(/vf\.force\.com$/, "lightning.force.com");
+    return "https://" + first.substring(0, at) + "." + rest;
   }
 
   var allowed = lightningOrigin();

@@ -106,6 +106,8 @@ import {
   docxBodyToTemplate,
   mergePdfs,
   needsCjkFonts,
+  isOwnVisualforceOrigin,
+  namespacePrefix,
   toBase64
 } from "c/odDocify";
 import init, { WasmDocument } from "../docifyGlue";
@@ -349,5 +351,63 @@ describe("c-od-docify", () => {
     expect(parts.qrs).toEqual([{ name: "od-qr:9", value: "x" }]);
     expect(parts.barcodes).toEqual([{ name: "od-bc:2", value: "B-1" }]);
     expect(parts.header).toContain("/resource/logo");
+  });
+
+  it("accepts only the org's own Visualforce origin for the upload bridge", () => {
+    expect(
+      isOwnVisualforceOrigin(
+        "https://acme--c.vf.force.com",
+        "acme.lightning.force.com"
+      )
+    ).toBe(true);
+    expect(
+      isOwnVisualforceOrigin(
+        "https://acme--opendocs.vf.force.com",
+        "acme.lightning.force.com"
+      )
+    ).toBe(true);
+    expect(
+      isOwnVisualforceOrigin(
+        "https://acme--uat--c.sandbox.vf.force.com",
+        "acme--uat.sandbox.lightning.force.com"
+      )
+    ).toBe(true);
+    expect(
+      isOwnVisualforceOrigin(
+        "https://acme-dev-ed--c.scratch.vf.force.com",
+        "acme-dev-ed.scratch.lightning.force.com"
+      )
+    ).toBe(true);
+    expect(
+      isOwnVisualforceOrigin(
+        "https://evil--c.vf.force.com",
+        "acme.lightning.force.com"
+      )
+    ).toBe(false);
+    expect(
+      isOwnVisualforceOrigin(
+        "https://acme--c.vf.force.com.evil.com",
+        "acme.lightning.force.com"
+      )
+    ).toBe(false);
+    expect(
+      isOwnVisualforceOrigin(
+        "http://acme--c.vf.force.com",
+        "acme.lightning.force.com"
+      )
+    ).toBe(false);
+    expect(
+      isOwnVisualforceOrigin(
+        "https://acme--uat--c.sandbox.vf.force.com",
+        "acme.lightning.force.com"
+      )
+    ).toBe(false);
+    expect(
+      isOwnVisualforceOrigin("not a url", "acme.lightning.force.com")
+    ).toBe(false);
+  });
+
+  it("has no namespace prefix when unpackaged", () => {
+    expect(namespacePrefix()).toBe("");
   });
 });
