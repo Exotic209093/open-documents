@@ -50,7 +50,7 @@ run(
     "pkg-opendocs",
     "--no-default-features",
     "--features",
-    "pdf"
+    "pdf,docx,docx-import"
   ],
   crate
 );

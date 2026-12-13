@@ -7,7 +7,10 @@
  */
 import ENGINE_URL from "@salesforce/resourceUrl/odDocify";
 import FONTS_URL from "@salesforce/resourceUrl/odDocifyFonts";
+import PDF_LIB_URL from "@salesforce/resourceUrl/odPdfLib";
+import { loadScript } from "lightning/platformResourceLoader";
 import init, {
+  importDocx as importDocxJson,
   WasmDocument,
   WasmFont,
   WasmPageOptions,
@@ -172,12 +175,22 @@ export function extractChrome(html) {
   const images = Array.from(doc.querySelectorAll("img[src]"))
     .map((img) => img.getAttribute("src"))
     .filter(
-      (src) => src && !src.startsWith("data:") && !src.startsWith("od-qr:")
+      (src) =>
+        src &&
+        !src.startsWith("data:") &&
+        !src.startsWith("od-qr:") &&
+        !src.startsWith("od-bc:")
     );
   const qrs = Array.from(doc.querySelectorAll("img[data-od-qr]")).map(
     (img) => ({
       name: img.getAttribute("src"),
       value: img.getAttribute("data-od-qr")
+    })
+  );
+  const barcodes = Array.from(doc.querySelectorAll("img[data-od-barcode]")).map(
+    (img) => ({
+      name: img.getAttribute("src"),
+      value: img.getAttribute("data-od-barcode")
     })
   );
   return {
@@ -188,7 +201,8 @@ export function extractChrome(html) {
     header,
     footer,
     images: Array.from(new Set(images)),
-    qrs
+    qrs,
+    barcodes
   };
 }
 
@@ -251,6 +265,13 @@ async function buildDocument(html, opts) {
       doc = doc.withQrAsset(name, value, 4);
     }
   });
+  (parts.barcodes || []).forEach(({ name, value }) => {
+    if (name && value) {
+      // Code 128: 2 px narrowest bar, 60 px tall. Non-ASCII leaves the image empty and the
+      // engine reports it as a diagnostic.
+      doc = doc.withCode128Asset(name, value, 2, 60);
+    }
+  });
   const options = new WasmRenderOptions();
   options.setPage(pageOptions(opts));
   if (parts.header) {
@@ -301,6 +322,145 @@ export async function renderPdf(html, opts = {}) {
   } finally {
     laid.free();
   }
+}
+
+/**
+ * Renders merged HTML to a Word (.docx) file with the same layout engine.
+ * @returns {Promise<{bytes: Uint8Array, ms: number, diagnostics: string[], warnings: string[]}>}
+ */
+export async function renderDocx(html, opts = {}) {
+  const started = now();
+  const { doc, options, warnings } = await buildDocument(html, opts);
+  const laid = layout(doc, options);
+  try {
+    return {
+      bytes: laid.toDocx(),
+      pageCount: laid.pageCount(),
+      ms: Math.round(now() - started),
+      diagnostics: laid.diagnostics(),
+      warnings
+    };
+  } finally {
+    laid.free();
+  }
+}
+
+const SEVERITY_ORDER = { loss: 0, changed: 1, info: 2 };
+
+/**
+ * Turns the importer's template-mode body into Open Documents template HTML: inline images,
+ * Word headers and footers as .od-header / .od-footer, page number fields as .od-page / .od-pages.
+ * Merge fields are already {{Path}} tokens.
+ */
+export function docxBodyToTemplate(result) {
+  const images = new Map(
+    (result.images || []).map((img) => [
+      img.sha8,
+      `data:${img.mime};base64,${img.base64}`
+    ])
+  );
+  let html = String(result.body || "");
+  html = html.replace(
+    /\{\{idoc_image 'img-([0-9a-f]{8})'\}\}/g,
+    (m, sha) => images.get(sha) || ""
+  );
+  html = html.replace(
+    /\{\{#section name="(header|footer)"(?: firstPage="skip")?\}\}([\s\S]*?)\{\{\/section\}\}/g,
+    (m, kind, inner) => `<div class="od-${kind}">${inner}</div>`
+  );
+  html = html.replace(/\{\{pageNumber\}\}/g, '<span class="od-page"></span>');
+  html = html.replace(/\{\{pageCount\}\}/g, '<span class="od-pages"></span>');
+  return html;
+}
+
+/**
+ * Imports a Word file as a template.
+ * @param {File|Blob|ArrayBuffer|Uint8Array} file
+ * @returns {Promise<{html: string, css: string, pageSize: string, orientation: string, marginMm: number,
+ *   warnings: {severity: string, message: string, count: number}[],
+ *   tags: {path: string, syntax: string, original: string, occurrences: number, renamed: boolean}[], ms: number}>}
+ */
+export async function importDocx(file) {
+  const started = now();
+  await loadEngine();
+  let bytes;
+  if (file instanceof Uint8Array) {
+    bytes = file;
+  } else if (file instanceof ArrayBuffer) {
+    bytes = new Uint8Array(file);
+  } else {
+    bytes = new Uint8Array(await file.arrayBuffer());
+  }
+  const result = JSON.parse(importDocxJson(bytes, false));
+  const setup = result.pageSetup || {};
+  const marginsCm = [
+    setup.marginTopCm,
+    setup.marginRightCm,
+    setup.marginBottomCm,
+    setup.marginLeftCm
+  ].filter((n) => typeof n === "number");
+  const marginMm = marginsCm.length
+    ? Math.round((Math.min(...marginsCm) * 10 + Number.EPSILON) * 10) / 10
+    : 20;
+  return {
+    html: docxBodyToTemplate(result),
+    css: "",
+    pageSize: setup.pageSize || "A4",
+    orientation: setup.orientation || "Portrait",
+    marginMm,
+    warnings: (result.warnings || [])
+      .map((w) => ({
+        severity: w.severity,
+        code: w.code,
+        message: w.message,
+        count: w.count || 1
+      }))
+      .sort(
+        (a, b) =>
+          (SEVERITY_ORDER[a.severity] ?? 3) - (SEVERITY_ORDER[b.severity] ?? 3)
+      ),
+    // Page number fields become .od-page / .od-pages, not merge fields.
+    tags: (result.tags || []).filter(
+      (t) => t.path !== "pageNumber" && t.path !== "pageCount"
+    ),
+    ms: Math.round(now() - started)
+  };
+}
+
+let pdfLibPromise;
+
+/**
+ * Joins several PDFs into one, in order. pdf-lib (MIT) is loaded from the odPdfLib static
+ * resource the first time this runs, so pages that never build a pack don't pay for it.
+ * @param {Uint8Array[]} parts
+ * @param {object} host the calling component (needed by loadScript)
+ * @returns {Promise<Uint8Array>}
+ */
+export async function mergePdfs(parts, host) {
+  if (!parts || parts.length === 0) {
+    throw new Error("Nothing to merge.");
+  }
+  if (parts.length === 1) {
+    return parts[0];
+  }
+  if (!pdfLibPromise) {
+    pdfLibPromise = loadScript(host, `${PDF_LIB_URL}/pdf-lib.min.js`)
+      .then(() => window.PDFLib)
+      .catch((e) => {
+        pdfLibPromise = undefined;
+        throw e;
+      });
+  }
+  const PDFLib = await pdfLibPromise;
+  const merged = await PDFLib.PDFDocument.create();
+  for (const bytes of parts) {
+    // eslint-disable-next-line no-await-in-loop
+    const src = await PDFLib.PDFDocument.load(bytes);
+    // eslint-disable-next-line no-await-in-loop
+    const pages = await merged.copyPages(src, src.getPageIndices());
+    pages.forEach((p) => merged.addPage(p));
+  }
+  return merged.save();
 }
 
 /**

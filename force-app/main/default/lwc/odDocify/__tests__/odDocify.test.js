@@ -7,6 +7,7 @@ jest.mock(
       toPdfWithOptions: jest.fn(() => new Uint8Array([37, 80, 68, 70, 45])),
       toSvgPage: jest.fn((i) => `<svg data-page="${i}"></svg>`),
       toPngPage: jest.fn(() => new Uint8Array([137, 80, 78, 71])),
+      toDocx: jest.fn(() => new Uint8Array([80, 75, 3, 4])),
       diagnostics: jest.fn(() => []),
       free: jest.fn()
     };
@@ -24,6 +25,9 @@ jest.mock(
         return this;
       }),
       withQrAsset: jest.fn(function () {
+        return this;
+      }),
+      withCode128Asset: jest.fn(function () {
         return this;
       }),
       layout: jest.fn(() => laid),
@@ -44,6 +48,40 @@ jest.mock(
     return {
       __esModule: true,
       default: jest.fn(() => Promise.resolve()),
+      importDocx: jest.fn(() =>
+        JSON.stringify({
+          body: '{{#section name="header"}}<p>Acme</p>{{/section}}<p>Dear {{Contact.FirstName}}</p><img src="{{idoc_image \'img-0123abcd\'}}"><p>{{pageNumber}} / {{pageCount}}</p>',
+          pageSetup: {
+            pageSize: "Letter",
+            orientation: "Portrait",
+            marginTopCm: 2.54,
+            marginRightCm: 1.9,
+            marginBottomCm: 2.54,
+            marginLeftCm: 1.9
+          },
+          images: [{ sha8: "0123abcd", mime: "image/png", base64: "AAAA" }],
+          warnings: [
+            { code: "x", message: "info thing", severity: "info" },
+            { code: "y", message: "lost a shape", severity: "loss", count: 2 }
+          ],
+          tags: [
+            {
+              path: "Contact.FirstName",
+              syntax: "smartcomms",
+              original: "[[!Contact.FirstName!]]",
+              occurrences: 1,
+              renamed: false
+            },
+            {
+              path: "pageNumber",
+              syntax: "idoc",
+              original: "{{pageNumber}}",
+              occurrences: 1,
+              renamed: false
+            }
+          ]
+        })
+      ),
       WasmDocument: jest.fn(() => doc),
       WasmFont: jest.fn(() => ({})),
       WasmPageOptions: jest.fn(() => page),
@@ -63,6 +101,10 @@ import {
   renderPdf,
   renderPngPages,
   renderSvgPages,
+  renderDocx,
+  importDocx,
+  docxBodyToTemplate,
+  mergePdfs,
   toBase64
 } from "c/odDocify";
 import init, { WasmDocument } from "../docifyGlue";
@@ -225,5 +267,60 @@ describe("c-od-docify", () => {
     });
     expect(legalLandscape).toContain("width:1344px");
     expect(legalLandscape).toContain("padding:0 0px");
+  });
+
+  it("draws barcodes from the merge markup", async () => {
+    const html = MERGED.replace(
+      "<h1>Hello</h1>",
+      '<h1>Hello</h1><img class="od-barcode" src="od-bc:1" data-od-barcode="INV-0042" alt="Barcode">'
+    );
+    const parts = extractChrome(html);
+    expect(parts.barcodes).toEqual([{ name: "od-bc:1", value: "INV-0042" }]);
+    expect(parts.images).not.toContain("od-bc:1");
+    await renderPdf(html, {});
+    expect(__mocks.doc.withCode128Asset).toHaveBeenCalledWith(
+      "od-bc:1",
+      "INV-0042",
+      2,
+      60
+    );
+  });
+
+  it("renders Word output with the same layout", async () => {
+    const result = await renderDocx(MERGED, { pageSize: "A4" });
+    expect(result.bytes).toEqual(new Uint8Array([80, 75, 3, 4]));
+    expect(result.pageCount).toBe(3);
+    expect(__mocks.laid.toDocx).toHaveBeenCalled();
+  });
+
+  it("imports a Word file as an Open Documents template", async () => {
+    const result = await importDocx(new Uint8Array([80, 75, 3, 4]));
+    expect(result.html).toContain('<div class="od-header"><p>Acme</p></div>');
+    expect(result.html).toContain("Dear {{Contact.FirstName}}");
+    expect(result.html).toContain('src="data:image/png;base64,AAAA"');
+    expect(result.html).toContain(
+      '<span class="od-page"></span> / <span class="od-pages"></span>'
+    );
+    expect(result.pageSize).toBe("Letter");
+    expect(result.marginMm).toBe(19);
+    expect(result.warnings[0].severity).toBe("loss");
+    expect(result.warnings[0].count).toBe(2);
+    expect(result.tags).toHaveLength(1);
+    expect(result.tags[0].original).toBe("[[!Contact.FirstName!]]");
+  });
+
+  it("leaves unknown image tokens empty when converting the Word body", () => {
+    expect(
+      docxBodyToTemplate({
+        body: "<img src=\"{{idoc_image 'img-ffffffff'}}\">",
+        images: []
+      })
+    ).toBe('<img src="">');
+  });
+
+  it("returns a single PDF unchanged and rejects an empty pack", async () => {
+    const one = new Uint8Array([1, 2, 3]);
+    await expect(mergePdfs([one], {})).resolves.toBe(one);
+    await expect(mergePdfs([], {})).rejects.toThrow("Nothing to merge");
   });
 });

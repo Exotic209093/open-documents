@@ -8,24 +8,31 @@ import complete from "@salesforce/apex/ODGenerateController.complete";
 import completeUploaded from "@salesforce/apex/ODGenerateController.completeUploaded";
 import fail from "@salesforce/apex/ODGenerateController.fail";
 import generateNative from "@salesforce/apex/ODGenerateController.generateNative";
+import getPacks from "@salesforce/apex/ODGenerateController.getPacks";
+import preparePack from "@salesforce/apex/ODGenerateController.preparePack";
 import {
   loadEngine,
   renderPdf,
+  renderDocx,
   renderPngPages,
+  mergePdfs,
   engineInfo,
   uploadPdf,
   toBase64
 } from "c/odDocify";
 import {
   BASE64_LIMIT_BYTES,
+  OUTPUT_FORMATS,
   downloadUrl,
   filePreviewPageRef,
   formatBytes,
   formatMs,
+  normalizeFormat,
   now,
   reduceError,
   rendererLabel,
-  templateStudioPageRef
+  templateStudioPageRef,
+  withExtension
 } from "c/odUtils";
 
 /** Show the engine spinner only when loading takes longer than this. */
@@ -59,9 +66,17 @@ export default class OdGenerateDocument extends NavigationMixin(
   @api objectApiName;
 
   templates = [];
+  packs = [];
   templatesLoaded = false;
   templatesError;
   selectedTemplateId;
+  /** PDF or DOCX; defaults to the template's output format. Packs are always PDF. */
+  format = "PDF";
+  formatOptions = OUTPUT_FORMATS.map(({ label, value }) => ({ label, value }));
+  /** Per-part render timings while a pack is generated: { index, label, status, ms, pageCount }. */
+  parts = [];
+  emailOpen = false;
+  emailSent = false;
 
   prepared;
   preparing = false;
@@ -184,14 +199,25 @@ export default class OdGenerateDocument extends NavigationMixin(
   async loadTemplates() {
     this.templatesLoaded = false;
     this.templatesError = null;
+    const recordId = this._recordId;
+    // Packs are optional: a failure there must not hide the templates.
+    const packsPromise = Promise.resolve()
+      .then(() => getPacks({ recordId }))
+      .catch(() => []);
     try {
-      this.templates = (await getTemplates({ recordId: this._recordId })) || [];
+      const [templates, packs] = await Promise.all([
+        getTemplates({ recordId }),
+        packsPromise
+      ]);
+      this.templates = templates || [];
+      this.packs = packs || [];
     } catch (error) {
       this.templates = [];
+      this.packs = [];
       this.templatesError = reduceError(error);
     }
     this.templatesLoaded = true;
-    if (this.templates.length === 1) {
+    if (this.templates.length === 1 && !this.packs.length) {
       this.selectTemplate(this.templates[0].id);
     }
   }
@@ -200,10 +226,40 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.selectTemplate(event.detail.value);
   }
 
+  handleFormatChange(event) {
+    this.format = normalizeFormat(event.detail.value);
+  }
+
+  isPack(id) {
+    return this.packs.some((p) => p.id === id);
+  }
+
   handleRetryPrepare() {
     const id = this.selectedTemplateId;
+    const format = this.format;
     this.selectedTemplateId = null;
+    // selectTemplate sets the template's default format synchronously; keep the user's choice.
     this.selectTemplate(id);
+    this.format = format;
+  }
+
+  /**
+   * preparePack returns { generationId, fileName, parts: [MergeResult] }. The first part
+   * stands in as `merge` so the preview and warnings work as they do for one template.
+   */
+  toPackPrepared(res) {
+    const parts = (res && res.parts) || [];
+    if (!parts.length) {
+      this.failQuietly(res && res.generationId, "The pack has no parts.");
+      throw new Error("This pack has no templates the record can use.");
+    }
+    const warnings = [];
+    parts.forEach((p) => (p.warnings || []).forEach((w) => warnings.push(w)));
+    return {
+      generationId: res.generationId,
+      merge: { ...parts[0], warnings, fileName: res.fileName },
+      pack: { fileName: res.fileName, parts }
+    };
   }
 
   handleGenerateAgain() {
@@ -219,6 +275,13 @@ export default class OdGenerateDocument extends NavigationMixin(
     }
     this.releasePrepared("Another template was chosen.");
     this.resetRun();
+    const pack = this.isPack(templateId);
+    if (templateId !== this.selectedTemplateId) {
+      const template = this.templates.find((t) => t.id === templateId);
+      this.format = pack
+        ? "PDF"
+        : normalizeFormat(template && template.outputFormat);
+    }
     this.selectedTemplateId = templateId;
     this.preparing = true;
     this.prepareError = null;
@@ -228,7 +291,11 @@ export default class OdGenerateDocument extends NavigationMixin(
     const started = now();
     this.setStep("merge", "running");
     try {
-      const res = await prepare({ templateId, recordId: this._recordId });
+      const res = pack
+        ? this.toPackPrepared(
+            await preparePack({ packId: templateId, recordId: this._recordId })
+          )
+        : await prepare({ templateId, recordId: this._recordId });
       if (seq !== this._prepareSeq || !this._connected) {
         this.failQuietly(res && res.generationId, "Superseded.");
         return;
@@ -236,11 +303,14 @@ export default class OdGenerateDocument extends NavigationMixin(
       this.prepared = res;
       this._completed = false;
       this.prepareWallMs = now() - started;
-      const merge = (res && res.merge) || {};
+      const merges = res && res.pack ? res.pack.parts : [res && res.merge];
       this.setStep(
         "merge",
         "done",
-        (merge.queryMs || 0) + (merge.mergeMs || 0)
+        merges.reduce(
+          (sum, m) => sum + ((m && m.queryMs) || 0) + ((m && m.mergeMs) || 0),
+          0
+        )
       );
       this.preparing = false;
       this.renderPreview();
@@ -280,12 +350,19 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.odState = "idle";
     this.warningsOpen = false;
     this.renderNotes = [];
+    this.parts = [];
+    this.emailOpen = false;
+    this.emailSent = false;
   }
 
   // ---------- preview ----------
 
   get renderOptions() {
-    const merge = (this.prepared && this.prepared.merge) || {};
+    return this.optionsFor(this.prepared && this.prepared.merge);
+  }
+
+  optionsFor(mergeResult) {
+    const merge = mergeResult || {};
     return {
       pageSize: merge.pageSize || "A4",
       orientation: merge.orientation || "Portrait",
@@ -383,19 +460,30 @@ export default class OdGenerateDocument extends NavigationMixin(
 
     await this._enginePromise;
 
-    let pdf;
+    if (prepared.pack) {
+      await this.generatePack(prepared, clickedAt);
+      return;
+    }
+
+    const format = this.format;
+    const isDocx = format === "DOCX";
+    let out;
     let renderMs;
     if (this.engineState === "ready") {
       const started = now();
       try {
-        pdf = await renderPdf(merge.html, this.renderOptions);
+        out = isDocx
+          ? await renderDocx(merge.html, this.renderOptions)
+          : await renderPdf(merge.html, this.renderOptions);
         renderMs = Math.round(
-          pdf && pdf.ms !== undefined ? pdf.ms : now() - started
+          out && out.ms !== undefined ? out.ms : now() - started
         );
-        if (!pdf || !pdf.bytes || !pdf.bytes.length) {
-          throw new Error("the engine returned an empty PDF");
+        if (!out || !out.bytes || !out.bytes.length) {
+          throw new Error(
+            `the engine returned an empty ${isDocx ? "Word file" : "PDF"}`
+          );
         }
-        this.addRenderNotes(pdf);
+        this.addRenderNotes(out);
       } catch (error) {
         this.fallbackReason = `the in-browser engine could not render this document (${reduceError(error)})`;
       }
@@ -410,9 +498,113 @@ export default class OdGenerateDocument extends NavigationMixin(
 
     this.renderer = "In_Browser";
     this.setStep("render", "done", renderMs);
+    await this.save(prepared, {
+      bytes: out.bytes,
+      fileName: withExtension(merge.fileName, format),
+      format,
+      renderMs,
+      pageCount: isDocx ? null : out.pageCount,
+      clickedAt
+    });
+  }
+
+  /**
+   * Renders every part of a pack in the browser, joins them into one PDF and saves it.
+   * The basic server renderer can't join parts, so a pack needs the in-browser engine.
+   */
+  async generatePack(prepared, clickedAt) {
+    const stop = (message) => {
+      this.setStep("render", "error");
+      this.setStep("total", "error");
+      this.generateError = message;
+      this.failQuietly(prepared.generationId, message);
+      this._completed = true;
+      this.odState = "error";
+      this.running = false;
+    };
+    if (this.engineState !== "ready") {
+      stop(
+        `Packs are generated in this browser, and the in-browser engine did not load (${this.engineError}).`
+      );
+      return;
+    }
+    const sources = prepared.pack.parts;
+    this.parts = sources.map((p, index) => ({
+      index,
+      label: this.partLabel(p, index),
+      status: "pending",
+      ms: null,
+      pageCount: null
+    }));
+    const outputs = [];
+    let renderMs = 0;
+    let pageCount = 0;
+    for (let i = 0; i < sources.length; i++) {
+      this.setPart(i, { status: "running" });
+      const started = now();
+      try {
+        // Parts render one after another: the engine is single-threaded.
+        // eslint-disable-next-line no-await-in-loop
+        const out = await renderPdf(sources[i].html, this.optionsFor(sources[i]));
+        if (!out || !out.bytes || !out.bytes.length) {
+          throw new Error("the engine returned an empty PDF");
+        }
+        const ms = Math.round(out.ms !== undefined ? out.ms : now() - started);
+        renderMs += ms;
+        pageCount += out.pageCount || 0;
+        outputs.push(out.bytes);
+        this.addRenderNotes(out);
+        this.setPart(i, { status: "done", ms, pageCount: out.pageCount });
+      } catch (error) {
+        this.setPart(i, { status: "error" });
+        stop(
+          `Part ${i + 1} (${this.parts[i].label}) could not be rendered: ${reduceError(error)}`
+        );
+        return;
+      }
+    }
+    let bytes;
+    const joinStarted = now();
+    try {
+      bytes = await mergePdfs(outputs, this);
+      if (!bytes || !bytes.length) {
+        throw new Error("the joined PDF is empty");
+      }
+    } catch (error) {
+      stop(`The parts could not be joined into one PDF: ${reduceError(error)}`);
+      return;
+    }
+    this.joinMs = Math.round(now() - joinStarted);
+    renderMs += this.joinMs;
+    this.renderer = "In_Browser";
+    this.setStep("render", "done", renderMs);
+    await this.save(prepared, {
+      bytes,
+      fileName: withExtension(prepared.pack.fileName, "PDF"),
+      format: "PDF",
+      renderMs,
+      pageCount: pageCount || null,
+      clickedAt
+    });
+  }
+
+  partLabel(part, index) {
+    const name = String((part && part.fileName) || "").replace(
+      /\.(pdf|docx)$/i,
+      ""
+    );
+    return name || `Part ${index + 1}`;
+  }
+
+  setPart(index, changes) {
+    this.parts = this.parts.map((p) =>
+      p.index === index ? { ...p, ...changes } : p
+    );
+  }
+
+  /** Saves rendered bytes: base64 through Apex up to 3 MB, the upload bridge above that. */
+  async save(prepared, { bytes, fileName, format, renderMs, pageCount, clickedAt }) {
     this.setStep("save", "running");
-    const pageCount = pdf.pageCount;
-    const bytes = pdf.bytes;
     // uploadPdf transfers the buffer to the bridge, so read the size first.
     const sizeBytes = bytes.length;
     const saveStarted = now();
@@ -422,7 +614,7 @@ export default class OdGenerateDocument extends NavigationMixin(
       if (sizeBytes <= BASE64_LIMIT_BYTES) {
         res = await complete({
           generationId: prepared.generationId,
-          fileName: merge.fileName,
+          fileName,
           base64Pdf: toBase64(bytes),
           renderMs,
           pageCount
@@ -431,7 +623,7 @@ export default class OdGenerateDocument extends NavigationMixin(
         uploaded = true;
         const contentVersionId = await uploadPdf(
           bytes,
-          merge.fileName,
+          fileName,
           this._recordId
         );
         res = await completeUploaded({
@@ -443,7 +635,8 @@ export default class OdGenerateDocument extends NavigationMixin(
       }
       this.setStep("save", "done", now() - saveStarted);
       this.finish(res, {
-        fileName: merge.fileName,
+        fileName,
+        format,
         sizeBytes,
         pageCount,
         uploaded,
@@ -453,7 +646,7 @@ export default class OdGenerateDocument extends NavigationMixin(
       const message = reduceError(error);
       this.setStep("save", "error");
       this.setStep("total", "error");
-      this.generateError = `The PDF was rendered but could not be saved: ${message}`;
+      this.generateError = `The ${format === "DOCX" ? "Word file" : "PDF"} was rendered but could not be saved: ${message}`;
       this.failQuietly(prepared.generationId, message);
       this._completed = true;
       this.odState = "error";
@@ -463,6 +656,7 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   async generateWithNative(prepared, clickedAt) {
     this.renderer = "Native";
+    const wantedDocx = this.format === "DOCX";
     this.failQuietly(
       prepared.generationId,
       `In-browser render unavailable: ${this.fallbackReason}. Retried with the basic renderer.`
@@ -478,8 +672,12 @@ export default class OdGenerateDocument extends NavigationMixin(
       this.setStep("render", "done", now() - started);
       // The server renders and saves in one call.
       this.setStep("save", "done", 0);
+      if (wantedDocx) {
+        this.fallbackReason = `${this.fallbackReason}; the basic renderer makes PDFs only, so this is a PDF`;
+      }
       this.finish(res, {
-        fileName: (prepared.merge || {}).fileName,
+        format: "PDF",
+        fileName: withExtension((prepared.merge || {}).fileName, "PDF"),
         sizeBytes: null,
         pageCount: null,
         uploaded: false,
@@ -503,6 +701,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     );
     this.result = {
       fileName: info.fileName,
+      format: info.format || "PDF",
       sizeBytes: info.sizeBytes,
       pageCount: info.pageCount,
       uploaded: info.uploaded,
@@ -547,6 +746,18 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.warningsOpen = !this.warningsOpen;
   }
 
+  handleOpenEmail() {
+    this.emailOpen = true;
+  }
+
+  handleEmailCancel() {
+    this.emailOpen = false;
+  }
+
+  handleEmailSent() {
+    this.emailSent = true;
+  }
+
   // ---------- view getters ----------
 
   get isAction() {
@@ -581,12 +792,48 @@ export default class OdGenerateDocument extends NavigationMixin(
     return this.templatesLoaded && this.templates.length > 0;
   }
 
+  /** Templates first, then packs, labelled so they read as their own group. */
   get templateOptions() {
-    return this.templates.map((t) => ({ label: t.name, value: t.id }));
+    return [
+      ...this.templates.map((t) => ({ label: t.name, value: t.id })),
+      ...this.packs.map((p) => ({ label: `Pack: ${p.name}`, value: p.id }))
+    ];
+  }
+
+  get pickerLabel() {
+    return this.packs.length ? "Template or pack" : "Template";
+  }
+
+  get pickerPlaceholder() {
+    return this.packs.length ? "Choose a template or pack" : "Choose a template";
   }
 
   get selectedTemplate() {
-    return this.templates.find((t) => t.id === this.selectedTemplateId);
+    return (
+      this.templates.find((t) => t.id === this.selectedTemplateId) ||
+      this.packs.find((p) => p.id === this.selectedTemplateId)
+    );
+  }
+
+  get isPackSelected() {
+    return !!this.selectedTemplateId && this.isPack(this.selectedTemplateId);
+  }
+
+  get showFormatPicker() {
+    return (
+      !!this.selectedTemplateId &&
+      !this.isPackSelected &&
+      !this.prepareError &&
+      !this.result
+    );
+  }
+
+  get formatDisabled() {
+    return this.running;
+  }
+
+  get formatAttr() {
+    return this.isPackSelected ? "PDF" : this.format;
   }
 
   get selectedDescription() {
@@ -657,7 +904,8 @@ export default class OdGenerateDocument extends NavigationMixin(
       return "First page preview";
     }
     const total = this.previewPageCount ? ` of ${this.previewPageCount}` : "";
-    return `Page 1${total}, rendered in ${formatMs(this.previewMs)}`;
+    const part = this.isPackSelected ? "Part 1, page" : "Page";
+    return `${part} 1${total}, rendered in ${formatMs(this.previewMs)}`;
   }
 
   get canGenerate() {
@@ -669,7 +917,13 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   get generateLabel() {
-    return this.running ? "Generating…" : "Generate PDF";
+    if (this.running) {
+      return "Generating…";
+    }
+    if (this.isPackSelected) {
+      return "Generate pack";
+    }
+    return this.format === "DOCX" ? "Generate Word file" : "Generate PDF";
   }
 
   get showGenerateButton() {
@@ -685,10 +939,17 @@ export default class OdGenerateDocument extends NavigationMixin(
       const icon = STATUS_ICONS[s.status];
       let detail = "";
       if (s.key === "merge" && this.prepared && this.prepared.merge) {
-        const m = this.prepared.merge;
-        detail = `query ${formatMs(m.queryMs || 0)}, merge ${formatMs(m.mergeMs || 0)}`;
+        const merges = this.prepared.pack
+          ? this.prepared.pack.parts
+          : [this.prepared.merge];
+        const sum = (key) => merges.reduce((n, m) => n + (m[key] || 0), 0);
+        const prefix = this.prepared.pack ? `${merges.length} parts: ` : "";
+        detail = `${prefix}query ${formatMs(sum("queryMs"))}, merge ${formatMs(sum("mergeMs"))}`;
       } else if (s.key === "render" && this.renderer) {
         detail = rendererLabel(this.renderer);
+        if (this.prepared && this.prepared.pack && s.status === "done") {
+          detail += ` · joined in ${formatMs(this.joinMs)}`;
+        }
       } else if (s.key === "save" && this.renderer === "Native") {
         detail = "Saved by the server";
       } else if (s.key === "save" && this.result && this.result.uploaded) {
@@ -708,6 +969,32 @@ export default class OdGenerateDocument extends NavigationMixin(
         }`
       };
     });
+  }
+
+  /** Per-part rows under the timeline while a pack renders. */
+  get partRows() {
+    return this.parts.map((p) => {
+      const icon = STATUS_ICONS[p.status];
+      const pages = p.pageCount
+        ? ` · ${p.pageCount} page${p.pageCount === 1 ? "" : "s"}`
+        : "";
+      return {
+        ...p,
+        key: `part${p.index}`,
+        number: p.index + 1,
+        iconName: icon.icon,
+        iconVariant: icon.variant,
+        iconAlt: icon.alt,
+        msLabel: p.ms === null ? "" : formatMs(p.ms),
+        msAttr: p.ms === null ? null : String(p.ms),
+        detail: `Part ${p.index + 1}${pages}`,
+        itemClass: `od-part od-step_${p.status} slds-grid slds-grid_vertical-align-center slds-p-vertical_xxx-small`
+      };
+    });
+  }
+
+  get hasParts() {
+    return this.parts.length > 0;
   }
 
   get warnings() {
@@ -761,6 +1048,33 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   get hasFile() {
     return !!(this.result && this.result.contentDocumentId);
+  }
+
+  get resultIcon() {
+    return this.result && this.result.format === "DOCX"
+      ? "doctype:word"
+      : "doctype:pdf";
+  }
+
+  get resultIconAlt() {
+    return this.result && this.result.format === "DOCX" ? "Word file" : "PDF";
+  }
+
+  get canEmail() {
+    return (
+      this.hasFile && !!this.result.generationId && !this.emailOpen
+    );
+  }
+
+  get emailButtonLabel() {
+    return this.emailSent ? "Email again" : "Email";
+  }
+
+  get emailAttr() {
+    if (this.emailSent) {
+      return "sent";
+    }
+    return this.emailOpen ? "open" : null;
   }
 
   get fallbackMessage() {
