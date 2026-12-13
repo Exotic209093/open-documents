@@ -270,6 +270,63 @@ Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they 
 
 `odDocify` is owned by the renderer work. Other components import it and mock it in Jest (`jest.mock("c/odDocify", …)`).
 
+## Phase 2–4 additions (December 2026)
+
+### Barcodes
+
+`{{barcode Path}}` renders a Code 128 barcode of the value. The merge engine emits `<img class="od-barcode" src="od-bc:<n>" data-od-barcode="<escaped value>" alt="Barcode">` (ASCII only; non-ASCII adds a warning and renders nothing). The in-browser renderer draws it with Docify's Code 128 asset; the native renderer omits it with a warning, like `{{qr}}`.
+
+### Output formats
+
+- `Document_Template__c.Output_Format__c`: picklist `PDF` (default), `DOCX`. `Document_Generation__c.Output_Format__c`: same values, set from the request.
+- DOCX is produced by the in-browser and hosted renderers only. The native renderer always produces PDF; a DOCX request on the native path falls back to PDF with a warning.
+- `ODGenerateController.complete(...)` and `completeUploaded(...)` accept either format; the file extension of `fileName` (`.pdf` or `.docx`) decides the File's type. `MergeResult.fileName` ends with the template's format extension.
+- `odDocify.renderDocx(html, opts)` → `{ bytes, ms, diagnostics, warnings }` (same options as `renderPdf`).
+
+### Email delivery
+
+- Fields on `Document_Template__c`: `Email_Subject__c` (Text 255) and `Email_Body__c` (Long Text 32768). Both accept merge tags, merged against the same record.
+- `ODEmailService.send(Id contentVersionId, List<String> toAddresses, List<String> ccAddresses, String subject, String htmlBody, Id whatId)`. It sends one `Messaging.SingleEmailMessage` with the File attached by `setEntityAttachments`, and logs it on the generation (`Emailed_To__c` Text 255, `Emailed_At__c` DateTime). It respects org email deliverability and the single-email limits, and returns a readable error when they block it.
+- `@AuraEnabled ODGenerateController.getEmailDefaults(Id generationId)` → `{ to: [ { label, address } ], subject, body }`. Suggested recipients are the record's own email fields, plus its Contact or the primary Contact Role where one exists.
+- `@AuraEnabled ODGenerateController.emailDocument(Id generationId, List<String> toAddresses, List<String> ccAddresses, String subject, String body)` → `void`.
+- `ODGenerationService.Request` gains `emailTo` (`List<String>`), `emailSubject` and `emailBody` (when blank, the template's merged values are used). `ODGenerateDocumentAction` gains matching optional inputs, so Flow and Agentforce can generate and email in one step.
+
+### Document packs
+
+- `Document_Pack__c` (Name, `Root_Object__c`, `Description__c`, `Active__c`, `File_Name_Pattern__c`) with child `Document_Pack_Item__c`: master-detail `Pack__c`, lookup `Template__c`, and `Order__c` (Number).
+- `@AuraEnabled(cacheable=true) ODGenerateController.getPacks(Id recordId)` → packs for the record's object.
+- `@AuraEnabled ODGenerateController.preparePack(Id packId, Id recordId)` → `{ generationId, fileName, parts: [ MergeResult ] }`, in item order.
+- In the browser, `odDocify.mergePdfs(listOfBytes)` → `Uint8Array` joins the rendered parts into one PDF (pdf-lib, vendored in the static resource `odPdfLib`). The UI then calls `complete`.
+- Server side, `ODGenerationService.generatePack(Id packId, Id recordId)` renders each part natively and saves one File per part.
+
+### Word import
+
+- `odDocify.importDocx(bytes)` → `{ html, css, warnings: [string], tags: [ { text, field } ] }`. Docify's importer converts the document to HTML and reports the merge fields it detected (Word `MERGEFIELD`s and `«Field»`/`{{Field}}` text). Template Studio rewrites detected fields as `{{Field}}` and lets the author map any it can't match.
+- `@AuraEnabled ODTemplateController.saveSourceDocx(Id versionId, String fileName, String base64Docx)` → `Id` (ContentVersion). It stores the original Word file and sets `Document_Template_Version__c.Source_Docx_Id__c`.
+
+### Setup
+
+`ODSetupController` backs the setup wizard on the Open Documents home page:
+
+- `@AuraEnabled getStatus()` → `{ adminCount, userCount, templateCount, hasSamples, settings: { hostedEnabled, namedCredential, warnOnNativeFallback, brandPrimaryColor, brandLogoUrl, brandCompanyName }, branding: <ODBranding.get() resolved values>, emailDeliverability: Boolean }`.
+- `@AuraEnabled searchUsers(String term)` → `[ { id, name, email, hasAdmin, hasUser } ]`.
+- `@AuraEnabled assignPermissionSet(List<Id> userIds, String which)`: `which` is `Admin` or `User`. Admin users only (the caller needs the Manage Users or Assign Permission Sets permission).
+- `@AuraEnabled saveSettings(Map<String, Object> values)` → deployment Id. It writes the `Document_Settings.Default` custom metadata record through `Metadata.Operations.enqueueDeployment`.
+- `@AuraEnabled getDeploymentStatus(Id deploymentId)` → `Pending`, `Succeeded` or `Failed: <message>`.
+- `@AuraEnabled testHostedConnection()` → `{ ok, status, ms, message }`. It calls `GET callout:<NamedCredential>/v1/health`.
+
+### Hosted renderer service
+
+`hosted/` contains a stateless HTTP service that runs the same Docify WebAssembly build in Node.
+
+| Endpoint          | Request                                                                                                   | Response                                                          |
+| ----------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `POST /v1/render` | JSON `{ html, pageSize, orientation, marginMm, fileName, format }`; `format` is `pdf` (default) or `docx` | the document bytes, with `X-Page-Count` and `X-Render-Ms` headers |
+| `GET /v1/health`  |                                                                                                           | `{ ok, version, engine }`                                         |
+
+- Authentication is an `Authorization: Bearer <key>` header, from the Named Credential's External Credential. Keys come from the `OD_API_KEYS` environment variable.
+- Rate limit per key. Request bodies are never logged or written to disk. Errors return a JSON `{ error }`.
+
 ## Permissions
 
 Every new Apex class used by the UI or automation is added to both permission sets. Every new field gets FLS in both permission sets (read for User, edit for Admin unless the field is system-managed).
