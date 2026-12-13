@@ -20,6 +20,7 @@
 //   --action-label <text>  if the component is not on the record page, click this button first
 //                          (for example the quick action "Generate Document")
 //   --channel <name>       Playwright browser channel, for example "chrome" or "msedge"
+//   --app <devName>        open this Lightning app first (e.g. Open_Documents), so its record pages apply
 //
 // Security: the login URL from `sf org open --url-only --json` contains a session token. It is read
 // in memory, passed to the browser and never printed, logged or saved. Error messages are scrubbed.
@@ -52,7 +53,8 @@ const { values: opt } = parseArgs({
     warmup: { type: "string", default: "1" },
     "timeout-ms": { type: "string", default: "120000" },
     "action-label": { type: "string" },
-    channel: { type: "string" }
+    channel: { type: "string" },
+    app: { type: "string" }
   }
 });
 
@@ -177,28 +179,28 @@ const SELECTORS = {
   generate: "c-od-generate-document .od-generate button:not([disabled])"
 };
 
+// Playwright locators pierce LWC shadow DOM; document.querySelector inside page.evaluate does not.
 async function readState(page) {
-  return page.evaluate(() => {
-    const root = document.querySelector(
-      "c-od-generate-document [data-od-state]"
-    );
-    if (!root) return null;
-    const steps = {};
-    for (const el of root.querySelectorAll("[data-step]")) {
-      const raw = el.getAttribute("data-ms");
-      steps[el.getAttribute("data-step")] = {
-        ms: raw === null || raw === "" ? null : Number(raw),
-        status: el.getAttribute("data-status")
-      };
-    }
-    const pages = root.getAttribute("data-pages");
-    return {
-      state: root.getAttribute("data-od-state"),
-      renderer: root.getAttribute("data-renderer"),
-      pages: pages === null || pages === "" ? null : Number(pages),
-      steps
+  const root = page.locator("c-od-generate-document [data-od-state]").first();
+  if ((await root.count()) === 0) return null;
+  const steps = {};
+  const stepEls = root.locator("[data-step]");
+  const n = await stepEls.count();
+  for (let i = 0; i < n; i++) {
+    const el = stepEls.nth(i);
+    const raw = await el.getAttribute("data-ms");
+    steps[await el.getAttribute("data-step")] = {
+      ms: raw === null || raw === "" ? null : Number(raw),
+      status: await el.getAttribute("data-status")
     };
-  });
+  }
+  const pages = await root.getAttribute("data-pages");
+  return {
+    state: await root.getAttribute("data-od-state"),
+    renderer: await root.getAttribute("data-renderer"),
+    pages: pages === null || pages === "" ? null : Number(pages),
+    steps
+  };
 }
 
 async function oneRun(page, recordUrl) {
@@ -272,6 +274,15 @@ try {
     throw new Error(`login failed: ${scrub(error.message).split("\n")[0]}`);
   }
   const origin = new URL(page.url()).origin;
+  if (opt.app) {
+    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(opt.app))
+      throw new Error("--app must be an API name");
+    await page.goto(`${origin}/lightning/app/c__${opt.app}`, {
+      waitUntil: "domcontentloaded",
+      timeout: timeoutMs
+    });
+    await page.waitForTimeout(4000);
+  }
   const recordUrl = `${origin}/lightning/r/${opt.object}/${recordId}/view`;
 
   const measured = [];
