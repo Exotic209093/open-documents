@@ -51,8 +51,11 @@ git archive HEAD | tar -x -C "$work"
 # Use the working copy of sfdx-project.json so a new packageAliases entry or version number applies.
 cp sfdx-project.json "$work/sfdx-project.json"
 
+# Pass the package Id, not its name: Git Bash on Windows mangles quoted arguments with spaces
+# when it calls sf.cmd.
+package_id="$(node -p "require('./sfdx-project.json').packageAliases['Open Documents']")"
 args=(package version create
-  --package "Open Documents"
+  --package "$package_id"
   --installation-key-bypass
   --code-coverage
   --wait 60
