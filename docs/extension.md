@@ -157,3 +157,26 @@ node --test "extension/test/*.test.mjs"
 The tests cover host mapping, record Id parsing, the multipart body, response-path extraction, provider requests, geometry, colour handling, history limits and the QR encoder. The QR tests decode what the encoder produces (finder patterns, format and version bits, Reed-Solomon syndromes, every version and error correction level) with a separate minimal decoder. A further package test checks that the pages have no inline scripts and that the manifest asks only for Salesforce hosts up front.
 
 To regenerate the icons: `node extension/tools/make-icons.mjs`.
+
+## Verified against a real org
+
+Besides the unit tests and the mocked-page smoke test, the extension was run against a real Salesforce scratch org (Developer Edition, API v68.0). Chromium (full headless mode) loaded it unpacked, a Playwright script logged in without exposing the session, and the side panel page was opened in a tab with the org's Account record page as its context. Results:
+
+| Check                                                                                                                                      | Result                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Detects the org's My Domain (`*.scratch.my.salesforce.com` from a `*.scratch.lightning.force.com` tab)                                     | Pass                                                                                                    |
+| Detects the record and shows its name, `Name (Account)`                                                                                    | Pass                                                                                                    |
+| Make a QR code, **Save to Salesforce**                                                                                                     | Pass. 9.3 KB PNG saved to the record.                                                                   |
+| **Capture visible tab**, **Save to Salesforce**                                                                                            | Pass. 1280 × 900 PNG, about 145 KB, saved to the record.                                                |
+| SOQL: both `ContentVersion` rows exist (`PathOnClient` ends `.png`, size matches) and each file has a `ContentDocumentLink` to the Account | Pass                                                                                                    |
+| Snippet `<img src="/sfc/servlet.shepherd/version/download/<id>">`                                                                          | Pass. HTTP 200, `image/png`, PNG signature, decodes to 512 × 512 in an `<img>` on the My Domain origin. |
+| No `sid` cookie, then **Save**                                                                                                             | Pass. Shows "No Salesforce session found for \<host\>. Log in to the org in a tab, then try again."     |
+| Rejected (expired) `sid`, then **Save**                                                                                                    | Pass. Shows "Salesforce rejected the session (401). Log in to the org in a tab and try again."          |
+| Console errors in the panel                                                                                                                | None, apart from the browser's own log line for the intended 401                                        |
+
+Two points to know:
+
+- **Capture needs `activeTab`.** Chrome grants it when you click the toolbar button. A headless run can't click it, so the capture check used a test-only copy of the extension with `<all_urls>` added. With the shipped manifest and no toolbar click, the panel shows its explanation and the **Allow capture on any tab** button. That path was also seen working against the real org.
+- **The snippet URL is relative on purpose.** It resolves on the org's own domain, which is where a rendered template runs. A `fetch()` of it from a Lightning page fails because the servlet redirects to the files host, which sends no CORS headers. An `<img>` is unaffected.
+
+The checks ran in the scratch org only, which was deleted afterwards. Screenshots from the run are not stored in the repository.
