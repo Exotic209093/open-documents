@@ -48,3 +48,8 @@
   display: inline-flex;
   align-items: center;
 }
+
+.od-parts {
+  border-left: 2px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
+  margin-left: 0.5rem;
+}

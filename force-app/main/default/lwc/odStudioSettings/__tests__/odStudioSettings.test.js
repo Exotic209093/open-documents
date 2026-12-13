@@ -90,7 +90,10 @@ describe("c-od-studio-settings", () => {
         Margin_mm__c: 15,
         File_Name_Pattern__c: "Quote-{{Name}}",
         Preferred_Renderer__c: "Native",
-        Active__c: true
+        Active__c: true,
+        Output_Format__c: "PDF",
+        Email_Subject__c: null,
+        Email_Body__c: null
       }
     });
     expect(savedHandler.mock.calls[0][0].detail.settings.pageSize).toBe(
@@ -123,5 +126,35 @@ describe("c-od-studio-settings", () => {
     expect(
       el.shadowRoot.querySelector(".od-settings-error").textContent
     ).toContain("Name too long");
+  });
+
+  it("saves the output format and e-mail defaults", async () => {
+    saveSettings.mockResolvedValue(undefined);
+    const el = mount();
+    await flush();
+    expect(field(el, "outputFormat").value).toBeUndefined();
+    field(el, "outputFormat").dispatchEvent(
+      new CustomEvent("change", { detail: { value: "DOCX" } })
+    );
+    field(el, "emailSubject").dispatchEvent(
+      new CustomEvent("change", { detail: { value: "Quote {{Name}}" } })
+    );
+    field(el, "emailBody").dispatchEvent(
+      new CustomEvent("change", { detail: { value: "<p>Attached.</p>" } })
+    );
+    await flush();
+    expect(el.shadowRoot.querySelector(".od-docx-note")).not.toBeNull();
+    expect(field(el, "fileNamePattern").fieldLevelHelp).toContain(".docx");
+    el.shadowRoot
+      .querySelector(".od-save-settings")
+      .dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(saveSettings.mock.calls[0][0].settings).toEqual(
+      expect.objectContaining({
+        Output_Format__c: "DOCX",
+        Email_Subject__c: "Quote {{Name}}",
+        Email_Body__c: "<p>Attached.</p>"
+      })
+    );
   });
 });

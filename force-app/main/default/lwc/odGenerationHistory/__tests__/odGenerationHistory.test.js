@@ -140,4 +140,36 @@ describe("c-od-generation-history", () => {
     await expect(handler()).resolves.toBe(true);
     expect(refreshApex).toHaveBeenCalledTimes(2);
   });
+
+  describe("small screens", () => {
+    afterEach(() => {
+      delete global.ResizeObserver;
+    });
+
+    it("stacks in a narrow column on desktop", async () => {
+      let callback;
+      global.ResizeObserver = class {
+        constructor(cb) {
+          callback = cb;
+        }
+        observe() {}
+        disconnect() {}
+      };
+      const el = createElement("c-od-generation-history", {
+        is: OdGenerationHistory
+      });
+      el.recordId = "001000000000001AAA";
+      document.body.appendChild(el);
+      getHistory.emit(ROWS);
+      await Promise.resolve();
+      expect(el.shadowRoot.querySelector("lightning-datatable")).not.toBeNull();
+      callback([{ contentRect: { width: 320 } }]);
+      await Promise.resolve();
+      expect(el.shadowRoot.querySelector("lightning-datatable")).toBeNull();
+      expect(el.shadowRoot.querySelector(".od-stacked")).not.toBeNull();
+      callback([{ contentRect: { width: 900 } }]);
+      await Promise.resolve();
+      expect(el.shadowRoot.querySelector("lightning-datatable")).not.toBeNull();
+    });
+  });
 });

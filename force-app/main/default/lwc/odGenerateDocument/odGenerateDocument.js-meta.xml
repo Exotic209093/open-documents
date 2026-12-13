@@ -4,7 +4,7 @@
     <isExposed>true</isExposed>
     <masterLabel>Generate Document</masterLabel>
     <description
-  >Pick a document template, preview the first page, generate a PDF and save it to the record's Files.</description>
+  >Pick a document template or pack, preview the first page, generate a PDF or Word file, save it to the record's Files and e-mail it.</description>
     <targets>
         <target>lightning__RecordPage</target>
         <target>lightning__RecordAction</target>

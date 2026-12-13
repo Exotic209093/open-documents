@@ -1,77 +1,75 @@
 <template>
   <div class="od-studio" onkeydown={handleKeydown} data-save-state={saveState}>
-    <div class="slds-page-header slds-m-bottom_small">
-      <div class="slds-page-header__row slds-wrap">
-        <div class="slds-page-header__col-title">
-          <div class="slds-media">
-            <div class="slds-media__figure">
-              <lightning-icon
-                icon-name="standard:template"
-                alternative-text=""
-              ></lightning-icon>
-            </div>
-            <div class="slds-media__body">
-              <p class="slds-page-header__name-meta">Document template</p>
-              <h1
-                class="od-title slds-page-header__title slds-truncate"
-                title={title}
-              >
-                {title}
-              </h1>
-              <p class="od-subtitle slds-text-body_small slds-text-color_weak">
-                {subtitle}
-              </p>
-              <template lwc:if={baseNote}>
-                <p class="od-base-note slds-text-body_small">{baseNote}</p>
-              </template>
-            </div>
-          </div>
-        </div>
-        <template lwc:if={templateId}>
-          <div
-            class="slds-page-header__col-actions slds-grid slds-grid_vertical-align-center slds-wrap"
+    <!-- The app page draws its own "Template Studio" header, so this is a slim toolbar. -->
+    <div
+      class="od-toolbar slds-grid slds-wrap slds-grid_vertical-align-center slds-grid_align-spread slds-m-bottom_small"
+    >
+      <div class="slds-col slds-grow slds-m-right_small">
+        <template lwc:if={template}>
+          <h2
+            class="od-title slds-text-heading_small slds-truncate"
+            title={title}
           >
-            <span
-              class="od-save-state slds-text-body_small slds-m-right_small"
-              aria-live="polite"
-            >
-              <lightning-icon
-                class="slds-m-right_xx-small"
-                icon-name={saveIcon}
-                variant={saveIconVariant}
-                size="xx-small"
-                alternative-text=""
-              ></lightning-icon>
-              {saveLabel}
-            </span>
-            <template lwc:if={isSaveError}>
-              <lightning-button
-                class="slds-m-right_x-small od-retry-save"
-                variant="base"
-                label="Retry"
-                onclick={handleRetrySave}
-              ></lightning-button>
-            </template>
-            <lightning-button-group>
-              <lightning-button
-                class="od-refresh-preview"
-                label="Refresh preview"
-                title="Refresh preview (Ctrl+Enter)"
-                icon-name="utility:refresh"
-                onclick={handleRefreshPreview}
-              ></lightning-button>
-              <lightning-button
-                class="od-publish"
-                variant="brand"
-                label={publishLabel}
-                title="Publish this draft so users generate with it"
-                disabled={publishDisabled}
-                onclick={handlePublish}
-              ></lightning-button>
-            </lightning-button-group>
-          </div>
+            {title}
+          </h2>
+          <p class="od-subtitle slds-text-body_small slds-text-color_weak">
+            {subtitle}
+          </p>
+          <template lwc:if={baseNote}>
+            <p class="od-base-note slds-text-body_small">{baseNote}</p>
+          </template>
         </template>
       </div>
+      <template lwc:if={templateId}>
+        <div
+          class="od-actions slds-grid slds-grid_vertical-align-center slds-wrap"
+        >
+          <span
+            class="od-save-state slds-text-body_small slds-m-right_small"
+            aria-live="polite"
+          >
+            <lightning-icon
+              class="slds-m-right_xx-small"
+              icon-name={saveIcon}
+              variant={saveIconVariant}
+              size="xx-small"
+              alternative-text=""
+            ></lightning-icon>
+            {saveLabel}
+          </span>
+          <template lwc:if={isSaveError}>
+            <lightning-button
+              class="slds-m-right_x-small od-retry-save"
+              variant="base"
+              label="Retry"
+              onclick={handleRetrySave}
+            ></lightning-button>
+          </template>
+          <c-od-studio-word-import
+            class="slds-m-right_x-small"
+            root-object={rootObject}
+            disabled={importing}
+            onimport={handleWordImport}
+          ></c-od-studio-word-import>
+          <lightning-button-group>
+            <lightning-button
+              class="od-refresh-preview"
+              label="Refresh preview"
+              title="Refresh preview (Ctrl+Enter)"
+              icon-name="utility:refresh"
+              onclick={handleRefreshPreview}
+            ></lightning-button>
+            <lightning-button
+              class="od-publish"
+              variant="brand"
+              label={publishLabel}
+              title="Publish this draft so users generate with it"
+              disabled={publishDisabled}
+              onclick={handlePublish}
+            ></lightning-button>
+          </lightning-button-group>
+        </div>
+      </template>
     </div>
 
     <div class="slds-grid slds-wrap slds-gutters_x-small">

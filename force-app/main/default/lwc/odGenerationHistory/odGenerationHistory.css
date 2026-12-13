@@ -1,0 +1,7 @@
+.od-stacked {
+  padding: 0 var(--slds-g-spacing-4, 1rem);
+}
+
+.od-file-link {
+  display: block;
+}

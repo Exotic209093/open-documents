@@ -1,0 +1,428 @@
+<template>
+  <lightning-card title="Set up Open Documents" icon-name="utility:setup">
+    <div slot="actions" class="slds-grid slds-grid_vertical-align-center">
+      <template lwc:if={status}>
+        <span
+          class="od-setup-progress slds-text-body_small slds-text-color_weak slds-m-right_small"
+          >{progressLabel}</span
+        >
+      </template>
+      <lightning-button-icon
+        class="od-setup-refresh slds-m-right_xx-small"
+        icon-name="utility:refresh"
+        variant="border-filled"
+        alternative-text="Check setup again"
+        title="Check setup again"
+        onclick={handleRefresh}
+      ></lightning-button-icon>
+      <lightning-button-icon
+        class="od-setup-toggle"
+        icon-name={toggleIcon}
+        variant="border-filled"
+        alternative-text={toggleLabel}
+        title={toggleLabel}
+        onclick={handleToggle}
+      ></lightning-button-icon>
+    </div>
+
+    <div class="slds-p-horizontal_medium slds-is-relative">
+      <template lwc:if={loading}>
+        <div class="od-setup-loading">
+          <lightning-spinner
+            alternative-text="Checking setup"
+            size="small"
+          ></lightning-spinner>
+        </div>
+      </template>
+      <template lwc:if={statusError}>
+        <p class="od-setup-error slds-text-color_weak" role="status">
+          Setup is for Open Documents admins. {statusError}
+        </p>
+      </template>
+
+      <template lwc:if={hasStatus}>
+        <div class="slds-grid slds-wrap slds-gutters_small">
+          <div
+            class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-m-bottom_small"
+          >
+            <lightning-vertical-navigation
+              class="od-setup-nav"
+              selected-item={activeStep}
+              onselect={handleStepSelect}
+              compact
+            >
+              <lightning-vertical-navigation-section label="Steps">
+                <template for:each={navItems} for:item="item">
+                  <lightning-vertical-navigation-item-icon
+                    key={item.key}
+                    label={item.navLabel}
+                    name={item.name}
+                    icon-name={item.iconName}
+                    data-state={item.state}
+                  ></lightning-vertical-navigation-item-icon>
+                </template>
+              </lightning-vertical-navigation-section>
+            </lightning-vertical-navigation>
+          </div>
+
+          <div
+            class="od-setup-step slds-col slds-size_1-of-1 slds-medium-size_2-of-3 slds-m-bottom_small"
+            data-step={activeStep}
+          >
+            <div
+              class="slds-grid slds-grid_vertical-align-center slds-m-bottom_small"
+            >
+              <h3 class="slds-text-heading_small slds-col">{stepHeading}</h3>
+              <span class={stepBadgeClass}>{stepStateLabel}</span>
+            </div>
+
+            <!-- 1. Permissions -->
+            <template lwc:if={isPermissions}>
+              <p class="od-access-summary slds-m-bottom_small">
+                {accessSummary}
+              </p>
+              <lightning-input
+                class="od-user-search"
+                type="search"
+                label="Find people"
+                placeholder="Name, username or e-mail"
+                value={searchTerm}
+                is-loading={searching}
+                onchange={handleSearch}
+              ></lightning-input>
+              <template lwc:if={searchError}>
+                <p
+                  class="slds-text-color_error slds-m-top_x-small"
+                  role="alert"
+                >
+                  {searchError}
+                </p>
+              </template>
+              <template lwc:if={noUsersFound}>
+                <p class="od-no-users slds-text-color_weak slds-m-top_x-small">
+                  No active users match.
+                </p>
+              </template>
+              <template lwc:if={hasUsers}>
+                <ul
+                  class="od-users slds-has-dividers_bottom-space slds-m-top_x-small"
+                >
+                  <template for:each={userRows} for:item="u">
+                    <li
+                      key={u.id}
+                      class="slds-item slds-grid slds-grid_vertical-align-center"
+                      data-user={u.id}
+                    >
+                      <lightning-input
+                        class="od-user-check"
+                        type="checkbox"
+                        variant="label-hidden"
+                        label={u.checkLabel}
+                        data-id={u.id}
+                        checked={u.checked}
+                        onchange={handleUserCheck}
+                      ></lightning-input>
+                      <div class="slds-col slds-truncate slds-m-left_x-small">
+                        <p class="slds-truncate">{u.name}</p>
+                        <p
+                          class="slds-text-body_small slds-text-color_weak slds-truncate"
+                        >
+                          {u.email}
+                        </p>
+                      </div>
+                      <template lwc:if={u.hasAdmin}>
+                        <span class="slds-badge slds-m-left_xx-small"
+                          >Admin</span
+                        >
+                      </template>
+                      <template lwc:if={u.hasUser}>
+                        <span
+                          class="slds-badge slds-badge_lightest slds-m-left_xx-small"
+                          >User</span
+                        >
+                      </template>
+                    </li>
+                  </template>
+                </ul>
+              </template>
+              <div
+                class="slds-grid slds-wrap slds-grid_vertical-align-center slds-m-top_small"
+              >
+                <span
+                  class="slds-text-body_small slds-text-color_weak slds-m-right_small"
+                  >{selectedLabel}</span
+                >
+                <lightning-button
+                  class="od-assign-user slds-m-right_x-small"
+                  label="Give User access"
+                  disabled={assignDisabled}
+                  onclick={handleAssignUser}
+                ></lightning-button>
+                <lightning-button
+                  class="od-assign-admin"
+                  label="Give Admin access"
+                  disabled={assignDisabled}
+                  onclick={handleAssignAdmin}
+                ></lightning-button>
+              </div>
+              <p
+                class="slds-text-body_small slds-text-color_weak slds-m-top_x-small"
+              >
+                Users generate and e-mail documents. Admins also design
+                templates, packs and settings.
+              </p>
+            </template>
+
+            <!-- 2. Branding -->
+            <template lwc:if={isBranding}>
+              <p class="slds-m-bottom_small">
+                Templates use your brand through the
+                <code>{brandTag}</code> tags. This is what they get now.
+              </p>
+              <div class="od-brand slds-box slds-m-bottom_small">
+                <div class="slds-media slds-media_center">
+                  <div class="slds-media__figure">
+                    <span
+                      class="od-swatch slds-box slds-box_xx-small"
+                      style={swatchStyle}
+                      title={brandColorLabel}
+                    ></span>
+                  </div>
+                  <div class="slds-media__body">
+                    <p class="od-brand-name slds-text-heading_small">
+                      <span style={swatchTextStyle}
+                        >{branding.companyName}</span
+                      >
+                    </p>
+                    <p class="slds-text-body_small slds-text-color_weak">
+                      {brandColorLabel} · {brandSourceLabel}
+                    </p>
+                  </div>
+                  <template lwc:if={hasLogo}>
+                    <div class="slds-media__figure slds-media__figure_reverse">
+                      <img
+                        class="od-brand-logo"
+                        src={branding.logoUrl}
+                        alt="Brand logo"
+                      />
+                    </div>
+                  </template>
+                </div>
+              </div>
+              <h4 class="slds-text-title_caps slds-m-bottom_x-small">
+                Overrides (optional)
+              </h4>
+              <div class="slds-grid slds-wrap slds-gutters_x-small">
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3">
+                  <lightning-input
+                    class="od-brand-color"
+                    type="color"
+                    label="Brand colour"
+                    data-field="brandPrimaryColor"
+                    value={brandForm.brandPrimaryColor}
+                    onchange={handleBrandField}
+                  ></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_2-of-3">
+                  <lightning-input
+                    class="od-brand-company"
+                    label="Company name"
+                    max-length="255"
+                    data-field="brandCompanyName"
+                    value={brandForm.brandCompanyName}
+                    onchange={handleBrandField}
+                  ></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1">
+                  <lightning-input
+                    class="od-brand-logo-url"
+                    label="Logo URL"
+                    placeholder="https://… or /resource/…"
+                    data-field="brandLogoUrl"
+                    value={brandForm.brandLogoUrl}
+                    onchange={handleBrandField}
+                  ></lightning-input>
+                </div>
+              </div>
+              <div class="slds-m-top_small">
+                <lightning-button
+                  class="od-save-branding"
+                  variant="brand"
+                  label="Save branding"
+                  disabled={isSaving}
+                  onclick={handleSaveBranding}
+                ></lightning-button>
+                <lightning-button
+                  class="od-clear-branding slds-m-left_x-small"
+                  variant="base"
+                  label="Use the theme instead"
+                  disabled={isSaving}
+                  onclick={handleClearBranding}
+                ></lightning-button>
+              </div>
+              <template lwc:if={brandingSaveState}>
+                <p
+                  class={brandingSaveState.className}
+                  role="status"
+                  data-deploy={brandingSaveState.state}
+                >
+                  {brandingSaveState.message}
+                </p>
+              </template>
+            </template>
+
+            <!-- 3. Rendering -->
+            <template lwc:if={isRendering}>
+              <p class="slds-m-bottom_small">
+                Documents render in the user's browser, with no setup. Flows,
+                batches and Agentforce render on the server with the basic
+                renderer, or with a hosted renderer for full fidelity.
+              </p>
+              <lightning-input
+                class="od-hosted"
+                type="toggle"
+                label="Use a hosted renderer for automation"
+                data-field="hostedEnabled"
+                checked={renderForm.hostedEnabled}
+                message-toggle-active="On"
+                message-toggle-inactive="Off"
+                onchange={handleRenderField}
+              ></lightning-input>
+              <lightning-input
+                class="od-named-credential slds-m-top_x-small"
+                label="Named Credential"
+                placeholder="Open_Documents_Renderer"
+                field-level-help="The API name of a Named Credential whose URL is your hosted renderer."
+                data-field="namedCredential"
+                value={renderForm.namedCredential}
+                disabled={hostedFieldsDisabled}
+                onchange={handleRenderField}
+              ></lightning-input>
+              <lightning-input
+                class="od-warn-fallback slds-m-top_x-small"
+                type="checkbox"
+                label="Warn when a document falls back to the basic renderer"
+                data-field="warnOnNativeFallback"
+                checked={renderForm.warnOnNativeFallback}
+                onchange={handleRenderField}
+              ></lightning-input>
+              <div class="slds-m-top_small">
+                <lightning-button
+                  class="od-save-rendering"
+                  variant="brand"
+                  label="Save rendering"
+                  disabled={isSaving}
+                  onclick={handleSaveRendering}
+                ></lightning-button>
+                <lightning-button
+                  class="od-test-connection slds-m-left_x-small"
+                  label="Test connection"
+                  icon-name="utility:connected_apps"
+                  disabled={testDisabled}
+                  onclick={handleTestConnection}
+                ></lightning-button>
+              </div>
+              <template lwc:if={testHint}>
+                <p
+                  class="slds-text-body_small slds-text-color_weak slds-m-top_x-small"
+                >
+                  {testHint}
+                </p>
+              </template>
+              <template lwc:if={testing}>
+                <p
+                  class="slds-text-body_small slds-text-color_weak slds-m-top_x-small"
+                >
+                  Testing…
+                </p>
+              </template>
+              <template lwc:if={testResult}>
+                <p class={testClass} role="status">{testResult.text}</p>
+              </template>
+              <template lwc:if={renderingSaveState}>
+                <p
+                  class={renderingSaveState.className}
+                  role="status"
+                  data-deploy={renderingSaveState.state}
+                >
+                  {renderingSaveState.message}
+                </p>
+              </template>
+            </template>
+
+            <!-- 4. Templates -->
+            <template lwc:if={isTemplates}>
+              <p class="od-templates-summary slds-m-bottom_small">
+                {templatesSummary}
+              </p>
+              <p class="slds-m-bottom_small">
+                The samples are a quote, a proposal, an account statement, a
+                letter and a case summary for Account, Contact, Opportunity and
+                Case. Change them in Template Studio or use them as a starting
+                point.
+              </p>
+              <lightning-button
+                class="od-setup-install"
+                variant="brand"
+                label={installLabel}
+                disabled={installing}
+                onclick={handleInstallSamples}
+              ></lightning-button>
+            </template>
+
+            <!-- 5. Generate action -->
+            <template lwc:if={isAction}>
+              <p class="slds-m-bottom_x-small">
+                The Generate Document action is ready on these objects. Page
+                layouts can't be changed from inside Salesforce code, so add it
+                to each layout your users work with:
+              </p>
+              <ol class="slds-list_ordered slds-m-bottom_small">
+                <li>Open the object's page layouts below.</li>
+                <li>
+                  Choose a layout, then Mobile &amp; Lightning Actions in the
+                  palette.
+                </li>
+                <li>
+                  Drag Generate Document into Salesforce Mobile and Lightning
+                  Experience Actions, then save.
+                </li>
+              </ol>
+              <ul class="od-action-objects slds-has-dividers_top-space">
+                <template for:each={actionObjects} for:item="o">
+                  <li
+                    key={o.apiName}
+                    class="slds-item slds-grid slds-grid_vertical-align-center"
+                  >
+                    <span class="slds-col">{o.label}</span>
+                    <a
+                      class="od-layout-link"
+                      href={o.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-object={o.apiName}
+                      >Page layouts</a
+                    >
+                  </li>
+                </template>
+              </ul>
+              <p
+                class="slds-text-body_small slds-text-color_weak slds-m-top_small"
+              >
+                Using Dynamic Actions on a Lightning record page? Add the action
+                in Lightning App Builder instead. For other objects, create a
+                Lightning Web Component quick action that uses
+                odGenerateDocument.
+              </p>
+              <template lwc:if={emailNote}>
+                <p class="od-email-note slds-text-body_small slds-m-top_small">
+                  {emailNote}
+                </p>
+              </template>
+            </template>
+          </div>
+        </div>
+      </template>
+    </div>
+  </lightning-card>
+</template>

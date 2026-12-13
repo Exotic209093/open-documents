@@ -6,9 +6,13 @@ import complete from "@salesforce/apex/ODGenerateController.complete";
 import completeUploaded from "@salesforce/apex/ODGenerateController.completeUploaded";
 import fail from "@salesforce/apex/ODGenerateController.fail";
 import generateNative from "@salesforce/apex/ODGenerateController.generateNative";
+import getPacks from "@salesforce/apex/ODGenerateController.getPacks";
+import preparePack from "@salesforce/apex/ODGenerateController.preparePack";
 import {
   loadEngine,
   renderPdf,
+  renderDocx,
+  mergePdfs,
   renderPngPages,
   engineInfo,
   uploadPdf,
@@ -37,6 +41,9 @@ jest.mock(
   () => ({
     loadEngine: jest.fn(),
     renderPdf: jest.fn(),
+    renderDocx: jest.fn(),
+    mergePdfs: jest.fn(),
+    importDocx: jest.fn(),
     renderSvgPages: jest.fn(),
     renderPngPages: jest.fn(),
     engineInfo: jest.fn(),
@@ -83,6 +90,26 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODGenerateController.generateNative",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODGenerateController.getPacks",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODGenerateController.preparePack",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODGenerateController.getEmailDefaults",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODGenerateController.emailDocument",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -170,6 +197,7 @@ describe("c-od-generate-document", () => {
       ...COMPLETE,
       generationId: "a02000000000009AAA"
     });
+    getPacks.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -530,6 +558,352 @@ describe("c-od-generate-document", () => {
     expect(fail).toHaveBeenCalledWith({
       generationId: PREPARED.generationId,
       error: "Cancelled: Closed before generating."
+    });
+  });
+
+  describe("Word output", () => {
+    const DOCX_BYTES = new Uint8Array([80, 75, 3, 4, 20]);
+
+    beforeEach(() => {
+      renderDocx.mockResolvedValue({
+        bytes: DOCX_BYTES,
+        ms: 40,
+        diagnostics: [],
+        warnings: []
+      });
+    });
+
+    it("defaults to the template's output format and saves a .docx", async () => {
+      getTemplates.mockResolvedValue([{ ...TEMPLATE, outputFormat: "DOCX" }]);
+      const el = mount();
+      await settle();
+
+      const format = $(el, "lightning-radio-group.od-format");
+      expect(format.value).toBe("DOCX");
+      expect($(el, "lightning-button.od-generate").label).toBe(
+        "Generate Word file"
+      );
+      // The preview stays PNG.
+      expect(renderPngPages).toHaveBeenCalled();
+
+      clickGenerate(el);
+      await settle();
+      expect(renderDocx).toHaveBeenCalledWith(PREPARED.merge.html, {
+        pageSize: "A4",
+        orientation: "Portrait",
+        marginMm: 15
+      });
+      expect(renderPdf).not.toHaveBeenCalled();
+      expect(complete).toHaveBeenCalledWith({
+        generationId: PREPARED.generationId,
+        fileName: "Quote-Acme.docx",
+        base64Pdf: "JVBERg==",
+        renderMs: 40,
+        pageCount: null
+      });
+      const root = $(el, ".od-root");
+      expect(root.dataset.odState).toBe("done");
+      expect(root.dataset.format).toBe("DOCX");
+      expect($(el, ".od-file-name").textContent).toContain("Quote-Acme.docx");
+      expect($(el, "lightning-icon.od-file-icon").iconName).toBe(
+        "doctype:word"
+      );
+      expect($(el, "lightning-radio-group.od-format")).toBeNull();
+    });
+
+    it("lets the user switch a PDF template to Word", async () => {
+      const el = mount();
+      await settle();
+      const format = $(el, "lightning-radio-group.od-format");
+      expect(format.value).toBe("PDF");
+      format.dispatchEvent(
+        new CustomEvent("change", { detail: { value: "DOCX" } })
+      );
+      await settle(1);
+      expect($(el, ".od-root").dataset.format).toBe("DOCX");
+      clickGenerate(el);
+      await settle();
+      expect(renderDocx).toHaveBeenCalled();
+      expect(complete.mock.calls[0][0].fileName).toBe("Quote-Acme.docx");
+    });
+
+    it("uploads Word files over 3 MB through the bridge", async () => {
+      const big = new Uint8Array(3 * 1024 * 1024 + 1);
+      renderDocx.mockResolvedValue({ bytes: big, ms: 300 });
+      uploadPdf.mockResolvedValue("068000000000003AAA");
+      getTemplates.mockResolvedValue([{ ...TEMPLATE, outputFormat: "DOCX" }]);
+      const el = mount();
+      await settle();
+      clickGenerate(el);
+      await settle();
+      expect(uploadPdf.mock.calls[0].slice(1)).toEqual([
+        "Quote-Acme.docx",
+        RECORD_ID
+      ]);
+      expect(completeUploaded).toHaveBeenCalledWith({
+        generationId: PREPARED.generationId,
+        contentVersionId: "068000000000003AAA",
+        renderMs: 300,
+        pageCount: null
+      });
+    });
+
+    it("explains that the basic renderer makes a PDF when Word was chosen", async () => {
+      loadEngine.mockRejectedValue(new Error("wasm blocked"));
+      getTemplates.mockResolvedValue([{ ...TEMPLATE, outputFormat: "DOCX" }]);
+      const el = mount();
+      await settle();
+      clickGenerate(el);
+      await settle();
+      expect(generateNative).toHaveBeenCalled();
+      expect($(el, ".od-fallback").textContent).toContain(
+        "the basic renderer makes PDFs only"
+      );
+      expect($(el, ".od-file-name").textContent).toContain("Quote-Acme.pdf");
+      expect($(el, ".od-root").dataset.odState).toBe("done");
+    });
+
+    it("keeps the chosen format when generating again", async () => {
+      const el = mount();
+      await settle();
+      $(el, "lightning-radio-group.od-format").dispatchEvent(
+        new CustomEvent("change", { detail: { value: "DOCX" } })
+      );
+      clickGenerate(el);
+      await settle();
+      $(el, "lightning-button.od-again").dispatchEvent(
+        new CustomEvent("click")
+      );
+      await settle();
+      expect($(el, "lightning-radio-group.od-format").value).toBe("DOCX");
+    });
+  });
+
+  describe("packs", () => {
+    const PACK = {
+      id: "a05000000000001AAA",
+      name: "Onboarding pack",
+      description: "Welcome letter and terms"
+    };
+    const PART = (n, html) => ({
+      ...PREPARED.merge,
+      html,
+      fileName: `Part-${n}.pdf`,
+      warnings: n === 2 ? ["Part two warning"] : [],
+      queryMs: 5,
+      mergeMs: 3
+    });
+    const PACK_PREPARED = {
+      generationId: "a02000000000005AAA",
+      fileName: "Onboarding-Acme.pdf",
+      parts: [PART(1, "<p>one</p>"), PART(2, "<p>two</p>")]
+    };
+    const JOINED = new Uint8Array([37, 80, 68, 70, 45, 49]);
+
+    beforeEach(() => {
+      getPacks.mockResolvedValue([PACK]);
+      preparePack.mockResolvedValue(PACK_PREPARED);
+      renderPdf
+        .mockResolvedValueOnce({
+          bytes: new Uint8Array([1]),
+          pageCount: 1,
+          ms: 11
+        })
+        .mockResolvedValueOnce({
+          bytes: new Uint8Array([2]),
+          pageCount: 3,
+          ms: 22
+        });
+      mergePdfs.mockResolvedValue(JOINED);
+    });
+
+    it("lists packs after templates and does not auto-select", async () => {
+      const el = mount();
+      await settle();
+      const picker = $(el, "lightning-combobox.od-template-picker");
+      expect(picker.options.map((o) => o.label)).toEqual([
+        "Quote",
+        "Pack: Onboarding pack"
+      ]);
+      expect(picker.label).toBe("Template or pack");
+      expect(prepare).not.toHaveBeenCalled();
+    });
+
+    it("renders each part, joins them and saves one PDF", async () => {
+      const el = mount();
+      await settle();
+      $(el, "lightning-combobox.od-template-picker").dispatchEvent(
+        new CustomEvent("change", { detail: { value: PACK.id } })
+      );
+      await settle();
+      expect(preparePack).toHaveBeenCalledWith({
+        packId: PACK.id,
+        recordId: RECORD_ID
+      });
+      expect(step(el, "merge").dataset.ms).toBe("16");
+      expect($(el, "lightning-radio-group.od-format")).toBeNull();
+      expect($(el, ".od-preview-area").textContent).toContain("Part 1, page 1");
+      expect($(el, "lightning-button.od-generate").label).toBe("Generate pack");
+
+      clickGenerate(el);
+      await settle();
+      expect(renderPdf.mock.calls.map((c) => c[0])).toEqual([
+        "<p>one</p>",
+        "<p>two</p>"
+      ]);
+      expect(mergePdfs).toHaveBeenCalledTimes(1);
+      expect(mergePdfs.mock.calls[0][0]).toEqual([
+        new Uint8Array([1]),
+        new Uint8Array([2])
+      ]);
+      expect(mergePdfs.mock.calls[0][1]).toBeTruthy();
+      expect(complete).toHaveBeenCalledWith({
+        generationId: PACK_PREPARED.generationId,
+        fileName: "Onboarding-Acme.pdf",
+        base64Pdf: "JVBERg==",
+        renderMs: expect.any(Number),
+        pageCount: 4
+      });
+      expect(complete.mock.calls[0][0].renderMs).toBeGreaterThanOrEqual(33);
+
+      const parts = $$(el, "[data-part]");
+      expect(parts).toHaveLength(2);
+      expect(parts[0].dataset.ms).toBe("11");
+      expect(parts[1].dataset.ms).toBe("22");
+      expect(parts[1].dataset.status).toBe("done");
+      expect(parts[0].textContent).toContain("Part-1");
+      expect(step(el, "render").dataset.status).toBe("done");
+      expect($(el, ".od-root").dataset.odState).toBe("done");
+      expect($(el, ".od-root").dataset.pages).toBe("4");
+      // part warnings are collected
+      $(el, ".od-warnings-toggle").click();
+      await settle(1);
+      expect($(el, ".od-warning-list").textContent).toContain(
+        "Part two warning"
+      );
+    });
+
+    it("stops with a clear error when a part fails to render", async () => {
+      renderPdf.mockReset();
+      renderPdf
+        .mockResolvedValueOnce({ bytes: new Uint8Array([1]), pageCount: 1 })
+        .mockRejectedValueOnce(new Error("bad table"));
+      const el = mount();
+      await settle();
+      $(el, "lightning-combobox.od-template-picker").dispatchEvent(
+        new CustomEvent("change", { detail: { value: PACK.id } })
+      );
+      await settle();
+      clickGenerate(el);
+      await settle();
+      expect(mergePdfs).not.toHaveBeenCalled();
+      expect(complete).not.toHaveBeenCalled();
+      expect($(el, ".od-generate-error").textContent).toContain(
+        "Part 2 (Part-2) could not be rendered: bad table"
+      );
+      expect(fail).toHaveBeenCalledWith({
+        generationId: PACK_PREPARED.generationId,
+        error: expect.stringContaining("Part 2")
+      });
+      expect($(el, ".od-root").dataset.odState).toBe("error");
+    });
+
+    it("needs the in-browser engine for packs", async () => {
+      loadEngine.mockRejectedValue(new Error("wasm blocked"));
+      const el = mount();
+      await settle();
+      $(el, "lightning-combobox.od-template-picker").dispatchEvent(
+        new CustomEvent("change", { detail: { value: PACK.id } })
+      );
+      await settle();
+      clickGenerate(el);
+      await settle();
+      expect(generateNative).not.toHaveBeenCalled();
+      expect($(el, ".od-generate-error").textContent).toContain(
+        "Packs are generated in this browser"
+      );
+    });
+
+    it("reports a join failure", async () => {
+      mergePdfs.mockRejectedValue(new Error("pdf-lib missing"));
+      const el = mount();
+      await settle();
+      $(el, "lightning-combobox.od-template-picker").dispatchEvent(
+        new CustomEvent("change", { detail: { value: PACK.id } })
+      );
+      await settle();
+      clickGenerate(el);
+      await settle();
+      expect($(el, ".od-generate-error").textContent).toContain(
+        "could not be joined into one PDF: pdf-lib missing"
+      );
+    });
+
+    it("rejects a pack with no usable parts", async () => {
+      preparePack.mockResolvedValue({ ...PACK_PREPARED, parts: [] });
+      const el = mount();
+      await settle();
+      $(el, "lightning-combobox.od-template-picker").dispatchEvent(
+        new CustomEvent("change", { detail: { value: PACK.id } })
+      );
+      await settle();
+      expect($(el, ".od-prepare-error").textContent).toContain(
+        "This pack has no templates the record can use."
+      );
+      expect(fail).toHaveBeenCalledWith({
+        generationId: PACK_PREPARED.generationId,
+        error: "The pack has no parts."
+      });
+    });
+
+    it("still lists templates when packs cannot load", async () => {
+      getPacks.mockRejectedValue(new Error("no access"));
+      const el = mount();
+      await settle();
+      expect($(el, ".od-templates-error")).toBeNull();
+      expect(prepare).toHaveBeenCalled();
+    });
+  });
+
+  describe("email", () => {
+    it("opens the composer after generating and shows the sent state", async () => {
+      const el = mount();
+      await settle();
+      expect($(el, "lightning-button.od-email")).toBeNull();
+      clickGenerate(el);
+      await settle();
+
+      $(el, "lightning-button.od-email").dispatchEvent(
+        new CustomEvent("click")
+      );
+      await settle(1);
+      const composer = $(el, "c-od-email-composer");
+      expect(composer).not.toBeNull();
+      expect(composer.generationId).toBe(COMPLETE.generationId);
+      expect(composer.fileName).toBe("Quote-Acme.pdf");
+      expect($(el, ".od-root").dataset.email).toBe("open");
+      expect($(el, "lightning-button.od-email")).toBeNull();
+
+      composer.dispatchEvent(
+        new CustomEvent("sent", { detail: { to: ["a@b.co"], cc: [] } })
+      );
+      await settle(1);
+      expect($(el, ".od-root").dataset.email).toBe("sent");
+    });
+
+    it("closes the composer on cancel", async () => {
+      const el = mount();
+      await settle();
+      clickGenerate(el);
+      await settle();
+      $(el, "lightning-button.od-email").dispatchEvent(
+        new CustomEvent("click")
+      );
+      await settle(1);
+      $(el, "c-od-email-composer").dispatchEvent(new CustomEvent("cancel"));
+      await settle(1);
+      expect($(el, "c-od-email-composer")).toBeNull();
+      expect($(el, "lightning-button.od-email")).not.toBeNull();
     });
   });
 });

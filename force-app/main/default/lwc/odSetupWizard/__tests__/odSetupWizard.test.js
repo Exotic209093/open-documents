@@ -1,0 +1,479 @@
+import { createElement } from "lwc";
+import OdSetupWizard, {
+  POLL_LIMIT,
+  POLL_MS,
+  SEARCH_DELAY_MS
+} from "c/odSetupWizard";
+import getStatus from "@salesforce/apex/ODSetupController.getStatus";
+import searchUsers from "@salesforce/apex/ODSetupController.searchUsers";
+import assignPermissionSet from "@salesforce/apex/ODSetupController.assignPermissionSet";
+import saveSettings from "@salesforce/apex/ODSetupController.saveSettings";
+import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymentStatus";
+import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
+import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
+
+jest.mock(
+  "@salesforce/apex/ODSetupController.getStatus",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.searchUsers",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.assignPermissionSet",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.saveSettings",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.getDeploymentStatus",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.testHostedConnection",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSampleInstaller.installSamples",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+
+const STATUS = {
+  adminCount: 1,
+  userCount: 0,
+  templateCount: 0,
+  hasSamples: false,
+  settings: {
+    hostedEnabled: false,
+    namedCredential: null,
+    warnOnNativeFallback: true,
+    brandPrimaryColor: null,
+    brandLogoUrl: null,
+    brandCompanyName: null
+  },
+  branding: {
+    primarycolor: "#0176d3",
+    textcolor: "#181818",
+    logourl: null,
+    companyname: "Northwind Traders"
+  },
+  emailDeliverability: true
+};
+
+const DONE_STATUS = {
+  ...STATUS,
+  adminCount: 2,
+  userCount: 5,
+  templateCount: 6,
+  hasSamples: true,
+  branding: { ...STATUS.branding, primarycolor: "#1b5e20" }
+};
+
+async function settle(times = 6) {
+  for (let i = 0; i < times; i++) {
+    // eslint-disable-next-line no-await-in-loop
+    await Promise.resolve();
+  }
+}
+
+async function mount() {
+  const el = createElement("c-od-setup-wizard", { is: OdSetupWizard });
+  document.body.appendChild(el);
+  await settle();
+  return el;
+}
+
+const $ = (el, sel) => el.shadowRoot.querySelector(sel);
+const $$ = (el, sel) => el.shadowRoot.querySelectorAll(sel);
+const click = (el, sel) => $(el, sel).dispatchEvent(new CustomEvent("click"));
+
+async function goTo(el, name) {
+  $(el, "lightning-vertical-navigation").dispatchEvent(
+    new CustomEvent("select", { detail: { name } })
+  );
+  await settle(1);
+}
+
+function setValue(el, sel, value) {
+  const input = $(el, sel);
+  input.value = value;
+  input.dispatchEvent(new CustomEvent("change"));
+}
+
+describe("c-od-setup-wizard", () => {
+  beforeEach(() => {
+    getStatus.mockResolvedValue(STATUS);
+  });
+
+  afterEach(() => {
+    while (document.body.firstChild) {
+      document.body.removeChild(document.body.firstChild);
+    }
+    jest.clearAllMocks();
+    jest.useRealTimers();
+  });
+
+  it("shows each step as done or not done and opens the first unfinished one", async () => {
+    const el = await mount();
+    const items = $$(el, "lightning-vertical-navigation-item-icon");
+    expect(Array.from(items).map((i) => i.dataset.state)).toEqual([
+      "todo",
+      "todo",
+      "done",
+      "todo",
+      "manual"
+    ]);
+    expect(items[2].iconName).toBe("utility:success");
+    expect($(el, ".od-setup-progress").textContent).toBe("1 of 4 done");
+    expect($(el, ".od-setup-step").dataset.step).toBe("permissions");
+    expect($(el, ".od-access-summary").textContent).toBe(
+      "1 admin and 0 users have Open Documents access."
+    );
+  });
+
+  it("collapses when every step is done and expands on request", async () => {
+    getStatus.mockResolvedValue(DONE_STATUS);
+    const el = await mount();
+    expect($(el, ".od-setup-progress").textContent).toBe("4 of 4 done");
+    expect($(el, "lightning-vertical-navigation")).toBeNull();
+    click(el, "lightning-button-icon.od-setup-toggle");
+    await settle(1);
+    expect($(el, "lightning-vertical-navigation")).not.toBeNull();
+  });
+
+  it("explains when the user can't run setup", async () => {
+    getStatus.mockRejectedValue({
+      body: { message: "You don't have access to ODSetupController." }
+    });
+    const el = await mount();
+    expect($(el, ".od-setup-error").textContent).toContain(
+      "Setup is for Open Documents admins."
+    );
+    expect($(el, "lightning-vertical-navigation")).toBeNull();
+  });
+
+  describe("permissions", () => {
+    const USERS = [
+      {
+        id: "005000000000001AAA",
+        name: "Ada Lovelace",
+        email: "ada@example.com",
+        hasAdmin: false,
+        hasUser: true
+      },
+      {
+        id: "005000000000002AAA",
+        name: "Alan Turing",
+        email: "alan@example.com",
+        hasAdmin: true,
+        hasUser: false
+      }
+    ];
+
+    it("searches after a pause and assigns the chosen permission set", async () => {
+      jest.useFakeTimers();
+      searchUsers.mockResolvedValue(USERS);
+      assignPermissionSet.mockResolvedValue(undefined);
+      const el = await mount();
+      const toast = jest.fn();
+      el.addEventListener("lightning__showtoast", toast);
+
+      setValue(el, "lightning-input.od-user-search", "a");
+      jest.advanceTimersByTime(SEARCH_DELAY_MS);
+      expect(searchUsers).not.toHaveBeenCalled();
+
+      setValue(el, "lightning-input.od-user-search", "al");
+      jest.advanceTimersByTime(SEARCH_DELAY_MS - 1);
+      expect(searchUsers).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(searchUsers).toHaveBeenCalledWith({ term: "al" });
+      await settle();
+
+      const rows = $$(el, "[data-user]");
+      expect(rows).toHaveLength(2);
+      expect(rows[1].textContent).toContain("Admin");
+      expect($(el, "lightning-button.od-assign-admin").disabled).toBe(true);
+
+      const check = $(el, "lightning-input.od-user-check");
+      check.checked = true;
+      check.dispatchEvent(new CustomEvent("change"));
+      await settle(1);
+      expect($(el, "lightning-button.od-assign-admin").disabled).toBe(false);
+
+      click(el, "lightning-button.od-assign-admin");
+      await settle();
+      expect(assignPermissionSet).toHaveBeenCalledWith({
+        userIds: ["005000000000001AAA"],
+        which: "Admin"
+      });
+      expect(toast.mock.calls[0][0].detail.message).toBe(
+        "1 user now has Open Documents Admin access."
+      );
+      expect(getStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports assignment errors", async () => {
+      jest.useFakeTimers();
+      searchUsers.mockResolvedValue(USERS);
+      assignPermissionSet.mockRejectedValue({
+        body: { message: "You need the Assign Permission Sets permission." }
+      });
+      const el = await mount();
+      const toast = jest.fn();
+      el.addEventListener("lightning__showtoast", toast);
+      setValue(el, "lightning-input.od-user-search", "ada");
+      jest.advanceTimersByTime(SEARCH_DELAY_MS);
+      await settle();
+      const check = $(el, "lightning-input.od-user-check");
+      check.checked = true;
+      check.dispatchEvent(new CustomEvent("change"));
+      await settle(1);
+      click(el, "lightning-button.od-assign-user");
+      await settle();
+      expect(toast.mock.calls[0][0].detail).toEqual(
+        expect.objectContaining({
+          title: "Access not given",
+          variant: "error"
+        })
+      );
+    });
+
+    it("says when nobody matches", async () => {
+      jest.useFakeTimers();
+      searchUsers.mockResolvedValue([]);
+      const el = await mount();
+      setValue(el, "lightning-input.od-user-search", "zz");
+      jest.advanceTimersByTime(SEARCH_DELAY_MS);
+      await settle();
+      expect($(el, ".od-no-users")).not.toBeNull();
+    });
+  });
+
+  describe("branding", () => {
+    it("shows the resolved branding with a sample swatch", async () => {
+      const el = await mount();
+      await goTo(el, "branding");
+      expect($(el, ".od-setup-step").dataset.step).toBe("branding");
+      expect($(el, ".od-swatch").getAttribute("style")).toContain(
+        "background-color: #0176d3"
+      );
+      expect($(el, ".od-brand-name").textContent).toContain(
+        "Northwind Traders"
+      );
+      expect($(el, ".od-brand").textContent).toContain("Salesforce defaults");
+    });
+
+    it("saves overrides and polls the deployment until it succeeds", async () => {
+      jest.useFakeTimers();
+      saveSettings.mockResolvedValue("0Af000000000001AAA");
+      getDeploymentStatus
+        .mockResolvedValueOnce("Pending")
+        .mockResolvedValueOnce("Succeeded");
+      const el = await mount();
+      await goTo(el, "branding");
+      setValue(el, "lightning-input.od-brand-color", "#1b5e20");
+      setValue(el, "lightning-input.od-brand-company", "  Northwind  ");
+      setValue(el, "lightning-input.od-brand-logo-url", "/resource/logo");
+      click(el, "lightning-button.od-save-branding");
+      await settle();
+      expect(saveSettings).toHaveBeenCalledWith({
+        values: {
+          brandPrimaryColor: "#1b5e20",
+          brandLogoUrl: "/resource/logo",
+          brandCompanyName: "Northwind"
+        }
+      });
+      expect(getDeploymentStatus).toHaveBeenCalledWith({
+        deploymentId: "0Af000000000001AAA"
+      });
+      expect($(el, "[data-deploy]").dataset.deploy).toBe("deploying");
+      expect($(el, "lightning-button.od-save-branding").disabled).toBe(true);
+
+      jest.advanceTimersByTime(POLL_MS);
+      await settle(10);
+      expect(getDeploymentStatus).toHaveBeenCalledTimes(2);
+      expect($(el, "[data-deploy]").dataset.deploy).toBe("done");
+      expect($(el, "[data-deploy]").textContent).toContain("Saved in");
+      expect(getStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows a failed deployment", async () => {
+      saveSettings.mockResolvedValue("0Af000000000001AAA");
+      getDeploymentStatus.mockResolvedValue("Failed: Invalid colour");
+      const el = await mount();
+      await goTo(el, "branding");
+      click(el, "lightning-button.od-clear-branding");
+      await settle(10);
+      expect(saveSettings).toHaveBeenCalledWith({
+        values: {
+          brandPrimaryColor: null,
+          brandLogoUrl: null,
+          brandCompanyName: null
+        }
+      });
+      expect($(el, "[data-deploy]").textContent).toBe(
+        "The settings were not saved: Invalid colour"
+      );
+    });
+
+    it("gives up polling after the limit", async () => {
+      jest.useFakeTimers();
+      saveSettings.mockResolvedValue("0Af000000000001AAA");
+      getDeploymentStatus.mockResolvedValue("Pending");
+      const el = await mount();
+      await goTo(el, "branding");
+      click(el, "lightning-button.od-save-branding");
+      await settle();
+      for (let i = 0; i < POLL_LIMIT; i++) {
+        jest.advanceTimersByTime(POLL_MS);
+        // eslint-disable-next-line no-await-in-loop
+        await settle(3);
+      }
+      expect(getDeploymentStatus).toHaveBeenCalledTimes(POLL_LIMIT);
+      expect($(el, "[data-deploy]").textContent).toContain(
+        "taking longer than usual"
+      );
+    });
+
+    it("checks the colour and logo before saving", async () => {
+      const el = await mount();
+      await goTo(el, "branding");
+      setValue(el, "lightning-input.od-brand-color", "blue");
+      click(el, "lightning-button.od-save-branding");
+      await settle(1);
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect($(el, "[data-deploy]").textContent).toContain("#1b5e20");
+      setValue(el, "lightning-input.od-brand-color", "");
+      setValue(el, "lightning-input.od-brand-logo-url", "http://x.test/a.png");
+      click(el, "lightning-button.od-save-branding");
+      await settle(1);
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect($(el, "[data-deploy]").textContent).toContain("https://");
+    });
+  });
+
+  describe("rendering", () => {
+    it("needs a Named Credential to switch the hosted renderer on", async () => {
+      const el = await mount();
+      await goTo(el, "rendering");
+      expect($(el, "lightning-input.od-named-credential").disabled).toBe(true);
+      expect($(el, "lightning-button.od-test-connection").disabled).toBe(true);
+      const toggle = $(el, "lightning-input.od-hosted");
+      toggle.checked = true;
+      toggle.dispatchEvent(new CustomEvent("change"));
+      await settle(1);
+      expect($(el, "lightning-input.od-named-credential").disabled).toBe(false);
+      click(el, "lightning-button.od-save-rendering");
+      await settle(1);
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect($(el, "[data-deploy]").textContent).toContain("Named Credential");
+    });
+
+    it("saves rendering settings", async () => {
+      saveSettings.mockResolvedValue("0Af000000000002AAA");
+      getDeploymentStatus.mockResolvedValue("Succeeded");
+      const el = await mount();
+      await goTo(el, "rendering");
+      const toggle = $(el, "lightning-input.od-hosted");
+      toggle.checked = true;
+      toggle.dispatchEvent(new CustomEvent("change"));
+      await settle(1);
+      setValue(el, "lightning-input.od-named-credential", "OD_Renderer");
+      click(el, "lightning-button.od-save-rendering");
+      await settle(10);
+      expect(saveSettings).toHaveBeenCalledWith({
+        values: {
+          hostedEnabled: true,
+          namedCredential: "OD_Renderer",
+          warnOnNativeFallback: true
+        }
+      });
+      expect($(el, "[data-deploy]").dataset.deploy).toBe("done");
+    });
+
+    it("tests the saved connection", async () => {
+      getStatus.mockResolvedValue({
+        ...STATUS,
+        settings: {
+          ...STATUS.settings,
+          hostedEnabled: true,
+          namedCredential: "OD_Renderer"
+        }
+      });
+      testHostedConnection.mockResolvedValue({
+        ok: true,
+        status: 200,
+        ms: 84,
+        message: "Docify 1.2.0"
+      });
+      const el = await mount();
+      await goTo(el, "rendering");
+      click(el, "lightning-button.od-test-connection");
+      await settle();
+      expect($(el, ".od-test-result").textContent).toBe(
+        "Connected in 84 ms: Docify 1.2.0"
+      );
+      expect($(el, ".od-test-result").classList).toContain(
+        "slds-text-color_success"
+      );
+
+      testHostedConnection.mockResolvedValue({
+        ok: false,
+        status: 401,
+        ms: 30,
+        message: "Unauthorized"
+      });
+      click(el, "lightning-button.od-test-connection");
+      await settle();
+      expect($(el, ".od-test-result").textContent).toBe(
+        "Not connected (HTTP 401): Unauthorized"
+      );
+    });
+  });
+
+  describe("templates and action", () => {
+    it("installs the samples and tells the home page", async () => {
+      installSamples.mockResolvedValue({ created: 6 });
+      const el = await mount();
+      const installed = jest.fn();
+      el.addEventListener("samplesinstalled", installed);
+      await goTo(el, "templates");
+      expect($(el, ".od-templates-summary").textContent).toBe(
+        "No templates yet."
+      );
+      click(el, "lightning-button.od-setup-install");
+      await settle();
+      expect(installSamples).toHaveBeenCalled();
+      expect(installed).toHaveBeenCalled();
+      expect(getStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it("links to Object Manager for each object", async () => {
+      getStatus.mockResolvedValue({ ...STATUS, emailDeliverability: false });
+      const el = await mount();
+      await goTo(el, "action");
+      const links = $$(el, "a.od-layout-link");
+      expect(Array.from(links).map((a) => a.dataset.object)).toEqual([
+        "Account",
+        "Contact",
+        "Opportunity",
+        "Case"
+      ]);
+      expect(links[0].getAttribute("href")).toBe(
+        "/lightning/setup/ObjectManager/Account/PageLayouts/view"
+      );
+      expect($(el, ".od-step-state").textContent).toBe("Check by hand");
+      expect($(el, ".od-email-note").textContent).toContain("deliverability");
+    });
+  });
+});

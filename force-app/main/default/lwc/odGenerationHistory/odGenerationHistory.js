@@ -5,9 +5,12 @@ import {
   unregisterRefreshHandler
 } from "lightning/refresh";
 import getHistory from "@salesforce/apex/ODGenerateController.getHistory";
+import FORM_FACTOR from "@salesforce/client/formFactor";
 import { formatMs, reduceError, rendererLabel } from "c/odUtils";
 
 export const HISTORY_LIMIT = 50;
+/** Below this width (narrow sidebars, phones) the table becomes a stacked list. */
+export const STACK_BELOW_PX = 480;
 
 const COLUMNS = [
   {
@@ -69,9 +72,11 @@ export default class OdGenerationHistory extends LightningElement {
   error;
   loaded = false;
   refreshing = false;
+  narrow = false;
 
   _wired;
   _refreshHandlerId;
+  _resizeObserver;
 
   @wire(getHistory, { recordId: "$recordId", limitSize: HISTORY_LIMIT })
   wiredHistory(result) {
@@ -88,7 +93,22 @@ export default class OdGenerationHistory extends LightningElement {
         fileUrl: row.contentDocumentId
           ? `/lightning/r/ContentDocument/${row.contentDocumentId}/view`
           : null,
-        fileLabel: row.contentDocumentId ? row.name || "Open file" : null
+        fileLabel: row.contentDocumentId ? row.name || "Open file" : null,
+        statusVariant:
+          row.status === "Failed"
+            ? "error"
+            : row.status === "Succeeded"
+              ? "success"
+              : "",
+        metaLine: [
+          rendererLabel(row.renderer),
+          row.durationMs === null || row.durationMs === undefined
+            ? ""
+            : formatMs(row.durationMs),
+          row.createdByName
+        ]
+          .filter(Boolean)
+          .join(" · ")
       }));
       this.error = null;
       this.loaded = true;
@@ -111,6 +131,30 @@ export default class OdGenerationHistory extends LightningElement {
     if (this._refreshHandlerId) {
       unregisterRefreshHandler(this._refreshHandlerId);
     }
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
+  }
+
+  renderedCallback() {
+    if (this._resizeObserver || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const box = this.refs && this.refs.box;
+    if (!box) {
+      return;
+    }
+    this._resizeObserver = new ResizeObserver((entries) => {
+      const width = entries[0] && entries[0].contentRect.width;
+      if (width) {
+        const narrow = width < STACK_BELOW_PX;
+        if (narrow !== this.narrow) {
+          this.narrow = narrow;
+        }
+      }
+    });
+    this._resizeObserver.observe(box);
   }
 
   refreshHandler() {
@@ -145,6 +189,19 @@ export default class OdGenerationHistory extends LightningElement {
 
   get hasRows() {
     return this.loaded && !this.error && this.rows.length > 0;
+  }
+
+  /** Phones and narrow columns get a stacked list instead of the table. */
+  get stacked() {
+    return FORM_FACTOR === "Small" || this.narrow;
+  }
+
+  get showTable() {
+    return this.hasRows && !this.stacked;
+  }
+
+  get showList() {
+    return this.hasRows && this.stacked;
   }
 
   get isEmpty() {

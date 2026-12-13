@@ -77,6 +77,7 @@ export default class OdGenerateDocument extends NavigationMixin(
   parts = [];
   emailOpen = false;
   emailSent = false;
+  joinMs = 0;
 
   prepared;
   preparing = false;
@@ -545,7 +546,10 @@ export default class OdGenerateDocument extends NavigationMixin(
       try {
         // Parts render one after another: the engine is single-threaded.
         // eslint-disable-next-line no-await-in-loop
-        const out = await renderPdf(sources[i].html, this.optionsFor(sources[i]));
+        const out = await renderPdf(
+          sources[i].html,
+          this.optionsFor(sources[i])
+        );
         if (!out || !out.bytes || !out.bytes.length) {
           throw new Error("the engine returned an empty PDF");
         }
@@ -597,13 +601,16 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   setPart(index, changes) {
-    this.parts = this.parts.map((p) =>
-      p.index === index ? { ...p, ...changes } : p
-    );
+    this.parts = this.parts.map((p) => {
+      return p.index === index ? { ...p, ...changes } : p;
+    });
   }
 
   /** Saves rendered bytes: base64 through Apex up to 3 MB, the upload bridge above that. */
-  async save(prepared, { bytes, fileName, format, renderMs, pageCount, clickedAt }) {
+  async save(
+    prepared,
+    { bytes, fileName, format, renderMs, pageCount, clickedAt }
+  ) {
     this.setStep("save", "running");
     // uploadPdf transfers the buffer to the bridge, so read the size first.
     const sizeBytes = bytes.length;
@@ -805,7 +812,9 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   get pickerPlaceholder() {
-    return this.packs.length ? "Choose a template or pack" : "Choose a template";
+    return this.packs.length
+      ? "Choose a template or pack"
+      : "Choose a template";
   }
 
   get selectedTemplate() {
@@ -1061,9 +1070,7 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   get canEmail() {
-    return (
-      this.hasFile && !!this.result.generationId && !this.emailOpen
-    );
+    return this.hasFile && !!this.result.generationId && !this.emailOpen;
   }
 
   get emailButtonLabel() {

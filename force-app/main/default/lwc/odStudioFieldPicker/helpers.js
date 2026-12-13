@@ -25,7 +25,8 @@ export const HELPER_GROUPS = [
       { label: "Currency", text: "{{currency Amount}}" },
       { label: "Percent", text: "{{percent Discount}}" },
       { label: "Image", text: "{{image Logo_Url__c}}" },
-      { label: "QR code", text: "{{qr Id}}" }
+      { label: "QR code", text: "{{qr Id}}" },
+      { label: "Barcode (Code 128)", text: "{{barcode Name}}" }
     ]
   },
   {

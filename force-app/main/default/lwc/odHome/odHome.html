@@ -1,41 +1,26 @@
 <template>
   <div class="od-home">
-    <div class="slds-page-header slds-m-bottom_medium">
-      <div class="slds-page-header__row">
-        <div class="slds-page-header__col-title">
-          <div class="slds-media">
-            <div class="slds-media__figure">
-              <lightning-icon
-                icon-name="standard:document"
-                alternative-text=""
-              ></lightning-icon>
-            </div>
-            <div class="slds-media__body">
-              <p class="slds-page-header__name-meta">Open Documents</p>
-              <h1 class="od-heading slds-page-header__title slds-truncate">
-                {heading}
-              </h1>
-            </div>
-          </div>
-        </div>
-        <div class="slds-page-header__col-actions">
-          <lightning-button-group>
-            <lightning-button
-              class="od-open-studio"
-              label="Template Studio"
-              icon-name="utility:edit_form"
-              onclick={handleOpenStudio}
-            ></lightning-button>
-            <lightning-button-icon
-              class="od-refresh"
-              icon-name="utility:refresh"
-              variant="border-filled"
-              alternative-text="Run checks again"
-              title="Run checks again"
-              onclick={handleRefresh}
-            ></lightning-button-icon>
-          </lightning-button-group>
-        </div>
+    <!-- The app page draws its own page header with the tab name, so this is only a toolbar. -->
+    <div
+      class="od-toolbar slds-grid slds-grid_align-end slds-grid_vertical-align-center slds-m-bottom_small"
+    >
+      <div>
+        <lightning-button-group>
+          <lightning-button
+            class="od-open-studio"
+            label="Template Studio"
+            icon-name="utility:edit_form"
+            onclick={handleOpenStudio}
+          ></lightning-button>
+          <lightning-button-icon
+            class="od-refresh"
+            icon-name="utility:refresh"
+            variant="border-filled"
+            alternative-text="Run checks again"
+            title="Run checks again"
+            onclick={handleRefresh}
+          ></lightning-button-icon>
+        </lightning-button-group>
       </div>
     </div>
 
@@ -104,7 +89,11 @@
       </div>
 
       <div class="slds-col slds-size_1-of-1 slds-large-size_7-of-12">
-        <lightning-card title="Usage" icon-name="utility:metrics">
+        <lightning-card
+          class="od-usage"
+          title={usageTitle}
+          icon-name="utility:metrics"
+        >
           <span slot="actions" class="slds-text-body_small slds-text-color_weak"
             >{windowLabel}</span
           >
@@ -235,6 +224,12 @@
           </div>
         </lightning-card>
       </div>
+    </div>
+
+    <div class="od-setup slds-m-bottom_medium">
+      <c-od-setup-wizard
+        onsamplesinstalled={handleSamplesInstalled}
+      ></c-od-setup-wizard>
     </div>
   </div>
 </template>

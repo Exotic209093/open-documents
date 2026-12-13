@@ -3,6 +3,7 @@ import OdHome from "c/odHome";
 import getMetrics from "@salesforce/apex/ODGenerateController.getMetrics";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
+import getStatus from "@salesforce/apex/ODSetupController.getStatus";
 import { loadEngine, engineInfo } from "c/odDocify";
 
 const mockNavigate = jest.fn();
@@ -47,6 +48,36 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODSampleInstaller.installSamples",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.getStatus",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.searchUsers",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.assignPermissionSet",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.saveSettings",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.getDeploymentStatus",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.testHostedConnection",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -112,9 +143,11 @@ describe("c-od-home", () => {
     const el = mount();
     await flush();
 
-    expect(el.shadowRoot.querySelector(".od-heading").textContent).toContain(
-      "Northwind Traders documents"
+    expect(el.shadowRoot.querySelector("lightning-card.od-usage").title).toBe(
+      "Usage in Northwind Traders"
     );
+    // The app page draws the page header; the component adds no second one.
+    expect(el.shadowRoot.querySelector(".slds-page-header")).toBeNull();
     ["access", "engine", "templates", "generated"].forEach((key) => {
       expect(check(el, key).dataset.status).toBe("done");
     });
@@ -209,8 +242,8 @@ describe("c-od-home", () => {
       "Open Documents User or Open Documents Admin permission set"
     );
     expect(el.shadowRoot.querySelector(".od-metrics-error")).not.toBeNull();
-    expect(el.shadowRoot.querySelector(".od-heading").textContent).toContain(
-      "Documents"
+    expect(el.shadowRoot.querySelector("lightning-card.od-usage").title).toBe(
+      "Usage"
     );
   });
 
@@ -256,5 +289,22 @@ describe("c-od-home", () => {
     expect(el.shadowRoot.querySelector(".od-docs").href).toContain(
       "github.com"
     );
+  });
+
+  it("shows the setup wizard and refreshes templates after it installs samples", async () => {
+    getStatus.mockResolvedValue({
+      adminCount: 1,
+      userCount: 0,
+      templateCount: 0
+    });
+    const el = createElement("c-od-home", { is: OdHome });
+    document.body.appendChild(el);
+    await Promise.resolve();
+    await Promise.resolve();
+    const wizard = el.shadowRoot.querySelector("c-od-setup-wizard");
+    expect(wizard).not.toBeNull();
+    const before = listTemplates.mock.calls.length;
+    wizard.dispatchEvent(new CustomEvent("samplesinstalled"));
+    expect(listTemplates.mock.calls.length).toBe(before + 1);
   });
 });

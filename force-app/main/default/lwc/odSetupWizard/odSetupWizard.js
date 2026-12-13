@@ -1,0 +1,699 @@
+import { LightningElement } from "lwc";
+import { ShowToastEvent } from "lightning/platformShowToastEvent";
+import getStatus from "@salesforce/apex/ODSetupController.getStatus";
+import searchUsers from "@salesforce/apex/ODSetupController.searchUsers";
+import assignPermissionSet from "@salesforce/apex/ODSetupController.assignPermissionSet";
+import saveSettings from "@salesforce/apex/ODSetupController.saveSettings";
+import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymentStatus";
+import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
+import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
+import { formatMs, now, objectLayoutsUrl, reduceError } from "c/odUtils";
+
+export const SEARCH_DELAY_MS = 300;
+export const POLL_MS = 1000;
+export const POLL_LIMIT = 90;
+
+/** Objects that ship with the Generate Document quick action. */
+export const ACTION_OBJECTS = [
+  { apiName: "Account", label: "Account" },
+  { apiName: "Contact", label: "Contact" },
+  { apiName: "Opportunity", label: "Opportunity" },
+  { apiName: "Case", label: "Case" }
+];
+
+const STEPS = [
+  { name: "permissions", label: "Permissions" },
+  { name: "branding", label: "Branding" },
+  { name: "rendering", label: "Rendering" },
+  { name: "templates", label: "Templates" },
+  { name: "action", label: "Generate action" }
+];
+
+const HEX = /^#[0-9a-f]{6}$/i;
+/** ODBranding's fallback colour; only compared against, never used for styling. */
+const SLDS_DEFAULT_BRAND = "#0176d3";
+
+/**
+ * Setup wizard on the Open Documents home page (docs/contracts.md, "Setup").
+ * Five steps: permissions, branding, rendering, templates and the Generate action.
+ * Each step shows done or not done from ODSetupController.getStatus.
+ */
+export default class OdSetupWizard extends LightningElement {
+  brandTag = "{{$Brand.*}}";
+  actionObjects = ACTION_OBJECTS.map((o) => ({
+    ...o,
+    url: objectLayoutsUrl(o.apiName)
+  }));
+
+  status;
+  statusError;
+  loading = true;
+  activeStep = "permissions";
+  collapsed = false;
+  _autoCollapsed = false;
+
+  // permissions
+  searchTerm = "";
+  users = [];
+  searching = false;
+  searchError;
+  selectedUserIds = [];
+  assigning = false;
+
+  // branding and rendering forms
+  brandForm = {};
+  renderForm = {};
+  savingSection;
+  deployState;
+  deployMessage;
+
+  // connection test
+  testing = false;
+  testResult;
+
+  // samples
+  installing = false;
+
+  _searchTimer;
+  _pollTimer;
+  _searchSeq = 0;
+
+  connectedCallback() {
+    this.loadStatus();
+  }
+
+  disconnectedCallback() {
+    clearTimeout(this._searchTimer);
+    clearTimeout(this._pollTimer);
+  }
+
+  async loadStatus() {
+    this.loading = true;
+    try {
+      const status = await getStatus();
+      this.status = status || {};
+      this.statusError = null;
+      this.resetForms();
+      if (!this._autoCollapsed) {
+        // Open on the first unfinished step; collapse when everything is done.
+        this._autoCollapsed = true;
+        const firstTodo = this.stepStates.find((s) => s.state === "todo");
+        if (firstTodo) {
+          this.activeStep = firstTodo.name;
+        } else {
+          this.collapsed = true;
+        }
+      }
+    } catch (error) {
+      this.status = null;
+      this.statusError = reduceError(error);
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  resetForms() {
+    const s = (this.status && this.status.settings) || {};
+    this.brandForm = {
+      brandPrimaryColor: s.brandPrimaryColor || "",
+      brandLogoUrl: s.brandLogoUrl || "",
+      brandCompanyName: s.brandCompanyName || ""
+    };
+    this.renderForm = {
+      hostedEnabled: !!s.hostedEnabled,
+      namedCredential: s.namedCredential || "",
+      warnOnNativeFallback: !!s.warnOnNativeFallback
+    };
+  }
+
+  // ---------- navigation ----------
+
+  handleStepSelect(event) {
+    this.activeStep = event.detail.name;
+  }
+
+  handleToggle() {
+    this.collapsed = !this.collapsed;
+  }
+
+  handleRefresh() {
+    this.loadStatus();
+  }
+
+  // ---------- step 1: permissions ----------
+
+  handleSearch(event) {
+    this.searchTerm = event.target.value || "";
+    clearTimeout(this._searchTimer);
+    if (this.searchTerm.trim().length < 2) {
+      this.users = [];
+      this.searchError = null;
+      return;
+    }
+    // eslint-disable-next-line @lwc/lwc/no-async-operation
+    this._searchTimer = setTimeout(() => this.runSearch(), SEARCH_DELAY_MS);
+  }
+
+  async runSearch() {
+    const term = this.searchTerm.trim();
+    const seq = ++this._searchSeq;
+    this.searching = true;
+    try {
+      const rows = (await searchUsers({ term })) || [];
+      if (seq !== this._searchSeq) {
+        return;
+      }
+      this.users = rows;
+      this.searchError = null;
+      const ids = new Set(rows.map((u) => u.id));
+      this.selectedUserIds = this.selectedUserIds.filter((id) => ids.has(id));
+    } catch (error) {
+      if (seq === this._searchSeq) {
+        this.users = [];
+        this.searchError = reduceError(error);
+      }
+    } finally {
+      if (seq === this._searchSeq) {
+        this.searching = false;
+      }
+    }
+  }
+
+  handleUserCheck(event) {
+    const id = event.target.dataset.id;
+    const checked = event.target.checked;
+    const rest = this.selectedUserIds.filter((x) => x !== id);
+    this.selectedUserIds = checked ? [...rest, id] : rest;
+  }
+
+  handleAssignAdmin() {
+    this.assign("Admin");
+  }
+
+  handleAssignUser() {
+    this.assign("User");
+  }
+
+  async assign(which) {
+    const userIds = [...this.selectedUserIds];
+    if (!userIds.length) {
+      return;
+    }
+    this.assigning = true;
+    try {
+      await assignPermissionSet({ userIds, which });
+      const n = userIds.length;
+      this.toast(
+        "Access given",
+        `${n} user${n === 1 ? "" : "s"} now ${n === 1 ? "has" : "have"} Open Documents ${which} access.`,
+        "success"
+      );
+      this.selectedUserIds = [];
+      await Promise.all([this.runSearch(), this.loadStatus()]);
+    } catch (error) {
+      this.toast("Access not given", reduceError(error), "error");
+    } finally {
+      this.assigning = false;
+    }
+  }
+
+  // ---------- steps 2 and 3: settings ----------
+
+  handleBrandField(event) {
+    const field = event.target.dataset.field;
+    this.brandForm = { ...this.brandForm, [field]: event.target.value };
+  }
+
+  handleRenderField(event) {
+    const field = event.target.dataset.field;
+    const value =
+      event.target.type === "toggle" || event.target.type === "checkbox"
+        ? event.target.checked
+        : event.target.value;
+    this.renderForm = { ...this.renderForm, [field]: value };
+    this.testResult = null;
+  }
+
+  handleSaveBranding() {
+    const f = this.brandForm;
+    const color = String(f.brandPrimaryColor || "").trim();
+    if (color && !HEX.test(color)) {
+      this.deployState = "error";
+      this.savingSection = "branding";
+      this.deployMessage = "Use a colour like #1b5e20.";
+      return;
+    }
+    const logo = String(f.brandLogoUrl || "").trim();
+    if (logo && !/^(https:\/\/|\/)/i.test(logo)) {
+      this.deployState = "error";
+      this.savingSection = "branding";
+      this.deployMessage =
+        "Use an https:// address or a Salesforce path that starts with /.";
+      return;
+    }
+    this.save("branding", {
+      brandPrimaryColor: color || null,
+      brandLogoUrl: logo || null,
+      brandCompanyName: String(f.brandCompanyName || "").trim() || null
+    });
+  }
+
+  handleClearBranding() {
+    this.brandForm = {
+      brandPrimaryColor: "",
+      brandLogoUrl: "",
+      brandCompanyName: ""
+    };
+    this.save("branding", {
+      brandPrimaryColor: null,
+      brandLogoUrl: null,
+      brandCompanyName: null
+    });
+  }
+
+  handleSaveRendering() {
+    const f = this.renderForm;
+    const nc = String(f.namedCredential || "").trim();
+    if (f.hostedEnabled && !nc) {
+      this.deployState = "error";
+      this.savingSection = "rendering";
+      this.deployMessage =
+        "Enter the Named Credential that points at your hosted renderer.";
+      return;
+    }
+    if (nc && !/^[A-Za-z][A-Za-z0-9_]*$/.test(nc)) {
+      this.deployState = "error";
+      this.savingSection = "rendering";
+      this.deployMessage =
+        "Use the Named Credential's API name: letters, numbers and underscores.";
+      return;
+    }
+    this.save("rendering", {
+      hostedEnabled: !!f.hostedEnabled,
+      namedCredential: nc || null,
+      warnOnNativeFallback: !!f.warnOnNativeFallback
+    });
+  }
+
+  /**
+   * Saves Document_Settings.Default through a metadata deployment and polls until it
+   * finishes. Custom metadata changes take a few seconds to deploy.
+   */
+  async save(section, values) {
+    clearTimeout(this._pollTimer);
+    this.savingSection = section;
+    this.deployState = "saving";
+    this.deployMessage = "Saving…";
+    const started = now();
+    try {
+      const deploymentId = await saveSettings({ values });
+      this.deployState = "deploying";
+      this.deployMessage = "Deploying the settings…";
+      await this.poll(deploymentId, started, 0);
+    } catch (error) {
+      this.deployState = "error";
+      this.deployMessage = `The settings were not saved: ${reduceError(error)}`;
+    }
+  }
+
+  poll(deploymentId, started, attempt) {
+    return new Promise((resolve) => {
+      const tick = async (n) => {
+        let result;
+        try {
+          result = await getDeploymentStatus({ deploymentId });
+        } catch (error) {
+          result = `Failed: ${reduceError(error)}`;
+        }
+        const text = String(result || "Pending");
+        if (text === "Succeeded") {
+          this.deployState = "done";
+          this.deployMessage = `Saved in ${formatMs(now() - started)}.`;
+          await this.loadStatus();
+          resolve();
+        } else if (text.startsWith("Failed")) {
+          this.deployState = "error";
+          this.deployMessage = `The settings were not saved: ${text.replace(/^Failed:?\s*/, "") || "the deployment failed."}`;
+          resolve();
+        } else if (n + 1 >= POLL_LIMIT) {
+          this.deployState = "error";
+          this.deployMessage =
+            "The deployment is taking longer than usual. Check Deployment Status in Setup, then refresh.";
+          resolve();
+        } else {
+          // eslint-disable-next-line @lwc/lwc/no-async-operation
+          this._pollTimer = setTimeout(() => tick(n + 1), POLL_MS);
+        }
+      };
+      tick(attempt);
+    });
+  }
+
+  async handleTestConnection() {
+    this.testing = true;
+    this.testResult = null;
+    try {
+      const r = (await testHostedConnection()) || {};
+      this.testResult = {
+        ok: !!r.ok,
+        text: r.ok
+          ? `Connected in ${formatMs(r.ms)}${r.message ? `: ${r.message}` : "."}`
+          : `Not connected${r.status ? ` (HTTP ${r.status})` : ""}: ${r.message || "no response."}`
+      };
+    } catch (error) {
+      this.testResult = {
+        ok: false,
+        text: `Not connected: ${reduceError(error)}`
+      };
+    } finally {
+      this.testing = false;
+    }
+  }
+
+  // ---------- step 4: templates ----------
+
+  async handleInstallSamples() {
+    this.installing = true;
+    try {
+      const result = await installSamples();
+      const n = Number(result && result.created) || 0;
+      this.toast(
+        n ? "Sample templates installed" : "Samples already installed",
+        n
+          ? `${n} sample template${n === 1 ? " is" : "s are"} ready in Template Studio.`
+          : "Every sample template already exists.",
+        "success"
+      );
+      await this.loadStatus();
+      this.dispatchEvent(new CustomEvent("samplesinstalled"));
+    } catch (error) {
+      this.toast("Samples could not be installed", reduceError(error), "error");
+    } finally {
+      this.installing = false;
+    }
+  }
+
+  toast(title, message, variant) {
+    this.dispatchEvent(new ShowToastEvent({ title, message, variant }));
+  }
+
+  // ---------- state ----------
+
+  get counts() {
+    const s = this.status || {};
+    return {
+      admins: Number(s.adminCount) || 0,
+      users: Number(s.userCount) || 0,
+      templates: Number(s.templateCount) || 0
+    };
+  }
+
+  get settings() {
+    return (this.status && this.status.settings) || {};
+  }
+
+  /**
+   * ODBranding.get() values. Accepts camelCase or lower-case keys (Brand.toMap()).
+   * Without a `source` key, the source is inferred: overrides saved here, else a
+   * colour that differs from the SLDS default means a custom theme was found.
+   */
+  get branding() {
+    const raw = (this.status && this.status.branding) || {};
+    const read = (key) => {
+      return raw[key] !== undefined ? raw[key] : raw[key.toLowerCase()];
+    };
+    const s = this.settings;
+    let source = read("source");
+    if (!source) {
+      if (s.brandPrimaryColor || s.brandLogoUrl || s.brandCompanyName) {
+        source = "settings";
+      } else {
+        const color = String(read("primaryColor") || "").toLowerCase();
+        source = color && color !== SLDS_DEFAULT_BRAND ? "theme" : "default";
+      }
+    }
+    return {
+      primaryColor: read("primaryColor"),
+      textColor: read("textColor"),
+      logoUrl: read("logoUrl"),
+      companyName: read("companyName"),
+      source
+    };
+  }
+
+  /** done | todo | manual for each step. */
+  get stepStates() {
+    const c = this.counts;
+    const s = this.settings;
+    const b = this.branding;
+    const state = {
+      permissions: c.admins > 0 && c.admins + c.users > 1,
+      branding: !!b.source && b.source !== "default",
+      rendering: !s.hostedEnabled || !!s.namedCredential,
+      templates: c.templates > 0 || !!(this.status && this.status.hasSamples)
+    };
+    return STEPS.map((step) => ({
+      ...step,
+      state:
+        step.name === "action" ? "manual" : state[step.name] ? "done" : "todo"
+    }));
+  }
+
+  get navItems() {
+    return this.stepStates.map((s, index) => {
+      let iconName = "utility:routing_offline";
+      let stateLabel = "Not done";
+      if (s.state === "done") {
+        iconName = "utility:success";
+        stateLabel = "Done";
+      } else if (s.state === "manual") {
+        iconName = "utility:touch_action";
+        stateLabel = "Check by hand";
+      }
+      return {
+        ...s,
+        key: s.name,
+        navLabel: `${index + 1}. ${s.label}`,
+        iconName,
+        stateLabel
+      };
+    });
+  }
+
+  get doneCount() {
+    return this.stepStates.filter((s) => s.state === "done").length;
+  }
+
+  get trackedCount() {
+    return this.stepStates.filter((s) => s.state !== "manual").length;
+  }
+
+  get progressLabel() {
+    return `${this.doneCount} of ${this.trackedCount} done`;
+  }
+
+  get currentStep() {
+    return this.navItems.find((s) => s.name === this.activeStep);
+  }
+
+  get stepHeading() {
+    const s = this.currentStep;
+    return s ? s.navLabel : "";
+  }
+
+  get stepStateLabel() {
+    const s = this.currentStep;
+    return s ? s.stateLabel : "";
+  }
+
+  get stepBadgeClass() {
+    const s = this.currentStep;
+    if (s && s.state === "done") {
+      return "od-step-state slds-badge slds-theme_success";
+    }
+    return "od-step-state slds-badge";
+  }
+
+  get isPermissions() {
+    return this.activeStep === "permissions";
+  }
+
+  get isBranding() {
+    return this.activeStep === "branding";
+  }
+
+  get isRendering() {
+    return this.activeStep === "rendering";
+  }
+
+  get isTemplates() {
+    return this.activeStep === "templates";
+  }
+
+  get isAction() {
+    return this.activeStep === "action";
+  }
+
+  get hasStatus() {
+    return !!this.status && !this.collapsed;
+  }
+
+  get toggleIcon() {
+    return this.collapsed ? "utility:chevrondown" : "utility:chevronup";
+  }
+
+  get toggleLabel() {
+    return this.collapsed ? "Show setup steps" : "Hide setup steps";
+  }
+
+  // permissions view
+
+  get accessSummary() {
+    const c = this.counts;
+    return `${c.admins} admin${c.admins === 1 ? "" : "s"} and ${c.users} user${c.users === 1 ? "" : "s"} have Open Documents access.`;
+  }
+
+  get userRows() {
+    const selected = new Set(this.selectedUserIds);
+    return this.users.map((u) => ({
+      ...u,
+      checked: selected.has(u.id),
+      checkLabel: `Select ${u.name}`
+    }));
+  }
+
+  get hasUsers() {
+    return this.users.length > 0;
+  }
+
+  get noUsersFound() {
+    return (
+      !this.searching &&
+      !this.searchError &&
+      this.searchTerm.trim().length >= 2 &&
+      this.users.length === 0
+    );
+  }
+
+  get assignDisabled() {
+    return this.assigning || this.selectedUserIds.length === 0;
+  }
+
+  get selectedLabel() {
+    const n = this.selectedUserIds.length;
+    return n ? `${n} selected` : "Select people to give them access";
+  }
+
+  // branding view
+
+  get swatchStyle() {
+    const b = this.branding;
+    // The sample shows the org's own resolved brand values, not package colours.
+    return HEX.test(b.primaryColor || "")
+      ? `background-color: ${b.primaryColor}`
+      : "";
+  }
+
+  get swatchTextStyle() {
+    const b = this.branding;
+    return HEX.test(b.textColor || "") ? `color: ${b.textColor}` : "";
+  }
+
+  get brandSourceLabel() {
+    switch (this.branding.source) {
+      case "settings":
+        return "From the overrides below";
+      case "theme":
+        return "From your org's Lightning theme";
+      default:
+        return "Salesforce defaults: no theme or overrides found";
+    }
+  }
+
+  get brandColorLabel() {
+    return this.branding.primaryColor || "";
+  }
+
+  get hasLogo() {
+    return !!this.branding.logoUrl;
+  }
+
+  // rendering view
+
+  get hostedFieldsDisabled() {
+    return !this.renderForm.hostedEnabled;
+  }
+
+  get testDisabled() {
+    return (
+      this.testing ||
+      !this.settings.hostedEnabled ||
+      !this.settings.namedCredential
+    );
+  }
+
+  get testHint() {
+    return this.testDisabled && !this.testing
+      ? "Save a Named Credential with the hosted renderer switched on to test it."
+      : "";
+  }
+
+  get testClass() {
+    if (!this.testResult) {
+      return "";
+    }
+    return this.testResult.ok
+      ? "od-test-result slds-text-color_success slds-m-top_x-small"
+      : "od-test-result slds-text-color_error slds-m-top_x-small";
+  }
+
+  // deployment status per section
+
+  get isSaving() {
+    return this.deployState === "saving" || this.deployState === "deploying";
+  }
+
+  get brandingSaveState() {
+    return this.savingSection === "branding" ? this.deployView : null;
+  }
+
+  get renderingSaveState() {
+    return this.savingSection === "rendering" ? this.deployView : null;
+  }
+
+  get deployView() {
+    if (!this.deployState) {
+      return null;
+    }
+    return {
+      busy: this.isSaving,
+      message: this.deployMessage,
+      className:
+        this.deployState === "error"
+          ? "od-deploy slds-text-color_error slds-m-top_x-small"
+          : "od-deploy slds-text-color_weak slds-m-top_x-small",
+      state: this.deployState
+    };
+  }
+
+  // templates view
+
+  get templatesSummary() {
+    const n = this.counts.templates;
+    return n
+      ? `${n} template${n === 1 ? "" : "s"} in Template Studio${this.status.hasSamples ? ", including the samples" : ""}.`
+      : "No templates yet.";
+  }
+
+  get installLabel() {
+    return this.status && this.status.hasSamples
+      ? "Install missing samples"
+      : "Install sample templates";
+  }
+
+  get emailNote() {
+    return this.status && this.status.emailDeliverability === false
+      ? "E-mail deliverability is off in this org, so users can't e-mail documents yet. An admin can change it in Setup, Deliverability."
+      : "";
+  }
+}

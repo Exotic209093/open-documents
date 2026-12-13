@@ -8,7 +8,9 @@ import getTemplate from "@salesforce/apex/ODTemplateController.getTemplate";
 import saveDraft from "@salesforce/apex/ODTemplateController.saveDraft";
 import publish from "@salesforce/apex/ODTemplateController.publish";
 import validate from "@salesforce/apex/ODTemplateController.validate";
-import { pick, reduceError } from "c/odUtils";
+import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
+import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
+import { formatMs, normalizeFormat, now, pick, reduceError } from "c/odUtils";
 
 export const AUTOSAVE_MS = 1500;
 export const VALIDATE_MS = 500;
@@ -36,6 +38,11 @@ export function normalizeTemplate(t, fallbackId) {
     preferredRenderer:
       pick(src, ["Preferred_Renderer__c", "preferredRenderer"]) || "Auto",
     active: !!pick(src, ["Active__c", "active"]),
+    outputFormat: normalizeFormat(
+      pick(src, ["Output_Format__c", "outputFormat"])
+    ),
+    emailSubject: pick(src, ["Email_Subject__c", "emailSubject"]) || "",
+    emailBody: pick(src, ["Email_Body__c", "emailBody"]) || "",
     activeVersionId: pick(src, ["Active_Version__c", "activeVersionId"])
   };
 }
@@ -61,6 +68,7 @@ export default class OdTemplateStudio extends LightningElement {
   errors = [];
   validationWarnings = [];
   publishing = false;
+  importing = false;
   pageSettings = {};
   /** Version whose body is loaded when the template has no draft (getTemplate returns draft: null). */
   baseVersionId;
@@ -363,6 +371,99 @@ export default class OdTemplateStudio extends LightningElement {
     }
   }
 
+  // ---------- Word import ----------
+
+  /**
+   * Replaces the draft with an imported Word document (odStudioWordImport `import` event),
+   * saves it, applies the document's page settings if asked, then stores the original
+   * .docx on the draft version.
+   */
+  async handleWordImport(event) {
+    const d = event.detail || {};
+    if (!this.templateId || this.importing) {
+      return;
+    }
+    this.importing = true;
+    const started = now();
+    const notes = [];
+    try {
+      this.bodyHtml = d.html || "";
+      this.css = d.css || "";
+      this.baseLoaded = false;
+      this.saveState = "dirty";
+      const draftId = await this.saveNow();
+      if (this.saveState === "error" || !draftId) {
+        throw new Error(`The draft could not be saved: ${this.saveError}`);
+      }
+      this.validateNow();
+      const page = d.pageSettings;
+      if (page) {
+        await this.applyImportedPageSettings(page, notes);
+      }
+      if (d.base64Docx) {
+        try {
+          await saveSourceDocx({
+            versionId: draftId,
+            fileName: d.fileName,
+            base64Docx: d.base64Docx
+          });
+        } catch (error) {
+          notes.push(
+            `The original Word file was not stored: ${reduceError(error)}`
+          );
+        }
+      } else if (d.fileName) {
+        notes.push(
+          "The original Word file is over 3 MB, so it was not stored."
+        );
+      }
+      const n = d.tagCount || 0;
+      this.toast(
+        "Word document imported",
+        [
+          `${d.fileName} is now the draft (${n} merge field${n === 1 ? "" : "s"}, converted in ${formatMs(d.importMs)}, saved in ${formatMs(now() - started)}).`,
+          ...notes
+        ].join(" "),
+        notes.length ? "warning" : "success"
+      );
+    } catch (error) {
+      this.toast("Import not saved", reduceError(error), "error");
+    } finally {
+      this.importing = false;
+    }
+  }
+
+  async applyImportedPageSettings(page, notes) {
+    const settings = {};
+    if (page.pageSize) {
+      settings.Page_Size__c = page.pageSize;
+    }
+    if (page.orientation) {
+      settings.Orientation__c = page.orientation;
+    }
+    if (page.marginMm !== null && page.marginMm !== undefined) {
+      settings.Margin_mm__c = page.marginMm;
+    }
+    if (!Object.keys(settings).length) {
+      return;
+    }
+    try {
+      await saveSettings({ templateId: this.templateId, settings });
+      const next = {
+        pageSize: page.pageSize || this.pageSettings.pageSize,
+        orientation: page.orientation || this.pageSettings.orientation,
+        marginMm:
+          page.marginMm !== null && page.marginMm !== undefined
+            ? page.marginMm
+            : this.pageSettings.marginMm
+      };
+      this.pageSettings = next;
+      this.template = { ...this.template, ...next };
+    } catch (error) {
+      notes.push(`Page settings were not changed: ${reduceError(error)}`);
+    }
+  }
+
   // ---------- publish ----------
 
   async handlePublish() {
@@ -450,7 +551,7 @@ export default class OdTemplateStudio extends LightningElement {
   }
 
   get title() {
-    return this.template ? this.template.name : "Template Studio";
+    return this.template ? this.template.name : "";
   }
 
   get subtitle() {

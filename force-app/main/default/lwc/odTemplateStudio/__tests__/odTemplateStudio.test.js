@@ -10,6 +10,8 @@ import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
 import describeFields from "@salesforce/apex/ODTemplateController.describeFields";
 import searchRecords from "@salesforce/apex/ODTemplateController.searchRecords";
 import previewDraft from "@salesforce/apex/ODTemplateController.previewDraft";
+import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
+import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
 import { loadEngine, renderPngPages, engineInfo } from "c/odDocify";
 
 jest.mock(
@@ -17,6 +19,9 @@ jest.mock(
   () => ({
     loadEngine: jest.fn(),
     renderPdf: jest.fn(),
+    renderDocx: jest.fn(),
+    mergePdfs: jest.fn(),
+    importDocx: jest.fn(),
     renderSvgPages: jest.fn(),
     renderPngPages: jest.fn(),
     engineInfo: jest.fn(),
@@ -67,6 +72,11 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODTemplateController.saveSettings",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.saveSourceDocx",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -199,6 +209,9 @@ describe("c-od-template-studio", () => {
     });
     document.body.appendChild(el);
     expect($(el, ".od-placeholder")).not.toBeNull();
+    // The app page draws the page header; no second title here.
+    expect($(el, ".slds-page-header")).toBeNull();
+    expect($(el, ".od-title")).toBeNull();
   });
 
   it("opens the template from the page state and wires every panel", async () => {
@@ -402,5 +415,113 @@ describe("c-od-template-studio", () => {
     getTemplate.mockRejectedValue({ body: { message: "Deleted" } });
     const el = await mountOpen();
     expect($(el, ".od-load-error").textContent).toContain("Deleted");
+  });
+
+  describe("Word import", () => {
+    const IMPORT = {
+      html: "<p>Dear {{FirstName}}</p>",
+      css: "p { color: black }",
+      fileName: "Welcome.docx",
+      sizeBytes: 2048,
+      importMs: 120,
+      base64Docx: "UEsDBA==",
+      pageSettings: {
+        pageSize: "Letter",
+        orientation: "Portrait",
+        marginMm: 25
+      },
+      tagCount: 1
+    };
+
+    beforeEach(() => {
+      saveSettings.mockResolvedValue(undefined);
+      saveSourceDocx.mockResolvedValue("068000000000001AAA");
+    });
+
+    it("replaces the draft, applies page settings and stores the original", async () => {
+      const el = await mountOpen();
+      const toast = jest.fn();
+      el.addEventListener("lightning__showtoast", toast);
+      const importer = $(el, "c-od-studio-word-import");
+      expect(importer.rootObject).toBe("Opportunity");
+      importer.dispatchEvent(new CustomEvent("import", { detail: IMPORT }));
+      await drain(30);
+
+      expect(saveDraft).toHaveBeenCalledWith({
+        templateId: TEMPLATE_ID,
+        bodyHtml: IMPORT.html,
+        css: IMPORT.css
+      });
+      expect(saveSettings).toHaveBeenCalledWith({
+        templateId: TEMPLATE_ID,
+        settings: {
+          Page_Size__c: "Letter",
+          Orientation__c: "Portrait",
+          Margin_mm__c: 25
+        }
+      });
+      expect(saveSourceDocx).toHaveBeenCalledWith({
+        versionId: DETAIL.draft.id,
+        fileName: "Welcome.docx",
+        base64Docx: "UEsDBA=="
+      });
+      expect($(el, "c-od-studio-preview").pageSize).toBe("Letter");
+      expect($(el, "c-od-studio-code-editor").value).toBe(IMPORT.html);
+      const detail = toast.mock.calls[0][0].detail;
+      expect(detail.variant).toBe("success");
+      expect(detail.message).toContain("Welcome.docx is now the draft");
+      expect(detail.message).toContain("1 merge field");
+    });
+
+    it("warns when the original file is too large to store", async () => {
+      const el = await mountOpen();
+      const toast = jest.fn();
+      el.addEventListener("lightning__showtoast", toast);
+      $(el, "c-od-studio-word-import").dispatchEvent(
+        new CustomEvent("import", {
+          detail: { ...IMPORT, base64Docx: null, pageSettings: null }
+        })
+      );
+      await drain(30);
+      expect(saveSourceDocx).not.toHaveBeenCalled();
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect(toast.mock.calls[0][0].detail.variant).toBe("warning");
+      expect(toast.mock.calls[0][0].detail.message).toContain("over 3 MB");
+    });
+
+    it("reports a draft that could not be saved", async () => {
+      saveDraft.mockRejectedValue({ body: { message: "Locked" } });
+      const el = await mountOpen();
+      const toast = jest.fn();
+      el.addEventListener("lightning__showtoast", toast);
+      $(el, "c-od-studio-word-import").dispatchEvent(
+        new CustomEvent("import", { detail: IMPORT })
+      );
+      await drain(30);
+      expect(saveSourceDocx).not.toHaveBeenCalled();
+      expect(toast.mock.calls[0][0].detail).toEqual(
+        expect.objectContaining({
+          title: "Import not saved",
+          variant: "error"
+        })
+      );
+    });
+  });
+
+  it("reads output format and email settings from the template", () => {
+    expect(
+      normalizeTemplate({
+        Output_Format__c: "DOCX",
+        Email_Subject__c: "Hi {{Name}}",
+        Email_Body__c: "<p>Hello</p>"
+      })
+    ).toEqual(
+      expect.objectContaining({
+        outputFormat: "DOCX",
+        emailSubject: "Hi {{Name}}",
+        emailBody: "<p>Hello</p>"
+      })
+    );
+    expect(normalizeTemplate({}).outputFormat).toBe("PDF");
   });
 });

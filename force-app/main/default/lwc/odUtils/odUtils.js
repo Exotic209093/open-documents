@@ -139,6 +139,60 @@ export function filePreviewPageRef(contentDocumentId) {
   };
 }
 
+/** Output formats (Output_Format__c picklist values) and their file extensions. */
+export const OUTPUT_FORMATS = [
+  { label: "PDF", value: "PDF", extension: ".pdf" },
+  { label: "Word (DOCX)", value: "DOCX", extension: ".docx" }
+];
+
+/**
+ * Normalises an Output_Format__c value; anything unknown is PDF.
+ * @param {string} value
+ * @returns {"PDF"|"DOCX"}
+ */
+export function normalizeFormat(value) {
+  return String(value || "").toUpperCase() === "DOCX" ? "DOCX" : "PDF";
+}
+
+/**
+ * Gives a file name the extension of an output format, replacing .pdf or .docx.
+ * @param {string} fileName
+ * @param {string} format PDF | DOCX
+ * @returns {string}
+ */
+export function withExtension(fileName, format) {
+  const ext = normalizeFormat(format) === "DOCX" ? ".docx" : ".pdf";
+  const base = String(fileName || "Document").replace(/\.(pdf|docx)$/i, "");
+  return `${base}${ext}`;
+}
+
+/**
+ * A pragmatic e-mail address check: one @, no spaces, a dot in the domain.
+ * The server validates again when it sends.
+ * @param {string} value
+ * @returns {boolean}
+ */
+export function isValidEmail(value) {
+  return /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(String(value || ""));
+}
+
+/**
+ * Splits typed text into addresses on commas, semicolons and whitespace.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function splitAddresses(text) {
+  return String(text || "")
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** Setup URL for an object's page layouts in Object Manager. */
+export function objectLayoutsUrl(objectApiName) {
+  return `/lightning/setup/ObjectManager/${encodeURIComponent(objectApiName)}/PageLayouts/view`;
+}
+
 /** Page reference for the Template Studio tab, optionally opening one template. */
 export function templateStudioPageRef(templateId) {
   const ref = {

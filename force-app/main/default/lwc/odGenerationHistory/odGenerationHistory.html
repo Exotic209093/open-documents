@@ -8,7 +8,7 @@
       title="Refresh"
       onclick={handleRefresh}
     ></lightning-button-icon>
-    <div class="slds-is-relative">
+    <div class="slds-is-relative" lwc:ref="box">
       <template lwc:if={isLoading}>
         <lightning-spinner
           alternative-text="Loading generated documents"
@@ -30,7 +30,51 @@
           No documents have been generated for this record yet.
         </p>
       </template>
-      <template lwc:if={hasRows}>
+      <template lwc:if={showList}>
+        <ul class="od-stacked slds-has-dividers_bottom-space">
+          <template for:each={rows} for:item="row">
+            <li key={row.id} class="slds-item" data-id={row.id}>
+              <div class="slds-grid slds-grid_vertical-align-center">
+                <lightning-icon
+                  class="slds-m-right_x-small"
+                  icon-name={row.statusIcon}
+                  variant={row.statusVariant}
+                  alternative-text={row.status}
+                  size="xx-small"
+                ></lightning-icon>
+                <p class="slds-col slds-truncate slds-text-heading_small">
+                  {row.templateName}
+                </p>
+                <span
+                  class="slds-text-body_small slds-text-color_weak slds-m-left_x-small"
+                >
+                  <lightning-formatted-date-time
+                    value={row.createdDate}
+                    month="short"
+                    day="numeric"
+                    hour="2-digit"
+                    minute="2-digit"
+                  ></lightning-formatted-date-time>
+                </span>
+              </div>
+              <template lwc:if={row.fileUrl}>
+                <a class="od-file-link slds-truncate" href={row.fileUrl}
+                  >{row.fileLabel}</a
+                >
+              </template>
+              <p class="slds-text-body_small slds-text-color_weak">
+                {row.metaLine}
+              </p>
+              <template lwc:if={row.error}>
+                <p class="slds-text-body_small slds-text-color_error">
+                  {row.error}
+                </p>
+              </template>
+            </li>
+          </template>
+        </ul>
+      </template>
+      <template lwc:if={showTable}>
         <div class="od-table">
           <lightning-datatable
             key-field="id"

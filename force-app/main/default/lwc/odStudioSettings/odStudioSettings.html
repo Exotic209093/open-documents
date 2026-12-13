@@ -84,9 +84,53 @@
           data-field="fileNamePattern"
           value={form.fileNamePattern}
           placeholder={fileNamePlaceholder}
-          field-level-help="Merge tags are allowed. .pdf is added for you."
+          field-level-help={fileNameHelp}
           onchange={handleField}
         ></lightning-input>
+      </div>
+      <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
+        <lightning-radio-group
+          label="Output format"
+          data-field="outputFormat"
+          type="button"
+          options={outputFormats}
+          value={form.outputFormat}
+          onchange={handleField}
+        ></lightning-radio-group>
+        <p
+          class="slds-text-body_small slds-text-color_weak slds-m-top_xx-small"
+        >
+          The format users get by default. They can switch when they generate.
+        </p>
+        <template lwc:if={showDocxNote}>
+          <p
+            class="od-docx-note slds-text-body_small slds-text-color_weak slds-m-top_xx-small"
+          >
+            Word files are made in the browser or by the hosted renderer.
+            Automation that uses the basic server renderer gets a PDF.
+          </p>
+        </template>
+      </div>
+      <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
+        <lightning-input
+          label="Email subject"
+          data-field="emailSubject"
+          value={form.emailSubject}
+          max-length="255"
+          placeholder={emailSubjectPlaceholder}
+          field-level-help="Prefills the subject when a user e-mails the document. Merge tags are allowed."
+          onchange={handleField}
+        ></lightning-input>
+      </div>
+      <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
+        <lightning-textarea
+          label="Email body"
+          data-field="emailBody"
+          value={form.emailBody}
+          max-length="32768"
+          field-level-help="Prefills the message. HTML and merge tags are allowed."
+          onchange={handleField}
+        ></lightning-textarea>
       </div>
       <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
         <lightning-input

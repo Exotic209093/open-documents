@@ -1,0 +1,12 @@
+.od-composer {
+  background: var(
+    --slds-g-color-surface-container-1,
+    var(--lwc-colorBackgroundAlt)
+  );
+}
+
+.od-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}

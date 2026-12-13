@@ -4,6 +4,8 @@
     data-od-state={odState}
     data-renderer={rendererAttr}
     data-pages={pagesAttr}
+    data-format={formatAttr}
+    data-email={emailAttr}
   >
     <template lwc:if={isAction}>
       <h2 class="slds-text-heading_medium slds-hyphenate slds-p-bottom_small">
@@ -69,8 +71,8 @@
         <lightning-combobox
           class="od-template-picker"
           name="template"
-          label="Template"
-          placeholder="Choose a template"
+          label={pickerLabel}
+          placeholder={pickerPlaceholder}
           options={templateOptions}
           value={selectedTemplateId}
           onchange={handleTemplateChange}
@@ -82,6 +84,18 @@
           >
             {selectedDescription}
           </p>
+        </template>
+        <template lwc:if={showFormatPicker}>
+          <lightning-radio-group
+            class="od-format slds-m-top_x-small"
+            name="format"
+            label="Format"
+            type="button"
+            options={formatOptions}
+            value={format}
+            disabled={formatDisabled}
+            onchange={handleFormatChange}
+          ></lightning-radio-group>
         </template>
       </template>
 
@@ -163,6 +177,36 @@
             </li>
           </template>
         </ol>
+        <template lwc:if={hasParts}>
+          <ol class="od-parts slds-p-left_large" aria-label="Pack parts">
+            <template for:each={partRows} for:item="part">
+              <li
+                key={part.key}
+                class={part.itemClass}
+                data-part={part.number}
+                data-ms={part.msAttr}
+                data-status={part.status}
+              >
+                <lightning-icon
+                  class="slds-m-right_x-small"
+                  icon-name={part.iconName}
+                  variant={part.iconVariant}
+                  alternative-text={part.iconAlt}
+                  size="xx-small"
+                ></lightning-icon>
+                <span class="slds-col slds-truncate slds-text-body_small">
+                  {part.label}
+                  <span class="slds-text-color_weak slds-m-left_x-small"
+                    >{part.detail}</span
+                  >
+                </span>
+                <span class="od-step-ms slds-text-body_small"
+                  >{part.msLabel}</span
+                >
+              </li>
+            </template>
+          </ol>
+        </template>
         <p class="od-engine slds-text-body_small slds-text-color_weak">
           {engineSummary}
         </p>
@@ -232,9 +276,10 @@
           <div class="slds-media slds-media_center">
             <div class="slds-media__figure">
               <lightning-icon
-                icon-name="doctype:pdf"
+                class="od-file-icon"
+                icon-name={resultIcon}
                 size="small"
-                alternative-text="PDF"
+                alternative-text={resultIconAlt}
               ></lightning-icon>
             </div>
             <div class="slds-media__body slds-truncate">
@@ -261,6 +306,14 @@
                 download
                 >Download</a
               >
+              <template lwc:if={canEmail}>
+                <lightning-button
+                  class="od-email slds-m-left_x-small"
+                  label={emailButtonLabel}
+                  icon-name="utility:email"
+                  onclick={handleOpenEmail}
+                ></lightning-button>
+              </template>
               <lightning-button
                 class="od-again slds-m-left_x-small"
                 variant="base"
@@ -270,6 +323,15 @@
             </div>
           </template>
         </div>
+        <template lwc:if={emailOpen}>
+          <c-od-email-composer
+            class="slds-m-top_small"
+            generation-id={result.generationId}
+            file-name={result.fileName}
+            onsent={handleEmailSent}
+            oncancel={handleEmailCancel}
+          ></c-od-email-composer>
+        </template>
       </template>
     </div>
 

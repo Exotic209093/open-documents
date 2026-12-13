@@ -118,6 +118,10 @@ export default class OdHome extends NavigationMixin(LightningElement) {
     }
   }
 
+  handleSamplesInstalled() {
+    this.loadTemplates();
+  }
+
   handleOpenStudio() {
     this[NavigationMixin.Navigate](templateStudioPageRef());
   }
@@ -139,8 +143,8 @@ export default class OdHome extends NavigationMixin(LightningElement) {
     return (this.metrics && this.metrics.orgName) || "";
   }
 
-  get heading() {
-    return this.orgName ? `${this.orgName} documents` : "Documents";
+  get usageTitle() {
+    return this.orgName ? `Usage in ${this.orgName}` : "Usage";
   }
 
   get accessStatus() {

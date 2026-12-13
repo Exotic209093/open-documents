@@ -119,7 +119,7 @@ public with sharing class ODMergeService {
 ```apex
 @AuraEnabled(cacheable=true) public static List<TemplateOption> getTemplates(Id recordId);
 // templates where Active__c and Root_Object__c = record's sObject type and an Active_Version__c exists
-// TemplateOption: id, name, description, preferredRenderer, pageSize, orientation
+// TemplateOption: id, name, description, preferredRenderer, pageSize, orientation, outputFormat
 
 @AuraEnabled public static Map<String, Object> prepare(Id templateId, Id recordId);
 // inserts Document_Generation__c (Status Running, Renderer In_Browser), merges, returns { generationId, merge }.
@@ -217,7 +217,7 @@ Shapes (all `@AuraEnabled` fields):
 - `FieldNode`: `apiName, label, type` (`string`, `currency`, `date`, `reference`, `child`, …), `path` (full merge path), `referenceTo` (object for lookups), `relationshipName` (lookups and children), `isChild`
 - `ValidationResult`: `valid`, `errors` (`message, line, column`), `warnings` (strings)
 - `RecordOption`: `id, name`
-- `TemplateOption`: `id, name, description, preferredRenderer, pageSize, orientation`
+- `TemplateOption`: `id, name, description, preferredRenderer, pageSize, orientation, outputFormat` (`PDF` or `DOCX`; the Generate card's default format)
 - `PrepareResult`: `generationId`, `merge` (`MergeResult`)
 - `CompleteResult`: `generationId, contentVersionId, contentDocumentId, durationMs`
 - `GenerationRow`: `id, name, templateName, renderer, status, durationMs, createdDate, createdByName, contentDocumentId, error`
@@ -237,7 +237,7 @@ Shapes (all `@AuraEnabled` fields):
 
 ### Timing markup (benchmark contract)
 
-`odGenerateDocument` renders each step of its timeline as an element with `data-step` (`merge`, `render`, `save`, `total`) and `data-ms` (integer milliseconds, set when the step finishes), plus `data-status` (`pending`, `running`, `done`, `error`). On success the component root gets `data-od-state="done"` (`"error"` on failure) and `data-renderer` (`In_Browser` or `Native`) and `data-pages`. `scripts/bench/bench-browser.mjs` reads these attributes.
+`odGenerateDocument` renders each step of its timeline as an element with `data-step` (`merge`, `render`, `save`, `total`) and `data-ms` (integer milliseconds, set when the step finishes), plus `data-status` (`pending`, `running`, `done`, `error`). On success the component root gets `data-od-state="done"` (`"error"` on failure) and `data-renderer` (`In_Browser` or `Native`) and `data-pages`. The root also carries `data-format` (`PDF` or `DOCX`) and, once the e-mail composer opens, `data-email` (`open`, then `sent`). For a pack, each part is a row with `data-part` (1-based), `data-ms` and `data-status` under the timeline; the `render` step's `data-ms` is the sum of the part renders plus the join. `scripts/bench/bench-browser.mjs` reads these attributes.
 
 ### `odDocify` interface
 
@@ -294,7 +294,7 @@ Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they 
 ### Document packs
 
 - `Document_Pack__c` (Name, `Root_Object__c`, `Description__c`, `Active__c`, `File_Name_Pattern__c`) with child `Document_Pack_Item__c`: master-detail `Pack__c`, lookup `Template__c`, and `Order__c` (Number).
-- `@AuraEnabled(cacheable=true) ODGenerateController.getPacks(Id recordId)` → packs for the record's object.
+- `@AuraEnabled(cacheable=true) ODGenerateController.getPacks(Id recordId)` → packs for the record's object: `[ { id, name, description, templateNames } ]`. The Generate card lists them after the templates as `Pack: <name>`; packs are always PDF.
 - `@AuraEnabled ODGenerateController.preparePack(Id packId, Id recordId)` → `{ generationId, fileName, parts: [ MergeResult ] }`, in item order.
 - In the browser, `odDocify.mergePdfs(listOfBytes)` → `Uint8Array` joins the rendered parts into one PDF (pdf-lib, vendored in the static resource `odPdfLib`). The UI then calls `complete`.
 - Server side, `ODGenerationService.generatePack(Id packId, Id recordId)` renders each part natively and saves one File per part.
@@ -311,7 +311,7 @@ Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they 
 - `@AuraEnabled getStatus()` → `{ adminCount, userCount, templateCount, hasSamples, settings: { hostedEnabled, namedCredential, warnOnNativeFallback, brandPrimaryColor, brandLogoUrl, brandCompanyName }, branding: <ODBranding.get() resolved values>, emailDeliverability: Boolean }`.
 - `@AuraEnabled searchUsers(String term)` → `[ { id, name, email, hasAdmin, hasUser } ]`.
 - `@AuraEnabled assignPermissionSet(List<Id> userIds, String which)`: `which` is `Admin` or `User`. Admin users only (the caller needs the Manage Users or Assign Permission Sets permission).
-- `@AuraEnabled saveSettings(Map<String, Object> values)` → deployment Id. It writes the `Document_Settings.Default` custom metadata record through `Metadata.Operations.enqueueDeployment`.
+- `@AuraEnabled saveSettings(Map<String, Object> values)` → deployment Id. It writes the `Document_Settings.Default` custom metadata record through `Metadata.Operations.enqueueDeployment`. Keys are the camelCase names used in `getStatus().settings` (`hostedEnabled`, `namedCredential`, `warnOnNativeFallback`, `brandPrimaryColor`, `brandLogoUrl`, `brandCompanyName`, `maxChildRows`); a blank value clears the override. The wizard polls `getDeploymentStatus` every second for up to 90 seconds.
 - `@AuraEnabled getDeploymentStatus(Id deploymentId)` → `Pending`, `Succeeded` or `Failed: <message>`.
 - `@AuraEnabled testHostedConnection()` → `{ ok, status, ms, message }`. It calls `GET callout:<NamedCredential>/v1/health`.
 

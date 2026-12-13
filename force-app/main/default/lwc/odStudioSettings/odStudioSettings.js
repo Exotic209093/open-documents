@@ -1,7 +1,7 @@
 import { LightningElement, api } from "lwc";
 import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
-import { reduceError } from "c/odUtils";
+import { OUTPUT_FORMATS, reduceError } from "c/odUtils";
 
 export const PAGE_SIZES = [
   { label: "A4", value: "A4" },
@@ -31,6 +31,8 @@ export default class OdStudioSettings extends LightningElement {
   pageSizes = PAGE_SIZES;
   orientations = ORIENTATIONS;
   renderers = RENDERERS;
+  outputFormats = OUTPUT_FORMATS.map(({ label, value }) => ({ label, value }));
+  emailSubjectPlaceholder = "Your quote {{Name}}";
   fileNamePlaceholder = 'Quote-{{Name}}-{{date $Today "yyyy-MM-dd"}}';
 
   form = {};
@@ -116,7 +118,10 @@ export default class OdStudioSettings extends LightningElement {
         f.marginMm === undefined || f.marginMm === null ? null : f.marginMm,
       File_Name_Pattern__c: f.fileNamePattern || null,
       Preferred_Renderer__c: f.preferredRenderer || "Auto",
-      Active__c: !!f.active
+      Active__c: !!f.active,
+      Output_Format__c: f.outputFormat === "DOCX" ? "DOCX" : "PDF",
+      Email_Subject__c: f.emailSubject || null,
+      Email_Body__c: f.emailBody || null
     };
     try {
       await saveSettings({ templateId: this._template.id, settings });
@@ -140,6 +145,16 @@ export default class OdStudioSettings extends LightningElement {
 
   get saveDisabled() {
     return this.saving || !this.dirty;
+  }
+
+  get fileNameHelp() {
+    return this.form.outputFormat === "DOCX"
+      ? "Merge tags are allowed. .docx is added for you."
+      : "Merge tags are allowed. .pdf is added for you.";
+  }
+
+  get showDocxNote() {
+    return this.form.outputFormat === "DOCX";
   }
 
   get showA3Note() {
