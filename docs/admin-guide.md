@@ -177,7 +177,7 @@ To edit the overrides by hand: Setup, **Custom Metadata Types**, **Document Sett
 | -------------- | ------------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **In-browser** | The user's browser (WebAssembly)     | A person clicks Generate on a record                                            | Modern CSS (flexbox, grid, web-style fonts), fast (a typical page in 10 to 100 ms), data never leaves the browser, PDF and Word output, QR codes and barcodes. |
 | **Native**     | Salesforce's own PDF engine, in Apex | Flow, batch, API or Agentforce when no hosted renderer is on, and as a fallback | CSS 2.1 only (no flexbox, grid or web fonts), PDF only. QR codes and barcodes are left out with a warning. Costs Apex CPU time.                                |
-| **Hosted**     | A container you run                  | Flow, batch, API or Agentforce, when you turn it on                             | Same engine and same output as the browser. Needs a Named Credential. PDF and Word output.                                                                     |
+| **Hosted**     | A container you run                  | Flow, batch, API or Agentforce, when you turn it on                             | Same engine as the browser; Files images are sent inlined (see Limits). Needs a Named Credential. PDF and Word output.                                         |
 
 The order Open Documents picks from:
 
@@ -312,8 +312,9 @@ Platform-event-triggered flows run as the Automated Process user. To stop publis
 | File size, in-browser   | Up to about 3 MB goes straight to Apex. Larger PDFs go through the upload bridge (a Visualforce page), which supports files up to Salesforce's file limit.                                                                                                                                                                             |
 | Images, native renderer | PNG, JPEG, GIF, BMP from Salesforce Files the user can read. Inline `data:` images are not drawn. External URLs need a Remote Site Setting.                                                                                                                                                                                            |
 | Images, in-browser      | Salesforce Files, static resources or data URIs. External URLs are not loaded.                                                                                                                                                                                                                                                         |
+| Images, hosted renderer | Salesforce Files are inlined in Apex before the callout: PNG, JPEG, GIF, BMP, up to 20 images, within the request size below and the Apex callout limit (6 MB synchronous, 12 MB in the background). Each image left out adds a warning.                                                                                               |
 | Fonts                   | Bundled: Outfit, Liberation Serif and Mono, DejaVu Sans (accents, Greek, Cyrillic, Arabic and more). There are **no CJK glyphs** (Chinese, Japanese, Korean): those characters print as empty boxes in the browser and are dropped by the native renderer. The hosted renderer uses the same engine and fonts, so it has the same gap. |
-| Bulk generation         | Server-side generation renders while Apex CPU is under 70% and heap under 60% of the limit. The rest are saved as **Queued** generations and finished by a background job, which marks them **Failed** if the job dies.                                                                                                                |
+| Bulk generation         | Server-side generation renders while Apex CPU is under 70% and heap under 60% of the limit. The rest are saved as **Queued** generations and finished by a background job, which marks them **Failed** if the job dies. Hosted requests after a record change, or while the service is busy, are Queued too.                           |
 | Native renderer cost    | The first native render in a transaction costs about 500 ms of CPU. After that about 10 ms for a one-page document.                                                                                                                                                                                                                    |
 | Hosted request size     | 10 MiB of JSON by default (`OD_MAX_BODY_BYTES`).                                                                                                                                                                                                                                                                                       |
 
@@ -392,6 +393,14 @@ for (Integer m = 0; m < 60; m += 15) {
 ```
 
 Use `new ODGenerationSweeper(30)` to wait 30 minutes instead of 10. To stop it, delete the jobs in Setup, **Scheduled Jobs**. The sweeper runs as you, so it only restarts generations you can see. Generations that still have not finished after **Abandoned after (minutes)** are marked Failed by the maintenance job, and can then be retried by hand.
+
+With the hosted renderer on, a generation is also Queued, not Failed, when:
+
+- **The same transaction changed a record first.** Salesforce doesn't allow callouts after uncommitted changes, which is always the case in an after-save record-triggered Flow, an Apex trigger, or a screen Flow that ran Create Records before Generate Document. The result says "Queued: the hosted renderer can't be called after a record change in the same transaction". The background job renders it straight away. The native renderer has no such limit.
+- **The transaction has used most of its callout time.** Salesforce allows 120 seconds of callouts per transaction, and may wait out a busy answer itself. After 60 seconds of hosted callouts, the rest are rendered by the background job. If a single render uses all 120 seconds, it counts as a busy answer ("busy (timed out)") below.
+- **The hosted renderer is busy.** It answered `429` (over `OD_RATE_PER_MINUTE`), `503` (queue full) or `504` (render timeout). The background job tries again after the service's `Retry-After` (rounded up to whole minutes, at most 10). **Attempts** on the generation counts the busy answers; after 5 the generation is marked Failed. Raise `OD_RATE_PER_MINUTE` or `OD_MAX_QUEUE`, or add workers, if this happens often.
+
+Other errors from the hosted renderer (for example `400` or `500`, or the service can't be reached) fail at once.
 
 ### A template does not appear in the picker
 

@@ -37,6 +37,10 @@
         <enabled>true</enabled>
     </classAccesses>
     <classAccesses>
+        <apexClass>ODFileImages</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
+    <classAccesses>
         <apexClass>ODFindRecordsAction</apexClass>
         <enabled>true</enabled>
     </classAccesses>
@@ -327,6 +331,11 @@
     <fieldPermissions>
         <editable>false</editable>
         <field>Document_Generation__c.Job_Id__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>true</editable>
+        <field>Document_Generation__c.Attempts__c</field>
         <readable>true</readable>
     </fieldPermissions>
     <fieldPermissions>

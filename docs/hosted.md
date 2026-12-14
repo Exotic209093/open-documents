@@ -67,11 +67,19 @@ The response includes `X-Page-Count` and `X-Render-Ms`. When images are skipped,
 4. Grant access to the External Credential principal in a permission set and assign it to the users and automation identities that make the callout. [Salesforce guide to granting principal access](https://help.salesforce.com/s/articleView?id=sf.nc_enable_ext_cred_principal.htm&language=en_US&type=5)
 5. Edit the **Default** record in **Document Settings** (`Document_Settings__mdt`). Select **Hosted Renderer Enabled** (`Hosted_Renderer_Enabled__c`) and enter the Named Credential's API name in **Named Credential** (`Named_Credential__c`). **Warn On Native Fallback** (`Warn_On_Native_Fallback__c`) controls warnings when Open Documents falls back to its native renderer.
 
+## Busy answers and retries
+
+Salesforce treats `429`, `503` and `504` as temporary. The generation is saved as **Queued**, no more hosted callouts are made in that transaction, and the `ODGenerationJob` background job tries again after `Retry-After` (whole seconds, rounded up to minutes; 1 minute without the header; at most 10). `Document_Generation__c.Attempts__c` counts the busy answers, and the fifth one marks the generation **Failed**. Any other error status fails the generation at once. A batch larger than `OD_RATE_PER_MINUTE` per minute therefore finishes in the background instead of leaving Failed rows. Developer Edition and trial orgs allow only five chained background jobs, so a very large batch at a low rate can still fail there.
+
+In background Apex (batch, queueable), Salesforce may itself hold a `429` callout until `Retry-After` and try once more, which can take up to a minute inside one callout. A transaction has 120 seconds of callouts in total, so after 60 seconds of hosted callouts the remaining documents are Queued for the background job instead of failing.
+
+Salesforce also refuses callouts after uncommitted record changes (an after-save Flow, a trigger). Those hosted requests are Queued and rendered by the background job straight away.
+
 ## Data handling
 
 The service processes merged HTML, images and documents in memory. It never writes document content to disk. Each HTTP request emits a JSON log entry with the method, route, status, elapsed milliseconds, response byte count and key position. HTML, document bytes, image URLs and API keys stay out of the logs. Rate limits and queues are held in memory per instance.
 
-Inline data URIs work without Salesforce authentication. The renderer skips Salesforce-relative images and includes a warning. When remote images are enabled, the service checks DNS results and connects only to vetted public IP addresses over HTTPS. Redirects are rejected. Each document can attempt up to 16 downloads in a shared eight-second window, with a 2 MiB limit per image and an 8 MiB combined limit.
+Inline data URIs work without Salesforce authentication. Open Documents inlines images from Salesforce Files as data URIs in Apex before the callout (PNG, JPEG, GIF and BMP, up to 20 per document, read with the running user's access), so they reach the service inside the request body and count towards `OD_MAX_BODY_BYTES`. Salesforce keeps the request under the default 10 MiB and the Apex callout limit (6 MB synchronous, 12 MB in the background) and adds a warning for every Files image it leaves out. The renderer skips any other Salesforce-relative images and includes a warning. When remote images are enabled, the service checks DNS results and connects only to vetted public IP addresses over HTTPS. Redirects are rejected. Each document can attempt up to 16 downloads in a shared eight-second window, with a 2 MiB limit per image and an 8 MiB combined limit.
 
 ## Benchmark
 

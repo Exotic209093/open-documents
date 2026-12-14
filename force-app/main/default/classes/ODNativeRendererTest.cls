@@ -152,6 +152,29 @@ private class ODNativeRendererTest {
   }
 
   @IsTest
+  static void warnsAboutHiddenAndNonImageFilesAndKeepsTheirUrls() {
+    Id hidden = ODFileImagesTest.hiddenPng();
+    System.runAs(ODTestFactory.adminUser()) {
+      ContentVersion notes = ODFileImagesTest.textFile('notes');
+      // Blob.toPdf loads Files URLs itself, so nothing is inlined; unusable Files still warn.
+      for (Id fileId : new List<Id>{ notes.Id, hidden }) {
+        List<String> warnings = new List<String>();
+        String body =
+          '<body>' +
+          ODFileImagesTest.img(ODFileImagesTest.VERSION_PATH, fileId) +
+          '</body>';
+        String html = ODNativeRenderer.prepareHtml(body, warnings);
+        Assert.areEqual(body, html);
+        Assert.areEqual(1, warnings.size(), String.valueOf(warnings));
+        Assert.isTrue(
+          warnings[0].contains('could not be included'),
+          warnings[0]
+        );
+      }
+    }
+  }
+
+  @IsTest
   static void dropsBarcodesWithWarning() {
     System.runAs(ODTestFactory.adminUser()) {
       List<String> warnings = new List<String>();
