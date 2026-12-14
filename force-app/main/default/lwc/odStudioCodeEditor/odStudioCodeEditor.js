@@ -32,7 +32,7 @@ export function offsetOf(text, line, column) {
 
 /**
  * Monospace code editor for template HTML or CSS, with tab handling, a line and
- * column readout and clickable validation errors. Fires `edit` with { value }.
+ * column readout and clickable validation errors and warnings. Fires `edit` with { value }.
  */
 export default class OdStudioCodeEditor extends LightningElement {
   @api label = "Code";
@@ -45,6 +45,7 @@ export default class OdStudioCodeEditor extends LightningElement {
 
   _value = "";
   _errors = [];
+  _warnings = [];
   _escapeTab = false;
   _initialised = false;
   _lastSelection = { start: 0, end: 0 };
@@ -67,6 +68,15 @@ export default class OdStudioCodeEditor extends LightningElement {
   }
   set errors(list) {
     this._errors = Array.isArray(list) ? list : [];
+  }
+
+  /** Located warnings ({ message, line, column, severity, count }), for example native renderer limits. */
+  @api
+  get warnings() {
+    return this._warnings;
+  }
+  set warnings(list) {
+    this._warnings = Array.isArray(list) ? list.filter((w) => w && w.line) : [];
   }
 
   /** Inserts text at the last caret position, replacing any selection. */
@@ -200,6 +210,10 @@ export default class OdStudioCodeEditor extends LightningElement {
     this.emit();
   }
 
+  handleWarningClick(event) {
+    this.handleErrorClick(event);
+  }
+
   handleErrorClick(event) {
     const { line, column } = event.currentTarget.dataset;
     this.jumpTo(Number(line), Number(column));
@@ -220,6 +234,31 @@ export default class OdStudioCodeEditor extends LightningElement {
 
   get hasErrors() {
     return this._errors.length > 0;
+  }
+
+  get warningItems() {
+    return this._warnings.map((w, index) => {
+      const info = w.severity === "info";
+      const more = w.count > 1 ? ` (${w.count} places)` : "";
+      return {
+        key: `w${index}`,
+        line: w.line,
+        column: w.column || 1,
+        text: `Line ${w.line}, column ${w.column || 1}: ${w.message}${more}`,
+        icon: info ? "utility:info" : "utility:warning",
+        variant: info ? "" : "warning",
+        alt: info ? "Note" : "Warning"
+      };
+    });
+  }
+
+  get hasWarnings() {
+    return this._warnings.length > 0;
+  }
+
+  get warningSummary() {
+    const n = this._warnings.length;
+    return `${n} native renderer warning${n === 1 ? "" : "s"}`;
   }
 
   get errorSummary() {

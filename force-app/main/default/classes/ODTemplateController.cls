@@ -139,8 +139,9 @@ public with sharing class ODTemplateController {
     public Boolean valid;
     @AuraEnabled
     public List<ODTemplateCompiler.TemplateError> errors = new List<ODTemplateCompiler.TemplateError>();
+    /** Constructs the native renderer cannot draw, with line and column (ODNativeCompat). */
     @AuraEnabled
-    public List<String> warnings = new List<String>();
+    public List<ODNativeCompat.Warning> warnings = new List<ODNativeCompat.Warning>();
   }
 
   public class FieldNode {
@@ -672,33 +673,56 @@ public with sharing class ODTemplateController {
 
   // ------------------------------------------------------------------ validation and preview
 
+  /**
+   * Template errors, plus warnings for CSS and helpers the native renderer cannot draw.
+   * `css` and `templateId` are optional; the template's Preferred_Renderer__c sets the
+   * warnings' severity (ODNativeCompat.severityFor).
+   */
   @AuraEnabled
-  public static ValidationResult validate(String bodyHtml) {
+  public static ValidationResult validate(
+    String bodyHtml,
+    String css,
+    Id templateId
+  ) {
     try {
       ODTemplateCompiler.Template t = ODTemplateCompiler.compile(bodyHtml);
       ValidationResult r = new ValidationResult();
       r.errors = t.errors;
       r.valid = t.errors.isEmpty();
-      if (t.usesQr) {
-        r.warnings.add(
-          'QR codes are drawn only by the in-browser renderer. Server-side PDFs leave them out.'
-        );
-      }
-      if (t.usesBarcode) {
-        r.warnings.add(
-          'Barcodes are drawn by the in-browser and hosted renderers. The native renderer leaves them out.'
-        );
-      }
+      r.warnings = ODNativeCompat.check(
+        bodyHtml,
+        css,
+        ODNativeCompat.severityFor(preferredRenderer(templateId))
+      );
       if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
         r.valid = false;
         r.warnings.add(
-          'The template HTML is longer than 131,072 characters and cannot be saved.'
+          new ODNativeCompat.Warning(
+            'size',
+            'The template HTML is longer than 131,072 characters and cannot be saved.',
+            ODNativeCompat.SOURCE_HTML,
+            ODNativeCompat.SEVERITY_WARNING
+          )
         );
       }
       return r;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
+  }
+
+  private static String preferredRenderer(Id templateId) {
+    if (templateId == null) {
+      return null;
+    }
+    List<Document_Template__c> ts = [
+      SELECT Preferred_Renderer__c
+      FROM Document_Template__c
+      WHERE Id = :templateId
+      WITH USER_MODE
+      LIMIT 1
+    ];
+    return ts.isEmpty() ? null : ts[0].Preferred_Renderer__c;
   }
 
   @AuraEnabled

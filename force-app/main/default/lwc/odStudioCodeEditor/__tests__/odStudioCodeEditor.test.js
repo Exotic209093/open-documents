@@ -101,6 +101,49 @@ describe("c-od-studio-code-editor", () => {
     );
   });
 
+  it("lists located warnings and jumps to them", async () => {
+    const el = mount("p { margin: 0 }\n.a { display: flex }");
+    el.warnings = [
+      {
+        message: "display: flex is ignored by the native renderer.",
+        line: 2,
+        column: 15,
+        severity: "warning",
+        count: 2
+      },
+      { message: "Not located", severity: "warning" },
+      {
+        message: "A note.",
+        line: 1,
+        column: 1,
+        severity: "info",
+        count: 1
+      }
+    ];
+    await flush();
+    expect(el.shadowRoot.querySelector(".od-errors")).toBeNull();
+    const items = el.shadowRoot.querySelectorAll(".od-warning");
+    expect(items).toHaveLength(2);
+    expect(el.shadowRoot.querySelector(".od-warnings p").textContent).toBe(
+      "2 native renderer warnings"
+    );
+    expect(items[0].textContent).toContain(
+      "Line 2, column 15: display: flex is ignored by the native renderer. (2 places)"
+    );
+    expect(items[0].querySelector("lightning-icon").iconName).toBe(
+      "utility:warning"
+    );
+    expect(items[1].querySelector("lightning-icon").iconName).toBe(
+      "utility:info"
+    );
+    items[0].click();
+    await flush();
+    expect(area(el).selectionStart).toBe(offsetOf(area(el).value, 2, 15));
+    el.warnings = null;
+    await flush();
+    expect(el.shadowRoot.querySelector(".od-warnings")).toBeNull();
+  });
+
   it("inserts text at the caret", async () => {
     const el = mount("<p></p>");
     await flush();

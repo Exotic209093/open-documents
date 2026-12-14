@@ -49,5 +49,31 @@
         </ul>
       </div>
     </template>
+    <template lwc:if={hasWarnings}>
+      <div class="od-warnings slds-m-top_x-small">
+        <p class="slds-text-title">{warningSummary}</p>
+        <ul>
+          <template for:each={warningItems} for:item="w">
+            <li key={w.key}>
+              <button
+                class="slds-button od-warning"
+                data-line={w.line}
+                data-column={w.column}
+                onclick={handleWarningClick}
+              >
+                <lightning-icon
+                  class="slds-m-right_xx-small"
+                  icon-name={w.icon}
+                  variant={w.variant}
+                  size="xx-small"
+                  alternative-text={w.alt}
+                ></lightning-icon>
+                {w.text}
+              </button>
+            </li>
+          </template>
+        </ul>
+      </div>
+    </template>
   </div>
 </template>
