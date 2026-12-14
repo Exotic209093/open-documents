@@ -44,6 +44,8 @@ export default class OdStudioVisualEditor extends LightningElement {
   imageUrl = "";
   imagePlaceholder = "https://…, /resource/… or {{Logo_Url__c}}";
   imageError;
+  /** Elements and attributes the sanitiser dropped from the current content. */
+  removedMarkup = 0;
 
   _value = "";
   _lastEmitted;
@@ -94,12 +96,18 @@ export default class OdStudioVisualEditor extends LightningElement {
     return this._rendered ? this.refs.surface : null;
   }
 
+  get hasRemovedMarkup() {
+    return this.removedMarkup > 0;
+  }
+
   load() {
     const surface = this.surface;
     if (!surface) {
       return;
     }
-    const frag = toVisualFragment(this._value, surface.ownerDocument);
+    const report = { removed: 0 };
+    const frag = toVisualFragment(this._value, surface.ownerDocument, report);
+    this.removedMarkup = report.removed;
     while (surface.firstChild) {
       surface.removeChild(surface.firstChild);
     }
@@ -156,7 +164,9 @@ export default class OdStudioVisualEditor extends LightningElement {
       range.collapse(false);
     }
     range.deleteContents();
-    const frag = toVisualFragment(html, surface.ownerDocument);
+    const report = { removed: 0 };
+    const frag = toVisualFragment(html, surface.ownerDocument, report);
+    this.removedMarkup += report.removed;
     const last = frag.lastChild;
     range.insertNode(frag);
     if (last) {

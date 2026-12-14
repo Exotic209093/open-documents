@@ -315,6 +315,8 @@ public static PublishResult publishVersion(Id versionId);                       
 @AuraEnabled(cacheable=true) public static List<ObjectOption> listObjects();      // queryable, non-setup objects the user can read: { apiName, label }, sorted by label
 ```
 
+Visual mode (`odStudioVisualEditor`, `visualHtml.js` `toVisualFragment`) sanitises template HTML (the source text, then the parsed tree) before it enters the page: it drops `script`, `iframe`, `frame`, `frameset`, `object`, `embed`, `applet`, `base`, `link`, `meta`, `form` and `noscript` elements, every `on*` and `srcdoc` attribute, and attributes whose value is a `javascript:`, `vbscript:` or non-image `data:` URL, keeps `<style>` blocks and merge-tag chips, and shows a warning when anything was dropped (an edit in Visual mode then saves the template without it); Code mode shows the stored HTML unchanged.
+
 Shapes (all `@AuraEnabled` fields):
 
 - `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, requiredPermission`

@@ -175,6 +175,25 @@
       </template>
     </template>
 
+    <template lwc:if={hasRemovedMarkup}>
+      <div
+        class="od-unsafe-warning slds-notify slds-notify_alert slds-alert_warning"
+        role="alert"
+      >
+        <lightning-icon
+          class="slds-m-right_x-small"
+          icon-name="utility:warning"
+          alternative-text="Warning"
+          size="x-small"
+        ></lightning-icon>
+        <p>
+          Unsafe markup (scripts, embedded frames, forms, event handlers or
+          script links) was dropped from Visual mode. Editing here saves the
+          template without it. Code mode shows the HTML as stored.
+        </p>
+      </div>
+    </template>
+
     <div
       class="od-surface slds-rich-text-editor__output slds-p-around_small"
       contenteditable={surfaceEditable}

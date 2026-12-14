@@ -114,18 +114,293 @@ function chipifyTextNodes(doc, root) {
   });
 }
 
+// Elements that can run script, load other documents or change how the page resolves URLs.
+const UNSAFE_ELEMENTS = new Set([
+  "applet",
+  "base",
+  "embed",
+  "form",
+  "frame",
+  "frameset",
+  "iframe",
+  "link",
+  "meta",
+  "noscript",
+  "object",
+  "script"
+]);
+// SVG animation elements can set an href or handler attribute after the sanitiser has run.
+const SVG_ANIMATION = new Set([
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "set"
+]);
+
+// Attributes whose value is a URL the browser may load or navigate to.
+const URL_ATTRIBUTES = new Set([
+  "action",
+  "background",
+  "cite",
+  "codebase",
+  "data",
+  "dynsrc",
+  "formaction",
+  "href",
+  "longdesc",
+  "lowsrc",
+  "manifest",
+  "ping",
+  "poster",
+  "src",
+  "usemap",
+  "xlink:href"
+]);
+
 /**
- * Parses template HTML into nodes for the visual editor.
+ * True when a URL can run script or load a document: javascript:, vbscript: and data: URLs.
+ * data:image URLs are allowed (on any element when not SVG, on img for any image type).
+ * Browsers ignore ASCII whitespace and control characters inside a URL scheme, so they are
+ * removed before the scheme is checked. Character references were already decoded by the parser.
+ * @param {string} value
+ * @param {boolean} [isImg] the URL is an img src, which never runs script
+ * @returns {boolean}
+ */
+export function isUnsafeUrl(value, isImg) {
+  const url = String(value || "")
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x20\x7f-\x9f]/g, "")
+    .toLowerCase();
+  if (/^(?:java|vb)script:/.test(url)) {
+    return true;
+  }
+  if (!url.startsWith("data:")) {
+    return false;
+  }
+  if (!url.startsWith("data:image/")) {
+    return true;
+  }
+  return !isImg && url.startsWith("data:image/svg");
+}
+
+function isUnsafeAttribute(el, attr) {
+  const name = attr.name.toLowerCase();
+  if (name.startsWith("on") || name === "srcdoc") {
+    return true;
+  }
+  if (!URL_ATTRIBUTES.has(name)) {
+    return false;
+  }
+  const isImg = el.localName.toLowerCase() === "img" && name === "src";
+  return isUnsafeUrl(attr.value, isImg);
+}
+
+/**
+ * Removes markup that could run script when the nodes are added to the page.
+ * Works on an inert document (from DOMParser), before any node reaches the page.
+ * @param {ParentNode} root
+ * @returns {number} elements and attributes removed
+ */
+export function sanitizeVisualMarkup(root) {
+  let removed = 0;
+  Array.from(root.querySelectorAll("*")).forEach((el) => {
+    if (!root.contains(el)) {
+      return; // inside an element already removed
+    }
+    const name = el.localName.toLowerCase();
+    const animated = (el.getAttribute("attributeName") || "").toLowerCase();
+    const animatesUnsafe =
+      SVG_ANIMATION.has(name) &&
+      (animated.endsWith("href") || animated.startsWith("on"));
+    if (UNSAFE_ELEMENTS.has(name) || animatesUnsafe) {
+      el.parentNode.removeChild(el);
+      removed++;
+      return;
+    }
+    Array.from(el.attributes).forEach((attr) => {
+      if (isUnsafeAttribute(el, attr)) {
+        el.removeAttributeNode(attr);
+        removed++;
+      }
+    });
+    if (name === "template" && el.content) {
+      removed += sanitizeVisualMarkup(el.content);
+    }
+  });
+  return removed;
+}
+
+const REFERENCE_RE = /&(?:#x([0-9a-f]+)|#(\d+)|(colon|tab|newline));?/gi;
+const NAMED_REFERENCES = { colon: ":", tab: "\t", newline: "\n" };
+
+/** Decodes the character references that can hide a URL scheme (numeric, &colon;, &Tab;, &NewLine;). */
+function decodeReferences(value) {
+  return value.replace(REFERENCE_RE, (match, hex, dec, named) => {
+    if (named) {
+      return NAMED_REFERENCES[named.toLowerCase()];
+    }
+    const code = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+    return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : "";
+  });
+}
+
+function isUnsafeSourceAttribute(tag, name, value) {
+  if (name.startsWith("on") || name === "srcdoc") {
+    return true;
+  }
+  return (
+    URL_ATTRIBUTES.has(name) &&
+    isUnsafeUrl(decodeReferences(value), tag === "img" && name === "src")
+  );
+}
+
+// The HTML tokenizer's whitespace inside a tag (carriage returns are newlines by then).
+const TAG_SPACE = /[\t\n\f\r ]/;
+const TAG_NAME_END = /[\t\n\f\r />]/;
+const NAME_END = /[\t\n\f\r />=]/;
+const UNQUOTED_END = /[\t\n\f\r >]/;
+
+/**
+ * Reads the start tag that would begin at src[i] ("<" followed by a letter) the way the HTML
+ * tokenizer reads one, and records the [start, end) span of every unsafe attribute in it.
+ * `seen` holds attribute start positions already read in the same kind of tag (img or not):
+ * from there on the tokenizer reads the same attributes, so the rest is already recorded.
+ * @returns {string} the tag name, lower case
+ */
+function scanStartTag(src, i, seen, spans) {
+  const n = src.length;
+  let j = i + 1;
+  while (j < n && !TAG_NAME_END.test(src[j])) {
+    j++;
+  }
+  const tag = src.slice(i + 1, j).toLowerCase();
+  const kind = tag === "img" ? "i" : "t";
+  for (;;) {
+    // Before attribute name: whitespace and "/" (self-closing) are skipped.
+    while (j < n && (TAG_SPACE.test(src[j]) || src[j] === "/")) {
+      j++;
+    }
+    if (j >= n || src[j] === ">") {
+      return tag;
+    }
+    const start = j;
+    if (seen.has(kind + start)) {
+      return tag;
+    }
+    seen.add(kind + start);
+    j++; // an attribute name may start with "="
+    while (j < n && !NAME_END.test(src[j])) {
+      j++;
+    }
+    const name = src.slice(start, j).toLowerCase();
+    let k = j;
+    while (k < n && TAG_SPACE.test(src[k])) {
+      k++;
+    }
+    let value = "";
+    if (src[k] === "=") {
+      k++;
+      while (k < n && TAG_SPACE.test(src[k])) {
+        k++;
+      }
+      const quote = src[k];
+      if (quote === '"' || quote === "'") {
+        const close = src.indexOf(quote, k + 1);
+        value = src.slice(k + 1, close < 0 ? n : close);
+        k = close < 0 ? n : close + 1;
+      } else {
+        const valueStart = k;
+        while (k < n && !UNQUOTED_END.test(src[k])) {
+          k++;
+        }
+        value = src.slice(valueStart, k);
+      }
+      j = k;
+    }
+    if (isUnsafeSourceAttribute(tag, name, value)) {
+      spans.push([start, j]);
+    }
+  }
+}
+
+/** One pass of stripUnsafeSource. */
+function stripPass(src, countElements) {
+  const spans = [];
+  const seen = new Set();
+  let elements = 0;
+  for (let i = src.indexOf("<"); i >= 0; i = src.indexOf("<", i + 1)) {
+    if (/[a-z]/i.test(src.charAt(i + 1))) {
+      const tag = scanStartTag(src, i, seen, spans);
+      if (countElements && UNSAFE_ELEMENTS.has(tag)) {
+        elements++;
+      }
+    }
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  let out = "";
+  let copied = 0;
+  let removed = 0;
+  spans.forEach(([start, end]) => {
+    if (end <= copied) {
+      return; // inside a span already removed
+    }
+    if (start >= copied) {
+      out += src.slice(copied, start);
+      removed++;
+    }
+    copied = end; // a span overlapping the last one extends it
+  });
+  return { html: out + src.slice(copied), removed, elements };
+}
+
+/**
+ * Removes event handler, srcdoc and script URL attributes from the HTML source, and counts
+ * unsafe elements, before any parser sees it. This is defence in depth: sanitizeVisualMarkup,
+ * on the inert tree DOMParser builds, is what keeps script out of the page. The source pass
+ * covers platforms that clean or rebuild DOMParser input themselves (Lightning Web Security)
+ * and reports elements such a platform may drop before the tree pass sees them.
+ *
+ * Which text is markup depends on context (comments, <style>, <textarea>, CDATA, SVG and
+ * MathML), which the parser decides with tree-building rules. This pass does not try to
+ * follow it. It reads a start tag from every "<" followed by a letter, including those inside
+ * comments, raw text and attribute values, the way the HTML tokenizer reads a tag from that
+ * point. Every element the parser can build starts at one of those points, so none keeps an
+ * unsafe attribute, whatever its context. Removing an attribute can change how the text around
+ * it reads, so the pass repeats until it finds nothing more.
+ * @param {string} html
+ * @returns {{html: string, removed: number}} removed counts attributes removed and unsafe
+ *   elements found
+ */
+export function stripUnsafeSource(html) {
+  let pass = stripPass(String(html || ""), true);
+  let removed = pass.removed + pass.elements;
+  while (pass.removed > 0) {
+    pass = stripPass(pass.html, false);
+    removed += pass.removed;
+  }
+  return { html: pass.html, removed };
+}
+
+/**
+ * Parses template HTML into nodes for the visual editor. Unsafe markup is removed first, from
+ * the source text (stripUnsafeSource) and then from the parsed tree (sanitizeVisualMarkup).
  * @param {string} html
  * @param {Document} [targetDoc] document the nodes will be inserted into
+ * @param {{removed: number}} [report] receives a count of unsafe markup found (above 0 when
+ *   anything was dropped; an element may be counted by both passes)
  * @returns {DocumentFragment}
  */
-export function toVisualFragment(html, targetDoc) {
+export function toVisualFragment(html, targetDoc, report) {
   const target = targetDoc || document;
+  const source = stripUnsafeSource(html);
   const parsed = new DOMParser().parseFromString(
-    `<!doctype html><html><body>${protectTableTags(html)}</body></html>`,
+    `<!doctype html><html><body>${protectTableTags(source.html)}</body></html>`,
     "text/html"
   );
+  const removed = source.removed + sanitizeVisualMarkup(parsed.body);
+  if (report) {
+    report.removed = (report.removed || 0) + removed;
+  }
   chipifyTextNodes(parsed, parsed.body);
   const frag = target.createDocumentFragment();
   Array.from(parsed.body.childNodes).forEach((child) =>
