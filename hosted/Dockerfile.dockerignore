@@ -1,4 +1,5 @@
 **
+!LICENSE
 !hosted/
 !hosted/package.json
 !hosted/package-lock.json
@@ -12,6 +13,7 @@
 !force-app/main/default/staticresources/
 !force-app/main/default/staticresources/odDocify.resource
 !force-app/main/default/staticresources/odDocifyFonts.resource
+!force-app/main/default/staticresources/odDocifyFontsCjk.resource
 !force-app/main/default/lwc/
 !force-app/main/default/lwc/odDocify/
 !force-app/main/default/lwc/odDocify/docifyGlue.js

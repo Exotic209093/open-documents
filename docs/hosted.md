@@ -16,7 +16,7 @@ npm start
 
 With PowerShell, set the key with `$env:OD_API_KEYS = node -p "require('node:crypto').randomBytes(32).toString('hex')"` before running `npm start`. Keep the same key for the probe and for the Salesforce External Credential. Rebuild after updating the Docify static resources or bindings.
 
-The service listens on `http://127.0.0.1:8080` by default. From a terminal with the same key, `GET /v1/health` should return `200` with `ok`, `version` and `engine` once a worker has loaded Docify.
+The service listens on `http://127.0.0.1:8080` by default. From a terminal with the same key, `GET /v1/health` should return `200` with `ok`, `version`, `engine`, `image` and `revision` once a worker has loaded Docify.
 
 ```sh
 curl --fail --silent --show-error \
@@ -26,15 +26,77 @@ curl --fail --silent --show-error \
 
 Use `npm test` in `hosted/` after building to run the HTTP, rendering and recovery tests.
 
-## Run with Docker
+## Container image
 
-Run from the repository root. Set `OD_API_KEYS` in the environment before starting Compose.
+The renderer is published as one image for `linux/amd64` and `linux/arm64`:
 
-```sh
-docker compose -f hosted/docker-compose.example.yml up --build
+```text
+ghcr.io/exotic209093/open-documents-hosted:<version>-<Docify commit>
 ```
 
-To build the image separately, use `docker build -f hosted/Dockerfile -t open-documents-hosted .`. The build uses the repository root as its context so it can extract the Salesforce static resources. The runtime starts as a non-root user and runs with a read-only filesystem in the Compose example. The container listens on port 8080 and the example publishes it to host loopback. For production, have your reverse proxy terminate TLS and forward traffic to the renderer.
+| Tag             | Meaning                                                                                                                        |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `1.1.0-9829e47` | Service version from `hosted/package.json`, then the Docify engine commit from `vendor/docify/VERSION`. Never moved or reused. |
+| `latest`        | The most recent release. Use it to try the renderer, not in production.                                                        |
+
+Pin a version tag in production so every instance runs the same engine, and so you can roll back. The image starts as the non-root `node` user, listens on port 8080 and has a Docker `HEALTHCHECK` that calls `/v1/health` with the first configured key.
+
+Run it with Docker, setting `OD_API_KEYS` first (see [Run locally](#run-locally)):
+
+```sh
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -p 127.0.0.1:8080:8080 -e OD_API_KEYS -e OD_WORKERS=2 \
+  ghcr.io/exotic209093/open-documents-hosted:1.1.0-9829e47
+```
+
+Or with Compose from the repository root: `docker compose -f hosted/docker-compose.example.yml up`. The Compose example pulls the pinned image, publishes port 8080 to host loopback only and runs with a read-only filesystem. On a server, put a TLS-terminating proxy in front, or use one of the [managed platforms](#deploy) below.
+
+`GET /v1/health` reports what is running:
+
+```json
+{
+  "ok": true,
+  "version": "1.1.0",
+  "engine": "docify 9829e47",
+  "image": "1.1.0-9829e47",
+  "revision": "<source commit>"
+}
+```
+
+`image` is the image tag of this build. `revision` is the repository commit the published image was built from, or `null` for an image or checkout built without it. **Test connection** in the setup wizard shows `version` and `engine`.
+
+### Upgrade and roll back
+
+1. Read the changes between your tag and the new one. A new Docify commit can change layout slightly, so plan to compare a few real documents.
+2. Deploy the new tag next to the old one (a new revision, a second container or a staging service) with the same `OD_API_KEYS`.
+3. Check `GET /v1/health` on it: `image` must show the new tag.
+4. Point the Named Credential at it, or move traffic to it, and run **Test connection** in the setup wizard. Generate a few documents from a Flow and compare them with the previous version.
+5. Remove the old version. To roll back, deploy the previous tag again: tags never change, so you get exactly the earlier build.
+
+### Build from source
+
+Build from the repository root, because the image extracts the engine and fonts from the Salesforce static resources:
+
+```sh
+docker build -f hosted/Dockerfile -t open-documents-hosted:local .
+OD_IMAGE=open-documents-hosted:local docker compose -f hosted/docker-compose.example.yml up
+```
+
+The Node base image is pinned in the Dockerfile's `NODE_IMAGE` argument. Pass `--build-arg OD_REVISION=$(git rev-parse HEAD)` to report the commit in `/v1/health`.
+
+### Licences
+
+The service code is Apache-2.0 (`/app/LICENSE`). The Docify engine in the image (`/app/engine/docify_wasm_bg.wasm` and `docifyGlue.mjs`) is not: it is under the Docify Binary Licence in `/app/engine/LICENSE.txt`, the same text as [`vendor/docify/LICENSE`](../vendor/docify/LICENSE). Read it before you redistribute the image. The fonts keep their own licences, also in `/app/engine/` (SIL Open Font License 1.1 and the DejaVu font licence). The image's `org.opencontainers.image.licenses` label lists all of these.
+
+### Publish a release (maintainers)
+
+GitHub Actions can't run on this account, so releases are built locally with `hosted/scripts/publish-image.mjs`. It needs Docker with Buildx and a builder that can produce both platforms, for example `docker buildx create --name od-multiarch --driver docker-container --use`. Docker Desktop includes the emulator for the other platform; on Linux, install it with `docker run --privileged --rm tonistiigi/binfmt --install arm64,amd64`.
+
+1. Raise `version` in `hosted/package.json` (`npm version <x.y.z> --no-git-tag-version` in `hosted/`) whenever anything in the image changes: service code, Docify engine or fonts. Update the default tag in `hosted/docker-compose.example.yml` and in this guide to match; `npm test` checks the Compose file. Merge to `main`.
+2. From a clean checkout of that commit, run `node hosted/scripts/publish-image.mjs`. It builds both platforms with the version and commit labels, then loads the local platform as `ghcr.io/exotic209093/open-documents-hosted:<tag>` and `:latest`. Nothing is pushed. Add `--dry-run` to print the commands only, or `--repository <name>` (or `OD_IMAGE_REPOSITORY`) to build for another registry.
+3. Run the loaded image with a test key and check `GET /v1/health` shows the new `image` and `engine`, and that a render with Chinese, Japanese or Korean text works.
+4. Sign in with `docker login ghcr.io` (a token with `write:packages`) and run the script again with `--push`. It refuses to push from a working tree with local changes, or to overwrite a tag that is already published.
+5. The first time, set the package's visibility to **Public** in GitHub's package settings, so it can be pulled without signing in.
 
 ## Configuration
 
@@ -66,6 +128,192 @@ The response includes `X-Page-Count` and `X-Render-Ms`. When images are skipped,
 3. Create a Named Credential such as `OD_Renderer` with the base HTTPS URL of the renderer and select the External Credential. Enable it for callouts, clear **Generate Authorization Header**, and enable **Allow Formulas in HTTP Header**. The Named Credential supplies the authorized endpoint, so no separate Remote Site Setting is needed. [Salesforce Named Credential callout options](https://developer.salesforce.com/docs/platform/apex-dev/references/apex-dev/apex-callouts-named-credentials-custom-headers-bodies.html)
 4. Grant access to the External Credential principal in a permission set and assign it to the users and automation identities that make the callout. [Salesforce guide to granting principal access](https://help.salesforce.com/s/articleView?id=sf.nc_enable_ext_cred_principal.htm&language=en_US&type=5)
 5. Edit the **Default** record in **Document Settings** (`Document_Settings__mdt`). Select **Hosted Renderer Enabled** (`Hosted_Renderer_Enabled__c`) and enter the Named Credential's API name in **Named Credential** (`Named_Credential__c`). **Warn On Native Fallback** (`Warn_On_Native_Fallback__c`) controls warnings when Open Documents falls back to its native renderer.
+
+## Sizing
+
+Each worker is an independent WebAssembly instance with its own copy of the engine and fonts. WebAssembly memory grows to fit the largest document a worker has rendered and is never given back, so size for the largest document you expect, not the average.
+
+Measured with `npm run bench:memory` in `hosted/` on 14 December 2026: Windows 11, Node 24.19.0, Intel Core Ultra X7 358H, 32 GB RAM, Docify `9829e47`. Each case is a fresh process that renders the benchmark quote (with a running header and footer) on every worker at once, three times. Peak is the process's peak resident memory.
+
+| Quote rows | Pages | Workers | Idle (MiB) | Peak (MiB) |
+| ---------: | ----: | ------: | ---------: | ---------: |
+|      1,000 |    44 |       1 |        146 |        212 |
+|      1,000 |    44 |       2 |        196 |        277 |
+|      1,000 |    44 |       4 |        268 |        385 |
+|      5,000 |   218 |       1 |        143 |        276 |
+|      5,000 |   218 |       2 |        184 |        483 |
+|      5,000 |   218 |       4 |        280 |        810 |
+
+Idle memory is about 90 MiB for the process plus about 50 MiB per worker (the engine, the Latin fonts and 4.3 MiB of Chinese, Japanese and Korean fonts). At peak, a worker needs about 60 MiB more for a 44-page document and about 200 MiB more for a 218-page one.
+
+Sizing rule:
+
+- **CPU:** one vCPU per worker. Always set `OD_WORKERS` in a container, because the default (the logical CPU count Node sees) can be the host's rather than the container's limit.
+- **Memory:** 100 MiB, plus per worker 110 MiB for documents up to about 50 pages or 250 MiB for documents up to about 220 pages. Add 25% headroom. For example, two workers rendering 200-page statements need (100 + 2 × 250) × 1.25 = 750 MiB, so 1 GiB.
+- **Concurrency:** each instance accepts `OD_WORKERS` + `OD_MAX_QUEUE` requests at once (three times the worker count by default) and answers `503` beyond that. Set the platform's per-instance request limit to that number, so it starts another instance instead.
+
+## Deploy
+
+Every recipe below follows the same pattern:
+
+- Run a pinned image tag. Some platforms pull only from their own registry; copy the image there first with `docker buildx imagetools create`, which copies both platforms without pulling them.
+- Store `OD_API_KEYS` as a platform secret and expose it to the container as the `OD_API_KEYS` environment variable. Never put a key in an image, a repository or a command you save.
+- Serve HTTPS on the platform's endpoint. The container itself speaks plain HTTP on port 8080.
+- Keep at least one instance running, so a Flow never waits for a cold start, and allow requests of at least 120 seconds (the longest Salesforce callout).
+- Use TCP probes, or the image's `HEALTHCHECK` command where the platform runs it. An HTTP probe without the Bearer key gets `401`.
+- Set CPU, memory and `OD_WORKERS` from [Sizing](#sizing). The examples use two workers and 2 vCPU, with 1 to 4 GiB of memory depending on the platform's fixed sizes.
+
+The **Named Credential URL** is the service's HTTPS base URL with no path, such as `https://od-renderer-abc123-nw.a.run.app`. Open Documents adds `/v1/render` and `/v1/health` itself.
+
+Create a key in your shell for the commands below, and keep it for the External Credential:
+
+```sh
+TAG=1.1.0-9829e47
+OD_API_KEYS="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
+```
+
+| Recipe               | Followed end to end with **Test connection** |
+| -------------------- | -------------------------------------------- |
+| Google Cloud Run     | Not yet                                      |
+| Azure Container Apps | Not yet                                      |
+| AWS App Runner       | Not yet                                      |
+
+When you follow a recipe end to end and **Test connection** in the setup wizard succeeds, record the platform and date in this table.
+
+### Google Cloud Run
+
+Cloud Run pulls from Artifact Registry, so copy the image there first.
+
+```sh
+PROJECT=my-project
+REGION=europe-west2
+IMAGE=$REGION-docker.pkg.dev/$PROJECT/open-documents/open-documents-hosted:$TAG
+
+gcloud services enable run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com --project=$PROJECT
+gcloud artifacts repositories create open-documents --repository-format=docker --location=$REGION --project=$PROJECT
+gcloud auth configure-docker $REGION-docker.pkg.dev
+docker buildx imagetools create --tag $IMAGE ghcr.io/exotic209093/open-documents-hosted:$TAG
+
+printf %s "$OD_API_KEYS" | gcloud secrets create od-api-keys --data-file=- --project=$PROJECT
+gcloud secrets add-iam-policy-binding od-api-keys --project=$PROJECT \
+  --member="serviceAccount:$(gcloud projects describe $PROJECT --format='value(projectNumber)')-compute@developer.gserviceaccount.com" \
+  --role=roles/secretmanager.secretAccessor
+
+gcloud run deploy od-renderer --project=$PROJECT --region=$REGION --image=$IMAGE \
+  --port=8080 --allow-unauthenticated \
+  --set-secrets=OD_API_KEYS=od-api-keys:latest --set-env-vars=OD_WORKERS=2 \
+  --cpu=2 --memory=1Gi --concurrency=6 --timeout=120 \
+  --min-instances=1 --max-instances=4 --cpu-boost
+
+gcloud run services describe od-renderer --project=$PROJECT --region=$REGION --format='value(status.url)'
+```
+
+The last command prints the Named Credential URL. `--allow-unauthenticated` lets Salesforce reach the service, because a Named Credential cannot present a Google identity token; the renderer's own Bearer keys authenticate every request. If an organisation policy blocks public services, ask your Google Cloud administrator for an exception for this service. Cloud Run's default startup probe is a TCP check on the port. The service runs as the default compute service account; use a dedicated one with `--service-account` if your project requires it.
+
+### Azure Container Apps
+
+Container Apps can pull the public image from GitHub directly.
+
+```sh
+GROUP=od-renderer
+LOCATION=uksouth
+
+az group create --name $GROUP --location $LOCATION
+az containerapp env create --name od-env --resource-group $GROUP --location $LOCATION
+az containerapp create --name od-renderer --resource-group $GROUP --environment od-env \
+  --image ghcr.io/exotic209093/open-documents-hosted:$TAG \
+  --ingress external --target-port 8080 --transport http \
+  --secrets "od-api-keys=$OD_API_KEYS" \
+  --env-vars OD_API_KEYS=secretref:od-api-keys OD_WORKERS=2 \
+  --cpu 2.0 --memory 4.0Gi \
+  --min-replicas 1 --max-replicas 4 \
+  --scale-rule-name http --scale-rule-type http --scale-rule-http-concurrency 6
+
+az containerapp show --name od-renderer --resource-group $GROUP --query properties.configuration.ingress.fqdn --output tsv
+```
+
+Prefix the printed host name with `https://` for the Named Credential URL. External ingress serves HTTPS with a managed certificate and redirects HTTP. On the Consumption plan, CPU and memory come in fixed pairs (2 vCPU with 4 GiB). For production, keep the key in Azure Key Vault and reference it from the Container Apps secret.
+
+### AWS App Runner
+
+App Runner pulls from Amazon ECR, so copy the image there first. It needs an access role that can read ECR (`od-renderer-ecr-access` below, with the managed policy `AWSAppRunnerServicePolicyForECRAccess`) and an instance role that can read the secret (`od-renderer-instance`, allowed `secretsmanager:GetSecretValue` on it).
+
+```sh
+REGION=eu-west-2
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+REPO=$ACCOUNT.dkr.ecr.$REGION.amazonaws.com/open-documents-hosted
+
+aws ecr create-repository --repository-name open-documents-hosted --region $REGION
+aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin $ACCOUNT.dkr.ecr.$REGION.amazonaws.com
+docker buildx imagetools create --tag $REPO:$TAG ghcr.io/exotic209093/open-documents-hosted:$TAG
+
+SECRET=$(aws secretsmanager create-secret --name od-api-keys --secret-string "$OD_API_KEYS" \
+  --region $REGION --query ARN --output text)
+SCALING=$(aws apprunner create-auto-scaling-configuration --auto-scaling-configuration-name od-renderer \
+  --max-concurrency 6 --min-size 1 --max-size 4 --region $REGION \
+  --query AutoScalingConfiguration.AutoScalingConfigurationArn --output text)
+
+aws apprunner create-service --service-name od-renderer --region $REGION \
+  --auto-scaling-configuration-arn $SCALING \
+  --health-check-configuration Protocol=TCP \
+  --instance-configuration "Cpu=2 vCPU,Memory=4 GB,InstanceRoleArn=arn:aws:iam::$ACCOUNT:role/od-renderer-instance" \
+  --source-configuration "{
+    \"AuthenticationConfiguration\": { \"AccessRoleArn\": \"arn:aws:iam::$ACCOUNT:role/od-renderer-ecr-access\" },
+    \"AutoDeploymentsEnabled\": false,
+    \"ImageRepository\": {
+      \"ImageIdentifier\": \"$REPO:$TAG\",
+      \"ImageRepositoryType\": \"ECR\",
+      \"ImageConfiguration\": {
+        \"Port\": \"8080\",
+        \"RuntimeEnvironmentVariables\": { \"OD_WORKERS\": \"2\" },
+        \"RuntimeEnvironmentSecrets\": { \"OD_API_KEYS\": \"$SECRET\" }
+      }
+    }
+  }" \
+  --query Service.ServiceUrl --output text
+```
+
+Prefix the printed host name with `https://` for the Named Credential URL. App Runner serves HTTPS and has a fixed 120-second request timeout. If App Runner is not available to your account or region, ECS on Fargate behind an Application Load Balancer runs the same image: pass the secret through the task definition's `secrets`, use the image's `HEALTHCHECK` command as the container health check, and terminate HTTPS on the load balancer with an ACM certificate.
+
+## Restrict ingress to Salesforce
+
+The API key is what protects the renderer. Limiting which addresses can reach it is an optional second layer.
+
+Salesforce publishes the outbound IP ranges of Hyperforce instances, by cloud region, at [ip-ranges.salesforce.com/ip-ranges.json](https://ip-ranges.salesforce.com/ip-ranges.json). Find your org's instance under **Setup > Company Information**, look up its region on [Salesforce Trust](https://status.salesforce.com), and allow that region's `ip_prefix` entries. For example, for an org in AWS `eu-west-2`:
+
+```sh
+curl -s https://ip-ranges.salesforce.com/ip-ranges.json \
+  | jq -r '.prefixes[] | select(.region == "eu-west-2") | .ip_prefix[]'
+```
+
+These ranges are shared by every Salesforce customer in the region, so they never replace the key. They also change, for example when an org moves instance. Review them regularly (the file has a `createDate`), and run **Test connection** after each change.
+
+| Platform                   | How to allow only those ranges                                                                                                                                                    |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Google Cloud Run           | Not on the service itself. Put an external Application Load Balancer with a Cloud Armor allow list in front, and deploy with `--ingress=internal-and-cloud-load-balancing`.       |
+| Azure Container Apps       | Ingress IP restrictions: `az containerapp ingress access-restriction set --rule-name salesforce-1 --ip-address <CIDR> --action Allow` for each range. Other addresses are denied. |
+| AWS App Runner             | Associate an AWS WAF web ACL that allows an IP set of the ranges and blocks everything else.                                                                                      |
+| ECS on Fargate, own server | Allow the ranges in the load balancer's security group, or in the firewall in front of the reverse proxy.                                                                         |
+
+## Rotate API keys
+
+`OD_API_KEYS` accepts several comma-separated keys and accepts all of them at once, so you can rotate without downtime. Rotate at least once a year, whenever someone who knew a key leaves, and at once if a key may have leaked.
+
+1. **Add the new key.** Generate it as in [Run locally](#run-locally), set the secret to `<old key>,<new key>`, and make the running instances read it (see the table below). Both keys now work.
+2. **Update Salesforce.** In Setup, open **Named Credentials**, then **External Credentials**, the renderer's credential (such as `OD_Renderer_Auth`) and its named principal. Replace the `ApiKey` authentication parameter with the new key.
+3. **Check it.** Run **Test connection** in the Open Documents setup wizard, then generate one document from a Flow. The renderer's request log records the position of the key each request used (`keyId`: `key-1` is the first key in the list, `key-2` the second). Wait until no requests use the old key's position.
+4. **Remove the old key.** Set the secret to the new key alone, make the instances read it, and run **Test connection** again.
+
+Give each Salesforce org its own key, so you can rotate or revoke one org without touching another. Removing a key shifts the positions of the keys after it, so compare `keyId` values only within one deployment.
+
+How each platform picks up a changed secret (`KEYS` holds the new comma-separated value):
+
+| Platform             | Change the secret                                                                                     | Make instances read it                                                                                                   |
+| -------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Google Cloud Run     | `printf %s "$KEYS" \| gcloud secrets versions add od-api-keys --data-file=-`                          | `gcloud run services update od-renderer --region=$REGION --update-secrets=OD_API_KEYS=od-api-keys:latest` (new revision) |
+| Azure Container Apps | `az containerapp secret set --name od-renderer --resource-group $GROUP --secrets "od-api-keys=$KEYS"` | `az containerapp revision restart --name od-renderer --resource-group $GROUP --revision <name>` for the active revision  |
+| AWS App Runner       | `aws secretsmanager put-secret-value --secret-id od-api-keys --secret-string "$KEYS"`                 | `aws apprunner start-deployment --service-arn <service ARN>`                                                             |
+| Docker or Compose    | Change `OD_API_KEYS` in the environment or secret file                                                | Recreate the container, for example `docker compose up -d`                                                               |
 
 ## Data handling
 

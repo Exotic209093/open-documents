@@ -328,7 +328,7 @@ const b64 = toBase64(bytes); // for ODGenerateController.complete
 
 Measured in a scratch org (headless Chromium, December 2026): engine load 300–600 ms once per page; a 1-page PDF 8 ms, 6 pages 27 ms, 28 pages (1,000 table rows) 90 ms; one PNG preview page 60 ms; upload bridge 1.5 s cold.
 
-Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they render as boxes); page sizes A4, Letter and Legal only (A3 falls back to A4 with a warning); images must be same-origin (Salesforce Files, static resources) or data URIs.
+Known limits of the in-browser engine: page sizes A4, Letter and Legal only (A3 falls back to A4 with a warning); images must be same-origin (Salesforce Files, static resources) or data URIs.
 
 `odDocify` is owned by the renderer work. Other components import it and mock it in Jest (`jest.mock("c/odDocify", …)`).
 
@@ -405,10 +405,13 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 | Endpoint          | Request                                                                                                   | Response                                                          |
 | ----------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | `POST /v1/render` | JSON `{ html, pageSize, orientation, marginMm, fileName, format }`; `format` is `pdf` (default) or `docx` | the document bytes, with `X-Page-Count` and `X-Render-Ms` headers |
-| `GET /v1/health`  |                                                                                                           | `{ ok, version, engine }`                                         |
+| `GET /v1/health`  |                                                                                                           | `{ ok, version, engine, image, revision }`                        |
 
 - Authentication is an `Authorization: Bearer <key>` header, from the Named Credential's External Credential. Keys come from the `OD_API_KEYS` environment variable.
 - Rate limit per key. Request bodies are never logged or written to disk. Errors return a JSON `{ error }`.
+- Health: `version` is `hosted/package.json`, `engine` is `docify <commit>` from `vendor/docify/VERSION`, `image` is the container image tag `<version>-<Docify commit>`, and `revision` is the source commit the image was built from (`null` unless the build passed `OD_REVISION`).
+- Fonts match `odDocify`: Outfit, DejaVu Sans as fallback, and the Noto Sans CJK and KR fallback fonts from `odDocifyFontsCjk` when the HTML matches the same CJK test as `needsCjkFonts`. Each worker loads them once at start (4.3 MiB of WASM memory).
+- The image is `ghcr.io/exotic209093/open-documents-hosted:<version>-<Docify commit>`, built and pushed by `hosted/scripts/publish-image.mjs` (see `docs/hosted.md`).
 
 ### Locale and language
 

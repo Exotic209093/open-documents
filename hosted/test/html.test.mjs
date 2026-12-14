@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { chromeBox, extractChrome } from "../src/html.mjs";
+import {
+  chromeBox,
+  CJK_TEXT,
+  extractChrome,
+  needsCjkFonts
+} from "../src/html.mjs";
 import { isPublicAddress, loadImages } from "../src/images.mjs";
 
 test("matches odDocify browser chrome extraction, including HTML5 normalization", () => {
@@ -70,4 +76,29 @@ test("blocks downloads from non-public IPs and accepts percent-escaped data URIs
   assert.deepEqual(warnings, [
     "2 image(s) skipped (remote image could not be loaded)"
   ]);
+});
+
+test("detects CJK text with the same pattern as odDocify", () => {
+  const browser = readFileSync(
+    new URL(
+      "../../force-app/main/default/lwc/odDocify/odDocify.js",
+      import.meta.url
+    ),
+    "utf8"
+  );
+  const source = /const CJK_TEXT =\s*\/(.+)\/;/.exec(browser)?.[1];
+  assert.equal(CJK_TEXT.source, source);
+  for (const text of [
+    "日本語",
+    "中文",
+    "한국어",
+    "カタカナ",
+    "\u3002",
+    "\uff21"
+  ]) {
+    assert.ok(needsCjkFonts(`<p>${text}</p>`), text);
+  }
+  for (const text of ["Résumé", "Ελληνικά", "Кириллица", "العربية", "", null]) {
+    assert.equal(needsCjkFonts(text), false, String(text));
+  }
 });

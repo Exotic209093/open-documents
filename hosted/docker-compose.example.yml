@@ -1,8 +1,10 @@
+# Pulls the published image. To run an image built from source instead, build it from the
+# repository root and set OD_IMAGE, for example:
+#   docker build -f hosted/Dockerfile -t open-documents-hosted:local .
+#   OD_IMAGE=open-documents-hosted:local docker compose -f hosted/docker-compose.example.yml up
 services:
   renderer:
-    build:
-      context: ..
-      dockerfile: hosted/Dockerfile
+    image: "${OD_IMAGE:-ghcr.io/exotic209093/open-documents-hosted:1.1.0-9829e47}"
     environment:
       OD_API_KEYS: "${OD_API_KEYS:?Set OD_API_KEYS before starting the renderer}"
       OD_WORKERS: "${OD_WORKERS:-2}"

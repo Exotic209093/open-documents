@@ -95,7 +95,14 @@ async function readRequest(req, limit) {
 
 export function createService(
   config,
-  { version, engine, log = console.log, workerUrl }
+  {
+    version,
+    engine,
+    image = null,
+    revision = null,
+    log = console.log,
+    workerUrl
+  }
 ) {
   const pool = new RenderPool(config, workerUrl);
   const auth = authenticator(config.keys, config.ratePerMinute);
@@ -152,7 +159,7 @@ export function createService(
         return json(405, { error: "Method not allowed" }, { Allow: method });
       if (path === "/v1/health") {
         const ok = pool.ready;
-        return json(ok ? 200 : 503, { ok, version, engine });
+        return json(ok ? 200 : 503, { ok, version, engine, image, revision });
       }
       const retry = auth.spend(key);
       if (retry)

@@ -7,7 +7,12 @@ import {
   WasmPageOptions,
   WasmRenderOptions
 } from "../engine/docifyGlue.mjs";
-import { chromeBox, extractChrome, pageSettings } from "./html.mjs";
+import {
+  chromeBox,
+  extractChrome,
+  needsCjkFonts,
+  pageSettings
+} from "./html.mjs";
 import { loadImages } from "./images.mjs";
 
 const engineFile = (name) =>
@@ -18,6 +23,11 @@ export function createRenderer(allowRemoteImages) {
   const regular = new WasmFont(engineFile("Outfit-Regular.ttf"));
   const bold = new WasmFont(engineFile("Outfit-Bold.ttf"));
   const fallback = new WasmFont(engineFile("DejaVuSans.ttf"));
+  // Loaded once per worker (4.3 MiB of WASM memory) so the first CJK document is not slower.
+  // Added only when the HTML needs them, like odDocify, so both renderers pick the same glyphs.
+  const cjk = ["NotoSansCJK-OD.ttf", "NotoSansKR-OD.ttf"].map(
+    (file) => new WasmFont(engineFile(file))
+  );
 
   return async function render({ html, format, ...opts }) {
     const started = performance.now();
@@ -47,6 +57,9 @@ export function createRenderer(allowRemoteImages) {
       doc = doc.withFont("Outfit", 400, false, regular);
       doc = doc.withFont("Outfit", 700, false, bold);
       doc = doc.withFallbackFont(fallback);
+      if (needsCjkFonts(html)) {
+        for (const font of cjk) doc = doc.withFallbackFont(font);
+      }
       for (const [name, bytes] of images) doc = doc.withAsset(name, bytes);
       for (const [name, value] of parts.qrs)
         doc = doc.withQrAsset(name, value, 4);
