@@ -245,8 +245,9 @@ Server-side generation uses the hosted renderer when `Document_Settings__mdt.Hos
 - `ODEmailDocumentAction` — `@InvocableMethod(label='Email Generated Document' category='Open Documents')` for Flow: emails the file of an existing generation, so a flow can generate first and email later (for example after an approval). Inputs: `generationId` (required, from Generate Document's output or a Get Records on `Document_Generation__c`), `emailTo` (required), optional `emailCc`, `emailSubject`, `emailBody`. A blank subject or body uses the template's Email Subject and Email Body merged with the generation's record (one query set per template version), then the same fallbacks as `ODEmailService`; pack generations use the fallbacks. Outputs: `success`, `message`, `recipients`. Reads the generation and its latest file in user mode; a generation with no file yet (Queued, Running or Failed) returns `success` false with a readable message. All requests go out in one `ODEmailService.sendAll` call, which logs `Emailed_To__c` and `Emailed_At__c` on the generation.
 - `ODFindTemplatesAction` — `@InvocableMethod(label='Find Document Templates')` for Agentforce: returns active templates for an object that the running user may use.
 - `ODFindRecordsAction` — `@InvocableMethod(label='Find Records by Name' category='Open Documents')` for Agentforce and Flow. Inputs: `objectApiName`, `searchText`, optional `limitSize` (default 5, max 20). Outputs: `matches` (`[ { recordId, name, objectApiName } ]`, sorted by name), `recordIds`, `message`. Searches the object's name field (plus `Subject` when the name is an auto-number, as on Case) with `LIKE` in user mode; wildcards in the search text match literally. Requests for one object share queries (20 search texts per query).
-- `ODBatchGenerate` — `Database.Batchable<Id>` + `Database.AllowsCallouts`, scope 1–20, one template, many records.
-- `ODGenerateRest` — `@RestResource(urlMapping='/opendocs/v1/generate/*')` POST `{templateName|templateId, recordId, fileName?, attachToRecord?, locale?, language?}` → `Result`. An unsupported `locale` or a malformed `language` is a 400.
+- `ODBatchGenerate` — `Database.Batchable<Id>` + `Database.AllowsCallouts`, scope 1–20, one template, many records. Can also build consolidated output (a ZIP and/or one combined PDF); see [Consolidated bulk output](#consolidated-bulk-output).
+- `ODBatchGenerateAction` — `@InvocableMethod(label='Generate Documents in Bulk' category='Open Documents')` for Flow: starts `ODBatchGenerate`. See [Consolidated bulk output](#consolidated-bulk-output).
+- `ODGenerateRest` — `@RestResource(urlMapping='/opendocs/v1/generate/*')` POST `{templateName|templateId, recordId, fileName?, attachToRecord?, locale?, language?}` → `Result`. An unsupported `locale` or a malformed `language` is a 400. It stays one document per call; REST clients start bulk runs through the REST Actions API (`POST /services/data/vXX.X/actions/custom/apex/ODBatchGenerateAction`).
 
 ### `ODTemplateController` (Template Studio)
 
@@ -457,6 +458,30 @@ Bridge messages (`ODUploadBridge`, only between the org's own Lightning and Visu
 - In the browser, `odDocify.mergePdfs(listOfBytes)` → `Uint8Array` joins the rendered parts into one PDF (pdf-lib, vendored in the static resource `odPdfLib`). The UI then calls `complete`.
 - Server side, `ODGenerationService.generatePack(Id packId, Id recordId)` → `List<Result>` renders each part natively and saves one File per part.
 - `Document_Generation__c.Pack__c` (lookup) links pack generations; `GenerationRow.templateName` is the pack name for them. `preparePack` inserts one Running generation (`Template_Version__c` = the first part's version). All parts merge from one query plan and one query set; parts whose template is DOCX are merged as PDF with a warning. The default file name is `<pack name> - <record name>.pdf` when `File_Name_Pattern__c` is blank.
+
+### Consolidated bulk output
+
+`ODBatchGenerate` can also build one consolidated file per run, as well as one File per record:
+
+```apex
+ODBatchGenerate.Options o = new ODBatchGenerate.Options();
+o.zip = true;          // a ZIP of every file generated in the run
+o.combinedPdf = true;  // one PDF of all records, in record order
+o.linkToId = campaignId; // optional: record to link the consolidated files to; default the running user
+o.fileName = 'March statements'; // optional: base name; default "<template name> <yyyy-MM-dd HH.mm>"
+Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
+// or: Database.executeBatch(new ODBatchGenerate(templateName, recordIds).withOptions(o), 20);
+```
+
+- **Cap:** `ODBatchGenerate.MAX_CONSOLIDATED_RECORDS` (500) records per run when `zip` or `combinedPdf` is set. `run` and `withOptions` throw `ODException` above it, before any work starts. Runs without consolidated output have no cap.
+- `ODConsolidatedOutput` builds both files in the batch's `finish` step, within its limits (asynchronous Apex: 60 s CPU; heap 25 MB as measured in December 2026, 12 MB in older documentation). Records that don't fit are left out of that file and reported, never the whole file: the ZIP takes files in record order while their total size stays under 40% of the heap that is still free; the combined PDF takes records while their merged HTML stays under 20%.
+- **ZIP:** `Compression.ZipWriter`, one entry per generated file (PDF or DOCX) under its file name; repeated names get ` (2)`, ` (3)`. Files of records that `ODGenerationService` queued to `ODGenerationJob` are included if the job has finished them by `finish`. When any record is missing, the ZIP also has `failures.csv` (`Record Id,Reason`).
+- **Combined PDF:** the records that succeeded are merged again with the template's active version (one query set per 50 records) and joined into one HTML document, each record starting on a new page (`page-break-before: always`, `-fs-page-sequence: start` so `od-page`/`od-pages` count per record in the native renderer). It is rendered with the native renderer, or the hosted renderer under the same rule as `ODGenerationService` (one callout, before any DML in `finish`). Always PDF, also for DOCX templates.
+- Each consolidated file is a Salesforce File (`FirstPublishLocationId` = `linkToId`, or the running user's own files when it is blank) and one `Document_Generation__c` row: `Output_Format__c` `ZIP` or `PDF`, `Record_Count__c` (records in the file), `Record_Id__c` = `linkToId` or the running user, `Template_Version__c`, `Renderer__c`, `Render_ms__c`, `Duration_ms__c`, `Output_File_Id__c`. Status `Succeeded` when the file is saved; then `Error__c` lists the records left out (`Left out 2 of 200 records: <Id>: <reason>; …`), or is blank. Status `Failed` when no file could be built (no record succeeded, or the save failed). A failed consolidated file does not affect the other one or the per-record files.
+- New field `Document_Generation__c.Record_Count__c` (Number 9,0). `Document_Generation__c.Output_Format__c` gains the value `ZIP`.
+- `ODBatchGenerate` exposes `consolidatedGenerationIds` (`List<Id>`, set in `finish`) for callers that run it directly.
+
+`ODBatchGenerateAction` (Flow, REST Actions API) inputs: `templateName` or `templateId`, `recordIds` (required), optional `zip`, `combinedPdf`, `linkToId`, `fileName`, `batchSize` (1–20, default 10). Outputs: `success`, `jobId` (AsyncApexJob Id), `message`. It starts one batch job per input; a request over the cap returns `success` false with the reason. The consolidated files arrive when the job finishes; find them by `Document_Generation__c.Record_Id__c` = `linkToId` and `Record_Count__c` not null.
 
 ### Word import
 
