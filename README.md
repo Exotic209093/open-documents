@@ -4,13 +4,112 @@ Open-source document generation for Salesforce. Design a template once, then gen
 
 **Status:** feature-complete for a first release and installable as an unlocked package (0.2.0). Not yet on AppExchange; the managed package needs the `opendocs` namespace. Guides: [admin](docs/admin-guide.md), [user](docs/user-guide.md), [hosted renderer](docs/hosted.md), [Agentforce](docs/agentforce.md). Design: [architecture](docs/architecture.md). Performance: [benchmarks](docs/benchmarks.md).
 
+## See it
+
+![The Generate Document card on a demo opportunity: the Opportunity Quote template is selected, a first-page preview of the quote is shown, the merge, render and save steps took 96 ms, 31 ms and 758 ms for a total of 1.1 seconds, and the saved PDF has Preview, Download and Email buttons. The generated documents list on the right shows three quotes with their renderer and time.](docs/images/generate-document.png)
+
+_Generate Document on an `[OD Demo]` opportunity: pick a template, see the first page, then generate. Every step is timed, and the PDF is saved to the record._
+
+<table>
+  <tr>
+    <td width="64%" valign="top">
+      <a href="docs/images/template-studio.png"><img src="docs/images/template-studio.png" width="100%" alt="Template Studio with the Opportunity Quote open in the visual editor. The field list is on the left, the template's merge tags are in the middle, and a live preview of the quote for a demo opportunity is on the right, with query, merge and render times."></a>
+      <br><sub><b>Template Studio:</b> field picker, visual and code editors, and a live preview drawn by the same engine that makes the PDF.</sub>
+    </td>
+    <td width="36%" valign="top">
+      <a href="docs/images/quote-pdf-page-1.png"><img src="docs/images/quote-pdf-page-1.png" width="100%" alt="First page of the generated quote PDF: a Quote heading with the date, validity and status, prepared-for and from addresses, a table of five demo products with quantities, unit prices and amounts, a total of £57,552.50, and numbered terms."></a>
+      <br><sub><b>The PDF:</b> page 1 of the sample Opportunity Quote, as saved.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/home-setup-and-metrics.png"><img src="docs/images/home-setup-and-metrics.png" width="100%" alt="The Open Documents home page: a getting-started checklist with all four steps done, usage for the last 30 days (11 documents, median 553 ms, p95 1.5 seconds) split by renderer and status, the five slowest generations, and the setup wizard open at the branding step."></a>
+      <br><sub><b>Home:</b> getting-started checks, generation metrics and the setup wizard.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/word-import-mapping.png"><img src="docs/images/word-import-mapping.png" width="100%" alt="The Import Word dialog for order-confirmation.docx: 8 merge fields found, written as Word MERGEFIELDs, chevrons, PDF Butler [[!Amount!]] and Salesforce {!Opportunity.Name} styles, each mapped to a Salesforce field. One field with no match is kept as typed."></a>
+      <br><sub><b>Word import:</b> MERGEFIELDs, «chevrons», <code>[[!Field!]]</code> and <code>{!Field}</code> become tags, with a mapping you can change.</sub>
+    </td>
+  </tr>
+</table>
+
+Screenshots are from a scratch org with the demo data (`scripts/seed/seed-demo-data.apex`) and the sample templates.
+
 ## Why it's different
 
-- **Renders inside Salesforce.** A WebAssembly layout engine runs in the user's browser, inside Lightning. Record data never goes to a third-party document service.
-- **Fast.** In a sandbox, a 1-page quote goes from click to saved PDF in under 1 second. A 1,000-line, 74-page quote takes 1.6 seconds, of which rendering is 130 ms. Details in [docs/benchmarks.md](docs/benchmarks.md).
+- **Renders inside Salesforce.** A WebAssembly layout engine runs in the user's browser, inside Lightning. On the default paths, record data never goes to a third-party document service; the [hosted renderer](docs/hosted.md) is opt-in.
+- **Fast.** In a sandbox, a 1-page quote goes from click to saved PDF in under 1 second. A 1,000-line, 74-page quote takes 1.6 seconds, of which rendering is 130 ms. See [Performance](#performance).
 - **Takes on your org's brand.** The app uses only standard Lightning components, so it follows your org's theme. Templates use `{{$Brand.PrimaryColor}}`, `{{$Org.Name}}` and the rest, so documents pick up your theme colour, logo and company details without editing.
 - **Brings your Word templates.** Import a .docx and its merge fields become tags, whether they were written as Word MERGEFIELDs, «chevrons», PDF Butler `[[!Field!]]` or Salesforce `{!Field}`.
 - **Free and open.** The package source is Apache-2.0.
+
+## Performance
+
+Measured on 13 December 2026 in a Developer sandbox (unless noted), with the `Opportunity Quote` sample and the demo data. Method, scripts and raw results: [docs/benchmarks.md](docs/benchmarks.md).
+
+![Bar chart of click to saved PDF in seconds. Open Documents: 0.98 s for a 1-page quote and 1.41 s for a 12-page quote, measured. Conga Composer: 10 to 20 s for a proposal, from a reviewer report.](docs/images/click-to-pdf-chart.svg)
+
+_Open Documents: median of 5 runs, in-browser renderer. Conga Composer: a community-reported figure, not a vendor figure ([competitors.md](docs/competitors.md), source S12)._
+
+**Click to saved PDF, in the browser** (headless Chromium, median of 3 runs after 1 warm-up):
+
+| Quote       | Pages | Click to saved PDF | Merge (Apex) | Render (browser) | Save (File) |
+| ----------- | ----- | ------------------ | ------------ | ---------------- | ----------- |
+| 1 line      | 1     | 1.02 s             | 73 ms        | 6 ms             | 639 ms      |
+| 25 lines    | 3     | 0.89 s             | 72 ms        | 11 ms            | 776 ms      |
+| 200 lines   | 16    | 0.90 s             | 169 ms       | 32 ms            | 766 ms      |
+| 1,000 lines | 74    | 1.55 s             | 682 ms       | 133 ms           | 1,176 ms    |
+
+5,000 lines (scratch org): 359 pages and a 2.45 MB PDF in 3.6 s, of which rendering is 664 ms.
+
+**Native renderer, server-side end to end** (merge, render, save the File, log the generation; median of 3):
+
+| Quote       | Wall time | CPU      |
+| ----------- | --------- | -------- |
+| 1 line      | 0.80 s    | 230 ms   |
+| 25 lines    | 0.68 s    | 316 ms   |
+| 200 lines   | 0.85 s    | 510 ms   |
+| 1,000 lines | 2.34 s    | 1,865 ms |
+
+**Bulk:**
+
+| Run                                                | Open Documents                                                                                      | For comparison                                                                                   |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Native batch, 1,000 Contact letters                | **200 a minute**: 1,000 in 300 s, 0 errors, one `ODBatchGenerate` job                               | Salesforce Document Generation: about 42 a minute (5 a minute in sandboxes), its published limit |
+| Hosted render service, 44-page (1,000-line) quotes | **2,358 a minute** at 4 concurrent requests. Render service only, on a local machine with 4 workers | n/p                                                                                              |
+
+**Engine:** 4.77 MB on first use (engine 4.32 MB, fonts 0.46 MB), then cached by the browser. It starts in 300–750 ms cold and 180–260 ms warm.
+
+[Open performance work](https://github.com/Exotic209093/open-documents/issues?q=is%3Aopen+label%3Aperformance)
+
+## How it compares
+
+Open Documents' measured results against the best competitor figure we could find, from the vendor or, where marked, a reviewer. Most vendors publish no performance figures at all.
+
+| Metric                   | Open Documents (measured)                                                                                                      | Best published competitor figure                                                                 | Where we stand                                                |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| Click-to-PDF latency     | 0.98 s for 1 page (p95 1.40 s); 1.41 s for 12 pages (p95 1.50 s)                                                               | Conga Composer: 10 to 20 s for a proposal (**reviewer report**, not a vendor figure)             | Ahead                                                         |
+| Bulk throughput          | 200 a minute (native batch)                                                                                                    | Salesforce Document Generation: about 42 a minute, 5 in sandboxes (vendor limit)                 | Ahead                                                         |
+| Max line items           | 5,000 tested (359 pages)                                                                                                       | Conga Composer 8: 5,000 rows per report (vendor, read from a search excerpt)                     | Level                                                         |
+| Max document size        | 4.47 MB tested (695-page pack)                                                                                                 | Conga Composer 8: 40 MB aggregate output (vendor, read from a search excerpt)                    | **Behind**                                                    |
+| Engine download          | 4.77 MB on first use, cached after that                                                                                        | Only Salesforce's Omnistudio client-side generation also renders in the browser; its size is n/p | n/a                                                           |
+| Data that leaves the org | 0 bytes by design, in-browser and native (not yet confirmed with a network capture). Hosted renderer, opt-in: merged HTML only | S-Docs and Salesforce: none. PDF Butler: merged data, in memory. Conga, SmartCOMM: vendor cloud  | Ahead of the cloud services; level with S-Docs and Salesforce |
+
+| Feature            | Open Documents                         | Conga Composer                               | PDF Butler                      | S-Docs                                  | Salesforce Document Generation                                    | SmartCOMM                                                                 |
+| ------------------ | -------------------------------------- | -------------------------------------------- | ------------------------------- | --------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Renders in the org | ✓ browser or Salesforce; hosted opt-in | ✗ Conga's cloud (our reading)                | ✗ PDF Butler service, in memory | ✓ in the org                            | ✓ Salesforce's servers                                            | ✗ Smart Communications' cloud                                             |
+| Output formats     | PDF, Word                              | PDF, Word, Excel, PowerPoint, email          | PDF, Word, Excel                | PDF, Word, Excel, PowerPoint, email     | PDF, Word, PowerPoint                                             | PDF, HTML email, SMS (more in the core engine)                            |
+| Template format    | HTML and CSS; Word import              | Word, Excel, PowerPoint, PDF                 | Word                            | HTML editor, or Word, PowerPoint, Excel | Word, PowerPoint                                                  | Browser designer                                                          |
+| Flow               | ✓                                      | ✓ (Conga Trigger, an add-on)                 | ✓                               | n/p                                     | ✓                                                                 | partial (Process Flows, 2019 brief)                                       |
+| Agentforce         | ✓ actions and an agent kit             | n/p                                          | partial (an AI agent is listed) | n/p                                     | n/p                                                               | n/p                                                                       |
+| Batch              | ✓                                      | ✓ (Conga Batch, an add-on)                   | ✓ BULK Butler                   | ✓ S-Docs Jobs                           | ✓                                                                 | ✓                                                                         |
+| API                | ✓ REST                                 | ✓ REST                                       | n/p                             | n/p                                     | ✓ Apex                                                            | ✓                                                                         |
+| E-signature        | ✗ (Flow recipe planned)                | ✓ Conga Sign, separate                       | ✓ SIGN Butler, separate         | ✓ separate edition                      | n/p                                                               | ✓ DocuSign and Adobe Sign                                                 |
+| Price              | Free, Apache-2.0                       | Not published; $6–35 a user a month reported | $14 a user a month (reported)   | From $25 a user a month                 | $0 with Revenue Cloud, Contracts or Industries; metered otherwise | Not published; $25–50 a user a month listed, platform from $35,000 a year |
+
+n/p: not published, or not found in the sources read. It does not mean the feature is missing.
+
+Competitor figures were read from public sources on 12–14 December 2026 and may have changed. Sources and method: [docs/competitors.md](docs/competitors.md) and [docs/benchmarks.md](docs/benchmarks.md).
 
 ## How it works
 
