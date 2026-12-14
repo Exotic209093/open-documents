@@ -660,7 +660,7 @@ Every new Apex class used by the UI or automation is added to both permission se
 `npm run check:permissions` (`scripts/check-permissions.mjs`, part of `npm run verify`) enforces this from the source metadata, without an org:
 
 - Every non-test Apex class is in `Open_Documents_Admin`, and in `Open_Documents_User` unless it is admin-only.
-- Every custom field that can take FLS is readable in both sets. Required fields, master-detail fields, and fields of custom metadata types and custom settings cannot take FLS and are skipped.
+- Every custom field that can take FLS is readable in both sets. Required fields, master-detail fields, and fields of custom metadata types, custom settings and platform events cannot take FLS and are skipped.
 - Every custom object (not custom metadata or settings) is readable in both sets, and every custom metadata type is granted in both.
 - Every Visualforce page is in both sets unless it is admin-only. Every custom tab is Visible in Admin, and Visible or Available in User unless it is admin-only (then User must not show it).
 - Neither set names a class, field, object, page, tab, metadata type, custom permission or app that does not exist, a test class, or a field that cannot take FLS. No entry appears twice.
