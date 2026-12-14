@@ -1,10 +1,14 @@
-# Pulls the published image. To run an image built from source instead, build it from the
-# repository root and set OD_IMAGE, for example:
-#   docker build -f hosted/Dockerfile -t open-documents-hosted:local .
-#   OD_IMAGE=open-documents-hosted:local docker compose -f hosted/docker-compose.example.yml up
+# Uses the pinned published image when it can be pulled, and otherwise builds it from source
+# (Compose pulls first when a service has both `image` and `build`). To always build from the
+# working tree, run from the repository root:
+#   docker compose -f hosted/docker-compose.example.yml up --build
+# To run another image, set OD_IMAGE, for example OD_IMAGE=open-documents-hosted:local.
 services:
   renderer:
     image: "${OD_IMAGE:-ghcr.io/exotic209093/open-documents-hosted:1.1.0-9829e47}"
+    build:
+      context: ..
+      dockerfile: hosted/Dockerfile
     environment:
       OD_API_KEYS: "${OD_API_KEYS:?Set OD_API_KEYS before starting the renderer}"
       OD_WORKERS: "${OD_WORKERS:-2}"

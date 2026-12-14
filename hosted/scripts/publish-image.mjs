@@ -8,6 +8,16 @@ import { imageTag } from "../src/build-info.mjs";
 
 export const DEFAULT_REPOSITORY = "ghcr.io/exotic209093/open-documents-hosted";
 export const PLATFORMS = ["linux/amd64", "linux/arm64"];
+/** The paths hosted/Dockerfile copies from the repository root. Untracked files elsewhere can't reach the image. */
+export const IMAGE_SOURCES = [
+  "LICENSE",
+  "hosted/",
+  "force-app/main/default/staticresources/odDocify.resource",
+  "force-app/main/default/staticresources/odDocifyFonts.resource",
+  "force-app/main/default/staticresources/odDocifyFontsCjk.resource",
+  "force-app/main/default/lwc/odDocify/docifyGlue.js",
+  "vendor/docify/VERSION"
+];
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -80,10 +90,17 @@ function main() {
   const revision = run("git", ["rev-parse", "HEAD"], {
     capture: true
   }).stdout.trim();
-  const dirty = run("git", ["status", "--porcelain"], { capture: true })
-    .stdout.trim()
-    .split("\n")
-    .filter(Boolean);
+  // Any change to a tracked file, plus untracked files only where the image is built from.
+  const status = (args) =>
+    run("git", ["status", "--porcelain", ...args], { capture: true })
+      .stdout.split("\n")
+      .filter(Boolean);
+  const dirty = [
+    ...status(["--untracked-files=no"]),
+    ...status(["--untracked-files=all", "--", ...IMAGE_SOURCES]).filter(
+      (line) => line.startsWith("??")
+    )
+  ];
   if (dirty.length && values.push) {
     throw new Error(
       "Commit or remove local changes before pushing: the image must match its revision label"

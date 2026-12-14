@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   DEFAULT_REPOSITORY,
+  IMAGE_SOURCES,
   imageCommands
 } from "../scripts/publish-image.mjs";
 import { readBuildInfo } from "../src/build-info.mjs";
@@ -83,4 +84,23 @@ test("the Compose example and the deployment guide use the current image tag", (
   const guide = read("../../docs/hosted.md");
   assert.ok(guide.includes(`TAG=${image}\n`), "docs/hosted.md TAG=");
   assert.ok(guide.includes(`${DEFAULT_REPOSITORY}:${image}\n`));
+});
+
+test("the push check covers every file the Docker build context allows", () => {
+  const allowed = readFileSync(
+    new URL("../Dockerfile.dockerignore", import.meta.url),
+    "utf8"
+  )
+    .split("\n")
+    .filter((line) => line.startsWith("!") && !line.endsWith("/"))
+    .map((line) => line.slice(1).replace(/\/\*\*$/, "/"));
+  assert.ok(allowed.length > 0);
+  for (const path of allowed) {
+    assert.ok(
+      IMAGE_SOURCES.some((source) =>
+        source.endsWith("/") ? path.startsWith(source) : path === source
+      ),
+      `${path} is in the build context but not in IMAGE_SOURCES`
+    );
+  }
 });

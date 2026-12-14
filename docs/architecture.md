@@ -57,7 +57,7 @@ Supported tags (initial set):
 
 **Decided:** the in-browser and hosted renderers both use Docify, a Rust HTML and CSS layout engine by the same author.
 
-- Docify's source is not public. This repository contains only compiled builds: the WebAssembly module for the in-browser renderer and the hosted renderer's container image.
+- Docify's source is not public. This repository contains only compiled builds (the WebAssembly module for the in-browser and hosted renderers). The hosted renderer is published as a container image built from them; see [hosted.md](hosted.md).
 - The binaries live under `vendor/docify/` with their own licence file. They are free to use and redistribute with Open Documents. They are not covered by Apache-2.0.
 - Everything else in this repository, including the code that loads and calls the engine, is Apache-2.0.
 - Because both renderers use the same engine, a template looks the same whether it was generated from a button or from a Flow.

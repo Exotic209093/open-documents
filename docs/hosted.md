@@ -49,7 +49,7 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
   ghcr.io/exotic209093/open-documents-hosted:1.1.0-9829e47
 ```
 
-Or with Compose from the repository root: `docker compose -f hosted/docker-compose.example.yml up`. The Compose example pulls the pinned image, publishes port 8080 to host loopback only and runs with a read-only filesystem. On a server, put a TLS-terminating proxy in front, or use one of the [managed platforms](#deploy) below.
+Or with Compose from the repository root: `docker compose -f hosted/docker-compose.example.yml up`. The Compose example pulls the pinned image, or builds it from source if it can't be pulled, publishes port 8080 to host loopback only and runs with a read-only filesystem. On a server, put a TLS-terminating proxy in front, or use one of the [managed platforms](#deploy) below.
 
 `GET /v1/health` reports what is running:
 
@@ -82,6 +82,8 @@ docker build -f hosted/Dockerfile -t open-documents-hosted:local .
 OD_IMAGE=open-documents-hosted:local docker compose -f hosted/docker-compose.example.yml up
 ```
 
+Or let Compose build it: `docker compose -f hosted/docker-compose.example.yml up --build`. Without `OD_IMAGE`, Compose tags that local build with the pinned release name, so set `OD_IMAGE` when your working tree differs from the release.
+
 The Node base image is pinned in the Dockerfile's `NODE_IMAGE` argument. Pass `--build-arg OD_REVISION=$(git rev-parse HEAD)` to report the commit in `/v1/health`.
 
 ### Licences
@@ -95,7 +97,7 @@ GitHub Actions can't run on this account, so releases are built locally with `ho
 1. Raise `version` in `hosted/package.json` (`npm version <x.y.z> --no-git-tag-version` in `hosted/`) whenever anything in the image changes: service code, Docify engine or fonts. Update the default tag in `hosted/docker-compose.example.yml` and in this guide to match; `npm test` checks the Compose file. Merge to `main`.
 2. From a clean checkout of that commit, run `node hosted/scripts/publish-image.mjs`. It builds both platforms with the version and commit labels, then loads the local platform as `ghcr.io/exotic209093/open-documents-hosted:<tag>` and `:latest`. Nothing is pushed. Add `--dry-run` to print the commands only, or `--repository <name>` (or `OD_IMAGE_REPOSITORY`) to build for another registry.
 3. Run the loaded image with a test key and check `GET /v1/health` shows the new `image` and `engine`, and that a render with Chinese, Japanese or Korean text works.
-4. Sign in with `docker login ghcr.io` (a token with `write:packages`) and run the script again with `--push`. It refuses to push from a working tree with local changes, or to overwrite a tag that is already published.
+4. Sign in with `docker login ghcr.io` (a token with `write:packages`) and run the script again with `--push`. It refuses to push when tracked files have local changes or when there are untracked files in the paths the image is built from, and it refuses to overwrite a tag that is already published.
 5. The first time, set the package's visibility to **Public** in GitHub's package settings, so it can be pulled without signing in.
 
 ## Configuration
