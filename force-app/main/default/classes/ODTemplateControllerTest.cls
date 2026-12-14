@@ -137,6 +137,245 @@ private class ODTemplateControllerTest {
   }
 
   @IsTest
+  static void saveDraftChecksTheStamp() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Stamped',
+        'Account',
+        null,
+        null
+      );
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        tid
+      );
+      Assert.isNotNull(d.draft.stamp, 'getTemplate returns the draft stamp');
+      Assert.areEqual(UserInfo.getName(), d.draft.lastModifiedByName);
+
+      // A current stamp is accepted and the result carries the new stamp.
+      ODTemplateController.DraftSaveResult saved = ODTemplateController.saveDraft(
+        tid,
+        '<p>mine</p>',
+        null,
+        d.draft.stamp
+      );
+      Assert.areEqual(d.draft.id, saved.id);
+      Assert.areEqual(1, saved.versionNumber);
+      Datetime current = [
+        SELECT SystemModstamp
+        FROM Document_Template_Version__c
+        WHERE Id = :saved.id
+      ]
+      .SystemModstamp;
+      Assert.areEqual(current, saved.stamp);
+
+      // A stale stamp is refused and nothing is saved.
+      Datetime stale = saved.stamp.addSeconds(-30);
+      try {
+        ODTemplateController.saveDraft(tid, '<p>theirs</p>', null, stale);
+        Assert.fail('a stale stamp must be refused');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().startsWith(ODTemplateController.DRAFT_CONFLICT + ': '),
+          e.getMessage()
+        );
+        Assert.isTrue(
+          e.getMessage()
+            .contains(UserInfo.getName() + ' changed this draft at '),
+          e.getMessage()
+        );
+      }
+      Assert.areEqual(
+        '<p>mine</p>',
+        [
+          SELECT Body_Html__c
+          FROM Document_Template_Version__c
+          WHERE Id = :saved.id
+        ]
+        .Body_Html__c
+      );
+
+      // No stamp: saves unconditionally, as before.
+      Assert.areEqual(
+        saved.id,
+        ODTemplateController.saveDraft(tid, '<p>forced</p>', null)
+      );
+      Assert.areEqual(
+        saved.id,
+        ODTemplateController.saveDraft(tid, '<p>forced 2</p>', null, null).id
+      );
+
+      // Publishing a draft that changed since the author's stamp is refused.
+      try {
+        ODTemplateController.publish(saved.id, stale);
+        Assert.fail('a stale draft must not be published');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().startsWith(ODTemplateController.DRAFT_CONFLICT + ': '),
+          e.getMessage()
+        );
+      }
+      Assert.areEqual(
+        'Draft',
+        [
+          SELECT Status__c
+          FROM Document_Template_Version__c
+          WHERE Id = :saved.id
+        ]
+        .Status__c
+      );
+      d = ODTemplateController.getTemplate(tid);
+      Assert.areEqual(
+        saved.id,
+        ODTemplateController.publish(saved.id, d.draft.stamp),
+        'a current stamp publishes'
+      );
+
+      // After publishing there is no draft: the stamp is the published version's, and a
+      // tab still holding the old draft stamp is refused instead of starting a new draft.
+      d = ODTemplateController.getTemplate(tid);
+      Assert.isNull(d.draft.id);
+      Assert.isNotNull(d.draft.stamp);
+      try {
+        ODTemplateController.saveDraft(
+          tid,
+          '<p>old tab</p>',
+          null,
+          d.draft.stamp.addSeconds(-30)
+        );
+        Assert.fail('the published draft must not be overwritten silently');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().startsWith(ODTemplateController.DRAFT_CONFLICT),
+          e.getMessage()
+        );
+      }
+      ODTemplateController.DraftSaveResult next = ODTemplateController.saveDraft(
+        tid,
+        '<p>v2</p>',
+        null,
+        d.draft.stamp
+      );
+      Assert.areNotEqual(saved.id, next.id, 'a new draft after publishing');
+      Assert.areEqual(2, next.versionNumber);
+    }
+  }
+
+  @IsTest
+  static void getVersionReturnsTheBodyAndRespectsAccess() {
+    Document_Template__c t;
+    Id v1;
+    System.runAs(ODTestFactory.adminUser()) {
+      t = ODTestFactory.template('Versioned', 'Account', '<p>one</p>');
+      v1 = [
+        SELECT Id
+        FROM Document_Template_Version__c
+        WHERE Template__c = :t.Id
+      ]
+      .Id;
+      ODTemplateController.VersionDetail d = ODTemplateController.getVersion(
+        v1
+      );
+      Assert.areEqual(v1, d.id);
+      Assert.areEqual(1, d.versionNumber);
+      Assert.areEqual('Published', d.status);
+      Assert.areEqual('<p>one</p>', d.bodyHtml);
+      Assert.areEqual('body { font-size: 10pt; }', d.css);
+      Assert.areEqual(UserInfo.getName(), d.lastModifiedByName);
+      try {
+        ODTemplateController.getVersion(
+          ODTestFactory.fakeId(Document_Template_Version__c.SObjectType)
+        );
+        Assert.fail('a missing version must be refused');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('Version not found'),
+          e.getMessage()
+        );
+      }
+    }
+    // Open Documents User can read templates, so it can read a version.
+    System.runAs(ODTestFactory.basicUser()) {
+      Assert.areEqual(
+        '<p>one</p>',
+        ODTemplateController.getVersion(v1).bodyHtml
+      );
+    }
+    // A user without Open Documents access cannot.
+    System.runAs(ODTestFactory.user(new List<String>(), null, null)) {
+      try {
+        ODTemplateController.getVersion(v1);
+        Assert.fail('a user without access must not read the version');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('Version not found'),
+          e.getMessage()
+        );
+      }
+    }
+  }
+
+  @IsTest
+  static void restoringAnOldVersionMakesANewDraft() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Rollback',
+        'Account',
+        null,
+        null
+      );
+      Id v1 = ODTemplateController.saveDraft(tid, '<p>one</p>', 'p{}');
+      ODTemplateController.publish(v1);
+      ODTemplateController.publish(
+        ODTemplateController.saveDraft(tid, '<p>two</p>', null)
+      );
+      Id v3 = ODTemplateController.saveDraft(tid, '<p>three</p>', null);
+      ODTemplateController.publish(v3);
+
+      // Restore v1 while v3 is live: the content goes into a new draft through saveDraft.
+      ODTemplateController.VersionDetail old = ODTemplateController.getVersion(
+        v1
+      );
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        tid
+      );
+      ODTemplateController.DraftSaveResult restored = ODTemplateController.saveDraft(
+        tid,
+        old.bodyHtml,
+        old.css,
+        d.draft.stamp
+      );
+      Assert.areEqual(4, restored.versionNumber);
+      Document_Template_Version__c v4 = [
+        SELECT Status__c, Body_Html__c, Css__c
+        FROM Document_Template_Version__c
+        WHERE Id = :restored.id
+      ];
+      Assert.areEqual('Draft', v4.Status__c);
+      Assert.areEqual('<p>one</p>', v4.Body_Html__c);
+      Assert.areEqual('p{}', v4.Css__c);
+      Assert.areEqual(
+        v3,
+        [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :tid]
+        .Active_Version__c,
+        'v3 stays live until the restored draft is published'
+      );
+
+      ODTemplateController.publish(restored.id, restored.stamp);
+      Assert.areEqual(
+        restored.id,
+        [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :tid]
+        .Active_Version__c
+      );
+      Assert.areEqual(
+        'Archived',
+        [SELECT Status__c FROM Document_Template_Version__c WHERE Id = :v1]
+        .Status__c,
+        'the restored version itself is untouched'
+      );
+    }
+  }
+
+  @IsTest
   static void createAndSaveValidation() {
     System.runAs(ODTestFactory.adminUser()) {
       expectError('Give the template a name', 'noName');

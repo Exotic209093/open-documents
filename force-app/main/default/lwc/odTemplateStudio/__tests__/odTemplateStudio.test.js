@@ -1,8 +1,12 @@
 import { createElement } from "lwc";
 import OdTemplateStudio, {
+  conflictMessage,
+  diffDisplayRows,
   normalizeTemplate,
   normalizeWarnings
 } from "c/odTemplateStudio";
+import LightningConfirm from "lightning/confirm";
+import getVersion from "@salesforce/apex/ODTemplateController.getVersion";
 import { CurrentPageReference } from "lightning/navigation";
 import { getRecord } from "lightning/uiRecordApi";
 import getTemplate from "@salesforce/apex/ODTemplateController.getTemplate";
@@ -38,6 +42,15 @@ jest.mock(
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
+jest.mock(
+  "@salesforce/apex/ODTemplateController.getVersion",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock("lightning/confirm", () => ({
+  __esModule: true,
+  default: { open: jest.fn() }
+}));
 jest.mock(
   "@salesforce/apex/ODTemplateController.saveDraft",
   () => ({ default: jest.fn() }),
@@ -95,6 +108,7 @@ jest.mock(
 );
 
 const TEMPLATE_ID = "a00000000000001AAA";
+const STAMP = "2026-12-14T09:00:00.000Z";
 const DETAIL = {
   template: {
     Id: TEMPLATE_ID,
@@ -111,7 +125,9 @@ const DETAIL = {
     id: "a01000000000002AAA",
     versionNumber: 2,
     bodyHtml: "<p>Hello {{Name}}</p>",
-    css: "p { margin: 0 }"
+    css: "p { margin: 0 }",
+    stamp: STAMP,
+    lastModifiedByName: "Ada Author"
   },
   versions: [
     {
@@ -265,7 +281,8 @@ describe("c-od-template-studio", () => {
     expect(saveDraft).toHaveBeenCalledWith({
       templateId: TEMPLATE_ID,
       bodyHtml: "<p>AB</p>",
-      css: "p { margin: 0 }"
+      css: "p { margin: 0 }",
+      expectedStamp: STAMP
     });
     expect($(el, ".od-save-state").textContent).toContain("Saved");
     // the visual editor sees the code edit
@@ -510,7 +527,10 @@ describe("c-od-template-studio", () => {
     $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
     await drain(30);
     expect(saveDraft).toHaveBeenCalledTimes(1);
-    expect(publish).toHaveBeenCalledWith({ versionId: DETAIL.draft.id });
+    expect(publish).toHaveBeenCalledWith({
+      versionId: DETAIL.draft.id,
+      expectedStamp: STAMP
+    });
     expect(getTemplate).toHaveBeenCalledTimes(2);
     expect(toast.mock.calls[0][0].detail).toEqual(
       expect.objectContaining({
@@ -622,7 +642,8 @@ describe("c-od-template-studio", () => {
       expect(saveDraft).toHaveBeenCalledWith({
         templateId: TEMPLATE_ID,
         bodyHtml: IMPORT.html,
-        css: IMPORT.css
+        css: IMPORT.css,
+        expectedStamp: STAMP
       });
       expect(saveSettings).toHaveBeenCalledWith({
         templateId: TEMPLATE_ID,
@@ -637,6 +658,8 @@ describe("c-od-template-studio", () => {
         fileName: "Welcome.docx",
         base64Docx: "UEsDBA=="
       });
+      // Storing the file changes the version: the stamp is reloaded.
+      expect(getTemplate).toHaveBeenCalledTimes(2);
       expect($(el, "c-od-studio-preview").pageSize).toBe("Letter");
       expect($(el, "c-od-studio-code-editor").value).toBe(IMPORT.html);
       const detail = toast.mock.calls[0][0].detail;
@@ -720,6 +743,366 @@ describe("c-od-template-studio", () => {
         canEdit: false
       })
     );
+  });
+
+  describe("concurrent edits", () => {
+    const THEIR_STAMP = new Date().toISOString();
+    const CONFLICT = {
+      body: {
+        message:
+          "DRAFT_CONFLICT: Bo Other changed this draft at 14/12/2026 10:00."
+      }
+    };
+    const theirs = (draft) => ({
+      ...DETAIL,
+      draft: {
+        ...DETAIL.draft,
+        bodyHtml: "<p>Theirs</p>",
+        css: "p { color: red }",
+        stamp: THEIR_STAMP,
+        lastModifiedByName: "Bo Other",
+        ...draft
+      }
+    });
+    const ctrlS = () =>
+      new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true });
+
+    async function openWithConflict(their = theirs()) {
+      const el = await mountOpen();
+      saveDraft.mockRejectedValueOnce(CONFLICT);
+      getTemplate.mockResolvedValueOnce(their);
+      $(el, "c-od-studio-code-editor").dispatchEvent(editEvent("<p>Mine</p>"));
+      $(el, ".od-studio").dispatchEvent(ctrlS());
+      await drain(30);
+      return el;
+    }
+
+    it("sends the stamp and keeps the one each save returns", async () => {
+      const el = await mountOpen();
+      const next = "2026-12-14T09:00:05.000Z";
+      saveDraft.mockResolvedValueOnce({
+        id: DETAIL.draft.id,
+        versionNumber: 2,
+        stamp: next
+      });
+      const code = $(el, "c-od-studio-code-editor");
+      code.dispatchEvent(editEvent("<p>1</p>"));
+      $(el, ".od-studio").dispatchEvent(ctrlS());
+      await drain();
+      expect(saveDraft).toHaveBeenLastCalledWith(
+        expect.objectContaining({ bodyHtml: "<p>1</p>", expectedStamp: STAMP })
+      );
+      code.dispatchEvent(editEvent("<p>2</p>"));
+      $(el, ".od-studio").dispatchEvent(ctrlS());
+      await drain();
+      expect(saveDraft).toHaveBeenLastCalledWith(
+        expect.objectContaining({ bodyHtml: "<p>2</p>", expectedStamp: next })
+      );
+    });
+
+    it("stops autosaving and shows who changed the draft", async () => {
+      const el = await openWithConflict();
+      const banner = $(el, ".od-conflict");
+      expect(banner).not.toBeNull();
+      expect(banner.textContent).toContain("Bo Other changed this draft at");
+      expect($(el, ".od-save-state").textContent).toContain(
+        "Not saved: changed elsewhere"
+      );
+      expect($(el, ".od-publish").disabled).toBe(true);
+      // The editor keeps the author's text, and nothing autosaves.
+      expect($(el, "c-od-studio-code-editor").value).toBe("<p>Mine</p>");
+      jest.useFakeTimers();
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>Mine too</p>")
+      );
+      jest.advanceTimersByTime(5000);
+      await drain();
+      expect(saveDraft).toHaveBeenCalledTimes(1);
+    });
+
+    it("says the draft was published when no draft is left", async () => {
+      const el = await openWithConflict(theirs({ id: null }));
+      expect($(el, ".od-conflict").textContent).toContain(
+        "Bo Other published this draft at"
+      );
+    });
+
+    it("falls back to the server's message when their version can't be loaded", async () => {
+      const el = await mountOpen();
+      saveDraft.mockRejectedValueOnce(CONFLICT);
+      getTemplate.mockRejectedValueOnce({ body: { message: "Offline" } });
+      $(el, "c-od-studio-code-editor").dispatchEvent(editEvent("<p>Mine</p>"));
+      $(el, ".od-studio").dispatchEvent(ctrlS());
+      await drain(30);
+      expect($(el, ".od-conflict").textContent).toContain(
+        "Bo Other changed this draft at 14/12/2026 10:00."
+      );
+      // Keep mine overwrites without a check.
+      $(el, ".od-keep-mine").dispatchEvent(new CustomEvent("click"));
+      await drain(30);
+      expect(saveDraft).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          bodyHtml: "<p>Mine</p>",
+          expectedStamp: null
+        })
+      );
+      expect($(el, ".od-conflict")).toBeNull();
+    });
+
+    it("loads their version and resumes autosave with their stamp", async () => {
+      const el = await openWithConflict();
+      $(el, ".od-load-theirs").dispatchEvent(new CustomEvent("click"));
+      await drain(30);
+      expect($(el, ".od-conflict")).toBeNull();
+      expect($(el, "c-od-studio-code-editor").value).toBe("<p>Theirs</p>");
+      expect($(el, ".od-css-editor").value).toBe("p { color: red }");
+      expect(saveDraft).toHaveBeenCalledTimes(1);
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>Theirs, edited</p>")
+      );
+      $(el, ".od-studio").dispatchEvent(ctrlS());
+      await drain();
+      expect(saveDraft).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          bodyHtml: "<p>Theirs, edited</p>",
+          expectedStamp: THEIR_STAMP
+        })
+      );
+    });
+
+    it("keeps mine by saving over their version", async () => {
+      const el = await openWithConflict();
+      $(el, ".od-keep-mine").dispatchEvent(new CustomEvent("click"));
+      await drain(30);
+      expect(saveDraft).toHaveBeenCalledTimes(2);
+      expect(saveDraft).toHaveBeenLastCalledWith({
+        templateId: TEMPLATE_ID,
+        bodyHtml: "<p>Mine</p>",
+        css: "p { margin: 0 }",
+        expectedStamp: THEIR_STAMP
+      });
+      expect($(el, ".od-conflict")).toBeNull();
+      expect($(el, "c-od-studio-code-editor").value).toBe("<p>Mine</p>");
+      expect($(el, ".od-save-state").textContent).toContain("Saved");
+    });
+
+    it("refuses to publish a draft that changed elsewhere", async () => {
+      const toast = jest.fn();
+      const el = await mountOpen();
+      el.addEventListener("lightning__showtoast", toast);
+      publish.mockRejectedValueOnce(CONFLICT);
+      getTemplate.mockResolvedValueOnce(theirs());
+      $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+      await drain(30);
+      expect(publish).toHaveBeenCalledWith({
+        versionId: DETAIL.draft.id,
+        expectedStamp: STAMP
+      });
+      expect(toast.mock.calls[0][0].detail).toEqual(
+        expect.objectContaining({ title: "Not published", variant: "error" })
+      );
+      expect($(el, ".od-conflict").textContent).toContain(
+        "Bo Other changed this draft"
+      );
+    });
+
+    it("recognises conflict errors", () => {
+      expect(conflictMessage(CONFLICT)).toBe(
+        "Bo Other changed this draft at 14/12/2026 10:00."
+      );
+      expect(conflictMessage({ body: { message: "Row locked" } })).toBeNull();
+    });
+  });
+
+  describe("versions", () => {
+    const V1 = {
+      id: "a01000000000001AAA",
+      versionNumber: 1,
+      status: "Published",
+      bodyHtml: "<p>Hello</p>",
+      css: "p { margin: 0 }",
+      lastModifiedByName: "Ada Author"
+    };
+    const V2 = {
+      ...DETAIL.draft,
+      status: "Draft"
+    };
+    const row = (el, number) =>
+      el.shadowRoot.querySelector(`.od-versions li[data-version="${number}"]`);
+
+    beforeEach(() => {
+      getVersion.mockImplementation(({ versionId }) =>
+        Promise.resolve(versionId === V1.id ? V1 : V2)
+      );
+      LightningConfirm.open.mockResolvedValue(true);
+    });
+
+    it("views a version's HTML and CSS read-only", async () => {
+      const el = await mountOpen();
+      row(el, 1)
+        .querySelector(".od-version-view")
+        .dispatchEvent(new CustomEvent("click"));
+      await drain();
+      expect(getVersion).toHaveBeenCalledWith({ versionId: V1.id });
+      expect($(el, ".od-version-panel-title").textContent).toContain(
+        "Version 1"
+      );
+      const html = $(el, ".od-version-html");
+      expect(html.value).toBe("<p>Hello</p>");
+      expect(html.readOnly).toBe(true);
+      expect($(el, ".od-version-css").value).toBe("p { margin: 0 }");
+      $(el, ".od-version-panel-close").dispatchEvent(new CustomEvent("click"));
+      await drain();
+      expect($(el, ".od-version-panel")).toBeNull();
+    });
+
+    it("compares a version with the current draft", async () => {
+      const el = await mountOpen();
+      row(el, 1)
+        .querySelector(".od-version-compare")
+        .dispatchEvent(
+          new CustomEvent("select", { detail: { value: "draft" } })
+        );
+      await drain();
+      expect($(el, ".od-version-panel-title").textContent).toContain(
+        "Version 1 compared with the current draft"
+      );
+      const diffs = el.shadowRoot.querySelectorAll(".od-diff");
+      expect(diffs[0].textContent).toContain("1 line added, 1 removed");
+      expect(diffs[1].textContent).toContain("No differences");
+      const del = diffs[0].querySelector('[data-type="del"]');
+      const add = diffs[0].querySelector('[data-type="add"]');
+      expect(del.textContent).toContain("<p>Hello</p>");
+      expect(add.textContent).toContain("<p>Hello {{Name}}</p>");
+    });
+
+    it("compares the draft with the live version", async () => {
+      const el = await mountOpen();
+      const menu = row(el, 2).querySelector(".od-version-compare");
+      expect(menu.querySelectorAll("lightning-menu-item")[1].disabled).toBe(
+        false
+      );
+      // The live row can't be compared with itself.
+      expect(
+        row(el, 1).querySelectorAll("lightning-menu-item")[1].disabled
+      ).toBe(true);
+      menu.dispatchEvent(
+        new CustomEvent("select", { detail: { value: "live" } })
+      );
+      await drain();
+      expect(getVersion).toHaveBeenCalledWith({ versionId: V2.id });
+      expect(getVersion).toHaveBeenCalledWith({ versionId: V1.id });
+      expect($(el, ".od-version-panel-title").textContent).toContain(
+        "Version 2 compared with the live version"
+      );
+      expect(
+        el.shadowRoot.querySelector('.od-diff [data-type="add"]').textContent
+      ).toContain("<p>Hello</p>");
+    });
+
+    it("restores a version as the draft after confirming", async () => {
+      const toast = jest.fn();
+      const el = await mountOpen();
+      el.addEventListener("lightning__showtoast", toast);
+      expect(row(el, 2).querySelector(".od-version-restore")).toBeNull();
+      saveDraft.mockResolvedValueOnce({
+        id: DETAIL.draft.id,
+        versionNumber: 2,
+        stamp: "2026-12-14T09:01:00.000Z"
+      });
+      row(el, 1)
+        .querySelector(".od-version-restore")
+        .dispatchEvent(new CustomEvent("click"));
+      await drain(30);
+      expect(LightningConfirm.open).toHaveBeenCalledWith(
+        expect.objectContaining({ label: "Restore version 1?" })
+      );
+      expect(saveDraft).toHaveBeenCalledWith({
+        templateId: TEMPLATE_ID,
+        bodyHtml: "<p>Hello</p>",
+        css: "p { margin: 0 }",
+        expectedStamp: STAMP
+      });
+      expect($(el, "c-od-studio-code-editor").value).toBe("<p>Hello</p>");
+      expect(toast.mock.calls[0][0].detail).toEqual(
+        expect.objectContaining({
+          title: "Version restored",
+          message:
+            "Version 1 is now draft version 2. Publish it to make it live.",
+          variant: "success"
+        })
+      );
+    });
+
+    it("keeps the draft when the restore is cancelled", async () => {
+      LightningConfirm.open.mockResolvedValue(false);
+      const el = await mountOpen();
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>Unsaved</p>")
+      );
+      row(el, 1)
+        .querySelector(".od-version-restore")
+        .dispatchEvent(new CustomEvent("click"));
+      await drain(30);
+      expect(LightningConfirm.open).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: "Your unsaved changes will be replaced by version 1."
+        })
+      );
+      expect(saveDraft).not.toHaveBeenCalled();
+      expect($(el, "c-od-studio-code-editor").value).toBe("<p>Unsaved</p>");
+    });
+
+    it("restores without asking when there is no draft", async () => {
+      getTemplate.mockResolvedValue({
+        ...DETAIL,
+        draft: {
+          id: null,
+          versionNumber: null,
+          bodyHtml: "<p>Live</p>",
+          css: "",
+          stamp: STAMP
+        }
+      });
+      saveDraft.mockResolvedValueOnce({
+        id: "a01000000000003AAA",
+        versionNumber: 2,
+        stamp: "2026-12-14T09:01:00.000Z"
+      });
+      const el = await mountOpen();
+      row(el, 1)
+        .querySelector(".od-version-restore")
+        .dispatchEvent(new CustomEvent("click"));
+      await drain(30);
+      expect(LightningConfirm.open).not.toHaveBeenCalled();
+      expect(saveDraft).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bodyHtml: "<p>Hello</p>",
+          expectedStamp: STAMP
+        })
+      );
+    });
+
+    it("collapses long unchanged runs in a comparison", () => {
+      const rows = Array.from({ length: 20 }, (_, i) => ({
+        type: i === 10 ? "add" : "same",
+        text: `line ${i}`,
+        oldLine: i + 1,
+        newLine: i + 1
+      }));
+      const shown = diffDisplayRows(rows, 2);
+      expect(shown.map((r) => r.type)).toEqual([
+        "gap",
+        "same",
+        "same",
+        "add",
+        "same",
+        "same",
+        "gap"
+      ]);
+      expect(shown[0].text).toBe("8 unchanged lines");
+      expect(shown[3].sign).toBe("+");
+    });
   });
 
   describe("locked templates", () => {

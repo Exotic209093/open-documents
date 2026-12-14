@@ -4,6 +4,8 @@
  */
 public with sharing class ODTemplateController {
   public static final String STARTER_BODY = '<h1>{{Name}}</h1>\n<p>Generated on {{date $Today}}.</p>';
+  /** Start of the error message when a draft changed since the stamp the caller sent (docs/contracts.md, Concurrent edits). */
+  public static final String DRAFT_CONFLICT = 'DRAFT_CONFLICT';
   private static final Integer MAX_BODY = 131072;
   /** Word files above this size can't be sent through a Lightning request. */
   @TestVisible
@@ -112,6 +114,39 @@ public with sharing class ODTemplateController {
     public String bodyHtml;
     @AuraEnabled
     public String css;
+    /** SystemModstamp of this version: send it back as saveDraft's and publish's expectedStamp. */
+    @AuraEnabled
+    public Datetime stamp;
+    @AuraEnabled
+    public String lastModifiedByName;
+  }
+
+  /** What saveDraft saved: the Draft version and its new stamp. */
+  public class DraftSaveResult {
+    @AuraEnabled
+    public Id id;
+    @AuraEnabled
+    public Integer versionNumber;
+    @AuraEnabled
+    public Datetime stamp;
+  }
+
+  /** One version's content, for viewing, comparing and restoring. */
+  public class VersionDetail {
+    @AuraEnabled
+    public Id id;
+    @AuraEnabled
+    public Integer versionNumber;
+    @AuraEnabled
+    public String status;
+    @AuraEnabled
+    public String bodyHtml;
+    @AuraEnabled
+    public String css;
+    @AuraEnabled
+    public Datetime publishedDate;
+    @AuraEnabled
+    public String lastModifiedByName;
   }
 
   public class VersionRow {
@@ -341,8 +376,22 @@ public with sharing class ODTemplateController {
     }
   }
 
-  @AuraEnabled
+  /** Saves the draft without a concurrency check. For Apex callers; returns the Draft version Id. */
   public static Id saveDraft(Id templateId, String bodyHtml, String css) {
+    return saveDraft(templateId, bodyHtml, css, null).id;
+  }
+
+  /**
+   * Creates or updates the Draft version. When expectedStamp is not null and the template's latest
+   * version changed since that stamp, saves nothing and throws a DRAFT_CONFLICT error.
+   */
+  @AuraEnabled
+  public static DraftSaveResult saveDraft(
+    Id templateId,
+    String bodyHtml,
+    String css,
+    Datetime expectedStamp
+  ) {
     try {
       if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
         throw new ODException(
@@ -354,13 +403,25 @@ public with sharing class ODTemplateController {
       }
       ODTemplateAccess.checkEditable(editableTemplate(templateId));
       List<Document_Template_Version__c> versions = [
-        SELECT Id, Version_Number__c, Status__c
+        SELECT
+          Id,
+          Version_Number__c,
+          Status__c,
+          SystemModstamp,
+          LastModifiedBy.Name
         FROM Document_Template_Version__c
         WHERE Template__c = :templateId
         WITH USER_MODE
         ORDER BY Version_Number__c DESC
         LIMIT 1
       ];
+      if (
+        expectedStamp != null &&
+        !versions.isEmpty() &&
+        versions[0].SystemModstamp != expectedStamp
+      ) {
+        throw conflict(versions[0]);
+      }
       Document_Template_Version__c v;
       if (!versions.isEmpty() && versions[0].Status__c == 'Draft') {
         v = new Document_Template_Version__c(
@@ -383,15 +444,33 @@ public with sharing class ODTemplateController {
         );
         Database.insert(v, AccessLevel.USER_MODE);
       }
-      return v.Id;
+      Document_Template_Version__c saved = [
+        SELECT Id, Version_Number__c, SystemModstamp
+        FROM Document_Template_Version__c
+        WHERE Id = :v.Id
+        WITH USER_MODE
+      ];
+      DraftSaveResult r = new DraftSaveResult();
+      r.id = saved.Id;
+      r.versionNumber = saved.Version_Number__c?.intValue();
+      r.stamp = saved.SystemModstamp;
+      return r;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
   }
 
-  /** Validates, publishes, archives the previous published version, activates and caches the query plan. */
-  @AuraEnabled
+  /** Publishes without a concurrency check. For Apex callers. */
   public static Id publish(Id versionId) {
+    return publish(versionId, null);
+  }
+
+  /**
+   * Validates, publishes, archives the previous published version, activates and caches the query plan.
+   * When expectedStamp is not null and the version changed since that stamp, throws a DRAFT_CONFLICT error.
+   */
+  @AuraEnabled
+  public static Id publish(Id versionId, Datetime expectedStamp) {
     try {
       List<Document_Template_Version__c> vs = [
         SELECT
@@ -399,6 +478,8 @@ public with sharing class ODTemplateController {
           Template__c,
           Body_Html__c,
           Status__c,
+          SystemModstamp,
+          LastModifiedBy.Name,
           Template__r.Name,
           Template__r.Locked__c,
           Template__r.Root_Object__c,
@@ -415,6 +496,9 @@ public with sharing class ODTemplateController {
       }
       Document_Template_Version__c v = vs[0];
       ODTemplateAccess.checkEditable(v.Template__r);
+      if (expectedStamp != null && v.SystemModstamp != expectedStamp) {
+        throw conflict(v);
+      }
       ODTemplateCompiler.Template body = ODTemplateCompiler.compile(
         v.Body_Html__c
       );
@@ -497,6 +581,50 @@ public with sharing class ODTemplateController {
     }
     if (!rows.isEmpty()) {
       Database.update(rows, AccessLevel.SYSTEM_MODE);
+    }
+  }
+
+  /** One version's HTML and CSS (user mode), for viewing, comparing and restoring in Template Studio. */
+  @AuraEnabled
+  public static VersionDetail getVersion(Id versionId) {
+    try {
+      List<Document_Template_Version__c> vs;
+      try {
+        vs = [
+          SELECT
+            Id,
+            Version_Number__c,
+            Status__c,
+            Body_Html__c,
+            Css__c,
+            Published_Date__c,
+            LastModifiedBy.Name
+          FROM Document_Template_Version__c
+          WHERE Id = :versionId
+          WITH USER_MODE
+          LIMIT 1
+        ];
+      } catch (QueryException e) {
+        // No access to the object or one of its fields.
+        vs = new List<Document_Template_Version__c>();
+      }
+      if (vs.isEmpty()) {
+        throw new ODException(
+          'Version not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template_Version__c v = vs[0];
+      VersionDetail d = new VersionDetail();
+      d.id = v.Id;
+      d.versionNumber = v.Version_Number__c?.intValue();
+      d.status = v.Status__c;
+      d.bodyHtml = v.Body_Html__c;
+      d.css = v.Css__c;
+      d.publishedDate = v.Published_Date__c;
+      d.lastModifiedByName = v.LastModifiedBy?.Name;
+      return d;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
     }
   }
 
@@ -997,7 +1125,13 @@ public with sharing class ODTemplateController {
       return null;
     }
     Document_Template_Version__c v = [
-      SELECT Id, Version_Number__c, Body_Html__c, Css__c
+      SELECT
+        Id,
+        Version_Number__c,
+        Body_Html__c,
+        Css__c,
+        SystemModstamp,
+        LastModifiedBy.Name
       FROM Document_Template_Version__c
       WHERE Id = :versionId
       WITH USER_MODE
@@ -1007,7 +1141,26 @@ public with sharing class ODTemplateController {
     di.versionNumber = isDraft ? v.Version_Number__c?.intValue() : null;
     di.bodyHtml = v.Body_Html__c;
     di.css = v.Css__c;
+    di.stamp = v.SystemModstamp;
+    di.lastModifiedByName = v.LastModifiedBy?.Name;
     return di;
+  }
+
+  /** The DRAFT_CONFLICT error for a version that changed since the caller's stamp. */
+  private static AuraHandledException conflict(Document_Template_Version__c v) {
+    String who = String.isBlank(v.LastModifiedBy?.Name)
+      ? 'Someone'
+      : v.LastModifiedBy.Name;
+    String msg =
+      DRAFT_CONFLICT +
+      ': ' +
+      who +
+      ' changed this draft at ' +
+      v.SystemModstamp.format() +
+      '.';
+    AuraHandledException e = new AuraHandledException(msg);
+    e.setMessage(msg);
+    return e;
   }
 
   private static Boolean hiddenName(String name) {
