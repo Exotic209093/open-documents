@@ -78,6 +78,7 @@ The setup wizard on the same page covers the one-time settings, so you do not ne
 2. **Branding.** Optional overrides for company name, logo URL and primary colour (see Branding below).
 3. **Hosted renderer.** Turn it on, enter the Named Credential API name, and press **Test connection** (see below).
 4. **Email.** It tells you whether your org can send email (see Email deliverability).
+5. **Generation log.** How many days to keep Document Generation records, when to mark unfinished generations failed, and a **Schedule daily** button for the maintenance job (see [Data retention and privacy](#data-retention-and-privacy)).
 
 Settings are saved to the `Document_Settings.Default` custom metadata record through a metadata deployment, so they take a few seconds to apply. The page shows when the save succeeded or failed.
 
@@ -245,9 +246,60 @@ Yellow warnings above the preview, or in the generation record, tell you the out
 
 Queued rows are finished by the `ODGenerationJob` background job. Check Setup, **Apex Jobs**. If a job failed, the rows are marked Failed with the error on the **Document Generation** record (`Error__c`).
 
+**Retry.** Open the Document Generation record and press **Retry** (Open Documents Admin only). It runs the stored request again on the same record: same template, record, file name, renderer, pack, locale and email recipients. In Flow, use the **Retry Document Generation** action with the generation's Id. Retry works for:
+
+- Failed generations whose renderer failed, whose file could not be saved, or whose background job could not start or stopped;
+- Queued generations that no background job is running for any more (for example after someone aborted the job in Apex Jobs).
+
+Other failures can't be retried, because the same request would fail again: the template is missing, inactive, unpublished or restricted, the record is wrong or not visible, or a merge tag is broken. Fix the cause, then generate the document again. A retry runs with **your** access, not the access of the user who started the generation, so the document can include fields that user could not see. Retry only generations you are happy to produce yourself.
+
+**Restart stuck Queued rows automatically.** Schedule the sweeper, which requeues Queued generations that have waited more than 10 minutes with no background job, up to **Abandoned after (minutes)** after they started. Run this once in the Developer Console (**Debug**, **Open Execute Anonymous Window**) as an Open Documents admin; it schedules four runs an hour:
+
+```apex
+for (Integer m = 0; m < 60; m += 15) {
+  System.schedule(
+    'Open Documents sweeper :' + String.valueOf(m).leftPad(2, '0'),
+    '0 ' + m + ' * * * ?',
+    new ODGenerationSweeper()
+  );
+}
+```
+
+Use `new ODGenerationSweeper(30)` to wait 30 minutes instead of 10. To stop it, delete the jobs in Setup, **Scheduled Jobs**. The sweeper runs as you, so it only restarts generations you can see. Generations that still have not finished after **Abandoned after (minutes)** are marked Failed by the maintenance job, and can then be retried by hand.
+
 ### A template does not appear in the picker
 
 The template must be **Active**, have a published version, and its **Root Object** must match the record's object. If it has a **Required permission**, the user needs one of the custom permissions it names. Open it in Template Studio and check.
+
+## Data retention and privacy
+
+What Open Documents stores:
+
+| Object                                                      | What it holds                                                                                                                                                                                                                                                                                      | Removed by                                     |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Document Template, Template Version, Document Pack and item | Template designs: HTML, CSS, query tree, file name pattern, email subject and body, and the original Word file's Id for imported templates.                                                                                                                                                        | You                                            |
+| Document Generation                                         | One record per document: template version, record Id, renderer, status, timings, page count, error, output File Id, the addresses it was emailed to and when. Queued and retryable Failed records also keep the request (`Request_Json__c`), which can include email recipients, subject and body. | The maintenance job (retention period), or you |
+| Files (`ContentVersion`)                                    | The generated PDFs and Word files, linked to the record unless a flow turned that off.                                                                                                                                                                                                             | You                                            |
+| Document Settings (custom metadata)                         | Org-wide settings. No personal data.                                                                                                                                                                                                                                                               | You                                            |
+
+Document Generation records are private: users see their own, and Open Documents Admin sees all of them. The stored request is cleared as soon as a generation succeeds.
+
+**Retention.** Set **Keep generations for (days)** in the setup wizard's **Generation log** step (`Generation_Retention_Days__c` in Document Settings), then press **Schedule daily**. The maintenance job (`ODMaintenanceJob`) then runs every day at 02:00 as you, and:
+
+- deletes Document Generation records created more than that many days ago, whatever their status. They go to the Recycle Bin, which Salesforce empties after 15 days;
+- marks generations still **Running** after **Abandoned after (minutes)** (default 60) as Failed, with an error that starts `Abandoned:`. These are in-browser generations whose tab was closed or lost its connection. Queued generations with no background job are marked the same way, and keep their request so you can still retry them.
+
+Leave the retention blank to keep every record; the job then only marks abandoned generations. It runs in user mode, so it can only change and delete records you can, and it needs Open Documents Admin. To stop it, delete **Open Documents log maintenance** in Setup, **Scheduled Jobs**.
+
+**Purge now.** To apply the retention period straight away, run this in the Developer Console's Execute Anonymous window as an Open Documents admin:
+
+```apex
+Database.executeBatch(new ODMaintenanceJob());
+```
+
+To delete a specific person's data, find their generations with a report or list view on Document Generation (filter on **Emailed To** or **Record Id**), and delete them.
+
+**Files are never deleted** by Open Documents, by the maintenance job or when you delete a Document Generation record. Generated Files follow the sharing of the record they are linked to, like any other File. Remove them with your usual file retention process, for example a report on Files or a flow on `ContentDocument`.
 
 ## Uninstall
 

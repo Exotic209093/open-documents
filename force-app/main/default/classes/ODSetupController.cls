@@ -38,6 +38,18 @@ public with sharing class ODSetupController {
     public Map<String, Object> branding;
     @AuraEnabled
     public Boolean emailDeliverability;
+    @AuraEnabled
+    public MaintenanceInfo maintenance;
+  }
+
+  /** Whether ODMaintenanceJob is scheduled, and when it runs next. */
+  public class MaintenanceInfo {
+    @AuraEnabled
+    public Boolean scheduled = false;
+    @AuraEnabled
+    public Datetime nextRun;
+    @AuraEnabled
+    public String state;
   }
 
   public class SettingsInfo {
@@ -55,6 +67,10 @@ public with sharing class ODSetupController {
     public String brandCompanyName;
     @AuraEnabled
     public Decimal maxChildRows;
+    @AuraEnabled
+    public Decimal retentionDays;
+    @AuraEnabled
+    public Decimal abandonedAfterMinutes;
   }
 
   public class UserRow {
@@ -100,6 +116,7 @@ public with sharing class ODSetupController {
       st.settings = settingsInfo(ODSettings.get());
       st.branding = ODBranding.get().toMap();
       st.emailDeliverability = ODEmailService.deliverabilityEnabled();
+      st.maintenance = maintenanceInfo();
       return st;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
@@ -161,7 +178,42 @@ public with sharing class ODSetupController {
     i.brandLogoUrl = s.Brand_Logo_Url__c;
     i.brandCompanyName = s.Brand_Company_Name__c;
     i.maxChildRows = s.Max_Child_Rows__c;
+    i.retentionDays = s.Generation_Retention_Days__c;
+    i.abandonedAfterMinutes = s.Abandoned_After_Minutes__c;
     return i;
+  }
+
+  // ------------------------------------------------------------------ log maintenance
+
+  private static MaintenanceInfo maintenanceInfo() {
+    MaintenanceInfo m = new MaintenanceInfo();
+    CronTrigger ct = ODMaintenanceJob.scheduled();
+    if (ct != null) {
+      m.scheduled = true;
+      m.nextRun = ct.NextFireTime;
+      m.state = ct.State;
+    }
+    return m;
+  }
+
+  /**
+   * Schedules ODMaintenanceJob daily as the current user, unless it is already scheduled. The
+   * job runs in user mode, so the user needs to be able to update and delete generations.
+   */
+  @AuraEnabled
+  public static MaintenanceInfo scheduleMaintenance() {
+    try {
+      Schema.DescribeSObjectResult d = Schema.SObjectType.Document_Generation__c;
+      if (!d.isUpdateable() || !d.isDeletable()) {
+        throw new ODException(
+          'You need the Open Documents Admin permission set to schedule log maintenance.'
+        );
+      }
+      ODMaintenanceJob.schedule();
+      return maintenanceInfo();
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
   }
 
   // ------------------------------------------------------------------ users
@@ -299,7 +351,8 @@ public with sharing class ODSetupController {
   /**
    * Writes the Document_Settings.Default record through a metadata deployment and returns the
    * deployment Id. Keys: hostedEnabled, namedCredential, warnOnNativeFallback, brandPrimaryColor,
-   * brandLogoUrl, brandCompanyName, maxChildRows. Values not given keep their current value.
+   * brandLogoUrl, brandCompanyName, maxChildRows, retentionDays, abandonedAfterMinutes. Values not
+   * given keep their current value.
    * The caller needs Customize Application or Modify Metadata.
    */
   @AuraEnabled
@@ -392,6 +445,26 @@ public with sharing class ODSetupController {
           }
           s.maxChildRows = d.intValue();
         }
+        when 'retentionDays' {
+          Decimal d = ODMergeEngine.toDecimal(v);
+          if (String.isNotBlank(str) && (d == null || d < 1 || d > 3650)) {
+            throw new ODException(
+              'Keep generations for 1 to 3,650 days, or leave it blank to keep them all.'
+            );
+          }
+          s.retentionDays = String.isBlank(str) ? null : d.intValue();
+        }
+        when 'abandonedAfterMinutes' {
+          Decimal d = ODMergeEngine.toDecimal(v);
+          if (String.isNotBlank(str) && (d == null || d < 5 || d > 10080)) {
+            throw new ODException(
+              'Abandoned after must be 5 to 10,080 minutes, or blank for 60.'
+            );
+          }
+          s.abandonedAfterMinutes = String.isBlank(str)
+            ? ODSettings.DEFAULT_ABANDONED_MINUTES
+            : d.intValue();
+        }
         when else {
           throw new ODException('"' + key + '" is not a setting.');
         }
@@ -418,6 +491,18 @@ public with sharing class ODSetupController {
         prefix,
         'Max_Child_Rows__c',
         s.maxChildRows == null ? ODQueryPlanner.CHILD_ROW_CAP : s.maxChildRows
+      )
+    );
+    md.values.add(
+      field(prefix, 'Generation_Retention_Days__c', s.retentionDays)
+    );
+    md.values.add(
+      field(
+        prefix,
+        'Abandoned_After_Minutes__c',
+        s.abandonedAfterMinutes == null
+          ? ODSettings.DEFAULT_ABANDONED_MINUTES
+          : s.abandonedAfterMinutes
       )
     );
     Metadata.DeployContainer container = new Metadata.DeployContainer();

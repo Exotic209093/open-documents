@@ -225,6 +225,7 @@ public with sharing class ODMergeService {
 public with sharing class ODGenerationService {
   public static Result generate(Request req);
   public static List<Result> generateAll(List<Request> reqs); // bulk-safe, used by Flow / Agentforce / batch
+  public static List<Result> retry(List<Id> generationIds); // see "Retry and generation log maintenance"
   public class Request {
     public Id templateId;
     public String templateName;
@@ -578,6 +579,35 @@ Published template versions and finished generations are the record of what was 
 - `Document_Generation__c.Email_Log_Kept`: `Emailed_To__c` and `Emailed_At__c` stay writable, so a later email can be logged on a finished row, but can't be cleared once set. Message: `The email log on a generation can't be cleared.`
 - Field history is on for `Document_Generation__c.Status__c`, `Output_File_Id__c` and `Emailed_To__c`.
 - A user with create access can still insert a generation row directly. Rows the package writes are recognised by `CreatedBy` and the linked File (`Output_File_Id__c`); see [security review section 3](security-review.md#3-sharing-model).
+
+### Retry and generation log maintenance
+
+Failed or stuck generations can be restarted, and the generation log can be kept small ([#68](https://github.com/Exotic209093/open-documents/issues/68), [#96](https://github.com/Exotic209093/open-documents/issues/96)).
+
+Stored requests:
+
+- `Document_Generation__c.Request_Json__c` (Long Text 131072) holds the serialised `ODGenerationService.Request` of a **Queued** generation, and of a **Failed** one whose error is retryable: the renderer failed, the file could not be saved, background generation could not start, or the background job stopped. The template is stored as `templateId`; `generationId` is left out. Errors in the request itself (template missing, not usable, inactive or unpublished, wrong or missing record, bad locale, hosted renderer not set up) and merge errors (record not found or not visible, template errors) are not retryable and store nothing, because the same request would fail again or would need different access. A request longer than the field is not stored. A **Succeeded** generation has none: the field is cleared, since it can hold email addresses.
+- `Document_Generation__c.Job_Id__c` (Text 18): the `AsyncApexJob` Id of the `ODGenerationJob` that will finish a Queued row. Cleared when the row completes.
+- Both fields are system-managed. `ODGenerationService` writes them in system mode, right after it wrote the same rows in user mode; the class is `with sharing`, so only rows the user may edit. **Open Documents User** can read them but not edit them, so a user can't change a request that an admin, the sweeper or the maintenance job later runs with their own access. **Open Documents Admin** can edit them.
+- `ODGenerationJob.pendingJobIds(Set<Id> jobIds)` → the jobs that are still `Holding`, `Queued`, `Preparing` or `Processing`. It reads `AsyncApexJob` in system mode: only the status of jobs whose Ids the caller already holds. Job visibility depends on the user's setup permissions, and treating a job the user can't see as finished would generate the document twice.
+
+Retry:
+
+- `ODGenerationService.retry(List<Id> generationIds)` → `List<Result>`, one per Id, in order. It reads the rows in user mode. An Id the user can't see returns `success` false with `Generation not found, or you don't have access to it.` and is skipped. Only Failed rows, and Queued rows whose job is no longer pending, can be retried; a row without a stored request returns `success` false with a message saying it can't be retried. The others are rebuilt from `Request_Json__c`, given their `generationId`, and run through one `generateAll` call, so the same row ends Succeeded, Failed or Queued again, with the original file name, `attachToRecord`, renderer, email, pack, locale and language. A retry runs with the access of the user who runs it.
+- `ODGenerationService.requeue(List<Id> generationIds)` → `Integer`: enqueues one `ODGenerationJob` for the Queued rows among them that have a stored request and no pending job, records its `Job_Id__c`, and returns how many rows it queued.
+- `ODRetryGenerationAction`: `@InvocableMethod(label='Retry Document Generation' category='Open Documents')`. Input `generationId` (required). Outputs `success`, `generationId`, `contentDocumentId`, `contentVersionId`, `downloadUrl`, `emailed`, `message`. It also has `@AuraEnabled retryOne(Id generationId)` → `ODGenerationService.Result` for the **Retry** quick action (`Document_Generation__c.OD_Retry`, the headless Lightning web component `odRetryGeneration`) on the Document Generation layout.
+- `ODGenerationSweeper` (Schedulable, `with sharing`): each run requeues the Queued rows created more than `minutes` ago (constructor argument, default 10) and less than `Abandoned_After_Minutes__c` ago, that have a stored request and no pending job; at most 200 rows per run. The upper bound stops it restarting a job that keeps dying; the maintenance job then marks those rows abandoned.
+
+Log maintenance:
+
+- `Document_Settings__mdt.Generation_Retention_Days__c` (Number): days to keep generations; blank keeps everything. `Document_Settings__mdt.Abandoned_After_Minutes__c` (Number, default 60; blank means 60). `ODSettings.retentionDays()` returns null when blank or below 1; `ODSettings.abandonedAfterMinutes()` returns the value or 60.
+- `ODMaintenanceJob` (`Schedulable` and `Database.Batchable<SObject>`, `with sharing`, user mode). Each run:
+  - marks **Running** rows created more than `Abandoned_After_Minutes__c` ago (an in-browser generation whose tab closed), and **Queued** rows as old whose job is not pending, as Failed with an `Error__c` that starts `Abandoned: `. A Queued row keeps its stored request, so it can still be retried;
+  - deletes rows created more than `Generation_Retention_Days__c` days ago, whatever their status (they go to the Recycle Bin);
+  - never deletes Files.
+- `ODMaintenanceJob.schedule()` → the `CronTrigger` Id. It schedules the job daily at 02:00 as the running user, named `Open Documents log maintenance`, or returns the existing schedule. `ODMaintenanceJob.scheduled()` → that `CronTrigger`, or null.
+- `ODRetryGenerationAction`, `ODGenerationSweeper` and `ODMaintenanceJob` are admin tools: only **Open Documents Admin** grants them.
+- Setup: `getStatus().settings` gains `retentionDays` and `abandonedAfterMinutes`, and `saveSettings` accepts the same keys (retention 1 to 3,650 days or blank; abandoned 5 to 10,080 minutes, blank for 60). `getStatus()` gains `maintenance` (`ODSetupController.MaintenanceInfo { scheduled, nextRun, state }`). `@AuraEnabled scheduleMaintenance()` → `MaintenanceInfo`, scheduling the job as the current admin. The wizard's sixth step, **Generation log**, shows both fields, whether the job is scheduled, and a button to schedule it; the step is done when the job is scheduled.
 
 ## Permissions
 

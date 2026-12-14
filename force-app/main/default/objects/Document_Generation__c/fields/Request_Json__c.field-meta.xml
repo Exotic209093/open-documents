@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Request_Json__c</fullName>
+    <description
+  >The stored generation request (JSON) of a Queued generation, or of a Failed one that can be retried. Written by Open Documents; cleared when the generation succeeds.</description>
+    <inlineHelpText
+  >The request Open Documents uses to restart this generation (Retry). Empty when it can't be retried.</inlineHelpText>
+    <label>Request JSON</label>
+    <length>131072</length>
+    <type>LongTextArea</type>
+    <visibleLines>4</visibleLines>
+</CustomField>
