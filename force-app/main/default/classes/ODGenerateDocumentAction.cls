@@ -74,6 +74,24 @@ public with sharing class ODGenerateDocumentAction {
     public Boolean success;
 
     @InvocableVariable(
+      label='Status'
+      description='Outcome as a fixed value: "Succeeded" (the file is saved and its Ids are set), "Queued" (the document will be generated in the background; the file Ids are blank until then, and a Document Generation Event is published when it finishes) or "Failed" (see Error Code and Message).'
+    )
+    public String status;
+
+    @InvocableVariable(
+      label='Error Code'
+      description='Why generation failed, as a fixed code, blank unless Status is "Failed". Fix the request: INVALID_REQUEST, INVALID_LOCALE, TEMPLATE_NOT_FOUND, WRONG_OBJECT, RECORD_NOT_FOUND. Fix the setup or access: TEMPLATE_NO_ACCESS, TEMPLATE_INACTIVE, NO_PUBLISHED_VERSION, HOSTED_NOT_CONFIGURED, MERGE_FAILED (the template has errors). Try again later: RENDER_FAILED, SAVE_FAILED, QUEUE_FAILED.'
+    )
+    public String errorCode;
+
+    @InvocableVariable(
+      label='Warnings'
+      description='Problems that did not stop the document, one per item: for example a child list cut off at the row limit, a field the user cannot read (left blank), a Word request that produced a PDF, or an email that could not be sent. Empty when there are none.'
+    )
+    public List<String> warnings;
+
+    @InvocableVariable(
       label='Content Document Id'
       description='Id of the generated file (ContentDocument). Blank if generation failed or was queued.'
     )
@@ -137,6 +155,9 @@ public with sharing class ODGenerateDocumentAction {
     ) {
       Output o = new Output();
       o.success = res.success;
+      o.status = res.status;
+      o.errorCode = res.errorCode;
+      o.warnings = res.warnings;
       o.contentDocumentId = res.contentDocumentId;
       o.contentVersionId = res.contentVersionId;
       o.downloadUrl = res.downloadUrl;

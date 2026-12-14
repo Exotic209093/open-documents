@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <deploymentStatus>Deployed</deploymentStatus>
+    <description
+  >Published when a document generation finishes (Succeeded or Failed). Subscribe with a platform-event-triggered Flow, an Apex trigger or the Pub/Sub API.</description>
+    <eventType>StandardVolume</eventType>
+    <label>Document Generation Event</label>
+    <pluralLabel>Document Generation Events</pluralLabel>
+    <publishBehavior>PublishAfterCommit</publishBehavior>
+</CustomObject>

@@ -21,10 +21,16 @@ public with sharing class ODSettings {
         Hosted_Renderer_Enabled__c = false,
         Warn_On_Native_Fallback__c = true,
         Max_Child_Rows__c = ODQueryPlanner.CHILD_ROW_CAP,
-        Abandoned_After_Minutes__c = DEFAULT_ABANDONED_MINUTES
+        Abandoned_After_Minutes__c = DEFAULT_ABANDONED_MINUTES,
+        Publish_Events__c = true
       );
     }
     return s;
+  }
+
+  /** True unless Publish_Events__c is switched off: publish Document_Generation_Event__e. */
+  public static Boolean publishEvents() {
+    return get().Publish_Events__c != false;
   }
 
   /** True when the hosted renderer is switched on and has a Named Credential. */

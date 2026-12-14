@@ -71,6 +71,9 @@ public with sharing class ODSetupController {
     public Decimal retentionDays;
     @AuraEnabled
     public Decimal abandonedAfterMinutes;
+    /** Publish Document_Generation_Event__e when a generation finishes. */
+    @AuraEnabled
+    public Boolean publishEvents;
   }
 
   public class UserRow {
@@ -180,6 +183,7 @@ public with sharing class ODSetupController {
     i.maxChildRows = s.Max_Child_Rows__c;
     i.retentionDays = s.Generation_Retention_Days__c;
     i.abandonedAfterMinutes = s.Abandoned_After_Minutes__c;
+    i.publishEvents = s.Publish_Events__c != false;
     return i;
   }
 
@@ -351,8 +355,8 @@ public with sharing class ODSetupController {
   /**
    * Writes the Document_Settings.Default record through a metadata deployment and returns the
    * deployment Id. Keys: hostedEnabled, namedCredential, warnOnNativeFallback, brandPrimaryColor,
-   * brandLogoUrl, brandCompanyName, maxChildRows, retentionDays, abandonedAfterMinutes. Values not
-   * given keep their current value.
+   * brandLogoUrl, brandCompanyName, maxChildRows, retentionDays, abandonedAfterMinutes,
+   * publishEvents. Values not given keep their current value.
    * The caller needs Customize Application or Modify Metadata.
    */
   @AuraEnabled
@@ -405,6 +409,9 @@ public with sharing class ODSetupController {
         }
         when 'warnOnNativeFallback' {
           s.warnOnNativeFallback = toBoolean(v);
+        }
+        when 'publishEvents' {
+          s.publishEvents = toBoolean(v);
         }
         when 'namedCredential' {
           if (String.isNotBlank(str) && !API_NAME.matcher(str).matches()) {
@@ -486,6 +493,7 @@ public with sharing class ODSetupController {
     md.values.add(field(prefix, 'Brand_Primary_Color__c', s.brandPrimaryColor));
     md.values.add(field(prefix, 'Brand_Logo_Url__c', s.brandLogoUrl));
     md.values.add(field(prefix, 'Brand_Company_Name__c', s.brandCompanyName));
+    md.values.add(field(prefix, 'Publish_Events__c', s.publishEvents));
     md.values.add(
       field(
         prefix,

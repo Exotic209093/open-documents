@@ -252,6 +252,7 @@ test("required, master-detail, metadata and settings fields need no FLS, and gra
     false
   );
   assert.equal(fieldTakesFls("Config__mdt", "", "<type>Text</type>"), false);
+  assert.equal(fieldTakesFls("Happened__e", "", "<type>Text</type>"), false);
   assert.equal(
     fieldTakesFls(
       "Setting__c",

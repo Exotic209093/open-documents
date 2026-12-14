@@ -238,16 +238,39 @@ public with sharing class ODGenerationService {
     public String language; // optional: de or de_DE, for {{$Language}}. Blank = the locale's language
   }
   public class Result { // all fields @AuraEnabled
-    public Boolean success;
+    public Boolean success; // true for Succeeded and Queued
+    public String status; // Succeeded | Queued | Failed
+    public String errorCode; // set when status is Failed; see the table below
+    public List<String> warnings; // never null: merge and renderer warnings, and a failed email
     public Id generationId;
     public Id contentVersionId;
     public Id contentDocumentId;
     public String downloadUrl;
-    public String message;
+    public String message; // human-readable, unchanged: callers may still show it
     public Integer durationMs;
   }
 }
 ```
+
+`status`, `errorCode` and `warnings` are for programs (Flow decisions, REST clients, Agentforce planners); `message` stays the readable summary. Error codes (constants `ODGenerationService.ERR_*`) and where they are set:
+
+| `errorCode`             | Step               | Meaning                                                                                                                            | Caller should    |
+| ----------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `INVALID_REQUEST`       | `resolveTemplates` | No template name or Id, or no record Id; from `retry`, a generation that can't be retried                                          | fix the request  |
+| `INVALID_LOCALE`        | `resolveTemplates` | `locale` unsupported or malformed, or `language` malformed                                                                         | fix the request  |
+| `TEMPLATE_NOT_FOUND`    | `resolveTemplates` | No template with that name or Id that the user can see                                                                             | fix the request  |
+| `TEMPLATE_NO_ACCESS`    | `resolveTemplates` | The template needs a custom permission the user lacks (`Required_Permission__c`), or the user has no Open Documents permission set | grant access     |
+| `TEMPLATE_INACTIVE`     | `resolveTemplates` | The template is not active                                                                                                         | fix the setup    |
+| `NO_PUBLISHED_VERSION`  | `resolveTemplates` | The template has no published version                                                                                              | fix the setup    |
+| `WRONG_OBJECT`          | `resolveTemplates` | The record is not of the template's root object                                                                                    | fix the request  |
+| `HOSTED_NOT_CONFIGURED` | `resolveTemplates` | The hosted renderer was asked for but is not set up                                                                                | fix the setup    |
+| `MERGE_FAILED`          | `mergeAll`         | The template could not be merged: it has errors, or its version or object could not be read                                        | fix the template |
+| `RECORD_NOT_FOUND`      | `mergeAll`         | The record does not exist or the user can't read it                                                                                | fix the request  |
+| `RENDER_FAILED`         | `renderAll`        | The renderer failed (for the hosted renderer, often temporary)                                                                     | try again later  |
+| `SAVE_FAILED`           | `saveAll`          | The file could not be saved                                                                                                        | try again later  |
+| `QUEUE_FAILED`          | `queueRemainder`   | Work beyond the transaction budget could not be queued (no background job could be started)                                        | try again later  |
+
+Queued results have `status` `Queued`, `success` true and no file Ids; the finished document is announced by a `Document_Generation_Event__e` (see [Generation events](#generation-events)) and can be read with `GET /opendocs/v1/generations/{id}`.
 
 Bulk behaviour: one template version load and one query set per version, renders in order while CPU (70% of the limit), heap (60%) and callout budgets last, then saves all files and `Document_Generation__c` rows in two DML statements. Requests beyond the budget are saved as `Queued` generations (`success` true, message `Queued…`, no file yet) and finished by `ODGenerationJob` (Queueable, with a Finalizer that marks rows Failed if the job dies). Failures are logged as `Failed` generations too.
 
@@ -257,13 +280,14 @@ Server-side generation uses the hosted renderer when `Document_Settings__mdt.Hos
 
 ### Automation entry points
 
-- `ODGenerateDocumentAction` — `@InvocableMethod(label='Generate Document' category='Open Documents')`, with descriptions on every variable written for Agentforce (an agent action can call it directly). Inputs: `templateName` or `templateId`, `recordId`, optional `fileName`, `locale` and `language`. Outputs: `success`, `contentDocumentId`, `contentVersionId`, `downloadUrl`, `generationId`, `message`, `emailed`. These are enough to hand the file to an e-signature package from Flow (see [recipes.md](recipes.md)).
+- `ODGenerateDocumentAction` — `@InvocableMethod(label='Generate Document' category='Open Documents')`, with descriptions on every variable written for Agentforce (an agent action can call it directly). Inputs: `templateName` or `templateId`, `recordId`, optional `fileName`, `locale` and `language`. Outputs: `success`, `status`, `errorCode`, `warnings` (`List<String>`), `contentDocumentId`, `contentVersionId`, `downloadUrl`, `generationId`, `message`, `emailed` (the first four as in `ODGenerationService.Result`). These are enough to hand the file to an e-signature package from Flow (see [recipes.md](recipes.md)).
 - `ODEmailDocumentAction` — `@InvocableMethod(label='Email Generated Document' category='Open Documents')` for Flow: emails the file of an existing generation, so a flow can generate first and email later (for example after an approval). Inputs: `generationId` (required, from Generate Document's output or a Get Records on `Document_Generation__c`), `emailTo` (required), optional `emailCc`, `emailSubject`, `emailBody`. A blank subject or body uses the template's Email Subject and Email Body merged with the generation's record (one query set per template version), then the same fallbacks as `ODEmailService`; pack generations use the fallbacks. Outputs: `success`, `message`, `recipients`. Reads the generation and its latest file in user mode; a generation with no file yet (Queued, Running or Failed) returns `success` false with a readable message. All requests go out in one `ODEmailService.sendAll` call, which logs `Emailed_To__c` and `Emailed_At__c` on the generation.
 - `ODFindTemplatesAction` — `@InvocableMethod(label='Find Document Templates')` for Agentforce: returns active templates for an object that the running user may use.
 - `ODFindRecordsAction` — `@InvocableMethod(label='Find Records by Name' category='Open Documents')` for Agentforce and Flow. Inputs: `objectApiName`, `searchText`, optional `limitSize` (default 5, max 20). Outputs: `matches` (`[ { recordId, name, objectApiName } ]`, sorted by name), `recordIds`, `message`. Searches the object's name field (plus `Subject` when the name is an auto-number, as on Case) with `LIKE` in user mode; wildcards in the search text match literally. Requests for one object share queries (20 search texts per query).
 - `ODBatchGenerate` — `Database.Batchable<Id>` + `Database.AllowsCallouts`, scope 1–20, one template, many records. Can also build consolidated output (a ZIP and/or one combined PDF); see [Consolidated bulk output](#consolidated-bulk-output).
 - `ODBatchGenerateAction` — `@InvocableMethod(label='Generate Documents in Bulk' category='Open Documents')` for Flow: starts `ODBatchGenerate`. See [Consolidated bulk output](#consolidated-bulk-output).
-- `ODGenerateRest` — `@RestResource(urlMapping='/opendocs/v1/generate/*')` POST `{templateName|templateId, recordId, fileName?, attachToRecord?, locale?, language?}` → `Result`. An unsupported `locale` or a malformed `language` is a 400. It stays one document per call; REST clients start bulk runs through the REST Actions API (`POST /services/data/vXX.X/actions/custom/apex/ODBatchGenerateAction`).
+- `ODGenerateRest` — `@RestResource(urlMapping='/opendocs/v1/generate/*')` POST `{templateName|templateId, recordId, fileName?, attachToRecord?, renderer?, emailTo?, emailSubject?, emailBody?, locale?, language?}` → `Result` (nulls left out). The template name may also be the last URL segment. Types are checked one field at a time and a wrong type is a 400 that names the field (`"templateName" must be a string.`): Ids are strings holding a Salesforce Id, `attachToRecord` a boolean, `renderer` `Native` or `Hosted`, `emailTo` an array of strings or one string of addresses separated by commas or semicolons, the rest strings. An unsupported `locale` or a malformed `language` is a 400. Status codes: 200 `Succeeded`, 202 `Queued`, 404 for `TEMPLATE_NOT_FOUND` and `RECORD_NOT_FOUND`, 422 for every other failure. 400 bodies are a `Result` with `errorCode` `INVALID_REQUEST` or `INVALID_LOCALE`. It stays one document per call; REST clients start bulk runs through the REST Actions API (`POST /services/data/vXX.X/actions/custom/apex/ODBatchGenerateAction`).
+- `ODGenerationStatusRest` — `@RestResource(urlMapping='/opendocs/v1/generations/*')` GET `/opendocs/v1/generations/{generationId}` → 200 `{ generationId, status, renderer, durationMs, contentDocumentId, contentVersionId, downloadUrl, error, emailedTo, emailedAt }` (every key present, null when empty). `status` is the `Document_Generation__c.Status__c` value (`Queued`, `Running`, `Succeeded`, `Failed`, `Cancelled`); `contentVersionId` is the file's latest version. Reads in user mode, so a row the caller can't see is a 404, like a missing one. Errors are `{ errorCode, message }`: 400 `INVALID_REQUEST` when the segment is not a `Document_Generation__c` Id, 404 `GENERATION_NOT_FOUND`.
 
 ### `ODTemplateController` (Template Studio)
 
@@ -539,9 +563,9 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 
 - `@AuraEnabled getStatus()` → `{ adminCount, userCount, templateCount, hasSamples, settings: { hostedEnabled, namedCredential, warnOnNativeFallback, brandPrimaryColor, brandLogoUrl, brandCompanyName }, branding: <ODBranding.get() resolved values>, emailDeliverability: Boolean }`.
 - `@AuraEnabled searchUsers(String term)` → `[ { id, name, email, hasAdmin, hasUser } ]`.
-- `getStatus().settings` also has `maxChildRows`; `branding` is `ODBranding.Brand.toMap()` (`primarycolor`, `textcolor`, `logourl`, `companyname`, `source` = `settings`, `theme` or `default`). `adminCount` and `userCount` are null when the user can't read permission set assignments.
+- `getStatus().settings` also has `maxChildRows` and `publishEvents` (see [Generation events](#generation-events)); `branding` is `ODBranding.Brand.toMap()` (`primarycolor`, `textcolor`, `logourl`, `companyname`, `source` = `settings`, `theme` or `default`). `adminCount` and `userCount` are null when the user can't read permission set assignments.
 - `@AuraEnabled assignPermissionSet(List<Id> userIds, String which)` → `Integer` (new assignments; users who already have it are skipped): `which` is `Admin` or `User`. Admin users only (the caller needs the Manage Users or Assign Permission Sets permission).
-- `@AuraEnabled saveSettings(Map<String, Object> values)` → deployment Id. It writes the `Document_Settings.Default` custom metadata record through `Metadata.Operations.enqueueDeployment`. Keys are the camelCase names used in `getStatus().settings` (`hostedEnabled`, `namedCredential`, `warnOnNativeFallback`, `brandPrimaryColor`, `brandLogoUrl`, `brandCompanyName`, `maxChildRows`); a blank value clears the override. The wizard polls `getDeploymentStatus` every second for up to 90 seconds.
+- `@AuraEnabled saveSettings(Map<String, Object> values)` → deployment Id. It writes the `Document_Settings.Default` custom metadata record through `Metadata.Operations.enqueueDeployment`. Keys are the camelCase names used in `getStatus().settings` (`hostedEnabled`, `namedCredential`, `warnOnNativeFallback`, `brandPrimaryColor`, `brandLogoUrl`, `brandCompanyName`, `maxChildRows`, `publishEvents`); a blank value clears the override. The wizard polls `getDeploymentStatus` every second for up to 90 seconds.
 - `@AuraEnabled getDeploymentStatus(Id deploymentId)` → `Pending`, `Succeeded` or `Failed: <message>`. The `Metadata.DeployCallback` (`ODSetupController.DeployCallback`) records each result in the protected list custom setting `Document_Setup_Status__c` (Name = deployment Id; `Status__c`, `Message__c`; the 50 most recent are kept). `saveSettings` also needs Customize Application or Modify Metadata.
 - `@AuraEnabled testHostedConnection()` → `{ ok, status, ms, message }`. It calls `GET callout:<NamedCredential>/v1/health`.
 
@@ -609,6 +633,26 @@ Log maintenance:
 - `ODRetryGenerationAction`, `ODGenerationSweeper` and `ODMaintenanceJob` are admin tools: only **Open Documents Admin** grants them.
 - Setup: `getStatus().settings` gains `retentionDays` and `abandonedAfterMinutes`, and `saveSettings` accepts the same keys (retention 1 to 3,650 days or blank; abandoned 5 to 10,080 minutes, blank for 60). `getStatus()` gains `maintenance` (`ODSetupController.MaintenanceInfo { scheduled, nextRun, state }`). `@AuraEnabled scheduleMaintenance()` → `MaintenanceInfo`, scheduling the job as the current admin. The wizard's sixth step, **Generation log**, shows both fields, whether the job is scheduled, and a button to schedule it; the step is done when the job is scheduled.
 
+### Generation events
+
+`Document_Generation_Event__e` (platform event, Publish Behavior **Publish After Commit**) announces each finished generation, so a platform-event-triggered Flow, an Apex trigger or a Pub/Sub API subscriber can react without polling `Document_Generation__c`.
+
+| Field                    | Type     | Value                                                         |
+| ------------------------ | -------- | ------------------------------------------------------------- |
+| `Generation_Id__c`       | Text 18  | The `Document_Generation__c` Id                               |
+| `Record_Id__c`           | Text 18  | The record the document is for                                |
+| `Template_Id__c`         | Text 18  | The `Document_Template__c` Id (a pack's first part for packs) |
+| `Status__c`              | Text 20  | `Succeeded` or `Failed`                                       |
+| `Content_Document_Id__c` | Text 18  | The generated file, when `Succeeded`                          |
+| `Renderer__c`            | Text 40  | `Native`, `Hosted` or `In_Browser`                            |
+| `Error__c`               | Text 255 | `Document_Generation__c.Error__c`, cut to 255 characters      |
+
+- One event per generation that ends `Succeeded` or `Failed`. Queued, Running and Cancelled rows publish nothing; a queued row publishes when `ODGenerationJob` finishes it.
+- Published by `ODGenerationEvents.publish(List<Document_Generation_Event__e>)`, one `EventBus.publish` per call, from: `ODGenerationService.generateAll` after its save and queue steps (so every server-side path: Flow, Agentforce, REST, batch, packs, `generateNative` and the `ODGenerationJob` background path), `ODGenerateController.complete`, `completeUploaded` and `fail`, and the `ODGenerationJob.Cleanup` finalizer. `ODGenerationEvents.forRow(Document_Generation__c row, Id templateId)` builds an event from a saved row.
+- Publish After Commit: a rolled-back transaction publishes nothing. A failed publish never fails the generation.
+- `Document_Settings__mdt.Publish_Events__c` (Checkbox, default true) turns publishing off for orgs worried about event allocations. `ODSettings.publishEvents()` reads it.
+- Both permission sets grant Read (subscribe) and Create on the event. `EventBus.publish` checks the running user's Create permission even in Apex (without it the publish fails with `CANNOT_INSERT_UPDATE_ACTIVATE_ENTITY`), and generation runs as the user. A user with Create could also publish an event through the API, just as they can create a `Document_Generation__c` row, so subscribers that act on an event (send for signature, sync elsewhere) should treat it as a notification: read the generation row by `Generation_Id__c` and check its `Status__c` and `Output_File_Id__c` before acting.
+
 ## Permissions
 
 Every new Apex class used by the UI or automation is added to both permission sets. Every new field gets FLS in both permission sets (read for User, edit for Admin unless the field is system-managed).
@@ -616,7 +660,7 @@ Every new Apex class used by the UI or automation is added to both permission se
 `npm run check:permissions` (`scripts/check-permissions.mjs`, part of `npm run verify`) enforces this from the source metadata, without an org:
 
 - Every non-test Apex class is in `Open_Documents_Admin`, and in `Open_Documents_User` unless it is admin-only.
-- Every custom field that can take FLS is readable in both sets. Required fields, master-detail fields, and fields of custom metadata types and custom settings cannot take FLS and are skipped.
+- Every custom field that can take FLS is readable in both sets. Required fields, master-detail fields, and fields of custom metadata types, custom settings and platform events cannot take FLS and are skipped.
 - Every custom object (not custom metadata or settings) is readable in both sets, and every custom metadata type is granted in both.
 - Every Visualforce page is in both sets unless it is admin-only. Every custom tab is Visible in Admin, and Visible or Available in User unless it is admin-only (then User must not show it).
 - Neither set names a class, field, object, page, tab, metadata type, custom permission or app that does not exist, a test class, or a field that cannot take FLS. No entry appears twice.

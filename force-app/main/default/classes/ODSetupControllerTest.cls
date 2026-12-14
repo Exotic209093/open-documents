@@ -145,7 +145,8 @@ private class ODSetupControllerTest {
           'brandPrimaryColor' => '#123abc',
           'brandLogoUrl' => 'https://example.com/logo.png',
           'brandCompanyName' => 'Acme',
-          'maxChildRows' => 2500
+          'maxChildRows' => 2500,
+          'publishEvents' => false
         }
       );
       Assert.areEqual(ODSetupController.fakeDeploymentId, depId);
@@ -165,6 +166,7 @@ private class ODSetupControllerTest {
       );
       Assert.areEqual('Acme', values.get('Brand_Company_Name__c'));
       Assert.areEqual(2500, values.get('Max_Child_Rows__c'));
+      Assert.areEqual(false, values.get('Publish_Events__c'));
 
       // Values not given keep the current ones.
       ODSettings.testOverride = ODTestFactory.hostedSettings();
@@ -181,6 +183,11 @@ private class ODSetupControllerTest {
       }
       Assert.areEqual('OD_Renderer', kept.get('Named_Credential__c'));
       Assert.isNull(kept.get('Brand_Company_Name__c'));
+      Assert.areEqual(
+        true,
+        kept.get('Publish_Events__c'),
+        'events stay on unless switched off'
+      );
 
       Map<String, Object> bad = new Map<String, Object>{
         'namedCredential' => 'bad name!',

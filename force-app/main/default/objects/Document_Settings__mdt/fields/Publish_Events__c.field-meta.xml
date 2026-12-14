@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Publish_Events__c</fullName>
+    <description
+  >Publish a Document Generation Event (platform event) when a generation succeeds or fails. Turn off to save platform event allocations.</description>
+    <inlineHelpText
+  >Publish a Document Generation Event when a generation succeeds or fails. Turn off to save platform event allocations.</inlineHelpText>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <label>Publish Events</label>
+    <defaultValue>true</defaultValue>
+    <type>Checkbox</type>
+</CustomField>

@@ -6,7 +6,8 @@
 //   Apex classes   every non-test class is in Admin, and in User unless it is in ADMIN_ONLY_CLASSES
 //   Fields         every custom field that can take FLS has a readable fieldPermissions entry in
 //                  both sets. Fields that cannot take FLS are skipped: required fields,
-//                  master-detail fields, and fields of custom metadata types and custom settings
+//                  master-detail fields, and fields of custom metadata types, custom settings
+//                  and platform events
 //   Objects        every custom object (not metadata or settings) is readable in both sets
 //   Metadata types every custom metadata type is granted in both sets
 //   Pages          every Visualforce page is in both sets, unless it is in ADMIN_ONLY_PAGES
@@ -83,6 +84,8 @@ export function isTestClass(source) {
 /** True when a field accepts field-level security. */
 export function fieldTakesFls(objectName, objectXml, fieldXml) {
   if (objectName.endsWith("__mdt")) return false;
+  // Platform event fields have no field-level security; the object grant covers them.
+  if (objectName.endsWith("__e")) return false;
   if (objectXml && tag(objectXml, "customSettingsType")) return false;
   if (tag(fieldXml, "required") === "true") return false;
   if (tag(fieldXml, "type") === "MasterDetail") return false;

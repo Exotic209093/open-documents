@@ -310,7 +310,8 @@ public class ODTestFactory {
       Hosted_Renderer_Enabled__c = true,
       Named_Credential__c = 'OD_Renderer',
       Warn_On_Native_Fallback__c = true,
-      Max_Child_Rows__c = 5000
+      Max_Child_Rows__c = 5000,
+      Publish_Events__c = true
     );
   }
 

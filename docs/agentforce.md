@@ -58,15 +58,18 @@ The search uses SOQL in user mode: the user only finds records they can see. It 
 | `locale`         | String       | No                         | Formats dates, numbers and currency, for example `de_DE`. Default: the user's locale.   |
 | `language`       | String       | No                         | Sets `{{$Language}}`, for example `de`. Default: the locale's language.                 |
 
-| Output (API name)   | Type    | Notes                                                         |
-| ------------------- | ------- | ------------------------------------------------------------- |
-| `success`           | Boolean | True when the document was generated or queued.               |
-| `contentDocumentId` | Id      | The generated file. Blank if generation failed or was queued. |
-| `contentVersionId`  | Id      | The file version.                                             |
-| `downloadUrl`       | String  | Download link for a signed-in user.                           |
-| `generationId`      | Id      | The `Document_Generation__c` log row (status, timings).       |
-| `message`           | String  | The file name, warnings, email result, or why it failed.      |
-| `emailed`           | Boolean | True when the file was also emailed.                          |
+| Output (API name)   | Type         | Notes                                                                                                                                                                                                                           |
+| ------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `success`           | Boolean      | True when the document was generated or queued.                                                                                                                                                                                 |
+| `status`            | String       | `Succeeded`, `Queued` (generated in the background; no file yet) or `Failed`.                                                                                                                                                   |
+| `errorCode`         | String       | Blank unless `Failed`. A fixed code the planner can branch on, for example `TEMPLATE_NOT_FOUND`, `RECORD_NOT_FOUND`, `WRONG_OBJECT`, `TEMPLATE_NO_ACCESS` or `RENDER_FAILED`. The full list is in [contracts.md](contracts.md). |
+| `warnings`          | List<String> | Problems that did not stop the document: a child list cut off, a field the user can't read, a Word request that produced a PDF, an email that failed.                                                                           |
+| `contentDocumentId` | Id           | The generated file. Blank if generation failed or was queued.                                                                                                                                                                   |
+| `contentVersionId`  | Id           | The file version.                                                                                                                                                                                                               |
+| `downloadUrl`       | String       | Download link for a signed-in user.                                                                                                                                                                                             |
+| `generationId`      | Id           | The `Document_Generation__c` log row (status, timings).                                                                                                                                                                         |
+| `message`           | String       | The file name, warnings, email result, or why it failed.                                                                                                                                                                        |
+| `emailed`           | Boolean      | True when the file was also emailed.                                                                                                                                                                                            |
 
 Every input and output carries an Agentforce-ready description, so the planner can fill them without extra prompting.
 
@@ -111,6 +114,8 @@ generate_document:
             is_required: True
     outputs:
         success: boolean
+        status: string
+        errorCode: string
         message: string
         downloadUrl: string
     target: "apex://ODGenerateDocumentAction"
@@ -182,7 +187,7 @@ Note for Agent Script authors: declare the `matches` output as `list[object]` wi
 ## Limits
 
 - **Native renderer only.** Agent sessions have no browser, so the in-browser (Docify WebAssembly) renderer is not available. Agent runs use the hosted renderer when the org has connected one, and otherwise the native Apex renderer (`Blob.toPdf`). The proven run above used the native renderer.
-- **CSS 2.1.** The native renderer draws CSS 2.1: no flexbox, grid, modern fonts or CJK text. A template written for the in-browser renderer can look different. Check the Generate Document `message` output for renderer warnings.
+- **CSS 2.1.** The native renderer draws CSS 2.1: no flexbox, grid, modern fonts or CJK text. A template written for the in-browser renderer can look different. Check the Generate Document `warnings` output (also included in `message`) for renderer warnings.
 - **Full fidelity: connect the hosted renderer.** The hosted renderer runs the same Docify engine as the browser, so agent output matches what users get from the Generate button. See [hosted.md](hosted.md).
 - **PDF from agents.** Word (DOCX) output needs the in-browser or hosted renderer; with the native renderer the agent gets a PDF and a message saying so.
 - **Name search is a name match.** Find Records by Name matches the object's name field (and, on Case, the subject) with "contains". It does not search other fields, and it returns at most 5 matches unless the agent asks for more (maximum 20). With a very common name the list the agent shows can be shorter than the real set of matches; the user should then give more of the name. In the multi-match check above, six opportunities matched "[OD Demo] Quote" and the agent listed five, without saying the list was cut.

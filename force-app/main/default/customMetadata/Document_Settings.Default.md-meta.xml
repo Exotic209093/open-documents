@@ -39,6 +39,10 @@
         <value xsi:nil="true" />
     </values>
     <values>
+        <field>Publish_Events__c</field>
+        <value xsi:type="xsd:boolean">true</value>
+    </values>
+    <values>
         <field>Warn_On_Native_Fallback__c</field>
         <value xsi:type="xsd:boolean">true</value>
     </values>

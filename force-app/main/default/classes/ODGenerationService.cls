@@ -17,6 +17,21 @@ public with sharing class ODGenerationService {
   public static final String STATUS_RUNNING = 'Running';
   public static final String STATUS_CANCELLED = 'Cancelled';
 
+  // Result.errorCode values (docs/contracts.md lists when each is set).
+  public static final String ERR_INVALID_REQUEST = 'INVALID_REQUEST';
+  public static final String ERR_INVALID_LOCALE = 'INVALID_LOCALE';
+  public static final String ERR_TEMPLATE_NOT_FOUND = 'TEMPLATE_NOT_FOUND';
+  public static final String ERR_TEMPLATE_NO_ACCESS = 'TEMPLATE_NO_ACCESS';
+  public static final String ERR_TEMPLATE_INACTIVE = 'TEMPLATE_INACTIVE';
+  public static final String ERR_NO_PUBLISHED_VERSION = 'NO_PUBLISHED_VERSION';
+  public static final String ERR_WRONG_OBJECT = 'WRONG_OBJECT';
+  public static final String ERR_HOSTED_NOT_CONFIGURED = 'HOSTED_NOT_CONFIGURED';
+  public static final String ERR_MERGE_FAILED = 'MERGE_FAILED';
+  public static final String ERR_RECORD_NOT_FOUND = 'RECORD_NOT_FOUND';
+  public static final String ERR_RENDER_FAILED = 'RENDER_FAILED';
+  public static final String ERR_SAVE_FAILED = 'SAVE_FAILED';
+  public static final String ERR_QUEUE_FAILED = 'QUEUE_FAILED';
+
   @TestVisible
   private static ODRenderer rendererOverride;
   @TestVisible
@@ -51,8 +66,18 @@ public with sharing class ODGenerationService {
   }
 
   public class Result {
+    /** True for Succeeded and Queued. */
     @AuraEnabled
     public Boolean success;
+    /** Succeeded, Queued or Failed. */
+    @AuraEnabled
+    public String status;
+    /** One of the ERR_* codes when status is Failed, else null. */
+    @AuraEnabled
+    public String errorCode;
+    /** Merge and renderer warnings, and a failed email. Never null. */
+    @AuraEnabled
+    public List<String> warnings = new List<String>();
     @AuraEnabled
     public Id generationId;
     @AuraEnabled
@@ -84,6 +109,7 @@ public with sharing class ODGenerationService {
     Integer saveMs = 0;
     Integer pageCount;
     String error;
+    String errorCode;
     Boolean queued = false;
     ContentVersion cv;
     Document_Generation__c gen;
@@ -112,6 +138,8 @@ public with sharing class ODGenerationService {
       for (Integer i = 0; i < reqs.size(); i++) {
         Result r = new Result();
         r.success = false;
+        r.status = STATUS_FAILED;
+        r.errorCode = ERR_TEMPLATE_NO_ACCESS;
         r.message = ODTemplateAccess.NO_APP_ACCESS_MESSAGE;
         refused.add(r);
       }
@@ -130,6 +158,7 @@ public with sharing class ODGenerationService {
     emailAll(items);
     Id jobId = queueRemainder(items);
     storeRequests(items, jobId);
+    publishEvents(items);
     List<Result> results = new List<Result>();
     for (Item it : items) {
       results.add(toResult(it));
@@ -266,33 +295,62 @@ public with sharing class ODGenerationService {
             ? null
             : byName.get(r.templateName.trim().toLowerCase()));
       if (it.tpl == null) {
-        it.error = r.templateId == null && String.isBlank(r.templateName)
-          ? 'Provide a template name or template Id.'
-          : 'Template "' +
-            (r.templateId != null
-              ? String.valueOf(r.templateId)
-              : r.templateName) +
-            '" was not found.';
+        if (r.templateId == null && String.isBlank(r.templateName)) {
+          fail(
+            it,
+            ERR_INVALID_REQUEST,
+            'Provide a template name or template Id.'
+          );
+        } else {
+          fail(
+            it,
+            ERR_TEMPLATE_NOT_FOUND,
+            'Template "' +
+              (r.templateId != null
+                ? String.valueOf(r.templateId)
+                : r.templateName) +
+              '" was not found.'
+          );
+        }
       } else if (!ODTemplateAccess.canUse(it.tpl)) {
-        it.error = ODTemplateAccess.noAccessMessage(it.tpl.Name);
+        fail(
+          it,
+          ERR_TEMPLATE_NO_ACCESS,
+          ODTemplateAccess.noAccessMessage(it.tpl.Name)
+        );
       } else if (it.tpl.Active__c != true) {
-        it.error = 'Template "' + it.tpl.Name + '" is not active.';
+        fail(
+          it,
+          ERR_TEMPLATE_INACTIVE,
+          'Template "' + it.tpl.Name + '" is not active.'
+        );
       } else if (it.tpl.Active_Version__c == null) {
-        it.error = 'Template "' + it.tpl.Name + '" has no published version.';
+        fail(
+          it,
+          ERR_NO_PUBLISHED_VERSION,
+          'Template "' + it.tpl.Name + '" has no published version.'
+        );
       } else if (r.recordId == null) {
-        it.error = 'Provide the Id of the record to generate the document for.';
+        fail(
+          it,
+          ERR_INVALID_REQUEST,
+          'Provide the Id of the record to generate the document for.'
+        );
       } else if (
         !String.valueOf(r.recordId.getSObjectType())
           .equalsIgnoreCase(it.tpl.Root_Object__c)
       ) {
-        it.error =
+        fail(
+          it,
+          ERR_WRONG_OBJECT,
           'Template "' +
-          it.tpl.Name +
-          '" is for ' +
-          it.tpl.Root_Object__c +
-          ' records, not ' +
-          String.valueOf(r.recordId.getSObjectType()) +
-          '.';
+            it.tpl.Name +
+            '" is for ' +
+            it.tpl.Root_Object__c +
+            ' records, not ' +
+            String.valueOf(r.recordId.getSObjectType()) +
+            '.'
+        );
       }
       if (it.tpl != null) {
         it.versionId = it.tpl.Active_Version__c;
@@ -301,7 +359,7 @@ public with sharing class ODGenerationService {
         try {
           it.locale = ODLocale.resolve(r.locale, r.language);
         } catch (ODException e) {
-          it.error = e.getMessage();
+          fail(it, ERR_INVALID_LOCALE, e.getMessage());
         }
       }
       if (it.error == null) {
@@ -311,10 +369,20 @@ public with sharing class ODGenerationService {
           !ODSettings.hostedRendererConfigured() &&
           rendererOverride == null
         ) {
-          it.error = 'The hosted renderer is not set up. Turn it on in Document Settings and set its Named Credential.';
+          fail(
+            it,
+            ERR_HOSTED_NOT_CONFIGURED,
+            'The hosted renderer is not set up. Turn it on in Document Settings and set its Named Credential.'
+          );
         }
       }
     }
+  }
+
+  /** Marks the item Failed with a Result.errorCode and a readable message. */
+  private static void fail(Item it, String code, String message) {
+    it.error = message;
+    it.errorCode = code;
   }
 
   private static String chooseRenderer(String requested, String preferred) {
@@ -360,7 +428,7 @@ public with sharing class ODGenerationService {
     } catch (Exception e) {
       for (List<Item> grp : groups.values()) {
         for (Item it : grp) {
-          it.error = e.getMessage();
+          fail(it, ERR_MERGE_FAILED, e.getMessage());
         }
       }
       return;
@@ -375,7 +443,7 @@ public with sharing class ODGenerationService {
         }
       } catch (Exception e) {
         for (Item it : grp) {
-          it.error = e.getMessage();
+          fail(it, ERR_MERGE_FAILED, e.getMessage());
           it.merged = null;
         }
       }
@@ -416,7 +484,7 @@ public with sharing class ODGenerationService {
         it.req.recordId
       );
       if (parts == null) {
-        it.error = recordMissing(it.req.recordId);
+        fail(it, ERR_RECORD_NOT_FOUND, recordMissing(it.req.recordId));
         continue;
       }
       applyMerge(it, parts[0]);
@@ -459,7 +527,7 @@ public with sharing class ODGenerationService {
     List<ODMergeService.MergeResult> parts = shared.parts.get(recordId);
     for (Integer i = 0; i < grp.size(); i++) {
       if (parts == null) {
-        grp[i].error = recordMissing(recordId);
+        fail(grp[i], ERR_RECORD_NOT_FOUND, recordMissing(recordId));
       } else {
         applyMerge(grp[i], parts[i]);
       }
@@ -527,16 +595,21 @@ public with sharing class ODGenerationService {
         continue;
       }
       Boolean hosted = it.renderer == RENDERER_HOSTED;
+      // Test knob only (null in production): 0 queues every document.
+      Boolean overCount =
+        maxSyncDocuments != null &&
+        rendered >= maxSyncDocuments;
+      if (overCount) {
+        it.queued = true;
+        continue;
+      }
       if (rendered > 0) {
         Boolean overCpu =
           Limits.getCpuTime() + 2 * lastCpu > cpuLimit * cpuBudgetRatio;
         Boolean overHeap = Limits.getHeapSize() > heapLimit * 0.6;
         Boolean overCallouts =
           hosted && Limits.getCallouts() >= Limits.getLimitCallouts();
-        Boolean overCount =
-          maxSyncDocuments != null &&
-          rendered >= maxSyncDocuments;
-        if (overCpu || overHeap || overCallouts || overCount) {
+        if (overCpu || overHeap || overCallouts) {
           it.queued = true;
           continue;
         }
@@ -563,7 +636,11 @@ public with sharing class ODGenerationService {
           it.pageCount = ((ODHostedRenderer) r).lastPageCount;
         }
       } catch (Exception e) {
-        it.error = e.getMessage();
+        fail(it, ERR_RENDER_FAILED, e.getMessage());
+        it.retryable = true;
+      }
+      if (it.error == null && it.pdf == null) {
+        fail(it, ERR_RENDER_FAILED, 'The renderer returned no file.');
         it.retryable = true;
       }
       it.renderMs = (Integer) (System.currentTimeMillis() - t0);
@@ -604,9 +681,11 @@ public with sharing class ODGenerationService {
         if (srs[i].isSuccess()) {
           cvIds.add(srs[i].getId());
         } else {
-          it.error =
-            'The file could not be saved: ' +
-            srs[i].getErrors()[0].getMessage();
+          fail(
+            it,
+            ERR_SAVE_FAILED,
+            'The file could not be saved: ' + srs[i].getErrors()[0].getMessage()
+          );
           it.retryable = true;
         }
       }
@@ -724,27 +803,39 @@ public with sharing class ODGenerationService {
     if (queued.isEmpty()) {
       return null;
     }
-    try {
-      return System.enqueueJob(new ODGenerationJob(queued));
-    } catch (Exception e) {
-      List<Document_Generation__c> failed = new List<Document_Generation__c>();
-      for (Item it : queuedItems) {
-        it.queued = false;
-        it.retryable = true;
-        it.error =
-          'Too many documents for one transaction, and background generation could not start: ' +
-          e.getMessage();
-        failed.add(
-          new Document_Generation__c(
-            Id = it.gen.Id,
-            Status__c = STATUS_FAILED,
-            Error__c = it.error.left(32000)
-          )
-        );
+    String reason;
+    // Hitting the queueable limit throws an uncatchable LimitException, so check it first.
+    if (Limits.getQueueableJobs() >= Limits.getLimitQueueableJobs()) {
+      reason = 'this transaction cannot start another background job.';
+    } else {
+      try {
+        return System.enqueueJob(new ODGenerationJob(queued));
+      } catch (Exception e) {
+        reason = e.getMessage();
       }
-      Database.update(failed, AccessLevel.USER_MODE);
-      return null;
     }
+    List<Document_Generation__c> failed = new List<Document_Generation__c>();
+    for (Item it : queuedItems) {
+      it.queued = false;
+      fail(
+        it,
+        ERR_QUEUE_FAILED,
+        'Too many documents for one transaction, and background generation could not start: ' +
+        reason
+      );
+      it.retryable = true;
+      it.gen.Status__c = STATUS_FAILED;
+      it.gen.Error__c = it.error.left(32000);
+      failed.add(
+        new Document_Generation__c(
+          Id = it.gen.Id,
+          Status__c = it.gen.Status__c,
+          Error__c = it.gen.Error__c
+        )
+      );
+    }
+    Database.update(failed, AccessLevel.USER_MODE);
+    return null;
   }
 
   /** The request to store for a later retry: the resolved template, without the generation Id. */
@@ -840,6 +931,8 @@ public with sharing class ODGenerationService {
       Id gid = generationIds[i];
       Result r = new Result();
       r.success = false;
+      r.status = STATUS_FAILED;
+      r.errorCode = ERR_INVALID_REQUEST;
       r.generationId = gid;
       results.add(r);
       Document_Generation__c g = gid == null ? null : rows.get(gid);
@@ -977,28 +1070,48 @@ public with sharing class ODGenerationService {
     }
   }
 
+  /** One Document_Generation_Event__e per generation that ended Succeeded or Failed. */
+  private static void publishEvents(List<Item> items) {
+    List<Document_Generation_Event__e> events = new List<Document_Generation_Event__e>();
+    for (Item it : items) {
+      if (!it.queued) {
+        events.add(
+          ODGenerationEvents.forRow(it.gen, it.tpl == null ? null : it.tpl.Id)
+        );
+      }
+    }
+    ODGenerationEvents.publish(events);
+  }
+
   private static Result toResult(Item it) {
     Result r = new Result();
     r.generationId = it.gen == null ? null : it.gen.Id;
+    if (it.merged != null && it.merged.warnings != null) {
+      r.warnings.addAll(it.merged.warnings);
+    }
     if (it.error != null) {
       r.success = false;
+      r.status = STATUS_FAILED;
+      r.errorCode = it.errorCode;
       r.message = it.error;
       return r;
     }
     if (it.queued) {
       r.success = true;
+      r.status = STATUS_QUEUED;
       r.message = 'Queued. The document will be generated in the background.';
       return r;
     }
     r.success = true;
+    r.status = STATUS_SUCCEEDED;
     r.contentVersionId = it.cv == null ? null : it.cv.Id;
     r.contentDocumentId = it.cv == null ? null : it.cv.ContentDocumentId;
     r.downloadUrl = downloadUrl(r.contentDocumentId);
     r.durationMs = (Integer) it.gen.Duration_ms__c;
-    List<String> warnings = it.merged == null ||
-      it.merged.warnings == null
-      ? new List<String>()
-      : it.merged.warnings;
+    List<String> warnings = r.warnings.clone();
+    if (it.emailMessage != null && !it.emailed) {
+      r.warnings.add(it.emailMessage);
+    }
     r.message = warnings.isEmpty()
       ? 'Generated ' + it.fileName + '.'
       : 'Generated ' +

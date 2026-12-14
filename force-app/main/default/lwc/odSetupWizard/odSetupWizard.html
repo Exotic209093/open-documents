@@ -306,6 +306,15 @@
                 checked={renderForm.warnOnNativeFallback}
                 onchange={handleRenderField}
               ></lightning-input>
+              <lightning-input
+                class="od-publish-events slds-m-top_x-small"
+                type="checkbox"
+                label="Publish an event when a document finishes"
+                field-level-help="Publishes a Document Generation Event for each document that succeeds or fails, for platform-event-triggered flows and integrations. Turn off to save platform event allocations."
+                data-field="publishEvents"
+                checked={renderForm.publishEvents}
+                onchange={handleRenderField}
+              ></lightning-input>
               <div class="slds-m-top_small">
                 <lightning-button
                   class="od-save-rendering"

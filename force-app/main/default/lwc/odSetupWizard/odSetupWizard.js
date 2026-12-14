@@ -134,7 +134,8 @@ export default class OdSetupWizard extends LightningElement {
     this.renderForm = {
       hostedEnabled: !!s.hostedEnabled,
       namedCredential: s.namedCredential || "",
-      warnOnNativeFallback: !!s.warnOnNativeFallback
+      warnOnNativeFallback: !!s.warnOnNativeFallback,
+      publishEvents: s.publishEvents !== false
     };
     this.logForm = {
       retentionDays: s.retentionDays == null ? "" : String(s.retentionDays),
@@ -308,7 +309,8 @@ export default class OdSetupWizard extends LightningElement {
     this.save("rendering", {
       hostedEnabled: !!f.hostedEnabled,
       namedCredential: nc || null,
-      warnOnNativeFallback: !!f.warnOnNativeFallback
+      warnOnNativeFallback: !!f.warnOnNativeFallback,
+      publishEvents: !!f.publishEvents
     });
   }
 

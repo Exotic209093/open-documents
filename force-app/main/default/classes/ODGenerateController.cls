@@ -304,6 +304,7 @@ public with sharing class ODGenerateController {
         : ODGenerationService.STATUS_FAILED;
       g.Error__c = String.isBlank(error) ? 'Unknown error' : error.left(32000);
       Database.update(g, AccessLevel.USER_MODE);
+      publishFinished(g.Id);
     } catch (Exception e) {
       throw auraError(e);
     }
@@ -985,8 +986,41 @@ public with sharing class ODGenerateController {
     g.Duration_ms__c = mergeMs + render + saveMs;
     g.Error__c = null;
     Database.update(g, AccessLevel.USER_MODE);
+    publishFinished(g.Id);
     r.durationMs = (Integer) g.Duration_ms__c;
     return r;
+  }
+
+  /** Publishes Document_Generation_Event__e for a generation the browser path just finished. */
+  private static void publishFinished(Id generationId) {
+    if (!ODSettings.publishEvents()) {
+      return;
+    }
+    List<Document_Generation__c> rows = [
+      SELECT
+        Id,
+        Record_Id__c,
+        Status__c,
+        Output_File_Id__c,
+        Renderer__c,
+        Error__c,
+        Template_Version__r.Template__c
+      FROM Document_Generation__c
+      WHERE Id = :generationId
+      WITH USER_MODE
+      LIMIT 1
+    ];
+    if (rows.isEmpty()) {
+      return;
+    }
+    ODGenerationEvents.publish(
+      new List<Document_Generation_Event__e>{
+        ODGenerationEvents.forRow(
+          rows[0],
+          rows[0].Template_Version__r?.Template__c
+        )
+      }
+    );
   }
 
   private static GenerationRow toRow(Document_Generation__c g) {
