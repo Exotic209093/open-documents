@@ -914,6 +914,82 @@ private class ODGenerationServiceTest {
   }
 
   @IsTest
+  static void usedUpCalloutTimeQueuesTheRest() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(3);
+      Document_Template__c t = ODTestFactory.template(
+        'Callout time',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      // The second callout finds the transaction's callout time used up.
+      ODHostedSequenceMock mock = new ODHostedSequenceMock()
+        .add(200, null)
+        .fail('Exceeded maximum time allotted for callout (120000 ms)')
+        .add(200, null);
+      Test.setMock(HttpCalloutMock.class, mock);
+      List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
+      for (Account a : accs) {
+        reqs.add(req(t.Id, null, a.Id));
+      }
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        reqs
+      );
+      Assert.isNotNull(rs[0].contentDocumentId, rs[0].message);
+      for (Integer i = 1; i < 3; i++) {
+        Assert.areEqual(
+          ODGenerationService.QUEUED_CALLOUT_TIME_MESSAGE,
+          rs[i].message
+        );
+      }
+      Assert.areEqual(2, mock.requests.size(), 'no third callout');
+      Test.stopTest();
+      for (ODGenerationService.Result r : rs) {
+        Document_Generation__c g = generation(r.generationId);
+        Assert.areEqual('Succeeded', g.Status__c, 'error: ' + g.Error__c);
+        Assert.isNull(g.Attempts__c);
+      }
+    }
+  }
+
+  @IsTest
+  static void hostedCalloutBudgetQueuesTheRest() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'Budget',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODHostedSequenceMock mock = new ODHostedSequenceMock().add(200, null);
+      Test.setMock(HttpCalloutMock.class, mock);
+      ODGenerationService.hostedCalloutBudgetMs = 0;
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, accs[0].Id),
+          req(t.Id, null, accs[1].Id)
+        }
+      );
+      Assert.isNotNull(rs[0].contentDocumentId, 'the first always renders');
+      Assert.areEqual(
+        ODGenerationService.QUEUED_CALLOUT_TIME_MESSAGE,
+        rs[1].message
+      );
+      Assert.areEqual(1, mock.requests.size());
+      Test.stopTest();
+      Assert.areEqual(
+        'Succeeded',
+        generation(rs[1].generationId).Status__c,
+        'the background job renders the rest'
+      );
+    }
+  }
+
+  @IsTest
   static void clientAndServerErrorsFailAtOnce() {
     System.runAs(ODTestFactory.adminUser()) {
       List<Account> accs = ODTestFactory.accounts(2);

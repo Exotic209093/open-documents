@@ -9,8 +9,8 @@
  * Credential, otherwise the native renderer (Blob.toPdf).
  *
  * Hosted items are also Queued, and no further hosted callouts are made in the transaction,
- * when the transaction has uncommitted work (callouts aren't allowed after DML) or the service
- * is busy (429, 503 or 504). Busy answers are retried after Retry-After, up to
+ * when the transaction has uncommitted work (callouts aren't allowed after DML), has used half of
+ * its 120 seconds of callout time, or the service is busy (429, 503 or 504). Busy answers are retried after Retry-After, up to
  * MAX_HOSTED_ATTEMPTS times, counted in Document_Generation__c.Attempts__c.
  */
 public with sharing class ODGenerationService {
@@ -26,6 +26,7 @@ public with sharing class ODGenerationService {
   /** Longest delay before a queued retry (AsyncOptions allows up to 10 minutes). */
   public static final Integer MAX_RETRY_DELAY_MINUTES = 10;
   public static final String QUEUED_MESSAGE = 'Queued. The document will be generated in the background.';
+  public static final String QUEUED_CALLOUT_TIME_MESSAGE = 'Queued: this transaction has used most of its callout time, so the document will be generated in the background.';
   public static final String QUEUED_PENDING_WORK_MESSAGE = 'Queued: the hosted renderer can\'t be called after a record change in the same transaction, so the document will be generated in the background.';
 
   // Result.errorCode values (docs/contracts.md lists when each is set).
@@ -51,6 +52,9 @@ public with sharing class ODGenerationService {
   private static Integer maxSyncDocuments;
   /** Length of Document_Generation__c.Request_Json__c. */
   public static final Integer REQUEST_JSON_MAX = 131072;
+  /** Hosted callout time after which no more hosted callouts start (Salesforce allows 120 s). */
+  @TestVisible
+  private static Integer hostedCalloutBudgetMs = 60000;
 
   public class Request {
     public Id templateId;
@@ -612,6 +616,8 @@ public with sharing class ODGenerationService {
       : new ODHostedRenderer();
     // Set once the hosted renderer can't be called again in this transaction.
     ODHostedRenderer.RetryableException hostedPause;
+    Integer hostedCalls = 0;
+    Integer hostedMs = 0;
     for (Item it : items) {
       if (it.error != null) {
         continue;
@@ -630,6 +636,18 @@ public with sharing class ODGenerationService {
           QUEUED_PENDING_WORK_MESSAGE
         );
         hostedPause.pendingWork = true;
+      }
+      // Salesforce may hold a busy callout until Retry-After; leave time for the rest.
+      if (
+        hosted &&
+        hostedPause == null &&
+        hostedCalls > 0 &&
+        hostedMs >= hostedCalloutBudgetMs
+      ) {
+        hostedPause = new ODHostedRenderer.RetryableException(
+          QUEUED_CALLOUT_TIME_MESSAGE
+        );
+        hostedPause.calloutTimeUsed = true;
       }
       if (hosted && hostedPause != null) {
         queueForRetry(it, hostedPause, false);
@@ -684,6 +702,10 @@ public with sharing class ODGenerationService {
         it.retryable = true;
       }
       it.renderMs = (Integer) (System.currentTimeMillis() - t0);
+      if (hosted) {
+        hostedCalls++;
+        hostedMs += it.renderMs;
+      }
       lastCpu = Math.max(Limits.getCpuTime() - c0, 10);
       rendered++;
     }
@@ -703,9 +725,11 @@ public with sharing class ODGenerationService {
     ODHostedRenderer.RetryableException e,
     Boolean counts
   ) {
-    if (e.pendingWork) {
+    if (e.pendingWork || e.calloutTimeUsed) {
       it.queued = true;
-      it.queuedMessage = QUEUED_PENDING_WORK_MESSAGE;
+      it.queuedMessage = e.pendingWork
+        ? QUEUED_PENDING_WORK_MESSAGE
+        : QUEUED_CALLOUT_TIME_MESSAGE;
       return;
     }
     String status = e.statusCode == null

@@ -71,6 +71,8 @@ The response includes `X-Page-Count` and `X-Render-Ms`. When images are skipped,
 
 Salesforce treats `429`, `503` and `504` as temporary. The generation is saved as **Queued**, no more hosted callouts are made in that transaction, and the `ODGenerationJob` background job tries again after `Retry-After` (whole seconds, rounded up to minutes; 1 minute without the header; at most 10). `Document_Generation__c.Attempts__c` counts the busy answers, and the fifth one marks the generation **Failed**. Any other error status fails the generation at once. A batch larger than `OD_RATE_PER_MINUTE` per minute therefore finishes in the background instead of leaving Failed rows. Developer Edition and trial orgs allow only five chained background jobs, so a very large batch at a low rate can still fail there.
 
+In background Apex (batch, queueable), Salesforce may itself hold a `429` callout until `Retry-After` and try once more, which can take up to a minute inside one callout. A transaction has 120 seconds of callouts in total, so after 60 seconds of hosted callouts the remaining documents are Queued for the background job instead of failing.
+
 Salesforce also refuses callouts after uncommitted record changes (an after-save Flow, a trigger). Those hosted requests are Queued and rendered by the background job straight away.
 
 ## Data handling

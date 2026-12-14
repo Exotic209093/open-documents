@@ -397,6 +397,7 @@ Use `new ODGenerationSweeper(30)` to wait 30 minutes instead of 10. To stop it, 
 With the hosted renderer on, a generation is also Queued, not Failed, when:
 
 - **The same transaction changed a record first.** Salesforce doesn't allow callouts after uncommitted changes, which is always the case in an after-save record-triggered Flow, an Apex trigger, or a screen Flow that ran Create Records before Generate Document. The result says "Queued: the hosted renderer can't be called after a record change in the same transaction". The background job renders it straight away. The native renderer has no such limit.
+- **The transaction has used most of its callout time.** Salesforce allows 120 seconds of callouts per transaction, and may wait out a busy answer itself. After 60 seconds of hosted callouts, the rest are rendered by the background job.
 - **The hosted renderer is busy.** It answered `429` (over `OD_RATE_PER_MINUTE`), `503` (queue full) or `504` (render timeout). The background job tries again after the service's `Retry-After` (rounded up to whole minutes, at most 10). **Attempts** on the generation counts the busy answers; after 5 the generation is marked Failed. Raise `OD_RATE_PER_MINUTE` or `OD_MAX_QUEUE`, or add workers, if this happens often.
 
 Other errors from the hosted renderer (for example `400` or `500`, or the service can't be reached) fail at once.

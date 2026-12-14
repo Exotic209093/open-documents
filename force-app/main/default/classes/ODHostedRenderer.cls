@@ -38,13 +38,15 @@ public with sharing class ODHostedRenderer implements ODRenderer {
 
   /**
    * The service is busy (429, 503 or 504, with statusCode and retryAfterSeconds), or Salesforce
-   * refused the callout because of uncommitted work in the transaction (pendingWork).
+   * refused the callout because of this transaction: uncommitted work (pendingWork) or the
+   * transaction's total callout time is used up (calloutTimeUsed).
    */
   public class RetryableException extends ODException {
     public Integer statusCode;
     /** Seconds from the Retry-After header, or null. */
     public Integer retryAfterSeconds;
     public Boolean pendingWork = false;
+    public Boolean calloutTimeUsed = false;
   }
 
   public Blob render(ODMergeService.MergeResult merged) {
@@ -94,6 +96,14 @@ public with sharing class ODHostedRenderer implements ODRenderer {
           e.getMessage()
         );
         re.pendingWork = true;
+        throw re;
+      }
+      if (isCalloutTimeUsed(e.getMessage())) {
+        RetryableException re = new RetryableException(
+          'The hosted renderer can\'t be called again in this transaction: ' +
+          e.getMessage()
+        );
+        re.calloutTimeUsed = true;
         throw re;
       }
       throw new ODException(
@@ -156,6 +166,13 @@ public with sharing class ODHostedRenderer implements ODRenderer {
     return message != null &&
       (message.containsIgnoreCase('uncommitted work') ||
       message.containsIgnoreCase('callout from triggers'));
+  }
+
+  /** Salesforce allows 120 seconds of callouts in one transaction, in total. */
+  @TestVisible
+  private static Boolean isCalloutTimeUsed(String message) {
+    return message != null &&
+      message.containsIgnoreCase('maximum time allotted for callout');
   }
 
   /** Retry-After in seconds (the service sends whole seconds), or null. */

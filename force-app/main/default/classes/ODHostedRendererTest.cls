@@ -216,6 +216,27 @@ private class ODHostedRendererTest {
   }
 
   @IsTest
+  static void calloutTimeUsedUpIsRetryable() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      Test.setMock(
+        HttpCalloutMock.class,
+        new ODHostedSequenceMock()
+          .fail('Exceeded maximum time allotted for callout (120000 ms)')
+      );
+      Test.startTest();
+      ODHostedRenderer.RetryableException e = retryable();
+      Test.stopTest();
+      Assert.isTrue(e.calloutTimeUsed);
+      Assert.isFalse(e.pendingWork);
+      Assert.isTrue(
+        e.getMessage().contains('can\'t be called again in this transaction'),
+        e.getMessage()
+      );
+    }
+  }
+
+  @IsTest
   static void parsesRetryAfterSeconds() {
     Assert.isNull(ODHostedRenderer.retryAfterSeconds(null));
     Assert.isNull(ODHostedRenderer.retryAfterSeconds(' '));
