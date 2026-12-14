@@ -52,8 +52,17 @@ public with sharing class ODMergeEngine {
     '(?is)<(script|style|iframe|object|embed|noscript|template|svg|math)\\b[^>]*>.*?</\\1\\s*>'
   );
   // An unclosed dangerous tag at the end is removed too: the template's own markup could close it.
+  // Raw-text elements (textarea, title, xmp and others) would turn the template after them into text.
   private static final Pattern DANGEROUS_TAG = Pattern.compile(
-    '(?i)</?(script|style|iframe|object|embed|frame|frameset|applet|base|link|meta|form|noscript|template|svg|math)\\b[^>]*(?:>|$)'
+    '(?i)</?(script|style|iframe|object|embed|frame|frameset|applet|base|link|meta|form|noscript|template|svg|math|textarea|title|xmp|plaintext|noembed|noframes)\\b[^>]*(?:>|$)'
+  );
+  // Comments, doctypes and processing instructions: a value can't hide markup in them.
+  private static final Pattern MARKUP_DECL = Pattern.compile(
+    '(?s)<!--.*?-->|<[!?][^>]*>'
+  );
+  // A merged element name: only name characters, so it can't start a comment or end the tag.
+  private static final Pattern ELEMENT_NAME = Pattern.compile(
+    '[A-Za-z0-9_.:-]*'
   );
   // Browsers start an attribute name after whitespace, "/" or a closing quote.
   private static final Pattern EVENT_ATTR = Pattern.compile(
@@ -352,7 +361,7 @@ public with sharing class ODMergeEngine {
     for (Integer i = 0; i < SANITIZE_PASSES; i++) {
       String next = sanitizePass(out);
       if (next.equals(out)) {
-        return out;
+        return closeOpenMarkup(out);
       }
       out = next;
     }
@@ -360,8 +369,41 @@ public with sharing class ODMergeEngine {
     return escapeHtml(out);
   }
 
+  /**
+   * Escapes every "<" that doesn't start a whole tag (ODTemplateCompiler.WHOLE_TAG), so the
+   * output always ends as text. An unclosed tag or attribute quote could otherwise take in the
+   * template's markup after the value, which the compiler reads as if the value weren't there.
+   */
+  private static String closeOpenMarkup(String s) {
+    Integer lt = s.indexOf('<');
+    if (lt < 0) {
+      return s;
+    }
+    Matcher m = ODTemplateCompiler.WHOLE_TAG.matcher(s);
+    Integer n = s.length();
+    List<String> parts = new List<String>();
+    Integer last = 0;
+    while (lt >= 0) {
+      m.region(lt, n);
+      if (m.lookingAt()) {
+        lt = s.indexOf('<', m.end());
+      } else {
+        parts.add(s.substring(last, lt));
+        parts.add('&lt;');
+        last = lt + 1;
+        lt = s.indexOf('<', last);
+      }
+    }
+    if (parts.isEmpty()) {
+      return s;
+    }
+    parts.add(s.substring(last));
+    return String.join(parts, '');
+  }
+
   private static String sanitizePass(String s) {
     String out = DANGEROUS_BLOCK.matcher(s).replaceAll('');
+    out = MARKUP_DECL.matcher(out).replaceAll('');
     out = DANGEROUS_TAG.matcher(out).replaceAll('');
     out = EVENT_ATTR.matcher(out).replaceAll('');
     Matcher m = URL_ATTR.matcher(out);
@@ -528,6 +570,14 @@ public with sharing class ODMergeEngine {
       }
     }
     return false;
+  }
+
+  // True for an attribute (or style element) whose merged values are checked with the value so far.
+  private static Boolean checksValue(String attr) {
+    return attr != null &&
+      (attr == '*' ||
+      attr == 'style' ||
+      URL_ATTRS.contains(attr));
   }
 
   private static Integer hexToInt(String hex) {
@@ -807,8 +857,8 @@ public with sharing class ODMergeEngine {
     Map<String, Map<Object, String>> dateCache = new Map<String, Map<Object, String>>();
     // Requested locale with its own formats; null formats in the running user's locale.
     ODLocale loc;
-    // The attribute value the last tag inside an attribute merged into (see inTag).
-    Integer attrSeq;
+    // The checked attribute value (or style element) being rendered, as rendered so far: template
+    // text and merged values, not shortened (see inTag).
     String attrSoFar = '';
 
     Renderer(Map<String, Object> globals, Options opts) {
@@ -844,6 +894,13 @@ public with sharing class ODMergeEngine {
         Integer k = n.kind;
         if (k == ODTemplateCompiler.NODE_TEXT) {
           out.add(n.text);
+          if (!checksValue(n.attr)) {
+            attrSoFar = '';
+          } else if (n.attrReset == true) {
+            attrSoFar = n.attrText;
+          } else {
+            attrSoFar += n.attrText;
+          }
         } else if (k == ODTemplateCompiler.NODE_VAR) {
           String s = display(n.expr, f);
           if (lastSafe || !opts.escape) {
@@ -872,14 +929,22 @@ public with sharing class ODMergeEngine {
 
     /**
      * A value merged inside a tag (docs/contracts.md, Rules). `n.attr` is the attribute name, or
-     * '#tag' (element name), '#name' (attribute name), '#script' (script element) or '*'
-     * (an attribute whose name is itself merged).
+     * '#tag' (element name), '#name' (attribute name), '#script' (script element), '#comment'
+     * (comment) or '*' (an attribute whose name is itself merged).
      */
     String inTag(ODTemplateCompiler.Node n, String s) {
       String a = n.attr;
       Boolean empty = String.isEmpty(s);
+      if (a == '#comment') {
+        return escapeHtml(s);
+      }
       if (a == '#tag') {
-        if (!empty && isNamePart(n.attrPrefix + s, SCRIPT_ELEMENTS)) {
+        String name = n.attrPrefix + s;
+        if (
+          !empty &&
+          (!ELEMENT_NAME.matcher(name).matches() ||
+          isNamePart(name, SCRIPT_ELEMENTS))
+        ) {
           return leftOut('an element name');
         }
         return escapeAttr(s, '');
@@ -896,29 +961,24 @@ public with sharing class ODMergeEngine {
       if (a.startsWith('on') || SCRIPT_ATTRS.contains(a)) {
         return empty ? s : leftOut('the ' + a + ' attribute');
       }
-      // The attribute's value as merged so far: template text and earlier tags in it.
-      String base = n.attrFirst == true ||
-        n.attrSeq != attrSeq
-        ? ''
-        : attrSoFar;
-      String prefix = n.attrPrefix == null ? '' : n.attrPrefix;
+      // The attribute's value as rendered so far: template text and earlier values in it,
+      // including those from earlier loop rows.
+      Boolean checked = checksValue(a);
+      String base = checked ? attrSoFar : '';
       String value = s;
-      if (
-        (a == '*' || URL_ATTRS.contains(a)) && isUnsafeUrl(base + prefix + s)
-      ) {
+      if ((a == '*' || URL_ATTRS.contains(a)) && isUnsafeUrl(base + s)) {
         warnings.add(
           'A merged value in a ' +
             (a == '*' ? 'link' : a) +
             ' attribute is not a safe link, so "#" was used instead.'
         );
         value = '#';
-      } else if (
-        (a == '*' || a == 'style') && isUnsafeStyle(base + prefix + s)
-      ) {
+      } else if ((a == '*' || a == 'style') && isUnsafeStyle(base + s)) {
         value = leftOut('a style');
       }
-      attrSeq = n.attrSeq;
-      attrSoFar = (base + prefix + value).right(256);
+      if (checked) {
+        attrSoFar = base + value;
+      }
       return escapeAttr(value, n.attrQuote);
     }
 

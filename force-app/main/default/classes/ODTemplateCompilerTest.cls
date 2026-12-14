@@ -54,20 +54,13 @@ private class ODTemplateCompilerTest {
     ODTemplateCompiler.Node b = byPath.get('B');
     Assert.areEqual('href', b.attr);
     Assert.areEqual('"', b.attrQuote);
-    Assert.areEqual('x', b.attrPrefix);
-    Assert.isTrue(b.attrFirst);
-    ODTemplateCompiler.Node c = byPath.get('C');
-    Assert.areEqual('href', c.attr);
-    Assert.isFalse(c.attrFirst);
-    Assert.areEqual(b.attrSeq, c.attrSeq);
+    Assert.areEqual('href', byPath.get('C').attr);
     Assert.areEqual('title', byPath.get('D').attr);
     Assert.areEqual('\'', byPath.get('D').attrQuote);
-    Assert.areNotEqual(b.attrSeq, byPath.get('D').attrSeq);
     Assert.areEqual('data-x', byPath.get('E').attr);
     Assert.areEqual('', byPath.get('E').attrQuote);
-    Assert.isNull(byPath.get('F').attr, 'comment');
+    Assert.areEqual('#comment', byPath.get('F').attr);
     Assert.areEqual('style', byPath.get('G').attr);
-    Assert.areEqual('.a{color:', byPath.get('G').attrPrefix);
     Assert.areEqual('#script', byPath.get('H').attr);
     Assert.areEqual('#name', byPath.get('I').attr);
     Assert.areEqual('#name', byPath.get('J').attr);
@@ -75,6 +68,75 @@ private class ODTemplateCompilerTest {
     Assert.areEqual('on*', byPath.get('K').attr);
     Assert.areEqual('onclick', byPath.get('L').attr);
     Assert.isNull(byPath.get('M').attr, 'a "<" before a space is text');
+
+    // Text nodes record the value they end in, for checks across tags.
+    Map<String, ODTemplateCompiler.Node> byText = new Map<String, ODTemplateCompiler.Node>();
+    for (ODTemplateCompiler.Node n : t.nodes) {
+      if (n.kind == ODTemplateCompiler.NODE_TEXT) {
+        byText.put(n.text, n);
+      }
+    }
+    Assert.isNull(byText.get('<p>').attr);
+    ODTemplateCompiler.Node href = byText.get('</p><a href="x');
+    Assert.areEqual('href', href.attr);
+    Assert.areEqual('x', href.attrText);
+    Assert.isTrue(href.attrReset);
+    Assert.areEqual('title', byText.get('" title=\'').attr);
+    ODTemplateCompiler.Node unquoted = byText.get('\' data-x=');
+    Assert.areEqual('data-x', unquoted.attr);
+    Assert.areEqual('', unquoted.attrText);
+    Assert.isTrue(unquoted.attrReset);
+    ODTemplateCompiler.Node style = byText.get('"> --><style>.a{color:');
+    Assert.areEqual('style', style.attr);
+    Assert.areEqual('.a{color:', style.attrText);
+    Assert.isNull(byText.get('}</style><script>var a = ').attr, 'script');
+    Assert.isNull(byText.get(';</script><td ').attr);
+  }
+
+  @IsTest
+  static void textInsideABlockContinuesTheValue() {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '<a href="x{{#if A}}java{{/if}}{{B}}">'
+    );
+    System.assert(t.isValid(), String.valueOf(t.errors));
+    Assert.areEqual('href', t.nodes[0].attr);
+    Assert.isTrue(t.nodes[0].attrReset);
+    ODTemplateCompiler.Node nested = t.nodes[1].body[0];
+    Assert.areEqual('href', nested.attr);
+    Assert.areEqual('java', nested.attrText);
+    Assert.isFalse(nested.attrReset, 'the value started before the block');
+    Assert.areEqual('href', t.nodes[2].attr);
+    Assert.isNull(t.nodes[3].attr);
+  }
+
+  @IsTest
+  static void verticalTabsInTagsAreNameAndValueCharacters() {
+    // U+000B isn't HTML whitespace (Word uses it for line breaks); it must not stall the reader.
+    String vt = String.fromCharArray(new List<Integer>{ 11 });
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '<p' +
+        vt +
+        '{{X}}>a</p><a href=' +
+        vt +
+        '{{V}}>b</a><p' +
+        vt +
+        'class="a"x>{{Y}}</p><a title="t"' +
+        vt +
+        'x={{W}}>'
+    );
+    System.assert(t.isValid(), String.valueOf(t.errors));
+    Map<String, ODTemplateCompiler.Node> byPath = new Map<String, ODTemplateCompiler.Node>();
+    for (ODTemplateCompiler.Node n : t.nodes) {
+      if (n.kind == ODTemplateCompiler.NODE_VAR) {
+        byPath.put(n.expr.rawPath, n);
+      }
+    }
+    Assert.areEqual('#tag', byPath.get('X').attr);
+    Assert.areEqual('p' + vt, byPath.get('X').attrPrefix);
+    Assert.areEqual('href', byPath.get('V').attr);
+    Assert.areEqual('', byPath.get('V').attrQuote);
+    Assert.isNull(byPath.get('Y').attr);
+    Assert.areEqual(vt + 'x', byPath.get('W').attr);
   }
 
   @IsTest

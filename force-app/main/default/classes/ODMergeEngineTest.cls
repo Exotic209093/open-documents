@@ -201,6 +201,9 @@ private class ODMergeEngineTest {
         'a' => 'java',
         'b' => 'script:alert(1)',
         'path' => 'docs/a.pdf',
+        'pad' => 'java' +
+        '\t'.repeat(300) +
+        '\n'.repeat(300),
         'rows' => new List<Object>{
           new Map<String, Object>{ 'u' => 'java' },
           new Map<String, Object>{ 'u' => 'script:x' }
@@ -210,7 +213,10 @@ private class ODMergeEngineTest {
           '<a href="{{A}}{{B}}">1</a>|<a href="java{{B}}">2</a>|' +
             '<a href="https://example.com/{{Path}}">3</a>|' +
             '{{#each Rows}}<a href="{{U}}">r</a>{{/each}}|' +
-            '<a href="{{#if A}}{{A}}{{/if}}{{B}}">4</a>',
+            '<a href="{{#if A}}{{A}}{{/if}}{{B}}">4</a>|' +
+            '<a href="{{#each Rows}}{{U}}{{/each}}">5</a>|' +
+            '<a href={{#each Rows}}{{U}}{{/each}}>6</a>|' +
+            '<a href="{{Pad}}{{B}}">7</a>',
           data,
           null
         )
@@ -224,6 +230,81 @@ private class ODMergeEngineTest {
         'each value starts afresh'
       );
       Assert.areEqual('<a href="java#">4</a>', p[4]);
+      Assert.areEqual(
+        '<a href="java#">5</a>',
+        p[5],
+        'loop rows in one value are checked together'
+      );
+      Assert.areEqual('<a href=java#>6</a>', p[6]);
+      Assert.areEqual(
+        '<a href="java' + '\t'.repeat(300) + '\n'.repeat(300) + '#">7</a>',
+        p[7],
+        'a long earlier value is not cut short'
+      );
+    }
+  }
+
+  @IsTest
+  static void richTextAlwaysEndsAsText() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String source = '<div>{{{Description}}}</div><p title="{{Name}}">';
+      Map<String, String> cases = new Map<String, String>{
+        '<a title="' => ' href=javascript:alert(1) x',
+        '<img src=x alt="' => 'x onerror=alert(1)'
+      };
+      for (String description : cases.keySet()) {
+        String name = cases.get(description);
+        ODMergeEngine.Output o = output(
+          source,
+          new Map<String, Object>{
+            'description' => description,
+            'name' => name
+          },
+          null
+        );
+        Assert.areEqual(
+          '<div>&lt;' +
+            description.substring(1) +
+            '</div><p title="' +
+            name +
+            '">',
+          o.html
+        );
+      }
+      Map<String, String> sanitised = new Map<String, String>{
+        'a<!-- c -->b' => 'ab',
+        '<p>a</p><!-- <a title="' => '<p>a</p>&lt;!-- &lt;a title="',
+        '<!DOCTYPE html><p>x</p><?xml x?>' => '<p>x</p>',
+        '<textarea>x</textarea><title>y</title><plaintext>z' => 'xyz',
+        'a < b <b>c</b> d<' => 'a &lt; b <b>c</b> d&lt;',
+        '<p class="a>b" title=\'c\'>x</p><br/>' => '<p class="a>b" title=\'c\'>x</p><br/>',
+        '<a href="x"title="y">' => '&lt;a href="x"title="y">'
+      };
+      for (String html : sanitised.keySet()) {
+        Assert.areEqual(
+          sanitised.get(html),
+          ODMergeEngine.sanitizeHtml(html),
+          html
+        );
+      }
+
+      // In a comment, {{{ }}} is escaped so it can't end the comment early.
+      Map<String, Object> data = new Map<String, Object>{
+        'x' => '-->',
+        'y' => 'javascript:alert(1)',
+        'tag' => '!--'
+      };
+      Assert.areEqual(
+        '<!-- --&gt; <a href="javascript:alert(1)"> -->',
+        output('<!-- {{{X}}} <a href="{{Y}}"> -->', data, null).html
+      );
+      // A merged element name can't start a comment or other markup.
+      ODMergeEngine.Output o = output('<{{Tag}} title="x">', data, null);
+      Assert.areEqual('< title="x">', o.html);
+      Assert.isTrue(
+        String.join(o.warnings, ' ').contains('could run script'),
+        String.valueOf(o.warnings)
+      );
     }
   }
 
@@ -239,7 +320,8 @@ private class ODMergeEngineTest {
         '&#101;xpression(alert(1))',
         'url(java\tscript:alert(1))',
         'url(vbscript:x)',
-        '-moz-binding:url(https://x.example/a.xml)'
+        '-moz-binding:url(https://x.example/a.xml)',
+        'url(data:text/html;base64,PHNjcmlwdD4=)'
       };
       for (String v : unsafe) {
         ODMergeEngine.Output o = merged(
