@@ -550,13 +550,16 @@ private class ODEmailServiceTest {
       );
       Assert.isTrue(rs[0].success, rs[0].message);
       Assert.areEqual(
-        new List<String>{
-          'to@example.com',
-          'cc@example.com',
-          'audit@example.com'
-        },
+        new List<String>{ 'to@example.com', 'cc@example.com' },
         rs[0].recipients
       );
+      Assert.areEqual(1, rs[0].bccCount);
+      Assert.isFalse(rs[0].message.contains('audit@'), rs[0].message);
+      Assert.isTrue(
+        rs[0].message.contains('and 1 BCC recipient'),
+        rs[0].message
+      );
+
       Assert.areEqual(
         new List<String>{ 'audit@example.com' },
         f.sent[0].getBccAddresses()

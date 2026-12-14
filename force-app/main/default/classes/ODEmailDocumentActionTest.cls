@@ -276,9 +276,15 @@ private class ODEmailDocumentActionTest {
         new List<ODEmailDocumentAction.Input>{ inp }
       )[0];
       Assert.isTrue(o.success, o.message);
+      Assert.areEqual(new List<String>{ 'approved@example.com' }, o.recipients);
       Assert.areEqual(
-        new List<String>{ 'approved@example.com', 'audit@example.com' },
-        o.recipients
+        'approved@example.com',
+        [
+          SELECT Emailed_To__c
+          FROM Document_Generation__c
+          WHERE Id = :gen.generationId
+        ]
+        .Emailed_To__c
       );
       Assert.areEqual(
         new List<String>{ 'audit@example.com' },
