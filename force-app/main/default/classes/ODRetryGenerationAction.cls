@@ -22,7 +22,7 @@ public with sharing class ODRetryGenerationAction {
 
     @InvocableVariable(
       label='Generation Id'
-      description='Id of the Document_Generation__c record that was retried. Retrying updates the same record.'
+      description='Id of the Document_Generation__c record of this attempt. Retrying a Failed generation creates a new record and leaves the Failed one unchanged; a stuck Queued generation is finished on the same record.'
     )
     public Id generationId;
 
@@ -59,7 +59,7 @@ public with sharing class ODRetryGenerationAction {
 
   @InvocableMethod(
     label='Retry Document Generation'
-    description='Runs a failed Open Documents generation again from its stored request: same template, record, file name, renderer and email. The same Document_Generation__c record is updated.'
+    description='Runs a failed Open Documents generation again from its stored request: same template, record, file name, renderer and email. A Failed generation stays as it was and the retry is logged on a new Document_Generation__c record; a stuck Queued one is finished on the same record.'
     category='Open Documents'
   )
   public static List<Output> retry(List<Input> inputs) {

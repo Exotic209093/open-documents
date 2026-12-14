@@ -7,6 +7,7 @@ import { reduceError } from "c/odUtils";
 /**
  * Headless Retry quick action on Document Generation records (docs/contracts.md, "Retry and
  * generation log maintenance"). Runs the generation's stored request again and refreshes the page.
+ * A Failed generation stays as it was; its retry is logged on a new Document Generation record.
  */
 export default class OdRetryGeneration extends LightningElement {
   @api recordId;

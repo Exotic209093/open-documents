@@ -28,7 +28,10 @@ export const USER_SET = "Open_Documents_User";
 // Classes only administrators call: template design, sample install and the setup wizard.
 // Users never reach them, so Open_Documents_User does not grant them.
 export const ADMIN_ONLY_CLASSES = Object.freeze([
+  "ODGenerationSweeper", // scheduled requeue of stuck Queued generations
+  "ODMaintenanceJob", // scheduled generation log maintenance
   "ODNativeCompat", // native renderer warnings in Template Studio, called by ODTemplateController
+  "ODRetryGenerationAction", // Retry action and quick action on Document Generation records
   "ODSampleInstaller", // installs the sample templates from the setup wizard
   "ODSetupController", // setup wizard
   "ODTemplateController" // Template Studio

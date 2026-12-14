@@ -819,8 +819,11 @@ public with sharing class ODGenerationService {
 
   /**
    * Runs the stored requests of Failed generations, and of Queued ones whose job is no longer
-   * pending, again: same row, file name, email, renderer, pack and locale. One Result per Id, in
-   * order. Rows the user can't see (user mode) are skipped with success false.
+   * pending, again: same file name, email, renderer, pack and locale. A Queued row is finished in
+   * place. A Failed row is a finished record (Finished_Generation_Read_Only), so its retry inserts
+   * a new row and the Failed row's stored request is cleared, so it is retried only once. One
+   * Result per Id, in order; for a Failed row its generationId is the new row. Rows the user
+   * can't see (user mode) are skipped with success false.
    */
   public static List<Result> retry(List<Id> generationIds) {
     List<Result> results = new List<Result>();
@@ -831,6 +834,7 @@ public with sharing class ODGenerationService {
     Set<Id> pending = ODGenerationJob.pendingJobIds(jobIds(rows.values()));
     List<Request> reqs = new List<Request>();
     List<Integer> slots = new List<Integer>();
+    List<Document_Generation__c> spent = new List<Document_Generation__c>();
     Set<Id> seen = new Set<Id>();
     for (Integer i = 0; i < generationIds.size(); i++) {
       Id gid = generationIds[i];
@@ -860,11 +864,18 @@ public with sharing class ODGenerationService {
           r.message =
             'Generation ' +
             g.Name +
-            ' can\'t be retried: its request was not stored. Generate the document again.';
+            ' can\'t be retried: its request was not stored, or it was already retried. Generate the document again.';
         }
       }
       if (req != null) {
-        req.generationId = g.Id;
+        if (g.Status__c == STATUS_QUEUED) {
+          req.generationId = g.Id;
+        } else {
+          req.generationId = null;
+          spent.add(
+            new Document_Generation__c(Id = g.Id, Request_Json__c = null)
+          );
+        }
         reqs.add(req);
         slots.add(i);
       }
@@ -874,6 +885,8 @@ public with sharing class ODGenerationService {
       for (Integer j = 0; j < done.size(); j++) {
         results.set(slots[j], done[j]);
       }
+      // The new rows keep their own request when they fail again; the retried ones don't.
+      saveSystemFields(spent);
     }
     return results;
   }

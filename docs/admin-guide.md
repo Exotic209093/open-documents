@@ -246,7 +246,7 @@ Yellow warnings above the preview, or in the generation record, tell you the out
 
 Queued rows are finished by the `ODGenerationJob` background job. Check Setup, **Apex Jobs**. If a job failed, the rows are marked Failed with the error on the **Document Generation** record (`Error__c`).
 
-**Retry.** Open the Document Generation record and press **Retry** (Open Documents Admin only). It runs the stored request again on the same record: same template, record, file name, renderer, pack, locale and email recipients. In Flow, use the **Retry Document Generation** action with the generation's Id. Retry works for:
+**Retry.** Open the Document Generation record and press **Retry** (Open Documents Admin only). It runs the stored request again: same template, record, file name, renderer, pack, locale and email recipients. A Failed generation is a finished record and stays as it was; the retry is logged on a new Document Generation record, and the Failed one can't be retried a second time. A stuck Queued generation is finished on the same record. In Flow, use the **Retry Document Generation** action with the generation's Id. Retry works for:
 
 - Failed generations whose renderer failed, whose file could not be saved, or whose background job could not start or stopped;
 - Queued generations that no background job is running for any more (for example after someone aborted the job in Apex Jobs).

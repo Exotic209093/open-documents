@@ -66,17 +66,30 @@ private class ODRetryGenerationActionTest {
 
       ODRetryGenerationAction.Output o = outs[0];
       Assert.isTrue(o.success, o.message);
-      Assert.areEqual(first.generationId, o.generationId, 'same row');
+      Assert.areNotEqual(
+        first.generationId,
+        o.generationId,
+        'a finished row stays as it was; the retry is a new row'
+      );
       Assert.isNotNull(o.contentDocumentId);
       Assert.isTrue(o.message.contains('Retry Me.pdf'), o.message);
-      Document_Generation__c done = row(first.generationId);
+      Document_Generation__c old = row(first.generationId);
+      Assert.areEqual('Failed', old.Status__c);
+      Assert.isNotNull(old.Error__c, 'the failed attempt keeps its error');
+      Assert.isNull(old.Request_Json__c, 'retried once only');
+      Document_Generation__c done = row(o.generationId);
       Assert.areEqual('Succeeded', done.Status__c);
       Assert.areEqual(
         String.valueOf(o.contentDocumentId),
         done.Output_File_Id__c
       );
-      Assert.isNull(done.Request_Json__c, 'cleared once it succeeds');
-      Assert.isNull(done.Error__c, 'the earlier error is cleared');
+      Assert.isNull(done.Request_Json__c, 'none once it succeeds');
+      Assert.isNull(done.Error__c);
+      ODGenerationService.Result again = ODGenerationService.retry(
+        new List<Id>{ first.generationId }
+      )[0];
+      Assert.isFalse(again.success);
+      Assert.isTrue(again.message.contains('already retried'), again.message);
       ContentVersion cv = [
         SELECT Title, PathOnClient, FirstPublishLocationId
         FROM ContentVersion
