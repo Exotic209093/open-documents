@@ -57,6 +57,8 @@ Rules:
 
 - A missing or inaccessible field renders as blank and adds a warning to the merge result. It never throws.
 - Unknown helpers and unbalanced blocks are template errors, reported with line and column at save time (`ODTemplateCompiler.validate`).
+- Helper arguments of the wrong kind (see [Helper arguments](#helper-arguments)) are template errors in `ODTemplateController.validate` and `publish`, with line and column. The merge path does not check them, so a version published before the check keeps generating.
+- Fields and relationships that don't exist on the template's root object are warnings with line and column (`ODTemplateController.validate` and `publishVersion`; see [Field warnings](#field-warnings)). They never block publishing.
 - CSS and helpers the native renderer cannot draw (flexbox, grid, CSS variables, `{{qr}}` and others) are warnings, not errors, also with line and column (`ODTemplateController.validate`; see [Native renderer warnings](#native-renderer-warnings)).
 - The engine compiles a template once into a node list and caches it per version (`Platform.Cache` org partition if available, else static map).
 - HTML-escape `& < > " '` on every `{{ }}` output.
@@ -102,12 +104,25 @@ Rules:
 - `ODQueryPlanner.fieldKind(objectName, fieldName)` returns `currency`, `percent`, `picklist`, `multipicklist`, `boolean` or `other`. `ODQueryPlanner.picklistLabels(objectName, fieldName)` returns the API value to label map, empty for any other field.
 - Labels follow the running user's language, not a request's `language` (see [Locale and language](#locale-and-language)): Apex can only describe in the running user's language. To print text in the requested language, test the API value: `{{#if (eq $Language "de")}}{{#if (eq Status "Closed")}}Geschlossen{{/if}}{{else}}{{Status}}{{/if}}`.
 
+### Helper arguments
+
+`ODTemplateCompiler` checks the kind of these helper arguments. A wrong kind is a template error at the argument's line and column, and the message shows the fix. The checks are kept in `Template.lint`, separate from `Template.errors`: `ODTemplateController.validate` and `publish` report both lists, while `compile`, `compileCached` and the merge engine use `errors` only, so a version published before these checks keeps generating.
+
+| Helper                       | Argument             | Must be                                                                 | Example message                                                            |
+| ---------------------------- | -------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `sum`, `count`               | first (the list)     | a field path (child relationship, `../Contacts`, `Rows`) or list helper | Leave the quotes off the child list: `{{count Lines}}`                     |
+| `sum`                        | second (the field)   | a field name in quotes                                                  | Put the field name in quotes: `{{sum OpportunityLineItems "TotalPrice"}}`  |
+| `number`, `round`, `percent` | second (the places)  | a number, a field path or a subexpression                               | Write the number of decimal places without quotes: `{{number Quantity 2}}` |
+| `date`                       | second (the pattern) | a pattern in quotes, or a subexpression                                 | Put the date pattern in quotes: `{{date CloseDate "yyyy"}}`                |
+
+Text in quotes, `true`, `false` and `null` are never a field path or a number. In a subexpression the suggested fix is written with parentheses: `(sum OpportunityLineItems "TotalPrice")`.
+
 ## Data resolution
 
 The query plan is derived from the template's tags automatically. Authors never write SOQL.
 
 1. `ODTemplateCompiler` parses the template and collects every field path used at each context level (root, each child relationship, nested child relationships), including the quoted field names of `sum`, `where`, `sortBy` and `groupBy`.
-2. `ODQueryPlanner` turns those paths into SOQL: root fields plus parent paths in one query; one subquery per first-level child relationship; second-level children (`#each` inside `#each`) as one extra query keyed by parent Ids. Invalid paths become warnings, not errors.
+2. `ODQueryPlanner` turns those paths into SOQL: root fields plus parent paths in one query; one subquery per first-level child relationship; second-level children (`#each` inside `#each`) as one extra query keyed by parent Ids. Invalid paths become warnings, not errors. `Plan.pathWarnings` records each warning's context key (lowercase, `''` for the root, `contacts.cases` for a nested loop), path (lowercase, relative to that context) and whether it is about the loop itself (`isLoop`: not a child relationship, or nested more than two levels), so `ODTemplateLint` can point at the tags (see [Field warnings](#field-warnings)).
 3. `ODDataResolver` runs the queries `WITH USER_MODE`. If user mode throws for field access, it retries with `Security.stripInaccessible(AccessType.READABLE, …)` and warns for each removed field.
 4. Results become `Map<String, Object>` trees (field API names and relationship names as keys, child relationships as `List<Object>`).
 
@@ -258,9 +273,13 @@ Server-side generation uses the hosted renderer when `Document_Settings__mdt.Hos
 public static Id saveDraft(Id templateId, String bodyHtml, String css);         // Apex convenience: no stamp check, returns the version Id
 @AuraEnabled public static Id publish(Id versionId, Datetime expectedStamp);    // validates, sets Published, Published_Date__c and Published_By__c, archives previous, sets Active_Version__c, caches query plan
 public static Id publish(Id versionId);                                         // Apex convenience: no stamp check
+@AuraEnabled public static PublishResult publishVersion(Id versionId, Datetime expectedStamp); // publish, and also returns the field warnings (Template Studio uses this one)
+public static PublishResult publishVersion(Id versionId);                       // Apex convenience: no stamp check
 @AuraEnabled public static VersionDetail getVersion(Id versionId);              // one version's HTML and CSS, in user mode (View, Compare, Restore)
 @AuraEnabled public static Id createTemplate(String name, String rootObject, String pageSize, String orientation);
 @AuraEnabled public static ValidationResult validate(String bodyHtml, String css, Id templateId); // errors and warnings with line/col; css and templateId optional
+// With a templateId, field paths are also checked against the template's Root_Object__c (Field warnings).
+// Apex callers without a saved template use ODTemplateLint.fieldWarnings(bodyHtml, rootObject).
 @AuraEnabled(cacheable=true) public static List<FieldNode> describeFields(String objectApiName); // fields, parent relationships (lazy), child relationships
 // objectApiName may be a path: 'Opportunity.Account.Owner' (lookups add a prefix to `path`: Account.Owner.Email) or
 // 'Opportunity.OpportunityLineItems' (a child relationship starts a loop context: paths restart, e.g. Quantity).
@@ -278,7 +297,8 @@ Shapes (all `@AuraEnabled` fields):
 - `DraftSaveResult`: `id, versionNumber, stamp` (the saved Draft version and its new `SystemModstamp`, to send as the next `expectedStamp`)
 - `VersionDetail`: `id, versionNumber, status, bodyHtml, css, publishedDate, lastModifiedByName`
 - `FieldNode`: `apiName, label, type` (`string`, `currency`, `date`, `reference`, `child`, …), `path` (full merge path), `referenceTo` (object for lookups), `relationshipName` (lookups and children), `isChild`
-- `ValidationResult`: `valid`, `errors` (`message, line, column`), `warnings` (list of `ODNativeCompat.Warning`: `message, line, column, source, feature, severity, count`; see [Native renderer warnings](#native-renderer-warnings))
+- `ValidationResult`: `valid`, `errors` (`message, line, column`: template errors, then [helper argument](#helper-arguments) errors), `warnings` (list of `ODNativeCompat.Warning`: `message, line, column, source, feature, severity, count`; [field warnings](#field-warnings) first, then [native renderer warnings](#native-renderer-warnings))
+- `PublishResult`: `versionId`, `warnings` (list of `ODNativeCompat.Warning`, the [field warnings](#field-warnings) of the published body and file name pattern)
 - `RecordOption`: `id, name`
 - `TemplateOption`: `id, name, description, preferredRenderer, pageSize, orientation, outputFormat` (`PDF` or `DOCX`; the Generate card's default format)
 - `PrepareResult`: `generationId`, `merge` (`MergeResult`)
@@ -294,7 +314,7 @@ Two authors (or two browser tabs) editing one template must not silently overwri
 
 - `stamp` is the `SystemModstamp` of the latest version of the template: the Draft when there is one, otherwise the version whose content the editor opened. `getTemplate` returns it with `lastModifiedByName` (the `LastModifiedBy` user's name) on `draft`.
 - `saveDraft(templateId, bodyHtml, css, expectedStamp)`: when `expectedStamp` is not null and the latest version's `SystemModstamp` differs (someone saved the draft, started a new one, or published it), nothing is saved and it throws an `AuraHandledException` whose message starts with `DRAFT_CONFLICT: ` (`ODTemplateController.DRAFT_CONFLICT`), followed by `<name> changed this draft at <time>.`. A null `expectedStamp` saves unconditionally, as before.
-- `publish(versionId, expectedStamp)`: when `expectedStamp` is not null and the version's `SystemModstamp` differs, it refuses with the same `DRAFT_CONFLICT: ` error. Null publishes unconditionally.
+- `publish(versionId, expectedStamp)` and `publishVersion(versionId, expectedStamp)`: when `expectedStamp` is not null and the version's `SystemModstamp` differs, it refuses with the same `DRAFT_CONFLICT: ` error. Null publishes unconditionally.
 - `SystemModstamp` has one-second precision, so two saves within the same second are not told apart.
 - Template Studio sends the stamp with every save and publish and keeps the one each save returns. On a conflict it stops autosaving, reloads the template in the background and shows a banner: "<name> changed this draft at <time>" (or "published", when there is no longer a draft), with **Load their version** (replaces the editor with theirs) and **Keep mine** (saves the editor's content with their stamp, overwriting theirs). After the Studio stores the original Word file on the draft (`saveSourceDocx` changes the version), it reloads the stamp.
 
@@ -341,6 +361,16 @@ Only CSS is scanned: `style="…"` attributes and `<style>` blocks in the body, 
 Severity and `Preferred_Renderer__c`: **Decided** (December 2026): warnings are downgraded, never suppressed, because no setting rules native out completely (the Generate button falls back to native when the in-browser engine fails, and a request can ask for `Native`). `severity` is `warning` when server-side generation would use native by default, that is when `Preferred_Renderer__c` is `Native` or the hosted renderer is not configured (`ODSettings.hostedRendererConfigured()`). Otherwise (`Auto`, `In_Browser` or `Hosted` with a hosted renderer configured) it is `info`. Without a `templateId`, the template is treated as `Auto`.
 
 Template Studio shows the warnings under the editor tabs; HTML warnings also appear under the Code editor and CSS warnings under the CSS editor, and each located warning jumps to its line and column. `info` warnings use the info icon and say the template normally renders elsewhere.
+
+### Field warnings
+
+`ODTemplateLint.fieldWarnings(String bodyHtml, String rootObject)` runs `ODQueryPlanner.plan` on the field paths of the body and maps each `Plan.pathWarnings` entry back to the tags that use it, through the source offsets that `ODTemplateCompiler` records on every `Node` (the tag's `{{`) and `Expr` (the first character of the path, literal or helper call). `Template.collectFieldUses()` lists each use: context key, path and offset, or a loop use for a child list (`#each`, the list of `sum`, `count` and the list helpers).
+
+- One warning per tag that uses the path, at the path itself: `{{Acount.Name}}` at the `A`, a quoted field name of `sum` or `where` at its opening quote, a loop at its child relationship name. `../` paths are matched in the context they resolve to.
+- `feature` is `field` (a field or lookup that doesn't exist, more than five lookups, a part of an address that doesn't exist) or `relationship` (not a child relationship, loops nested more than two levels). A loop under a loop that already has a `relationship` warning is not reported again.
+- `source` is `html`, `severity` is always `warning` (blank output affects every renderer), `count` is 1.
+- A warning the planner raises for no tag of the body (for example from the file name pattern at publish) has no line or column. A root object that doesn't exist gives one such warning.
+- They are warnings: saving and publishing still work. `publishVersion` returns them in `PublishResult.warnings`. Template Studio validates before publishing and, when there are field warnings, asks for confirmation in a dialog that lists them (`LightningConfirm`); Cancel leaves the template unpublished.
 
 ## Lightning web components
 

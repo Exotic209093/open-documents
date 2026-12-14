@@ -179,6 +179,14 @@ public with sharing class ODTemplateController {
     public List<ODNativeCompat.Warning> warnings = new List<ODNativeCompat.Warning>();
   }
 
+  /** publishVersion's result: the published version and its field warnings (ODTemplateLint). */
+  public class PublishResult {
+    @AuraEnabled
+    public Id versionId;
+    @AuraEnabled
+    public List<ODNativeCompat.Warning> warnings = new List<ODNativeCompat.Warning>();
+  }
+
   public class FieldNode {
     @AuraEnabled
     public String apiName;
@@ -462,7 +470,7 @@ public with sharing class ODTemplateController {
 
   /** Publishes without a concurrency check. For Apex callers. */
   public static Id publish(Id versionId) {
-    return publish(versionId, null);
+    return publishVersion(versionId, null).versionId;
   }
 
   /**
@@ -471,6 +479,23 @@ public with sharing class ODTemplateController {
    */
   @AuraEnabled
   public static Id publish(Id versionId, Datetime expectedStamp) {
+    return publishVersion(versionId, expectedStamp).versionId;
+  }
+
+  /** As publish without a concurrency check, returning the field warnings too. For Apex callers. */
+  public static PublishResult publishVersion(Id versionId) {
+    return publishVersion(versionId, null);
+  }
+
+  /**
+   * As publish(versionId, expectedStamp), and also returns the field warnings of the published
+   * version (they never block). Template Studio uses this one.
+   */
+  @AuraEnabled
+  public static PublishResult publishVersion(
+    Id versionId,
+    Datetime expectedStamp
+  ) {
     try {
       List<Document_Template_Version__c> vs = [
         SELECT
@@ -502,10 +527,15 @@ public with sharing class ODTemplateController {
       ODTemplateCompiler.Template body = ODTemplateCompiler.compile(
         v.Body_Html__c
       );
-      if (!body.isValid()) {
+      // Helper arguments of the wrong kind block publishing too, but not merging.
+      List<ODTemplateCompiler.TemplateError> problems = new List<ODTemplateCompiler.TemplateError>(
+        body.errors
+      );
+      problems.addAll(body.lint);
+      if (!problems.isEmpty()) {
         List<String> msgs = new List<String>();
-        for (Integer i = 0; i < Math.min(5, body.errors.size()); i++) {
-          msgs.add(body.errors[i].toString());
+        for (Integer i = 0; i < Math.min(5, problems.size()); i++) {
+          msgs.add(problems[i].toString());
         }
         throw new ODException(
           'Fix the template errors before publishing. ' + String.join(msgs, ' ')
@@ -554,7 +584,14 @@ public with sharing class ODTemplateController {
         new Document_Template__c(Id = v.Template__c, Active_Version__c = v.Id),
         AccessLevel.USER_MODE
       );
-      return v.Id;
+      PublishResult result = new PublishResult();
+      result.versionId = v.Id;
+      result.warnings = ODTemplateLint.fieldWarnings(
+        v.Body_Html__c,
+        body,
+        plan
+      );
+      return result;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
@@ -838,9 +875,11 @@ public with sharing class ODTemplateController {
   // ------------------------------------------------------------------ validation and preview
 
   /**
-   * Template errors, plus warnings for CSS and helpers the native renderer cannot draw.
-   * `css` and `templateId` are optional; the template's Preferred_Renderer__c sets the
-   * warnings' severity (ODNativeCompat.severityFor).
+   * Template errors and helper arguments of the wrong kind (ODTemplateCompiler lint), plus
+   * warnings: fields and relationships that don't exist on the template's root object
+   * (ODTemplateLint, with a templateId only), then CSS and helpers the native renderer cannot
+   * draw. `css` and `templateId` are optional; the template's Preferred_Renderer__c sets the
+   * native warnings' severity (ODNativeCompat.severityFor).
    */
   @AuraEnabled
   public static ValidationResult validate(
@@ -851,12 +890,26 @@ public with sharing class ODTemplateController {
     try {
       ODTemplateCompiler.Template t = ODTemplateCompiler.compile(bodyHtml);
       ValidationResult r = new ValidationResult();
-      r.errors = t.errors;
-      r.valid = t.errors.isEmpty();
-      r.warnings = ODNativeCompat.check(
-        bodyHtml,
-        css,
-        ODNativeCompat.severityFor(preferredRenderer(templateId))
+      r.errors = new List<ODTemplateCompiler.TemplateError>(t.errors);
+      r.errors.addAll(t.lint);
+      r.valid = r.errors.isEmpty();
+      Document_Template__c tpl = templateFor(templateId);
+      r.warnings = withoutErrorPositions(
+        ODTemplateLint.fieldWarnings(
+          bodyHtml,
+          t,
+          tpl == null ? null : tpl.Root_Object__c
+        ),
+        r.errors
+      );
+      r.warnings.addAll(
+        ODNativeCompat.check(
+          bodyHtml,
+          css,
+          ODNativeCompat.severityFor(
+            tpl == null ? null : tpl.Preferred_Renderer__c
+          )
+        )
       );
       if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
         r.valid = false;
@@ -875,18 +928,36 @@ public with sharing class ODTemplateController {
     }
   }
 
-  private static String preferredRenderer(Id templateId) {
+  /** Drops warnings at the position of an error: the error already explains that tag. */
+  private static List<ODNativeCompat.Warning> withoutErrorPositions(
+    List<ODNativeCompat.Warning> warnings,
+    List<ODTemplateCompiler.TemplateError> errors
+  ) {
+    Set<String> taken = new Set<String>();
+    for (ODTemplateCompiler.TemplateError e : errors) {
+      taken.add(e.line + ':' + e.column);
+    }
+    List<ODNativeCompat.Warning> out = new List<ODNativeCompat.Warning>();
+    for (ODNativeCompat.Warning w : warnings) {
+      if (w.line == null || !taken.contains(w.line + ':' + w.column)) {
+        out.add(w);
+      }
+    }
+    return out;
+  }
+
+  private static Document_Template__c templateFor(Id templateId) {
     if (templateId == null) {
       return null;
     }
     List<Document_Template__c> ts = [
-      SELECT Preferred_Renderer__c
+      SELECT Preferred_Renderer__c, Root_Object__c
       FROM Document_Template__c
       WHERE Id = :templateId
       WITH USER_MODE
       LIMIT 1
     ];
-    return ts.isEmpty() ? null : ts[0].Preferred_Renderer__c;
+    return ts.isEmpty() ? null : ts[0];
   }
 
   @AuraEnabled

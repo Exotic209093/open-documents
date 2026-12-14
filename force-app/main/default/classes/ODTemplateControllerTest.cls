@@ -923,4 +923,198 @@ private class ODTemplateControllerTest {
       }
     }
   }
+
+  @IsTest
+  static void validateReportsFieldWarningsForTheTemplatesRootObject() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.draftTemplate(
+        'Fields',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      String body = '<p>{{Name}}</p>\n<p>{{Nmae}}</p>\n<div style="display: flex">x</div>';
+      ODTemplateController.ValidationResult r = ODTemplateController.validate(
+        body,
+        null,
+        t.Id
+      );
+      Assert.isTrue(r.valid, 'field warnings never make a template invalid');
+      Assert.areEqual(2, r.warnings.size(), String.valueOf(r.warnings));
+      ODNativeCompat.Warning field = r.warnings[0];
+      Assert.areEqual('field', field.feature, 'field warnings come first');
+      Assert.areEqual(2, field.line);
+      Assert.areEqual(6, field.column);
+      Assert.areEqual('warning', field.severity);
+      Assert.areEqual('flexbox', r.warnings[1].feature);
+
+      // Without a template there is no root object to check against.
+      ODTemplateController.ValidationResult noRoot = ODTemplateController.validate(
+        body,
+        null,
+        null
+      );
+      Assert.areEqual(1, noRoot.warnings.size());
+      Assert.areEqual('flexbox', noRoot.warnings[0].feature);
+    }
+  }
+
+  @IsTest
+  static void validateReportsHelperArgumentsAsErrors() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.draftTemplate(
+        'Arguments',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODTemplateController.ValidationResult r = ODTemplateController.validate(
+        '<p>{{Name}}</p>\n<p>{{sum Contacts LastName}}</p>',
+        null,
+        t.Id
+      );
+      Assert.isFalse(r.valid);
+      Assert.areEqual(1, r.errors.size(), String.valueOf(r.errors));
+      Assert.areEqual(
+        'Put the field name in quotes: {{sum Contacts "LastName"}}',
+        r.errors[0].message
+      );
+      Assert.areEqual(2, r.errors[0].line);
+      Assert.areEqual(19, r.errors[0].column);
+      // LastName is planned on Account as the template stands, but the error already
+      // explains that tag, so there is no second message at the same place.
+      for (ODNativeCompat.Warning w : r.warnings) {
+        Assert.isFalse(
+          w.line == 2 && w.column == 19,
+          String.valueOf(r.warnings)
+        );
+      }
+    }
+  }
+
+  @IsTest
+  static void publishVersionReturnsFieldWarningsWithoutBlocking() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Warned',
+        'Account',
+        null,
+        null
+      );
+      ODTemplateController.saveSettings(
+        tid,
+        new Map<String, Object>{
+          'File_Name_Pattern__c' => '{{Name}} {{Bogus_Pattern__c}}'
+        }
+      );
+      Id draftId = ODTemplateController.saveDraft(
+        tid,
+        '<h1>{{Name}}</h1>\n{{#each Contacts}}{{Emial}}{{/each}}',
+        null
+      );
+      ODTemplateController.PublishResult res = ODTemplateController.publishVersion(
+        draftId
+      );
+      Assert.areEqual(draftId, res.versionId);
+      Assert.areEqual(2, res.warnings.size(), String.valueOf(res.warnings));
+      Assert.areEqual('field', res.warnings[0].feature);
+      Assert.areEqual(2, res.warnings[0].line);
+      Assert.areEqual(21, res.warnings[0].column);
+      Assert.isTrue(res.warnings[0].message.contains('Emial'));
+      // The file name pattern is not in the body, so its warning has no position.
+      Assert.isNull(res.warnings[1].line);
+      Assert.isTrue(res.warnings[1].message.contains('Bogus_Pattern__c'));
+      Assert.areEqual(
+        'Published',
+        [
+          SELECT Status__c
+          FROM Document_Template_Version__c
+          WHERE Id = :draftId
+        ]
+        .Status__c
+      );
+      Assert.areEqual(
+        draftId,
+        [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :tid]
+        .Active_Version__c
+      );
+    }
+  }
+
+  @IsTest
+  static void publishRefusesHelperArgumentsOfTheWrongKind() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Slip',
+        'Account',
+        null,
+        null
+      );
+      Id draftId = ODTemplateController.saveDraft(
+        tid,
+        '<p>{{Name}}</p>\n{{count "Contacts"}}',
+        null
+      );
+      for (Integer i = 0; i < 2; i++) {
+        try {
+          if (i == 0) {
+            ODTemplateController.publish(draftId);
+          } else {
+            ODTemplateController.publishVersion(draftId);
+          }
+          Assert.fail('expected error');
+        } catch (AuraHandledException e) {
+          Assert.isTrue(
+            e.getMessage().contains('Fix the template errors'),
+            e.getMessage()
+          );
+          Assert.isTrue(
+            e.getMessage()
+              .contains(
+                'Line 2, column 9: Leave the quotes off the child list: {{count Contacts}}'
+              ),
+            e.getMessage()
+          );
+        }
+      }
+    }
+  }
+
+  @IsTest
+  static void publishedVersionWithAnOldSlipStillGenerates() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = ODTestFactory.accountWithContacts('Slip Co', 2);
+      // Published before the argument checks existed: still merges as before.
+      Document_Template__c t = ODTestFactory.template(
+        'Old slip',
+        'Account',
+        '<h1>{{Name}}</h1><p>Contacts: {{count "Contacts"}}</p>' +
+        '<p>Total: {{sum Contacts LastName}}</p><p>{{number NumberOfEmployees "x"}}</p>'
+      );
+      Assert.isFalse(
+        ODTemplateCompiler.compile(
+            [
+              SELECT Body_Html__c
+              FROM Document_Template_Version__c
+              WHERE Id = :t.Active_Version__c
+            ]
+            .Body_Html__c
+          )
+          .lint.isEmpty(),
+        'the body has argument slips'
+      );
+      ODMergeService.MergeResult merged = ODMergeService.mergeVersion(
+        t.Active_Version__c,
+        a.Id
+      );
+      Assert.isTrue(merged.html.contains('<h1>Slip Co</h1>'), merged.html);
+      Assert.isTrue(merged.html.contains('Contacts: 0'), merged.html);
+
+      ODGenerationService.Request req = new ODGenerationService.Request();
+      req.templateId = t.Id;
+      req.recordId = a.Id;
+      req.renderer = 'Native';
+      ODGenerationService.Result res = ODGenerationService.generate(req);
+      Assert.isTrue(res.success, res.message);
+      Assert.isNotNull(res.contentVersionId);
+    }
+  }
 }
