@@ -718,7 +718,7 @@ public with sharing class ODGenerationService {
         fail(it, ERR_RENDER_FAILED, e.getMessage());
         it.retryable = true;
       }
-      if (it.error == null && it.pdf == null) {
+      if (it.error == null && !it.queued && it.pdf == null) {
         fail(it, ERR_RENDER_FAILED, 'The renderer returned no file.');
         it.retryable = true;
       }
