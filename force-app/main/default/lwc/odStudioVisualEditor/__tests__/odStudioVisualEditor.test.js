@@ -3,8 +3,11 @@ import OdStudioVisualEditor from "c/odStudioVisualEditor";
 import {
   fromVisual,
   isSafeImageUrl,
+  isUnsafeUrl,
   protectTableTags,
   restoreTableTags,
+  sanitizeVisualMarkup,
+  stripUnsafeSource,
   toVisualFragment
 } from "../visualHtml";
 
@@ -68,6 +71,198 @@ describe("visualHtml", () => {
     expect(roundTrip(html).html).toBe(html);
   });
 
+  describe("sanitising", () => {
+    const SCHEME = ["javascript", ""].join(":");
+    // Entity-encoded scheme, as an attacker would store it in the template.
+    const ENCODED_SCHEME = "jav&#x61;script&#58;";
+
+    function visual(html) {
+      const report = { removed: 0 };
+      const div = document.createElement("div");
+      div.appendChild(toVisualFragment(html, document, report));
+      return { div, removed: report.removed };
+    }
+
+    function attributesOf(div) {
+      const all = [];
+      div.querySelectorAll("*").forEach((el) => {
+        Array.from(el.attributes).forEach((attr) =>
+          all.push({ el: el.localName, name: attr.name, value: attr.value })
+        );
+      });
+      return all;
+    }
+
+    function expectClean(div) {
+      const attrs = attributesOf(div);
+      expect(attrs.filter((a) => /^on/i.test(a.name))).toEqual([]);
+      expect(attrs.filter((a) => a.name === "srcdoc")).toEqual([]);
+      expect(
+        attrs.filter((a) =>
+          /^(javascript|vbscript):/i.test(a.value.replace(/\s/g, ""))
+        )
+      ).toEqual([]);
+      expect(
+        div.querySelector(
+          "script, iframe, frame, object, embed, base, link, meta, form, noscript"
+        )
+      ).toBeNull();
+    }
+
+    it("drops event handler attributes, including the slash-separated form", () => {
+      const { div, removed } = visual(
+        '<p onclick="alert(1)">Hi {{Name}}</p>' +
+          '<img src="x" onerror="window.__od=1">' +
+          '<img/src="x"/onerror="alert(1)">' +
+          '<svg onload="alert(1)"><circle r="1"></circle></svg>' +
+          '<div ONMOUSEOVER="alert(1)">x</div>'
+      );
+      expectClean(div);
+      expect(removed).toBeGreaterThan(0);
+      expect(div.querySelectorAll("img")).toHaveLength(2);
+      expect(div.querySelector("img").getAttribute("src")).toBe("x");
+      // merge-tag chips still work
+      expect(div.querySelector(".od-tag").dataset.odTag).toBe("{{Name}}");
+    });
+
+    it("drops script, frame, object and other unsafe elements", () => {
+      const { div, removed } = visual(
+        "<p>Before</p>" +
+          "<script>window.__od=1</script>" +
+          '<iframe src="https://example.com"></iframe>' +
+          '<iframe srcdoc="<script>alert(1)</script>"></iframe>' +
+          '<object data="x.swf"></object><embed src="x.swf">' +
+          '<base href="https://evil.example/">' +
+          '<link rel="stylesheet" href="https://evil.example/a.css">' +
+          '<meta http-equiv="refresh" content="0;url=https://evil.example">' +
+          '<form action="https://evil.example"><input name="q"></form>' +
+          "<noscript><p>No</p></noscript>" +
+          "<svg><script>alert(1)</script></svg>" +
+          "<p>After</p>"
+      );
+      expectClean(div);
+      expect(removed).toBeGreaterThan(0);
+      expect(
+        Array.from(div.querySelectorAll("p")).map((p) => p.textContent)
+      ).toEqual(["Before", "After"]);
+    });
+
+    it("drops script URLs, including encoded and obfuscated forms", () => {
+      const { div } = visual(
+        `<a href="${SCHEME}alert(1)">a</a>` +
+          `<a href="${ENCODED_SCHEME}alert(1)">b</a>` +
+          '<a href="java&#x09;script:alert(1)">c</a>' +
+          '<a href=" &#14; JAVASCRIPT:alert(1)">d</a>' +
+          '<a href="vbscript:msgbox(1)">e</a>' +
+          '<a href="data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;">f</a>' +
+          `<button formaction="${SCHEME}alert(1)">g</button>` +
+          `<svg><a xlink:href="${SCHEME}alert(1)"><text>h</text></a></svg>` +
+          `<svg><a><animate attributeName="href" to="${SCHEME}alert(1)"></animate><text>i</text></a></svg>`
+      );
+      expectClean(div);
+      div.querySelectorAll("a").forEach((a) => {
+        expect(a.hasAttribute("href")).toBe(false);
+        expect(a.hasAttribute("xlink:href")).toBe(false);
+      });
+      expect(div.querySelector("button").hasAttribute("formaction")).toBe(
+        false
+      );
+      expect(div.querySelector("animate")).toBeNull();
+    });
+
+    it("drops unsafe markup inside template elements", () => {
+      const { div } = visual(
+        '<template><img src="x" onerror="alert(1)"><script>alert(1)</script></template>'
+      );
+      const content = div.querySelector("template").content;
+      expect(content.querySelector("script")).toBeNull();
+      expect(content.querySelector("img").hasAttribute("onerror")).toBe(false);
+    });
+
+    it("keeps safe markup, styles, links, images and attribute merge tags", () => {
+      const html =
+        "<style>.od-table td { padding: 4px; }</style>" +
+        '<p style="color: #333">Hi {{Name}}</p>' +
+        '<a href="https://example.com/terms" title="Data: terms">Terms</a>' +
+        '<a href="mailto:sales@example.com">Mail</a>' +
+        '<img src="data:image/png;base64,iVBORw0KGgo=" alt="Data: chart">' +
+        '<img src="{{Logo_Url__c}}" alt="">' +
+        '<table class="od-table"><tbody>{{#each Lines}}<tr><td>{{Name}}</td></tr>{{/each}}</tbody></table>';
+      const { div, removed } = visual(html);
+      expect(removed).toBe(0);
+      expect(fromVisual(div)).toBe(html);
+      expect(div.querySelector("style").textContent).toContain(".od-table");
+    });
+
+    it("classifies URLs", () => {
+      expect(isUnsafeUrl(`${SCHEME}alert(1)`)).toBe(true);
+      expect(isUnsafeUrl(" \tJaVaScRiPt:alert(1)")).toBe(true);
+      expect(isUnsafeUrl("vbscript:x")).toBe(true);
+      expect(isUnsafeUrl("data:text/html,x")).toBe(true);
+      expect(isUnsafeUrl("data:image/svg+xml,<svg/>")).toBe(true);
+      expect(isUnsafeUrl("data:image/svg+xml,<svg/>", true)).toBe(false);
+      expect(isUnsafeUrl("data:image/png;base64,AAAA")).toBe(false);
+      expect(isUnsafeUrl("https://example.com")).toBe(false);
+      expect(isUnsafeUrl("/resource/logo")).toBe(false);
+      expect(isUnsafeUrl("{{Url__c}}")).toBe(false);
+    });
+
+    it("sanitises a parsed tree directly", () => {
+      const doc = new DOMParser().parseFromString(
+        '<body><p onclick="x()">a</p><script>x()</script></body>',
+        "text/html"
+      );
+      expect(sanitizeVisualMarkup(doc.body)).toBe(2);
+      expect(doc.body.querySelector("script")).toBeNull();
+    });
+
+    it("strips handlers from the source text before it is parsed", () => {
+      const strip = (html) => stripUnsafeSource(html);
+      expect(strip('<img src="x" onerror="window.__od=1">')).toEqual({
+        html: '<img src="x" >',
+        removed: 1
+      });
+      // slash separators, unquoted values, upper case, no space after a quoted value
+      expect(strip('<img/src="x"/onerror="a()">').html).toBe('<img/src="x"/>');
+      expect(strip("<img src=x onerror=a()>").html).toBe("<img src=x >");
+      expect(strip('<p title="x"ONCLICK="a()">t</p>').html).toBe(
+        '<p title="x">t</p>'
+      );
+      // a quote inside an unquoted value does not start a quoted value
+      expect(strip("<img src=x' onerror=a()>").html).toBe("<img src=x' >");
+      // ">" inside a quoted value does not end the tag
+      expect(strip('<p title="a>b" onclick="c()">t</p>').html).toBe(
+        '<p title="a>b" >t</p>'
+      );
+      // tags inside <style> and comments are scanned too (they can break out of foreign content)
+      expect(
+        strip('<svg><style><img src="x" onerror="a()"></style></svg>').html
+      ).not.toContain("onerror");
+      expect(
+        strip('<style><!--</style><img src="x" onerror="a()">-->').html
+      ).not.toContain("onerror");
+      // encoded script URLs
+      expect(strip(`<a href="${ENCODED_SCHEME}alert(1)">a</a>`).html).toBe(
+        "<a >a</a>"
+      );
+      expect(
+        strip('<a href="java&Tab;script&colon;alert(1)">a</a>').removed
+      ).toBe(1);
+      // unsafe elements are counted (the parsed-tree pass removes them)
+      expect(strip("<script>a()</script><iframe></iframe>").removed).toBe(2);
+    });
+
+    it("leaves clean source text unchanged", () => {
+      const html =
+        '<p class="x" data-on="1" title="Turn on=off">if a < b and c > d {{default Phone "a & b"}}</p>' +
+        '<img src="{{Logo_Url__c}}" alt="Data: chart">' +
+        "<table><tbody><!--od:{{#each Lines}}--><tr><td>{{Name}}</td></tr></tbody></table>" +
+        "<style>p::after { content: '<b>'; }</style><";
+      expect(stripUnsafeSource(html)).toEqual({ html, removed: 0 });
+      expect(stripUnsafeSource(null)).toEqual({ html: "", removed: 0 });
+    });
+  });
+
   it("accepts only safe image URLs", () => {
     expect(isSafeImageUrl("https://example.com/a.png")).toBe(true);
     expect(isSafeImageUrl("/resource/logo")).toBe(true);
@@ -99,6 +294,48 @@ describe("c-od-studio-visual-editor", () => {
     const surface = el.shadowRoot.querySelector(".od-surface");
     expect(surface.getAttribute("contenteditable")).toBe("true");
     expect(surface.querySelector(".od-tag").textContent).toBe("{{Name}}");
+  });
+
+  it("does not run script from the template and warns that markup was dropped", async () => {
+    delete window.__od;
+    const el = mount(
+      '<p>Hello {{Name}}</p><img src="x" onerror="window.__od=1"><script>window.__od=2</script>'
+    );
+    await flush();
+    const surface = el.shadowRoot.querySelector(".od-surface");
+    expect(surface.querySelector("img").hasAttribute("onerror")).toBe(false);
+    expect(surface.querySelector("script")).toBeNull();
+    surface.querySelector("img").dispatchEvent(new CustomEvent("error"));
+    expect(window.__od).toBeUndefined();
+    expect(surface.querySelector(".od-tag").textContent).toBe("{{Name}}");
+    expect(el.shadowRoot.querySelector(".od-unsafe-warning")).not.toBeNull();
+
+    // A clean template clears the warning.
+    el.value = "<p>Clean</p>";
+    await flush();
+    expect(el.shadowRoot.querySelector(".od-unsafe-warning")).toBeNull();
+  });
+
+  it("shows no warning for a clean template", async () => {
+    const el = mount('<p style="color: red">Hello {{Name}}</p>');
+    await flush();
+    expect(el.shadowRoot.querySelector(".od-unsafe-warning")).toBeNull();
+  });
+
+  it("sanitises HTML snippets inserted from the toolbar or field picker", async () => {
+    const el = mount("<p>Hello</p>");
+    await flush();
+    const handler = jest.fn();
+    el.addEventListener("edit", handler);
+    el.insertSnippet({
+      text: '<img src="x" onerror="window.__od=1">',
+      isHtml: true
+    });
+    expect(handler.mock.calls[0][0].detail.value).toBe(
+      '<p>Hello</p><img src="x">'
+    );
+    await flush();
+    expect(el.shadowRoot.querySelector(".od-unsafe-warning")).not.toBeNull();
   });
 
   it("inserts snippets and fires edit with template HTML", async () => {
