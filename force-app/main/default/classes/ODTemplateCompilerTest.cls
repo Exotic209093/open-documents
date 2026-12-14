@@ -154,6 +154,120 @@ private class ODTemplateCompilerTest {
   }
 
   @IsTest
+  static void listHelpersCollectTheFieldsTheyName() {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '{{#each (where OpportunityLineItems "Product2.Family" "Hardware")}}{{Quantity}}{{/each}}' +
+        '{{sum (where OpportunityLineItems "IsDeleted" false) "TotalPrice"}}' +
+        '{{count (sortBy OpportunityContactRoles "Role" "DESC")}}' +
+        '{{#each (limit (sortBy OpportunityLineItems "SortOrder") 5)}}{{Description}}{{/each}}' +
+        '{{#each (groupBy OpportunityLineItems "Product2.Family")}}{{Key}}{{Count}}{{currency (sum Rows "UnitPrice")}}{{../Name}}' +
+        '{{#each (sortBy Rows "ListPrice" "desc")}}{{Product2.Name}}{{../../StageName}}{{/each}}{{/each}}' +
+        '{{#each OpportunityLineItems}}{{count (where ../OpportunityLineItems "Product2Id" Product2Id)}}' +
+        '{{#each (where Schedules "Type" "ne" ../Type)}}{{Revenue}}{{/each}}{{/each}}' +
+        '{{concat "https://example.com/?r=" Name "-" (date CloseDate "yyyy")}}{{#each (limit Partners Amount)}}x{{/each}}'
+    );
+    System.assert(t.isValid(), String.valueOf(t.errors));
+    Map<String, Set<String>> paths = t.collectFieldPaths();
+    Assert.areEqual(
+      new Set<String>{ 'Name', 'StageName', 'Type', 'CloseDate', 'Amount' },
+      paths.get('')
+    );
+    Assert.areEqual(
+      new Set<String>{
+        'Product2.Family',
+        'Quantity',
+        'IsDeleted',
+        'TotalPrice',
+        'SortOrder',
+        'Description',
+        'UnitPrice',
+        'ListPrice',
+        'Product2.Name',
+        'Product2Id'
+      },
+      paths.get('OpportunityLineItems')
+    );
+    Assert.areEqual(
+      new Set<String>{ 'Role' },
+      paths.get('OpportunityContactRoles')
+    );
+    Assert.areEqual(
+      new Set<String>{ 'Type', 'Revenue' },
+      paths.get('OpportunityLineItems.Schedules')
+    );
+    Assert.areEqual(new Set<String>(), paths.get('Partners'));
+    Assert.areEqual(5, paths.size(), String.valueOf(paths.keySet()));
+    // Operator and direction are normalised to lower case for the engine.
+    Assert.areEqual(
+      'desc',
+      t.nodes[2].expr.args[0].args[2].literal,
+      'sortBy direction'
+    );
+    Assert.areEqual(
+      ODTemplateCompiler.HELPER_CODES.get('concat'),
+      t.nodes[t.nodes.size() - 2].expr.helperCode
+    );
+  }
+
+  @IsTest
+  static void listHelperMisuseIsReportedWithLineAndColumn() {
+    assertError(
+      '{{#each (where OpportunityLineItems Family "Hardware")}}{{/each}}',
+      'needs a field name in quotes',
+      1,
+      1
+    );
+    assertError(
+      '<p>\n  {{sum (where Lines "Amount" "like" 1) "Amount"}}',
+      'operator "eq", "ne"',
+      2,
+      3
+    );
+    assertError(
+      '{{#each (sortBy Lines "Name" "up")}}{{/each}}',
+      '"asc" or "desc"',
+      1,
+      1
+    );
+    assertError(
+      '{{#each (sortBy Lines "Name" Direction)}}{{/each}}',
+      '"asc" or "desc"',
+      1,
+      1
+    );
+    assertError('{{count (limit Lines "five")}}', 'number of rows', 1, 1);
+    assertError(
+      '{{#each (groupBy "Lines" "Family")}}{{/each}}',
+      'needs a child list first',
+      1,
+      1
+    );
+    assertError(
+      '{{count (where (upper Lines) "Family")}}',
+      'needs a child list first',
+      1,
+      1
+    );
+    assertError('{{where Lines}}', 'takes 2 to 4 arguments', 1, 1);
+    assertError('{{count (limit Lines)}}', 'takes 2 arguments', 1, 1);
+    assertError(
+      'x {{#each (sortBy Lines "a..b")}}{{/each}}',
+      'field name in quotes',
+      1,
+      3
+    );
+    assertError('{{#each (groupBy Lines "")}}{{/each}}', 'in quotes', 1, 1);
+    assertError(
+      '{{#each (concat A B)}}{{/each}}',
+      'child relationship name or a list helper',
+      1,
+      1
+    );
+    assertError('{{(concat)}}', 'at least 1', 1, 1);
+    Assert.areEqual(13, checks, 'every check ran');
+  }
+
+  @IsTest
   static void cachesCompiledTemplates() {
     ODTemplateCompiler.Template a = ODTemplateCompiler.compileCached(
       'v1',

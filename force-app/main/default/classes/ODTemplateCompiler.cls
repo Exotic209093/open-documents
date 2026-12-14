@@ -53,7 +53,12 @@ public with sharing class ODTemplateCompiler {
     'mul' => new List<Integer>{ 2, 2 },
     'div' => new List<Integer>{ 2, 2 },
     'round' => new List<Integer>{ 1, 2 },
-    'barcode' => new List<Integer>{ 1, 1 }
+    'barcode' => new List<Integer>{ 1, 1 },
+    'where' => new List<Integer>{ 2, 4 },
+    'sortby' => new List<Integer>{ 2, 3 },
+    'limit' => new List<Integer>{ 2, 2 },
+    'groupby' => new List<Integer>{ 2, 2 },
+    'concat' => new List<Integer>{ 1, -1 }
   };
 
   /** Helper name => integer code used by ODMergeEngine's dispatch (cheaper than string switches). */
@@ -83,7 +88,44 @@ public with sharing class ODTemplateCompiler {
     'mul' => 23,
     'div' => 24,
     'round' => 25,
-    'barcode' => 26
+    'barcode' => 26,
+    'where' => 27,
+    'sortby' => 28,
+    'limit' => 29,
+    'groupby' => 30,
+    'concat' => 31
+  };
+
+  /** Helpers that take a child list and return a list (docs/contracts.md, Child list helpers). */
+  public static final Set<String> LIST_HELPERS = new Set<String>{
+    'where',
+    'sortby',
+    'limit',
+    'groupby'
+  };
+
+  /** Operators of (where List "Field" "op" value). */
+  public static final Set<String> WHERE_OPS = new Set<String>{
+    'eq',
+    'ne',
+    'gt',
+    'gte',
+    'lt',
+    'lte'
+  };
+
+  // Correctly cased names and a usage example per list helper, for error messages.
+  private static final Map<String, String> LIST_HELPER_NAMES = new Map<String, String>{
+    'where' => 'where',
+    'sortby' => 'sortBy',
+    'limit' => 'limit',
+    'groupby' => 'groupBy'
+  };
+  private static final Map<String, String> LIST_HELPER_EXAMPLES = new Map<String, String>{
+    'where' => '(where OpportunityLineItems "Family" "Hardware")',
+    'sortby' => '(sortBy OpportunityLineItems "TotalPrice" "desc")',
+    'limit' => '(limit OpportunityLineItems 5)',
+    'groupby' => '(groupBy OpportunityLineItems "Product2.Family")'
   };
 
   private static final Set<String> GLOBAL_ROOTS = new Set<String>{
@@ -158,8 +200,22 @@ public with sharing class ODTemplateCompiler {
       Map<String, Set<String>> out = new Map<String, Set<String>>{
         '' => new Set<String>()
       };
-      walk(nodes, new List<String>{ '' }, out);
+      walk(nodes, new List<Ctx>{ new Ctx('', false) }, out);
       return out;
+    }
+  }
+
+  /**
+   * One context level while collecting field paths: the rows of a child list (`key` is its
+   * context key), or the entries of a groupBy over one (`isGroup`). A null key means the
+   * level has nothing to query.
+   */
+  private class Ctx {
+    String key;
+    Boolean isGroup;
+    Ctx(String key, Boolean isGroup) {
+      this.key = key;
+      this.isGroup = isGroup;
     }
   }
 
@@ -244,7 +300,7 @@ public with sharing class ODTemplateCompiler {
 
   private static void walk(
     List<Node> nodes,
-    List<String> ctx,
+    List<Ctx> ctx,
     Map<String, Set<String>> out
   ) {
     if (nodes == null) {
@@ -255,11 +311,10 @@ public with sharing class ODTemplateCompiler {
         continue;
       }
       if (n.kind == NODE_EACH) {
-        String childCtx = joinCtx(targetCtx(ctx, n.expr.up), n.expr.rawPath);
-        ensure(out, childCtx);
-        List<String> innerText = new List<String>(ctx);
-        innerText.add(childCtx);
-        walk(n.body, innerText, out);
+        Ctx loopCtx = listCtx(n.expr, ctx, out);
+        List<Ctx> innerStack = new List<Ctx>(ctx);
+        innerStack.add(loopCtx == null ? new Ctx(null, false) : loopCtx);
+        walk(n.body, innerStack, out);
         walk(n.elseBody, ctx, out);
         continue;
       }
@@ -271,39 +326,29 @@ public with sharing class ODTemplateCompiler {
 
   private static void collectExpr(
     Expr e,
-    List<String> ctx,
+    List<Ctx> ctx,
     Map<String, Set<String>> out
   ) {
     if (e == null) {
       return;
     }
     if (e.kind == EXPR_PATH && e.pathType == PATH_DATA) {
-      ensure(out, targetCtx(ctx, e.up)).add(e.rawPath);
+      Ctx target = targetCtx(ctx, e.up);
+      // groupBy entries (Key, Count, Rows) are built by the merge engine, not queried.
+      if (target.key != null && !target.isGroup) {
+        ensure(out, target.key).add(e.rawPath);
+      }
       return;
     }
     if (e.kind != EXPR_CALL) {
       return;
     }
-    Expr first = e.args.isEmpty() ? null : e.args[0];
-    Boolean firstIsData =
-      first != null &&
-      first.kind == EXPR_PATH &&
-      first.pathType == PATH_DATA;
-    if ((e.helper == 'sum' || e.helper == 'count') && firstIsData) {
-      String listCtx = joinCtx(targetCtx(ctx, first.up), first.rawPath);
-      Set<String> listPaths = ensure(out, listCtx);
-      if (
-        e.helper == 'sum' &&
-        e.args.size() > 1 &&
-        e.args[1].kind == EXPR_STRING
-      ) {
-        listPaths.add(String.valueOf(e.args[1].literal));
-      }
-      for (Integer i = 1; i < e.args.size(); i++) {
-        if (e.args[i].kind != EXPR_STRING) {
-          collectExpr(e.args[i], ctx, out);
-        }
-      }
+    if (LIST_HELPERS.contains(e.helper)) {
+      listCtx(e, ctx, out);
+      return;
+    }
+    if (e.helper == 'sum' || e.helper == 'count') {
+      collectListArgs(e, listCtx(e.args[0], ctx, out), ctx, out);
       return;
     }
     for (Expr a : e.args) {
@@ -311,7 +356,70 @@ public with sharing class ODTemplateCompiler {
     }
   }
 
-  private static String targetCtx(List<String> ctx, Integer up) {
+  /**
+   * The context of the rows a list expression yields (a child relationship path, Rows inside a
+   * groupBy loop, or a list helper over either), collecting the fields its helpers name. Any
+   * other expression is collected as usual and gives null.
+   */
+  private static Ctx listCtx(
+    Expr e,
+    List<Ctx> ctx,
+    Map<String, Set<String>> out
+  ) {
+    if (e.kind == EXPR_PATH && e.pathType == PATH_DATA) {
+      Ctx base = targetCtx(ctx, e.up);
+      if (base.key == null) {
+        return null;
+      }
+      if (base.isGroup) {
+        return e.segs.size() == 1 &&
+          e.segs[0] == 'rows'
+          ? new Ctx(base.key, false)
+          : null;
+      }
+      String key = joinCtx(base.key, e.rawPath);
+      ensure(out, key);
+      return new Ctx(key, false);
+    }
+    if (e.kind != EXPR_CALL || !LIST_HELPERS.contains(e.helper)) {
+      collectExpr(e, ctx, out);
+      return null;
+    }
+    Ctx src = listCtx(e.args[0], ctx, out);
+    collectListArgs(e, src, ctx, out);
+    if (src == null) {
+      return null;
+    }
+    return e.helper == 'groupby' ? new Ctx(src.key, true) : src;
+  }
+
+  /**
+   * Arguments after the list: a quoted field name in second place belongs to the list's rows
+   * (sum, where, sortBy, groupBy); other arguments resolve where the helper is used.
+   */
+  private static void collectListArgs(
+    Expr e,
+    Ctx src,
+    List<Ctx> ctx,
+    Map<String, Set<String>> out
+  ) {
+    for (Integer i = 1; i < e.args.size(); i++) {
+      Expr a = e.args[i];
+      if (a.kind != EXPR_STRING) {
+        collectExpr(a, ctx, out);
+      } else if (
+        i == 1 &&
+        e.helper != 'limit' &&
+        src != null &&
+        !src.isGroup &&
+        String.isNotBlank((String) a.literal)
+      ) {
+        ensure(out, src.key).add((String) a.literal);
+      }
+    }
+  }
+
+  private static Ctx targetCtx(List<Ctx> ctx, Integer up) {
     Integer idx = ctx.size() - 1 - (up == null ? 0 : up);
     return ctx[idx < 0 ? 0 : idx];
   }
@@ -493,13 +601,9 @@ public with sharing class ODTemplateCompiler {
         ? NODE_EACH
         : (name == 'if' ? NODE_IF : NODE_UNLESS);
       n.expr = parseExpr(args);
-      if (
-        n.kind == NODE_EACH &&
-        (n.expr.kind != EXPR_PATH ||
-        n.expr.pathType != PATH_DATA)
-      ) {
+      if (n.kind == NODE_EACH && !isListExpr(n.expr)) {
         throw new ParseException(
-          '{{#each}} needs a child relationship name, for example {{#each Contacts}}'
+          '{{#each}} needs a child relationship name or a list helper, for example {{#each Contacts}} or {{#each (sortBy Contacts "LastName")}}'
         );
       }
       n.body = new List<Node>();
@@ -745,7 +849,85 @@ public with sharing class ODTemplateCompiler {
       for (Integer i = 1; i < items.size(); i++) {
         call.args.add(items[i]);
       }
+      if (LIST_HELPERS.contains(name)) {
+        checkListHelper(call);
+      }
       return call;
+    }
+
+    /** A child relationship path, or a list helper call (Rows inside groupBy is a path). */
+    private Boolean isListExpr(Expr e) {
+      return (e.kind == EXPR_PATH && e.pathType == PATH_DATA) ||
+        (e.kind == EXPR_CALL && LIST_HELPERS.contains(e.helper));
+    }
+
+    /** Misuse of where, sortBy, limit and groupBy: the list, the quoted field, operator and direction. */
+    private void checkListHelper(Expr call) {
+      String name = LIST_HELPER_NAMES.get(call.helper);
+      String example = LIST_HELPER_EXAMPLES.get(call.helper);
+      if (!isListExpr(call.args[0])) {
+        throw new ParseException(
+          'Helper "' +
+            name +
+            '" needs a child list first, for example ' +
+            example
+        );
+      }
+      if (call.helper == 'limit') {
+        Expr n = call.args[1];
+        if (
+          n.kind == EXPR_STRING ||
+          n.kind == EXPR_BOOL ||
+          n.kind == EXPR_NULL
+        ) {
+          throw new ParseException(
+            'Helper "limit" needs a number of rows, for example ' + example
+          );
+        }
+        return;
+      }
+      Expr field = call.args[1];
+      String fieldName = field.kind == EXPR_STRING
+        ? (String) field.literal
+        : null;
+      if (
+        String.isBlank(fieldName) ||
+        fieldName.contains('..') ||
+        fieldName.startsWith('.') ||
+        fieldName.endsWith('.') ||
+        !PATH_CHARS.matcher(fieldName).matches()
+      ) {
+        throw new ParseException(
+          'Helper "' +
+            name +
+            '" needs a field name in quotes, for example ' +
+            example
+        );
+      }
+      if (call.helper == 'where' && call.args.size() == 4) {
+        Expr op = call.args[2];
+        if (
+          op.kind != EXPR_STRING ||
+          !WHERE_OPS.contains(((String) op.literal).toLowerCase())
+        ) {
+          throw new ParseException(
+            'Helper "where" takes the operator "eq", "ne", "gt", "gte", "lt" or "lte" in quotes, for example (where OpportunityLineItems "Quantity" "gt" 10)'
+          );
+        }
+        op.literal = ((String) op.literal).toLowerCase();
+      }
+      if (call.helper == 'sortby' && call.args.size() == 3) {
+        Expr dir = call.args[2];
+        String d = dir.kind == EXPR_STRING
+          ? ((String) dir.literal).toLowerCase()
+          : null;
+        if (d != 'asc' && d != 'desc') {
+          throw new ParseException(
+            'Helper "sortBy" sorts "asc" or "desc", for example ' + example
+          );
+        }
+        dir.literal = d;
+      }
     }
 
     private Expr atom(Tok t) {

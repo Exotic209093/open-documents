@@ -605,4 +605,282 @@ private class ODMergeEngineTest {
       );
     }
   }
+
+  private static Map<String, Object> line(
+    String name,
+    String family,
+    Object amount,
+    Boolean closed
+  ) {
+    return new Map<String, Object>{
+      'name' => name,
+      'family' => family,
+      'amount' => amount,
+      'isclosed' => closed,
+      'product' => new Map<String, Object>{ 'family' => family }
+    };
+  }
+
+  private static Map<String, Object> lineData() {
+    return new Map<String, Object>{
+      'title' => 'T',
+      'pick' => 'Software',
+      'currencyisocode' => 'EUR',
+      'lines' => new List<Object>{
+        line('A', 'Hardware', 10, false),
+        line('B', 'Software', 20, true),
+        line('C', 'Hardware', 30, false),
+        line('D', null, 5, false),
+        line('E', '', 1, false)
+      }
+    };
+  }
+
+  @IsTest
+  static void whereFiltersChildLists() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Object> data = lineData();
+      String html = run(
+        '{{#each (where Lines "Family" "Hardware")}}{{Name}}{{/each}}|' +
+          '{{sum (where Lines "IsClosed" false) "Amount"}}|' +
+          '{{count (where Lines "Family" "ne" "Hardware")}}|' +
+          '{{#each (where Lines "Amount" "gt" 10)}}{{Name}}{{/each}}|' +
+          '{{#each (where Lines "Amount" "gte" 20)}}{{Name}}{{/each}}|' +
+          '{{#each (where Lines "Amount" "lt" 10)}}{{Name}}{{/each}}|' +
+          '{{#each (where Lines "Amount" "lte" 10)}}{{Name}}{{/each}}|' +
+          '{{#each (where Lines "Family")}}{{Name}}{{/each}}|' +
+          '{{#each (where Lines "Family" null)}}{{Name}}{{/each}}|' +
+          '{{#each (where Lines "Product.Family" "eq" Pick)}}{{Name}}{{/each}}|' +
+          '{{#each (where Lines "Family" "gt" "A")}}{{Name}}{{/each}}|' +
+          '{{#each (where Missing "Family" 1)}}x{{else}}none{{/each}}|' +
+          '{{#if (where Lines "Amount" "gt" 100)}}yes{{else}}no{{/if}}|' +
+          '{{#each Lines}}{{Name}}:{{count (where ../Lines "Family" Family)}};{{/each}}|' +
+          '{{where Lines "IsClosed" true}}|' +
+          '{{#each Lines}}{{Name}}{{/each}}',
+        data
+      );
+      List<String> p = html.split('\\|', -1);
+      Assert.areEqual('AC', p[0], 'equals');
+      Assert.areEqual('46', p[1], 'sum over a filtered list');
+      Assert.areEqual('3', p[2], 'ne keeps blanks');
+      Assert.areEqual('BC', p[3]);
+      Assert.areEqual('BC', p[4]);
+      Assert.areEqual('DE', p[5]);
+      Assert.areEqual('ADE', p[6]);
+      Assert.areEqual('ABC', p[7], 'truthy form');
+      Assert.areEqual('DE', p[8], 'null equals blank');
+      Assert.areEqual('B', p[9], 'lookup field and a value from the context');
+      Assert.areEqual('ABC', p[10], 'ordering never matches a blank');
+      Assert.areEqual('none', p[11], 'not a list: else renders');
+      Assert.areEqual('no', p[12], 'empty result is falsy');
+      Assert.areEqual('A:2;B:1;C:2;D:2;E:2;', p[13], 'nested in #each');
+      Assert.areEqual('1', p[14], 'a list on its own shows its size');
+      Assert.areEqual('ABCDE', p[15], 'the data is not changed');
+    }
+  }
+
+  @IsTest
+  static void sortByAndLimit() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Object> data = new Map<String, Object>{
+        'max' => 2,
+        'lines' => new List<Object>{
+          new Map<String, Object>{
+            'name' => 'beta',
+            'amount' => 20,
+            'day' => Date.newInstance(2026, 1, 3),
+            'at' => Datetime.newInstanceGmt(2026, 1, 1, 12, 0, 0),
+            'flag' => true
+          },
+          new Map<String, Object>{
+            'name' => 'Alpha',
+            'amount' => null,
+            'day' => Date.newInstance(2026, 1, 1),
+            'at' => Datetime.newInstanceGmt(2026, 1, 1, 9, 0, 0),
+            'flag' => false
+          },
+          new Map<String, Object>{
+            'name' => 'gamma',
+            'amount' => 5.5,
+            'day' => null,
+            'at' => null,
+            'flag' => true
+          },
+          new Map<String, Object>{
+            'name' => 'Delta',
+            'amount' => 20.0,
+            'day' => Date.newInstance(2026, 1, 2),
+            'at' => Datetime.newInstanceGmt(2026, 1, 1, 10, 0, 0),
+            'flag' => false
+          }
+        }
+      };
+      String names = '{{Name}},';
+      String html = run(
+        '{{#each (sortBy Lines "Name")}}' +
+          names +
+          '{{/each}}|' +
+          '{{#each (sortBy Lines "Name" "desc")}}' +
+          names +
+          '{{/each}}|' +
+          '{{#each (sortBy Lines "Amount")}}' +
+          names +
+          '{{/each}}|' +
+          '{{#each (sortBy Lines "Amount" "desc")}}' +
+          names +
+          '{{/each}}|' +
+          '{{#each (sortBy Lines "Day")}}' +
+          names +
+          '{{/each}}|' +
+          '{{#each (sortBy Lines "At" "desc")}}' +
+          names +
+          '{{/each}}|' +
+          '{{#each (sortBy Lines "Flag")}}' +
+          names +
+          '{{/each}}|' +
+          '{{#each (limit (sortBy Lines "Amount" "desc") 2)}}{{@number}}.' +
+          names +
+          '{{/each}}|' +
+          '{{#each (limit Lines Max)}}' +
+          names +
+          '{{/each}}|' +
+          '{{count (limit Lines 0)}}{{count (limit Lines -1)}}{{count (limit Lines 99)}}{{count (limit Lines 2.7)}}{{count (limit Lines Missing)}}|' +
+          '{{#each (sortBy Missing "Name")}}x{{else}}none{{/each}}|' +
+          '{{#each (sortBy (where Lines "Flag" true) "Name" "desc")}}' +
+          names +
+          '{{/each}}|' +
+          '{{#each Lines}}' +
+          names +
+          '{{/each}}',
+        data
+      );
+      List<String> p = html.split('\\|', -1);
+      Assert.areEqual('Alpha,beta,Delta,gamma,', p[0], 'text ignores case');
+      Assert.areEqual('gamma,Delta,beta,Alpha,', p[1]);
+      Assert.areEqual(
+        'gamma,beta,Delta,Alpha,',
+        p[2],
+        'numbers, ties keep order, blanks last'
+      );
+      Assert.areEqual(
+        'beta,Delta,gamma,Alpha,',
+        p[3],
+        'blanks last in desc too'
+      );
+      Assert.areEqual('Alpha,Delta,beta,gamma,', p[4], 'dates');
+      Assert.areEqual('beta,Delta,Alpha,gamma,', p[5], 'datetimes');
+      Assert.areEqual('Alpha,Delta,beta,gamma,', p[6], 'false before true');
+      Assert.areEqual('1.beta,2.Delta,', p[7], 'limit of a sorted list');
+      Assert.areEqual('beta,Alpha,', p[8], 'limit from a field');
+      Assert.areEqual('00420', p[9]);
+      Assert.areEqual('none', p[10]);
+      Assert.areEqual('gamma,beta,', p[11]);
+      Assert.areEqual(
+        'beta,Alpha,gamma,Delta,',
+        p[12],
+        'the data is not changed'
+      );
+    }
+  }
+
+  @IsTest
+  static void groupByWithSubtotals() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Object> data = lineData();
+      ODMergeEngine.Output o = output(
+        '{{#each (groupBy Lines "Family")}}[{{Key}}|{{Count}}|{{sum Rows "Amount"}}|{{#each Rows}}{{Name}}{{/each}}|{{../Title}}]{{/each}}#' +
+          '{{count (groupBy Lines "Family")}}#' +
+          '{{#each (groupBy (sortBy Lines "Family" "desc") "Product.Family")}}{{Key}},{{/each}}#' +
+          '{{#each (groupBy Lines "Family")}}{{#each (sortBy Rows "Amount" "desc")}}{{Name}}{{/each}};{{/each}}#' +
+          '{{#each (where (groupBy Lines "Family") "Count" "gt" 1)}}{{Key}};{{/each}}#' +
+          '{{#each (groupBy Lines "Family")}}{{currency (sum Rows "Amount")}};{{/each}}#' +
+          '{{#each (groupBy Missing "Family")}}x{{else}}none{{/each}}#' +
+          '{{#each (groupBy Lines "Family")}}{{Family}}{{/each}}',
+        data,
+        null
+      );
+      List<String> p = o.html.split('#', -1);
+      Assert.areEqual(
+        '[Hardware|2|40|AC|T][Software|1|20|B|T][|2|6|DE|T]',
+        p[0]
+      );
+      Assert.areEqual('3', p[1]);
+      Assert.areEqual(
+        'Software,Hardware,,',
+        p[2],
+        'sort first to order groups'
+      );
+      Assert.areEqual('CA;B;DE;', p[3]);
+      Assert.areEqual('Hardware;;', p[4], 'groups can be filtered');
+      Assert.areEqual(
+        ODMergeEngine.formatCurrency(40, 'EUR') +
+          ';' +
+          ODMergeEngine.formatCurrency(20, 'EUR') +
+          ';' +
+          ODMergeEngine.formatCurrency(6, 'EUR') +
+          ';',
+        p[5]
+      );
+      Assert.areEqual('none', p[6]);
+      Assert.areEqual('', p[7]);
+      Assert.isTrue(
+        String.join(o.warnings, ' ').contains('{{Family}}'),
+        'only Key, Count and Rows exist on a group: ' + o.warnings
+      );
+    }
+  }
+
+  @IsTest
+  static void concatJoinsValues() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Object> data = new Map<String, Object>{
+        'name' => 'INV-7',
+        'amount' => 1234.5,
+        'nothing' => null,
+        'blank' => '',
+        'closed' => false,
+        'day' => Date.newInstance(2026, 3, 9),
+        'lines' => new List<Object>{
+          new Map<String, Object>(),
+          new Map<String, Object>()
+        }
+      };
+      String html = run(
+        '{{concat "https://example.com/pay?ref=" Name}}|' +
+          '{{concat "a" Nothing "b" Blank "c" Missing}}|' +
+          '{{concat Amount "/" 3 "/" Closed}}|' +
+          '{{concat (date Day "yyyy-MM-dd") "/" (lower Name)}}|' +
+          '{{concat "<b>" Name}}|' +
+          '{{qr (concat "https://example.com/pay?ref=" Name "&x=1")}}|' +
+          '{{qr (concat Nothing Blank)}}|' +
+          '{{image (concat "https://cdn.example.com/" Name ".png")}}|' +
+          '{{image (concat Nothing)}}|' +
+          '{{#if (eq (concat "INV-" 7) Name)}}match{{else}}no{{/if}}|' +
+          '{{#if (concat Nothing Blank)}}x{{else}}empty{{/if}}|' +
+          '{{#each Lines}}{{concat ../Name "/" @number}};{{/each}}|' +
+          '{{concat Name}}',
+        data
+      );
+      List<String> p = html.split('\\|', -1);
+      Assert.areEqual('https://example.com/pay?ref=INV-7', p[0]);
+      Assert.areEqual('abc', p[1], 'null, blank and missing parts are empty');
+      Assert.areEqual('1234.5/3/false', p[2], 'numbers without grouping');
+      Assert.areEqual('2026-03-09/inv-7', p[3]);
+      Assert.areEqual('&lt;b&gt;INV-7', p[4], 'escaped on output');
+      Assert.areEqual(
+        '<img class="od-qr" src="od-qr:1" data-od-qr="https://example.com/pay?ref=INV-7&amp;x=1" alt="QR code">',
+        p[5]
+      );
+      Assert.areEqual('', p[6], 'no QR code for an empty string');
+      Assert.areEqual(
+        '<img src="https://cdn.example.com/INV-7.png" alt="">',
+        p[7]
+      );
+      Assert.areEqual('', p[8]);
+      Assert.areEqual('match', p[9]);
+      Assert.areEqual('empty', p[10]);
+      Assert.areEqual('INV-7/1;INV-7/2;', p[11]);
+      Assert.areEqual('INV-7', p[12]);
+    }
+  }
 }

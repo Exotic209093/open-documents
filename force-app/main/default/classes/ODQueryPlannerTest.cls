@@ -81,6 +81,43 @@ private class ODQueryPlannerTest {
   }
 
   @IsTest
+  static void listHelperFieldsAreQueried() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODQueryPlanner.Plan p = plan(
+        'Opportunity',
+        '{{#each (groupBy (sortBy OpportunityLineItems "Product2.Family") "Product2.Family")}}{{Key}}' +
+          '{{currency (sum Rows "TotalPrice")}}{{#each (limit (sortBy Rows "UnitPrice" "desc") 3)}}{{Product2.Name}}{{/each}}{{/each}}' +
+          '{{count (where OpportunityContactRoles "IsPrimary" true)}}{{qr (concat "https://example.com/?ref=" Name)}}'
+      );
+      Assert.isTrue(p.warnings.isEmpty(), String.valueOf(p.warnings));
+      Map<String, ODQueryPlanner.ChildPlan> byKey = new Map<String, ODQueryPlanner.ChildPlan>();
+      for (ODQueryPlanner.ChildPlan c : p.children) {
+        byKey.put(c.key, c);
+      }
+      Assert.areEqual(
+        new Set<String>{ 'opportunitylineitems', 'opportunitycontactroles' },
+        byKey.keySet()
+      );
+      Assert.isTrue(
+        new Set<String>(byKey.get('opportunitylineitems').fields)
+          .containsAll(
+            new Set<String>{
+              'Product2.Family',
+              'TotalPrice',
+              'UnitPrice',
+              'Product2.Name'
+            }
+          ),
+        String.valueOf(byKey.get('opportunitylineitems').fields)
+      );
+      Assert.isTrue(
+        byKey.get('opportunitycontactroles').fields.contains('IsPrimary')
+      );
+      Assert.isTrue(p.fields.contains('Name'));
+    }
+  }
+
+  @IsTest
   static void invalidPathsBecomeWarnings() {
     System.runAs(ODTestFactory.adminUser()) {
       ODQueryPlanner.Plan p = plan(

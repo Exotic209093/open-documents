@@ -13,6 +13,10 @@ export const HELPER_GROUPS = [
       { label: "Default when blank", text: '{{default Phone "n/a"}}' },
       { label: "Upper case", text: "{{upper Name}}" },
       { label: "Lower case", text: "{{lower Name}}" },
+      {
+        label: "Join text (concat)",
+        text: '{{concat "https://example.com/pay?ref=" Name}}'
+      },
       { label: "Comment", text: "{{!-- comment --}}" }
     ]
   },
@@ -66,7 +70,31 @@ export const HELPER_GROUPS = [
         label: "Sum of a column",
         text: '{{currency (sum OpportunityLineItems "TotalPrice")}}'
       },
-      { label: "Count of rows", text: "{{count OpportunityLineItems}}" }
+      { label: "Count of rows", text: "{{count OpportunityLineItems}}" },
+      {
+        label: "Only matching rows (where)",
+        text: '{{#each (where OpportunityLineItems "Product2.Family" "Hardware")}}\n  {{Product2.Name}}\n{{/each}}'
+      },
+      {
+        label: "Compare rows (where gt)",
+        text: '{{#each (where OpportunityLineItems "Quantity" "gt" 10)}}\n  {{Product2.Name}}\n{{/each}}'
+      },
+      {
+        label: "Total of matching rows",
+        text: '{{currency (sum (where Opportunities "IsClosed" false) "Amount")}}'
+      },
+      {
+        label: "Sort rows (sortBy)",
+        text: '{{#each (sortBy OpportunityLineItems "TotalPrice" "desc")}}\n  {{Product2.Name}}\n{{/each}}'
+      },
+      {
+        label: "First rows (limit)",
+        text: "{{#each (limit OpportunityLineItems 5)}}\n  {{Product2.Name}}\n{{/each}}"
+      },
+      {
+        label: "Group with subtotals (groupBy)",
+        text: '{{#each (groupBy OpportunityLineItems "Product2.Family")}}\n  {{Key}}: {{Count}} lines, {{currency (sum Rows "TotalPrice")}}\n  {{#each Rows}}{{Product2.Name}}{{/each}}\n{{/each}}'
+      }
     ]
   },
   {

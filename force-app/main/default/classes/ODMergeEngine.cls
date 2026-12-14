@@ -1060,6 +1060,30 @@ public with sharing class ODMergeEngine {
         when 26 {
           return barcode(toText(eval(a[0], f)));
         }
+        when 27 {
+          return whereList(e, f);
+        }
+        when 28 {
+          return sortList(
+            eval(a[0], f),
+            (String) a[1].literal,
+            a.size() > 2 && String.valueOf(a[2].literal) == 'desc'
+          );
+        }
+        when 29 {
+          return limitList(eval(a[0], f), toDecimal(eval(a[1], f)));
+        }
+        when 30 {
+          return groupList(eval(a[0], f), (String) a[1].literal);
+        }
+        when 31 {
+          List<String> parts = new List<String>();
+          for (ODTemplateCompiler.Expr x : a) {
+            parts.add(concatText(eval(x, f)));
+          }
+          lastContainer = null;
+          return String.join(parts, '');
+        }
         when else {
           // qr (the only remaining helper; the compiler rejects unknown names)
           String value = toText(eval(a[0], f));
@@ -1120,6 +1144,115 @@ public with sharing class ODMergeEngine {
       return x.divide(y, 10, System.RoundingMode.HALF_UP).stripTrailingZeros();
     }
 
+    // ---- child list helpers (docs/contracts.md, Child list helpers). They never change the input list.
+
+    /** (where List "Field"), (where List "Field" value), (where List "Field" "op" value). */
+    List<Object> whereList(ODTemplateCompiler.Expr e, Frame f) {
+      List<ODTemplateCompiler.Expr> a = e.args;
+      List<Object> rows = asList(eval(a[0], f));
+      Integer argc = a.size();
+      String op = argc == 4
+        ? String.valueOf(a[2].literal)
+        : (argc == 3 ? 'eq' : null);
+      Object target = argc >= 3 ? eval(a[argc - 1], f) : null;
+      String fieldPath = (String) a[1].literal;
+      List<String> segs = fieldPath.toLowerCase().split('\\.');
+      List<String> rawSegs = fieldPath.split('\\.');
+      List<Object> kept = new List<Object>();
+      for (Object row : rows) {
+        Object v = walkPath(row, segs, rawSegs, fieldPath, false);
+        if (op == null ? truthy(v) : matches(v, op, target)) {
+          kept.add(row);
+        }
+      }
+      clearLast();
+      return kept;
+    }
+
+    List<Object> sortList(
+      Object listVal,
+      String fieldPath,
+      Boolean descending
+    ) {
+      List<Object> rows = asList(listVal);
+      List<String> segs = fieldPath.toLowerCase().split('\\.');
+      List<String> rawSegs = fieldPath.split('\\.');
+      List<SortItem> items = new List<SortItem>();
+      for (Integer i = 0; i < rows.size(); i++) {
+        items.add(
+          new SortItem(
+            rows[i],
+            walkPath(rows[i], segs, rawSegs, fieldPath, false),
+            i,
+            descending
+          )
+        );
+      }
+      items.sort();
+      List<Object> sorted = new List<Object>();
+      for (SortItem item : items) {
+        sorted.add(item.row);
+      }
+      clearLast();
+      return sorted;
+    }
+
+    List<Object> limitList(Object listVal, Decimal n) {
+      List<Object> rows = asList(listVal);
+      List<Object> kept = new List<Object>();
+      Integer k = n == null || n < 1 ? 0 : Math.min(n.intValue(), rows.size());
+      for (Integer i = 0; i < k; i++) {
+        kept.add(rows[i]);
+      }
+      clearLast();
+      return kept;
+    }
+
+    /** One entry per distinct value, in first-seen order: key, count, rows. */
+    List<Object> groupList(Object listVal, String fieldPath) {
+      List<String> segs = fieldPath.toLowerCase().split('\\.');
+      List<String> rawSegs = fieldPath.split('\\.');
+      Map<Object, Map<String, Object>> byKey = new Map<Object, Map<String, Object>>();
+      List<Object> groups = new List<Object>();
+      for (Object row : asList(listVal)) {
+        Object v = walkPath(row, segs, rawSegs, fieldPath, false);
+        Object k = isBlank(v) ? null : v;
+        Map<String, Object> g = byKey.get(k);
+        if (g == null) {
+          g = new Map<String, Object>{
+            'key' => k,
+            'count' => 0,
+            'rows' => new List<Object>()
+          };
+          byKey.put(k, g);
+          groups.add(g);
+        }
+        ((List<Object>) g.get('rows')).add(row);
+      }
+      for (Object g : groups) {
+        Map<String, Object> m = (Map<String, Object>) g;
+        m.put('count', ((List<Object>) m.get('rows')).size());
+      }
+      clearLast();
+      return groups;
+    }
+
+    /** concat parts: numbers without grouping, everything else as {{ }} shows it. */
+    String concatText(Object v) {
+      if (v instanceof Decimal) {
+        return ((Decimal) v).toPlainString();
+      }
+      if (v instanceof Integer || v instanceof Long || v instanceof Double) {
+        return toDecimal(v).toPlainString();
+      }
+      return toText(v);
+    }
+
+    void clearLast() {
+      lastType = null;
+      lastContainer = null;
+    }
+
     Decimal sumList(Object listVal, String fieldPath) {
       Decimal total = 0;
       if (!(listVal instanceof List<Object>) || String.isBlank(fieldPath)) {
@@ -1136,6 +1269,123 @@ public with sharing class ODMergeEngine {
       lastType = null;
       lastContainer = null;
       return total;
+    }
+  }
+
+  private static List<Object> asList(Object v) {
+    return v instanceof List<Object> ? (List<Object>) v : new List<Object>();
+  }
+
+  private static Boolean isBlank(Object v) {
+    return v == null || (v instanceof String && String.isBlank((String) v));
+  }
+
+  /** where's comparison: eq and ne as the eq helper; ordering never matches a blank. */
+  private static Boolean matches(Object v, String op, Object target) {
+    if (op == 'eq') {
+      return compareValues(v, target) == 0;
+    }
+    if (op == 'ne') {
+      return compareValues(v, target) != 0;
+    }
+    if (isBlank(v) || isBlank(target)) {
+      return false;
+    }
+    Integer c = compareValues(v, target);
+    if (op == 'gt') {
+      return c > 0;
+    }
+    if (op == 'gte') {
+      return c >= 0;
+    }
+    if (op == 'lt') {
+      return c < 0;
+    }
+    return c <= 0;
+  }
+
+  /**
+   * A row and its sort value, normalised once (number, time or lower-case text) so sorting a
+   * long list doesn't re-parse values. Blanks sort last in both directions; ties keep order.
+   */
+  private class SortItem implements Comparable {
+    Object row;
+    Integer idx;
+    Boolean descending;
+    Boolean blank;
+    Decimal num;
+    Long timeValue;
+    String text;
+    String raw;
+
+    SortItem(Object row, Object v, Integer idx, Boolean descending) {
+      this.row = row;
+      this.idx = idx;
+      this.descending = descending;
+      this.blank = isBlank(v);
+      if (blank) {
+        return;
+      }
+      if (
+        v instanceof Decimal ||
+        v instanceof Integer ||
+        v instanceof Long ||
+        v instanceof Double
+      ) {
+        num = toDecimal(v);
+      } else if (v instanceof Boolean) {
+        num = (Boolean) v ? 1 : 0;
+      } else if (v instanceof Date) {
+        // Date first: a Date value also passes "instanceof Datetime".
+        timeValue = Datetime.newInstanceGmt(
+            (Date) v,
+            Time.newInstance(0, 0, 0, 0)
+          )
+          .getTime();
+      } else if (v instanceof Datetime) {
+        timeValue = ((Datetime) v).getTime();
+      } else {
+        raw = String.valueOf(v);
+        text = raw.toLowerCase();
+      }
+    }
+
+    public Integer compareTo(Object other) {
+      SortItem b = (SortItem) other;
+      Integer c = 0;
+      if (blank || b.blank) {
+        c = blank == b.blank ? 0 : (blank ? 1 : -1);
+        return c != 0 ? c : order(b);
+      }
+      if (num != null && b.num != null) {
+        c = num == b.num ? 0 : (num < b.num ? -1 : 1);
+      } else if (timeValue != null && b.timeValue != null) {
+        c = timeValue == b.timeValue ? 0 : (timeValue < b.timeValue ? -1 : 1);
+      } else {
+        c = sign(asText().compareTo(b.asText()));
+        if (c == 0 && raw != null && b.raw != null) {
+          c = sign(raw.compareTo(b.raw));
+        }
+      }
+      if (descending) {
+        c = -c;
+      }
+      return c != 0 ? c : order(b);
+    }
+
+    private String asText() {
+      if (text != null) {
+        return text;
+      }
+      return num != null ? String.valueOf(num) : String.valueOf(timeValue);
+    }
+
+    private Integer order(SortItem b) {
+      return idx == b.idx ? 0 : (idx < b.idx ? -1 : 1);
+    }
+
+    private Integer sign(Integer c) {
+      return c == 0 ? 0 : (c < 0 ? -1 : 1);
     }
   }
 
