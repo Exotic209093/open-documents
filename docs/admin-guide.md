@@ -317,6 +317,24 @@ Platform-event-triggered flows run as the Automated Process user. To stop publis
 | Native renderer cost    | The first native render in a transaction costs about 500 ms of CPU. After that about 10 ms for a one-page document.                                                                                                                                                                                                                    |
 | Hosted request size     | 10 MiB of JSON by default (`OD_MAX_BODY_BYTES`).                                                                                                                                                                                                                                                                                       |
 
+## Shield Platform Encryption
+
+Open Documents works with fields encrypted by Shield Platform Encryption. Salesforce decrypts them for users who can read the field, so merge, generate and email see the same values as the record page.
+
+Encrypted fields can't be used in SOQL `LIKE` filters or sorted in a query, so the two record searches change method when the name field is encrypted:
+
+- **Find Records by Name** (Flow and Agentforce) and the **Template Studio preview record picker** search encrypted name fields (and Case Subject) with SOSL, then sort in Apex. SOSL matches whole words and the beginning of words: "Harb" finds "Shieldcheck Harbour Ltd", but "bour" does not. Search texts of one character find nothing. New and changed records reach the search index after a short delay.
+- Unencrypted name fields keep the usual search, which matches text anywhere in the name.
+- A transaction can run 20 SOSL searches. One Find Records by Name call (for example a Flow on a data load) shares them between the encrypted objects it searches, putting many search texts in each. If none are left for an object, its requests return a "Too many searches" message.
+
+What to avoid:
+
+- Template helpers that filter or sort child lists (`where`, `sortBy`, `groupBy`) work on encrypted fields, because they run in Apex after the query. Your own Flows, reports and list views that filter or sort on encrypted fields have Salesforce's usual restrictions.
+- In the org we checked, encrypting Account Name also encrypted the Contact name fields, so Contact searches changed method too.
+- Deterministic encryption allows exact-match filters, but still not `LIKE` or sorting, so the searches above use SOSL for it as well.
+
+Checked on 14 December 2026 in a scratch org with probabilistic encryption on Account Name (and so Contact names), Contact Email, Opportunity Description and Case Subject: Find Records by Name on Account, Contact and Case; the Studio record picker on Account and Contact; and a full generation with the Generate card's prepare step, server-side generation with the native renderer, and generate-and-email, on a template that merges all four fields. All Apex tests pass in that org. The scripts are in `scripts/shield/`. The in-browser and hosted renderers were not checked separately: they receive the same merged HTML. Classic Encryption (encrypted text fields) was not checked.
+
 ## Troubleshooting
 
 ### "The document engine could not load"

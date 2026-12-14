@@ -409,9 +409,7 @@ public with sharing class ODTemplateCompiler {
     if (t != null) {
       return t;
     }
-    // odtpl3: nodes (text too) carry their HTML attribute context.
-    String cacheKey = 'odtpl3' + key.replaceAll('[^A-Za-z0-9]', '');
-    cacheKey = cacheKey.left(250);
+    String cacheKey = orgCacheKey(key);
     try {
       Object cached = Cache.Org.get(cacheKey);
       if (cached instanceof Template) {
@@ -434,6 +432,15 @@ public with sharing class ODTemplateCompiler {
     }
     STATIC_CACHE.put(key, t);
     return t;
+  }
+
+  /**
+   * Platform Cache key for a compile cache key: alphanumeric, and at most 50 characters for keys up
+   * to 44. odtpl3: nodes (text too) carry their HTML attribute context.
+   */
+  @TestVisible
+  private static String orgCacheKey(String key) {
+    return ('odtpl3' + key.replaceAll('[^A-Za-z0-9]', '')).left(250);
   }
 
   @TestVisible

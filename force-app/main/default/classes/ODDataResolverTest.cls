@@ -15,7 +15,7 @@ private class ODDataResolverTest {
         SELECT Id
         FROM Contact
         WHERE AccountId = :a.Id
-        ORDER BY LastName
+        ORDER BY Id
       ];
       insert new List<Case>{
         // Standard User gets "fields inaccessible" when setting Case.AccountId; the Contact supplies the Account.

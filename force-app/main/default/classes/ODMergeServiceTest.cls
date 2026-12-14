@@ -243,6 +243,151 @@ private class ODMergeServiceTest {
   }
 
   @IsTest
+  static void fileNamePatternChangedAfterPublishIsQueried() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Renamed Co', AccountNumber = 'AC-42');
+      insert a;
+      Document_Template__c t = ODTestFactory.draftTemplate(
+        'Pattern after publish',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      Id versionId = [
+        SELECT Id
+        FROM Document_Template_Version__c
+        WHERE Template__c = :t.Id
+      ]
+      .Id;
+      ODTemplateController.publish(versionId);
+      Assert.isFalse(
+        [
+            SELECT Query_Tree__c
+            FROM Document_Template_Version__c
+            WHERE Id = :versionId
+          ]
+          .Query_Tree__c.containsIgnoreCase('AccountNumber'),
+        'the stored plan was built from the default {{Name}} pattern'
+      );
+      ODTemplateController.saveSettings(
+        t.Id,
+        new Map<String, Object>{
+          'File_Name_Pattern__c' => 'Account {{AccountNumber}}'
+        }
+      );
+
+      // Button path: the Generate card's prepare step.
+      ODMergeService.MergeResult m = (ODMergeService.MergeResult) ODGenerateController.prepare(
+          t.Id,
+          a.Id
+        )
+        .get('merge');
+      Assert.areEqual('Account AC-42.pdf', m.fileName);
+
+      // Automation path: ODGenerationService (Flow, Apex, REST, batch).
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerationService.Request r = new ODGenerationService.Request();
+      r.templateId = t.Id;
+      r.recordId = a.Id;
+      ODGenerationService.Result res = ODGenerationService.generate(r);
+      Assert.isTrue(res.success, res.message);
+      Assert.areEqual(
+        'Account AC-42.pdf',
+        [
+          SELECT PathOnClient
+          FROM ContentVersion
+          WHERE Id = :res.contentVersionId
+        ]
+        .PathOnClient
+      );
+    }
+  }
+
+  @IsTest
+  static void fileNameCacheKeyChangesWithThePattern() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String key = '001000000000001AAA1700000000000';
+      String a = ODMergeService.fileNameCacheKey(key, 'Quote {{Name}}');
+      String b = ODMergeService.fileNameCacheKey(key, 'Invoice {{Name}}');
+      Assert.areNotEqual(a, b, 'different patterns, same version');
+      Assert.areEqual(
+        a,
+        ODMergeService.fileNameCacheKey(key, 'Quote {{Name}}'),
+        'stable for the same pattern'
+      );
+      Assert.areNotEqual(
+        a,
+        ODMergeService.fileNameCacheKey(key + '1', 'Quote {{Name}}'),
+        'different versions, same pattern'
+      );
+      Assert.isTrue(a.startsWith('fn'), a);
+      // Platform Cache keys are at most 50 alphanumeric characters.
+      String orgKey = ODTemplateCompiler.orgCacheKey(a);
+      Assert.isTrue(orgKey.length() <= 50, orgKey);
+      Assert.isTrue(orgKey.isAlphanumeric(), orgKey);
+      Assert.isNull(ODMergeService.fileNameCacheKey(null, 'Quote {{Name}}'));
+
+      // Same version, pattern changed in the same transaction: the new pattern is used.
+      Account acc = new Account(Name = 'Cache Co', AccountNumber = 'N-7');
+      insert acc;
+      Document_Template__c t = ODTestFactory.template(
+        'Cache key',
+        'Account',
+        '{{Name}}'
+      );
+      t = [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :t.Id];
+      Assert.areEqual(
+        'Cache Co.pdf',
+        ODMergeService.mergeVersion(t.Active_Version__c, acc.Id).fileName
+      );
+      update new Document_Template__c(
+        Id = t.Id,
+        File_Name_Pattern__c = 'No {{AccountNumber}}'
+      );
+      Assert.areEqual(
+        'No N-7.pdf',
+        ODMergeService.mergeVersion(t.Active_Version__c, acc.Id).fileName
+      );
+    }
+  }
+
+  @IsTest
+  static void storedPlanCoversUnchangedFileNamePatterns() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODQueryPlanner.Plan stored = ODQueryPlanner.plan(
+        'Contact',
+        ODTemplateCompiler.compile(
+            '{{Name}} {{Account.Name}} {{No_Such_Field__c}} {{#each Cases}}{{CaseNumber}}{{/each}}'
+          )
+          .collectFieldPaths()
+      );
+      Map<String, Boolean> expected = new Map<String, Boolean>{
+        '{{Name}}' => true,
+        '{{name}} {{ACCOUNT.NAME}}' => true,
+        '{{Account}}' => true, // resolves to Account.Name
+        '{{No_Such_Field__c}}' => true, // already reported at publish
+        '{{#each Cases}}{{CaseNumber}}{{/each}}' => true,
+        '{{Title}}' => false,
+        '{{Account.Phone}}' => false,
+        '{{Owner}}' => false,
+        '{{Other_Missing__c}}' => false,
+        '{{#each Cases}}{{Subject}}{{/each}}' => false,
+        '{{#each Opportunities}}{{Name}}{{/each}}' => false
+      };
+      for (String pattern : expected.keySet()) {
+        Assert.areEqual(
+          expected.get(pattern),
+          ODMergeService.planCovers(
+            stored,
+            'Contact',
+            ODTemplateCompiler.compile(pattern)
+          ),
+          pattern
+        );
+      }
+    }
+  }
+
+  @IsTest
   static void storedPlanIsUsedAndStalePlanIsReplanned() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'Plan Co', Phone = '123');

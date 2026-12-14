@@ -1225,7 +1225,10 @@ public with sharing class ODTemplateController {
     return out;
   }
 
-  /** Up to 20 records of the object whose name matches `term` (most recently changed first). */
+  /**
+   * Up to 20 records of the object whose name matches `term` (most recently changed first).
+   * An encrypted name field (Shield Platform Encryption) is searched with SOSL and sorted in Apex.
+   */
   @AuraEnabled(cacheable=true)
   public static List<RecordOption> searchRecords(
     String objectApiName,
@@ -1235,20 +1238,41 @@ public with sharing class ODTemplateController {
       String objectName = readableObject(objectApiName);
       ODQueryPlanner.ObjectInfo info = ODQueryPlanner.info(objectName);
       String nameField = nameFieldOf(info);
-      String soql = 'SELECT Id, ' + nameField + ' FROM ' + info.name;
-      Map<String, Object> binds = new Map<String, Object>();
-      if (String.isNotBlank(term)) {
-        soql += ' WHERE ' + nameField + ' LIKE :term';
-        binds.put('term', '%' + term.trim() + '%');
-      }
-      if (info.field('LastModifiedDate') != null) {
-        soql += ' ORDER BY LastModifiedDate DESC';
-      }
-      soql += ' LIMIT 20';
-      List<RecordOption> out = new List<RecordOption>();
-      for (
-        SObject s : Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE)
+      Boolean sorted = info.field('LastModifiedDate') != null;
+      List<SObject> rows;
+      if (
+        String.isNotBlank(term) &&
+        ODRecordSearch.isEncrypted(info.field(nameField))
       ) {
+        List<String> fields = new List<String>{ 'Id', nameField };
+        if (sorted) {
+          fields.add('LastModifiedDate');
+        }
+        rows = ODRecordSearch.search(
+          info.name,
+          fields,
+          new List<String>{ term.trim() },
+          ODRecordSearch.SCOPE_NAME,
+          20
+        );
+        if (sorted) {
+          ODRecordSearch.sortBy(rows, 'LastModifiedDate', true);
+        }
+      } else {
+        String soql = 'SELECT Id, ' + nameField + ' FROM ' + info.name;
+        Map<String, Object> binds = new Map<String, Object>();
+        if (String.isNotBlank(term)) {
+          soql += ' WHERE ' + nameField + ' LIKE :term';
+          binds.put('term', '%' + term.trim() + '%');
+        }
+        if (sorted) {
+          soql += ' ORDER BY LastModifiedDate DESC';
+        }
+        soql += ' LIMIT 20';
+        rows = Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE);
+      }
+      List<RecordOption> out = new List<RecordOption>();
+      for (SObject s : rows) {
         RecordOption o = new RecordOption();
         o.id = s.Id;
         Object n = s.get(nameField);
