@@ -239,6 +239,11 @@
     </fieldPermissions>
     <fieldPermissions>
         <editable>false</editable>
+        <field>Document_Template_Version__c.Published_By__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
         <field>Document_Template_Version__c.Published_Date__c</field>
         <readable>true</readable>
     </fieldPermissions>

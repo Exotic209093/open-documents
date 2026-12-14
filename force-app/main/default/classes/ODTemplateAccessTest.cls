@@ -221,12 +221,12 @@ private class ODTemplateAccessTest {
       Assert.isTrue(d.template.canManageLocked);
 
       Id draftId = ODTemplateController.saveDraft(tid, BODY, null);
-      Assert.areEqual(draftId, ODTemplateController.publish(draftId));
       ODTemplateController.saveSourceDocx(
         draftId,
         'letterhead.docx',
         EncodingUtil.base64Encode(Blob.valueOf('PK'))
       );
+      Assert.areEqual(draftId, ODTemplateController.publish(draftId));
       ODTemplateController.saveSettings(
         tid,
         new Map<String, Object>{

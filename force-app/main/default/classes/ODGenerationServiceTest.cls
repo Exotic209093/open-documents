@@ -111,19 +111,11 @@ private class ODGenerationServiceTest {
         'Account',
         '{{Name}}'
       );
+      // Inserted already broken: a published version's HTML can't be edited afterwards.
       Document_Template__c broken = ODTestFactory.template(
         'Broken',
         'Account',
-        '{{Name}}'
-      );
-      update new Document_Template_Version__c(
-        Id = [
-          SELECT Active_Version__c
-          FROM Document_Template__c
-          WHERE Id = :broken.Id
-        ]
-        .Active_Version__c,
-        Body_Html__c = '{{#if Name}}'
+        '{{#if Name}}'
       );
       Account gone = new Account(Name = 'Gone');
       insert gone;

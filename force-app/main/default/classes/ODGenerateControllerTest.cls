@@ -154,11 +154,14 @@ private class ODGenerateControllerTest {
       ];
       Assert.areEqual('Failed', g.Status__c);
       Assert.areEqual('Engine crashed', g.Error__c);
+      // A finished generation is read-only, so each case starts a new one.
+      genId = (Id) ODGenerateController.prepare(t.Id, a.Id).get('generationId');
       ODGenerateController.fail(genId, null);
       Assert.areEqual(
         'Unknown error',
         [SELECT Error__c FROM Document_Generation__c WHERE Id = :genId].Error__c
       );
+      genId = (Id) ODGenerateController.prepare(t.Id, a.Id).get('generationId');
       ODGenerateController.fail(genId, 'Cancelled: dialog closed');
       Assert.areEqual(
         'Cancelled',
@@ -166,9 +169,9 @@ private class ODGenerateControllerTest {
         .Status__c
       );
       Assert.areEqual(
-        0,
+        2,
         ODGenerateController.getMetrics().total,
-        'cancelled generations are not counted'
+        'the two failures count; cancelled generations are not counted'
       );
 
       expectAuraError('empty', 'emptyPdf');

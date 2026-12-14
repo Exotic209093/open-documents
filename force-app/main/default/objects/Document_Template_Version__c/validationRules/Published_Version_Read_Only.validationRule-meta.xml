@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<ValidationRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Published_Version_Read_Only</fullName>
+    <active>true</active>
+    <description
+  >A published or archived version is the record of what was generated: its content, query plan, source Word file and publish details can't change, and it can't go back to Draft. Published By can be set once, to the running user.</description>
+    <errorConditionFormula>AND(
+  NOT(ISNEW()),
+  OR(
+    AND(
+      NOT(ISPICKVAL(PRIORVALUE(Status__c), &apos;Draft&apos;)),
+      OR(
+        ISCHANGED(Body_Html__c),
+        ISCHANGED(Css__c),
+        ISCHANGED(Query_Tree__c),
+        ISCHANGED(Version_Number__c),
+        ISCHANGED(Template__c),
+        ISCHANGED(Published_Date__c),
+        ISCHANGED(Source_Docx_Id__c)
+      )
+    ),
+    AND(ISCHANGED(Status__c), ISPICKVAL(Status__c, &apos;Draft&apos;)),
+    AND(
+      ISCHANGED(Published_By__c),
+      OR(
+        NOT(ISBLANK(PRIORVALUE(Published_By__c))),
+        Published_By__c &lt;&gt; $User.Id
+      )
+    )
+  )
+)</errorConditionFormula>
+    <errorMessage
+  >This version is published or archived and can&apos;t be changed. Save a new draft instead.</errorMessage>
+</ValidationRule>

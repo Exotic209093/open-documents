@@ -208,12 +208,18 @@ private class ODMergeServiceTest {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'Plan Co', Phone = '123');
       insert a;
-      Document_Template__c t = ODTestFactory.template(
+      // A draft, so the stored plan can be swapped: a published version's plan is read-only.
+      Document_Template__c t = ODTestFactory.draftTemplate(
         'Plan',
         'Account',
         '{{Name}} {{Phone}}'
       );
-      t = [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :t.Id];
+      t.Active_Version__c = [
+        SELECT Id
+        FROM Document_Template_Version__c
+        WHERE Template__c = :t.Id
+      ]
+      .Id;
       ODQueryPlanner.Plan good = ODQueryPlanner.plan(
         'Account',
         ODTemplateCompiler.compile('{{Name}} {{Phone}}').collectFieldPaths()
