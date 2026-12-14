@@ -1117,4 +1117,197 @@ private class ODTemplateControllerTest {
       Assert.isNotNull(res.contentVersionId);
     }
   }
+
+  /** A 1 x 1 PNG. */
+  private static final String PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+  @IsTest
+  static void savesTemplateImageAsFileLinkedToTemplate() {
+    User reader = ODTestFactory.basicUser();
+    Id tid;
+    Id cvId;
+    Id docId;
+    System.runAs(ODTestFactory.adminUser()) {
+      tid = ODTemplateController.createTemplate(
+        'Letterhead',
+        'Account',
+        'A4',
+        'Portrait'
+      );
+      cvId = ODTemplateController.saveTemplateImage(
+        tid,
+        'Letter: logo?.emf',
+        PNG_BASE64
+      );
+      ContentVersion cv = [
+        SELECT
+          ContentDocumentId,
+          PathOnClient,
+          Title,
+          FileExtension,
+          FirstPublishLocationId
+        FROM ContentVersion
+        WHERE Id = :cvId
+      ];
+      Assert.areEqual('Letter- logo-.png', cv.PathOnClient);
+      Assert.areEqual('Letter- logo-', cv.Title);
+      Assert.areEqual('png', cv.FileExtension);
+      Assert.areEqual(tid, cv.FirstPublishLocationId);
+      docId = cv.ContentDocumentId;
+      Assert.areEqual(
+        1,
+        [
+          SELECT COUNT()
+          FROM ContentDocumentLink
+          WHERE
+            ContentDocumentId = :cv.ContentDocumentId
+            AND LinkedEntityId = :tid
+        ],
+        'the File is linked to the template'
+      );
+      // A blank name still gives a usable file name.
+      Id unnamed = ODTemplateController.saveTemplateImage(
+        tid,
+        '  ',
+        PNG_BASE64
+      );
+      Assert.areEqual(
+        'image.png',
+        [SELECT PathOnClient FROM ContentVersion WHERE Id = :unnamed]
+        .PathOnClient
+      );
+    }
+    System.runAs(reader) {
+      // Users who can read the template can read the image, and the native renderer finds it
+      // by version and by document Id (Blob.toPdf loads the URL itself).
+      Assert.areEqual(
+        1,
+        [SELECT COUNT() FROM ContentVersion WHERE Id = :cvId WITH USER_MODE]
+      );
+      List<String> warnings = new List<String>();
+      String html = ODNativeRenderer.prepareHtml(
+        '<html><body><img src="/sfc/servlet.shepherd/version/download/' +
+          cvId +
+          '" width="120" alt="Logo"><img src="/sfc/servlet.shepherd/document/download/' +
+          docId +
+          '"></body></html>',
+        warnings
+      );
+      Assert.areEqual(
+        2,
+        html.countMatches('src="/sfc/servlet.shepherd/'),
+        html
+      );
+      Assert.isTrue(warnings.isEmpty(), String.valueOf(warnings));
+      Assert.isTrue(
+        ODFileImageController.getImage(cvId).base64.startsWith('iVBORw0KGgo'),
+        'the in-browser renderer can load it'
+      );
+    }
+  }
+
+  @IsTest
+  static void refusesBadTemplateImages() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Letterhead',
+        'Account',
+        'A4',
+        'Portrait'
+      );
+      Map<String, String> bad = new Map<String, String>{
+        'empty' => '',
+        'not supported' => EncodingUtil.base64Encode(
+          Blob.valueOf('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+        ),
+        'not supported ' => 'AAAA'
+      };
+      for (String k : bad.keySet()) {
+        try {
+          ODTemplateController.saveTemplateImage(tid, 'x', bad.get(k));
+          Assert.fail(k);
+        } catch (AuraHandledException e) {
+          Assert.isTrue(e.getMessage().contains(k.trim()), e.getMessage());
+        }
+      }
+      ODTemplateController.maxImageBytes = 40;
+      try {
+        ODTemplateController.saveTemplateImage(tid, 'x', PNG_BASE64);
+        Assert.fail('over the size limit');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('3 MB'), e.getMessage());
+      }
+      try {
+        ODTemplateController.saveTemplateImage(
+          ODTestFactory.fakeId(Document_Template__c.SObjectType),
+          'x',
+          PNG_BASE64
+        );
+        Assert.fail('missing template');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('not found'), e.getMessage());
+      }
+      Assert.areEqual(
+        0,
+        [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId = :tid]
+      );
+    }
+  }
+
+  @IsTest
+  static void templateImageNeedsEditAccess() {
+    User reader = ODTestFactory.basicUser();
+    User outsider = ODTestFactory.user(new List<String>(), null, null);
+    Id tid;
+    System.runAs(ODTestFactory.adminUser()) {
+      tid = ODTestFactory.template('Letterhead', 'Account', '<p>{{Name}}</p>')
+        .Id;
+    }
+    System.runAs(reader) {
+      try {
+        ODTemplateController.saveTemplateImage(tid, 'logo', PNG_BASE64);
+        Assert.fail('read-only user');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('permission to change template'),
+          e.getMessage()
+        );
+      }
+    }
+    System.runAs(outsider) {
+      try {
+        ODTemplateController.saveTemplateImage(tid, 'logo', PNG_BASE64);
+        Assert.fail('user without access to templates');
+      } catch (AuraHandledException e) {
+        Assert.isNotNull(e.getMessage());
+      }
+    }
+    Assert.areEqual(
+      0,
+      [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId = :tid]
+    );
+  }
+
+  @IsTest
+  static void detectsImageTypesFromBytes() {
+    Map<String, String> headers = new Map<String, String>{
+      'png' => '89504e470d0a1a0a0000000d49484452',
+      'jpg' => 'ffd8ffe000104a464946000101000001',
+      'gif' => '47494638396101000100800000000000',
+      'bmp' => '424d3a000000000000003600000028000',
+      'webp' => '524946462400000057454250565038200'
+    };
+    for (String ext : headers.keySet()) {
+      String hex = headers.get(ext).left(32);
+      Assert.areEqual(
+        ext,
+        ODTemplateController.imageExtension(
+          EncodingUtil.base64Encode(EncodingUtil.convertFromHex(hex))
+        ),
+        ext
+      );
+    }
+    Assert.isNull(ODTemplateController.imageExtension('short'));
+    Assert.isNull(ODTemplateController.imageExtension('!!!!!!!!!!!!!!!!!!!!'));
+  }
 }

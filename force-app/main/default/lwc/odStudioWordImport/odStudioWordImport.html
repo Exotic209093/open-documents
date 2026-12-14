@@ -56,8 +56,22 @@
           <template lwc:if={result}>
             <p class="slds-text-body_regular slds-m-bottom_small">
               Importing replaces the draft's HTML and CSS. Published versions
-              are not changed. {sourceNote}
+              are not changed. {sourceNote} {imagesNote}
             </p>
+            <template lwc:if={tooLongNote}>
+              <div
+                class="od-import-too-long slds-notify slds-notify_alert slds-alert_warning slds-m-bottom_small"
+                role="alert"
+              >
+                <lightning-icon
+                  class="slds-m-right_x-small"
+                  icon-name="utility:warning"
+                  size="x-small"
+                  alternative-text="Warning"
+                ></lightning-icon>
+                <span>{tooLongNote}</span>
+              </div>
+            </template>
 
             <template lwc:if={hasWarnings}>
               <h2 class="slds-text-title_caps slds-m-bottom_x-small">

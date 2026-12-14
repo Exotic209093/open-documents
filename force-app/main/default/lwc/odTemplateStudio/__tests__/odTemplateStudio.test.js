@@ -20,6 +20,7 @@ import searchRecords from "@salesforce/apex/ODTemplateController.searchRecords";
 import previewDraft from "@salesforce/apex/ODTemplateController.previewDraft";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
+import saveTemplateImage from "@salesforce/apex/ODTemplateController.saveTemplateImage";
 import { loadEngine, renderPngPages, engineInfo } from "c/odDocify";
 
 jest.mock(
@@ -94,6 +95,11 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODTemplateController.saveSourceDocx",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.saveTemplateImage",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -777,6 +783,7 @@ describe("c-od-template-studio", () => {
     beforeEach(() => {
       saveSettings.mockResolvedValue(undefined);
       saveSourceDocx.mockResolvedValue("068000000000001AAA");
+      saveTemplateImage.mockResolvedValue("068000000000002AAA");
     });
 
     it("replaces the draft, applies page settings and stores the original", async () => {
@@ -809,12 +816,98 @@ describe("c-od-template-studio", () => {
       });
       // Storing the file changes the version: the stamp is reloaded.
       expect(getTemplate).toHaveBeenCalledTimes(2);
+      expect(saveTemplateImage).not.toHaveBeenCalled();
       expect($(el, "c-od-studio-preview").pageSize).toBe("Letter");
       expect($(el, "c-od-studio-code-editor").value).toBe(IMPORT.html);
       const detail = toast.mock.calls[0][0].detail;
       expect(detail.variant).toBe("success");
       expect(detail.message).toContain("Welcome.docx is now the draft");
       expect(detail.message).toContain("1 merge field");
+    });
+
+    describe("pictures", () => {
+      const picture = (sha8, mime, fill) => {
+        const base64 = fill.repeat(4000);
+        return {
+          sha8,
+          mime,
+          base64,
+          src: `data:${mime};base64,${base64}`,
+          sizeBytes: 3000
+        };
+      };
+      const LOGO = picture("0123abcd", "image/png", "QUJD");
+      const SIGNATURE = picture("89abcdef", "image/jpeg", "/9j/");
+      // A Word document with two pictures: the logo in the header and the body, and a signature.
+      const WITH_PICTURES = {
+        ...IMPORT,
+        html:
+          `<div class="od-header"><img src="${LOGO.src}" width="120" height="40" alt="Acme logo"></div>` +
+          `<p>Dear {{FirstName}}</p><img src="${LOGO.src}" width="60" height="20" alt="Acme logo">` +
+          `<p>Regards</p><img src="${SIGNATURE.src}" width="200" height="80" alt="">`,
+        images: [LOGO, SIGNATURE]
+      };
+      const url = (id) => `/sfc/servlet.shepherd/version/download/${id}`;
+
+      it("stores each picture once as a File and saves no data URIs", async () => {
+        saveTemplateImage
+          .mockResolvedValueOnce("068000000000011AAA")
+          .mockResolvedValueOnce("068000000000012AAA");
+        const el = await mountOpen();
+        const toast = jest.fn();
+        el.addEventListener("lightning__showtoast", toast);
+        $(el, "c-od-studio-word-import").dispatchEvent(
+          new CustomEvent("import", { detail: WITH_PICTURES })
+        );
+        await drain(40);
+
+        expect(saveTemplateImage).toHaveBeenCalledTimes(2);
+        expect(saveTemplateImage).toHaveBeenNthCalledWith(1, {
+          templateId: TEMPLATE_ID,
+          fileName: "Welcome image 0123abcd",
+          base64: LOGO.base64
+        });
+        expect(saveTemplateImage.mock.calls[1][0].base64).toBe(
+          SIGNATURE.base64
+        );
+        const saved = saveDraft.mock.calls[0][0].bodyHtml;
+        expect(saved).not.toContain("data:");
+        expect(saved).toBe(
+          `<div class="od-header"><img src="${url("068000000000011AAA")}" width="120" height="40" alt="Acme logo"></div>` +
+            `<p>Dear {{FirstName}}</p><img src="${url("068000000000011AAA")}" width="60" height="20" alt="Acme logo">` +
+            `<p>Regards</p><img src="${url("068000000000012AAA")}" width="200" height="80" alt="">`
+        );
+        expect(saveTemplateImage.mock.invocationCallOrder[1]).toBeLessThan(
+          saveDraft.mock.invocationCallOrder[0]
+        );
+        expect(toast.mock.calls[0][0].detail.variant).toBe("success");
+      });
+
+      it("keeps a picture that could not be stored inline and says so", async () => {
+        saveTemplateImage
+          .mockResolvedValueOnce("068000000000011AAA")
+          .mockRejectedValueOnce({
+            body: { message: "The image is larger than 3 MB." }
+          });
+        const el = await mountOpen();
+        const toast = jest.fn();
+        el.addEventListener("lightning__showtoast", toast);
+        $(el, "c-od-studio-word-import").dispatchEvent(
+          new CustomEvent("import", { detail: WITH_PICTURES })
+        );
+        await drain(40);
+
+        expect(saveTemplateImage).toHaveBeenCalledTimes(2);
+        const saved = saveDraft.mock.calls[0][0].bodyHtml;
+        expect(saved).not.toContain(LOGO.src);
+        expect(saved.split(url("068000000000011AAA")).length - 1).toBe(2);
+        expect(saved).toContain(`src="${SIGNATURE.src}"`);
+        const detail = toast.mock.calls[0][0].detail;
+        expect(detail.variant).toBe("warning");
+        expect(detail.message).toContain(
+          "1 picture was not stored as a File and stays inline in the HTML (The image is larger than 3 MB.)"
+        );
+      });
     });
 
     it("warns when the original file is too large to store", async () => {

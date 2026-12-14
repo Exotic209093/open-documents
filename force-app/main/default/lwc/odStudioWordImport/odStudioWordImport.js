@@ -10,6 +10,19 @@ import {
 } from "c/odUtils";
 
 export const MAX_DOCX_BYTES = 10 * 1024 * 1024;
+/** Document_Template_Version__c.Body_Html__c length. */
+export const MAX_TEMPLATE_HTML = 131072;
+/** Picture types ODTemplateController.saveTemplateImage stores as Files. */
+const STORABLE_IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/bmp",
+  "image/webp"
+]);
+const FILE_URL_PREFIX = "/sfc/servlet.shepherd/version/download/";
+/** Length of a stored picture's src: the prefix and an 18-character ContentVersion Id. */
+const FILE_URL_LENGTH = FILE_URL_PREFIX.length + 18;
 const KEEP = "__keep__";
 const PAGE_SIZES = new Set(["A4", "Letter", "Legal", "A3"]);
 const ORIENTATIONS = new Set(["Portrait", "Landscape"]);
@@ -54,6 +67,93 @@ export function bodyOf(html) {
   const text = String(html || "");
   const match = /<body[^>]*>([\s\S]*)<\/body>/i.exec(text);
   return match ? match[1].trim() : text;
+}
+
+/** True when saveTemplateImage would take the picture: a supported type, up to 3 MB. */
+export function canStoreImage(img) {
+  return (
+    !!img &&
+    STORABLE_IMAGE_TYPES.has(String(img.mime || "").toLowerCase()) &&
+    img.sizeBytes > 0 &&
+    img.sizeBytes <= BASE64_LIMIT_BYTES
+  );
+}
+
+const QUOTES = ['"', "'"];
+
+/** Number of attribute values exactly equal to `src` (the value and its closing quote). */
+function countSrc(text, src) {
+  return src
+    ? QUOTES.reduce((n, q) => n + text.split(src + q).length - 1, 0)
+    : 0;
+}
+
+/** True when the HTML uses `src` as a whole attribute value. */
+export function usesImage(html, img) {
+  return !!(img && img.src) && countSrc(String(html || ""), img.src) > 0;
+}
+
+function replaceSrc(text, src, url) {
+  return QUOTES.reduce((out, q) => out.split(src + q).join(url + q), text);
+}
+
+/**
+ * Length of the template HTML once the pictures that can be stored as Files point at them.
+ * @param {string} html
+ * @param {{src: string, mime: string, sizeBytes: number}[]} images
+ * @returns {number}
+ */
+export function projectedLength(html, images) {
+  const text = String(html || "");
+  let length = text.length;
+  (images || []).filter(canStoreImage).forEach((img) => {
+    length -= countSrc(text, img.src) * (img.src.length - FILE_URL_LENGTH);
+  });
+  return length;
+}
+
+/**
+ * Stores each distinct imported picture once as a File and points every use of it at the File.
+ * A picture that can't be stored stays a data URI and is listed in `failed`.
+ * @param {string} html template HTML with data URI pictures
+ * @param {{sha8: string, mime: string, src: string, base64: string, sizeBytes: number}[]} images
+ * @param {(img: object, index: number) => Promise<string>} upload resolves to a ContentVersion Id
+ * @returns {Promise<{html: string, stored: number, failed: {sha8: string, reason: string}[]}>}
+ */
+export async function storeImages(html, images, upload) {
+  let out = String(html || "");
+  let stored = 0;
+  const failed = [];
+  const list = (images || []).filter((img) => img && img.src);
+  for (let i = 0; i < list.length; i++) {
+    const img = list[i];
+    if (!usesImage(out, img)) {
+      continue;
+    }
+    if (!canStoreImage(img)) {
+      failed.push({
+        sha8: img.sha8,
+        reason:
+          img.sizeBytes > BASE64_LIMIT_BYTES
+            ? `it is ${formatBytes(img.sizeBytes)}, over 3 MB`
+            : `${img.mime || "this type"} can't be stored as a File`
+      });
+      continue;
+    }
+    try {
+      // One at a time: parallel calls could be sent as one oversized request.
+      // eslint-disable-next-line no-await-in-loop
+      const versionId = await upload(img, i);
+      if (!versionId) {
+        throw new Error("no File was returned");
+      }
+      out = replaceSrc(out, img.src, `${FILE_URL_PREFIX}${versionId}`);
+      stored++;
+    } catch (error) {
+      failed.push({ sha8: img.sha8, reason: reduceError(error) });
+    }
+  }
+  return { html: out, stored, failed };
 }
 
 /**
@@ -109,8 +209,9 @@ export function matchField(guessed, rootObject, fields) {
 /**
  * "Import Word" for Template Studio: picks a .docx, converts it with odDocify.importDocx,
  * shows a review dialog (warnings, detected merge fields mapped to Salesforce fields)
- * and fires `import` with { html, css, fileName, sizeBytes, base64Docx, pageSettings, importMs }.
- * base64Docx is null when the file is over the 3 MB Apex request limit.
+ * and fires `import` with { html, css, fileName, sizeBytes, base64Docx, pageSettings, importMs, images }.
+ * base64Docx is null when the file is over the 3 MB Apex request limit. `images` lists each
+ * distinct picture the HTML uses as a data URI; Template Studio stores them as Files.
  */
 export default class OdStudioWordImport extends LightningElement {
   @api rootObject;
@@ -285,6 +386,7 @@ export default class OdStudioWordImport extends LightningElement {
     const detail = {
       html,
       css: this.result.css || "",
+      images: (this.result.images || []).filter((img) => usesImage(html, img)),
       fileName: this.fileName,
       sizeBytes: this.sizeBytes,
       importMs: this.importMs,
@@ -407,6 +509,35 @@ export default class OdStudioWordImport extends LightningElement {
     return this.sizeBytes > BASE64_LIMIT_BYTES
       ? "The original Word file is over 3 MB, so it is not stored with the draft. The imported template is."
       : "The original Word file is stored with the draft version.";
+  }
+
+  get imageCount() {
+    return ((this.result && this.result.images) || []).length;
+  }
+
+  /** Template HTML length after the import, with pictures stored as Files. */
+  get projectedHtmlLength() {
+    if (!this.result) {
+      return 0;
+    }
+    return projectedLength(bodyOf(this.result.html), this.result.images);
+  }
+
+  get imagesNote() {
+    const n = this.imageCount;
+    if (!n) {
+      return "";
+    }
+    return `${n} picture${n === 1 ? " is" : "s are"} stored as ${n === 1 ? "a File" : "Files"} on the template, so the HTML stays small.`;
+  }
+
+  get tooLongNote() {
+    const length = this.projectedHtmlLength;
+    if (length <= MAX_TEMPLATE_HTML) {
+      return "";
+    }
+    const fmt = (v) => v.toLocaleString("en-US");
+    return `The template HTML would be ${fmt(length)} characters, over the ${fmt(MAX_TEMPLATE_HTML)}-character limit${this.imageCount ? " even with pictures stored as Files" : ""}, so it can't be saved. Shorten the Word document, or split it into several templates.`;
   }
 
   get confirmDisabled() {

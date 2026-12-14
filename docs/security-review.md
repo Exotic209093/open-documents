@@ -19,7 +19,7 @@ record --> Apex merge (user mode) --> merged HTML --> renderer --> PDF/DOCX byte
 | Renderer       | Where it runs                                                     | Sees                                                  | Data leaves the org?                      | When it is used                                               |
 | -------------- | ----------------------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------- |
 | **In-browser** | The user's browser, inside the `odDocify` Lightning web component | Merged HTML, images from Files and static resources   | No                                        | A person clicks Generate (button, quick action)               |
-| **Native**     | Salesforce's own PDF engine (`Blob.toPdf`), in Apex               | Merged HTML, images from Files (inlined as data URIs) | No                                        | Flow, batch, API, Agentforce when no hosted renderer is on    |
+| **Native**     | Salesforce's own PDF engine (`Blob.toPdf`), in Apex               | Merged HTML, images from Files (loaded by the engine) | No                                        | Flow, batch, API, Agentforce when no hosted renderer is on    |
 | **Hosted**     | A container the customer runs (or the project hosts), over HTTPS  | Merged HTML only                                      | Yes, to the endpoint the admin configures | Flow, batch, API, Agentforce, only when the admin turns it on |
 
 - Merge is the same code for all three. It runs `with sharing` and queries in user mode (section 2), so no renderer ever sees a field the running user cannot read.
@@ -32,7 +32,7 @@ record --> Apex merge (user mode) --> merged HTML --> renderer --> PDF/DOCX byte
 
 - The wasm module is fetched from the static resource with a same-origin `fetch` and compiled with `WebAssembly.instantiate` on the bytes. WebAssembly compilation is not `eval`: it does not run JavaScript from a string, and the package contains no `eval`, `new Function` or string-based timers.
 - The engine runs in the page's JavaScript realm, so it has the same access as any other LWC code. It does not fetch anything except the static resources and same-origin images.
-- Images the template references are fetched with `credentials: "same-origin"`, from Salesforce Files (`/sfc/servlet.shepherd/version/download/<id>`) or static resources, then drawn into the PDF. External image URLs are not fetched by the browser renderer.
+- Images the template references are fetched with `credentials: "same-origin"` from static resources, then drawn into the PDF. Images from Salesforce Files (`/sfc/servlet.shepherd/version/download/<id>`) are read in user mode through `ODFileImageController.getImage`, which returns only PNG, JPEG, GIF, BMP or WebP Files up to 3 MB that the user can already read. A ContentVersion over 3 MB is read through the upload bridge (below), also as the user. External image URLs are not fetched by the browser renderer.
 - The generated bindings file `lwc/odDocify/docifyGlue.js` is third-party generated code (see section 5).
 
 ### The upload bridge (`ODUploadBridge` Visualforce page)
@@ -50,7 +50,7 @@ The page uses `{!JSENCODE($Api.Session_ID)}` as the Bearer token for that call. 
 
 This is the same pattern Salesforce documents for large file uploads from Lightning. It is only needed above 3 MB. Documents below that size use `ODGenerateController.complete` and never touch the bridge.
 
-The bridge also reads Salesforce Files for `{{image}}` pictures (message `od-fetch`). A Lightning page cannot read `/sfc/servlet.shepherd/version/download/<id>` itself, because the servlet redirects to the org's file domain, so the renderer asks the bridge, which calls `GET /services/data/v68.0/sobjects/ContentVersion/<id>/VersionData` with the same session. Only Ids that match `^068[a-zA-Z0-9]{12}([a-zA-Z0-9]{3})?$` (ContentVersion) are requested, at most 100 per message; anything else is answered with an error and not requested. The REST API applies the user's own sharing, so the page returns only Files the user can already open, and it sends the bytes only to the Lightning origin that asked.
+The bridge also reads Salesforce Files pictures over the 3 MB that `ODFileImageController.getImage` returns (message `od-fetch`). A Lightning page cannot read `/sfc/servlet.shepherd/version/download/<id>` itself, because the servlet redirects to the org's file domain, so the renderer asks the bridge, which calls `GET /services/data/v68.0/sobjects/ContentVersion/<id>/VersionData` with the same session. Only Ids that match `^068[a-zA-Z0-9]{12}([a-zA-Z0-9]{3})?$` (ContentVersion) are requested, at most 100 per message; anything else is answered with an error and not requested. The REST API applies the user's own sharing, so the page returns only Files the user can already open, and it sends the bytes only to the Lightning origin that asked.
 
 ### The browser extension
 
