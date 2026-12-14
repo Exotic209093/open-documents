@@ -147,8 +147,22 @@ private class ODGenerationServiceTest {
         'was not found, or you don\'t have access',
         'Provide a template name'
       };
+      List<String> codes = new List<String>{
+        'INVALID_REQUEST',
+        'TEMPLATE_NOT_FOUND',
+        'TEMPLATE_INACTIVE',
+        'NO_PUBLISHED_VERSION',
+        'INVALID_REQUEST',
+        'WRONG_OBJECT',
+        'MERGE_FAILED',
+        'RECORD_NOT_FOUND',
+        'INVALID_REQUEST'
+      };
       for (Integer i = 0; i < expected.size(); i++) {
         Assert.isFalse(rs[i].success, 'request ' + i);
+        Assert.areEqual('Failed', rs[i].status, 'request ' + i);
+        Assert.areEqual(codes[i], rs[i].errorCode, i + ': ' + rs[i].message);
+        Assert.isNotNull(rs[i].warnings, 'warnings are never null');
         Assert.isTrue(
           rs[i].message.contains(expected[i]),
           i + ': ' + rs[i].message
@@ -181,6 +195,8 @@ private class ODGenerationServiceTest {
       );
       Assert.isFalse(res.success);
       Assert.areEqual('Fake renderer failure', res.message);
+      Assert.areEqual('Failed', res.status);
+      Assert.areEqual('RENDER_FAILED', res.errorCode);
       Assert.areEqual(
         'Failed',
         [
@@ -253,6 +269,7 @@ private class ODGenerationServiceTest {
       r.renderer = 'Hosted';
       ODGenerationService.Result res = ODGenerationService.generate(r);
       Assert.isFalse(res.success);
+      Assert.areEqual('HOSTED_NOT_CONFIGURED', res.errorCode);
       Assert.isTrue(
         res.message.contains('hosted renderer is not set up'),
         res.message
@@ -280,8 +297,12 @@ private class ODGenerationServiceTest {
         reqs
       );
       Assert.isNotNull(rs[0].contentDocumentId);
+      Assert.areEqual('Succeeded', rs[0].status);
+      Assert.isNull(rs[0].errorCode);
       Assert.isNull(rs[4].contentDocumentId);
       Assert.isTrue(rs[4].success);
+      Assert.areEqual('Queued', rs[4].status);
+      Assert.isNull(rs[4].errorCode);
       Assert.isTrue(rs[4].message.startsWith('Queued'), rs[4].message);
       Assert.areEqual(
         3,
@@ -625,6 +646,138 @@ private class ODGenerationServiceTest {
         g.Emailed_To__c,
         'the background job emails too'
       );
+    }
+  }
+  /** Renderer double that returns an empty file, which ContentVersion refuses. */
+  private class EmptyRenderer implements ODRenderer {
+    public Blob render(ODMergeService.MergeResult merged) {
+      return Blob.valueOf('');
+    }
+    public String name() {
+      return 'Native';
+    }
+  }
+
+  @IsTest
+  static void errorCodesForAccessLocaleAndSave() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Codes');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Codes',
+        'Account',
+        '{{Name}}'
+      );
+      Document_Template__c restricted = ODTestFactory.template(
+        'Codes restricted',
+        'Account',
+        '{{Name}}'
+      );
+      update new Document_Template__c(
+        Id = restricted.Id,
+        Required_Permission__c = 'No_Such_Permission'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerationService.Request badLocale = req(t.Id, null, a.Id);
+      badLocale.locale = 'not a locale';
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(restricted.Id, null, a.Id),
+          badLocale
+        }
+      );
+      Assert.areEqual('TEMPLATE_NO_ACCESS', rs[0].errorCode, rs[0].message);
+      Assert.areEqual('INVALID_LOCALE', rs[1].errorCode, rs[1].message);
+
+      ODGenerationService.rendererOverride = new EmptyRenderer();
+      ODGenerationService.Result unsaved = ODGenerationService.generate(
+        req(t.Id, null, a.Id)
+      );
+      Assert.isFalse(unsaved.success);
+      Assert.areEqual('Failed', unsaved.status);
+      Assert.areEqual('SAVE_FAILED', unsaved.errorCode, unsaved.message);
+      Assert.isTrue(
+        unsaved.message.startsWith('The file could not be saved'),
+        unsaved.message
+      );
+      Assert.areEqual(
+        'Failed',
+        [
+          SELECT Status__c
+          FROM Document_Generation__c
+          WHERE Id = :unsaved.generationId
+        ]
+        .Status__c
+      );
+    }
+  }
+
+  @IsTest
+  static void queueFailureIsReportedWhenNoJobCanStart() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'No queue',
+        'Account',
+        '{{Name}}'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerationService.maxSyncDocuments = 1;
+      Test.startTest();
+      // Use up this transaction's queueable jobs.
+      while (Limits.getQueueableJobs() < Limits.getLimitQueueableJobs()) {
+        System.enqueueJob(
+          new ODGenerationJob(new List<ODGenerationService.Request>())
+        );
+      }
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, accs[0].Id),
+          req(t.Id, null, accs[1].Id)
+        }
+      );
+      ODGenerationService.maxSyncDocuments = null;
+      Assert.areEqual('Succeeded', rs[0].status, rs[0].message);
+      Assert.isFalse(rs[1].success);
+      Assert.areEqual('Failed', rs[1].status);
+      Assert.areEqual('QUEUE_FAILED', rs[1].errorCode, rs[1].message);
+      Document_Generation__c g = [
+        SELECT Status__c, Error__c
+        FROM Document_Generation__c
+        WHERE Id = :rs[1].generationId
+      ];
+      Assert.areEqual('Failed', g.Status__c);
+      Assert.isTrue(g.Error__c.contains('could not start'), g.Error__c);
+      Assert.areEqual(
+        2,
+        ODGenerationEvents.published.size(),
+        'the queue failure is announced too'
+      );
+      Test.stopTest();
+    }
+  }
+
+  @IsTest
+  static void warningsAreListedSeparately() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Warned');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Warned',
+        'Account',
+        '{{Name}}'
+      );
+      update new Document_Template__c(Id = t.Id, Output_Format__c = 'DOCX');
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerationService.Request r = req(t.Id, null, a.Id);
+      r.renderer = 'Native';
+      ODGenerationService.Result res = ODGenerationService.generate(r);
+      Assert.areEqual('Succeeded', res.status, res.message);
+      String all = String.join(res.warnings, ' | ');
+      Assert.isTrue(all.contains('Word (DOCX)'), all);
+      for (String w : res.warnings) {
+        Assert.isTrue(res.message.contains(w), 'message unchanged: ' + w);
+      }
     }
   }
 }

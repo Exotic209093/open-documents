@@ -22,6 +22,8 @@ private class ODGenerateDocumentActionTest {
       Assert.areEqual(200, outs.size());
       for (ODGenerateDocumentAction.Output o : outs) {
         Assert.isTrue(o.success, o.message);
+        Assert.areEqual('Succeeded', o.status);
+        Assert.isNull(o.errorCode);
         Assert.isNotNull(o.contentDocumentId);
         Assert.isNotNull(o.contentVersionId);
         Assert.isNotNull(o.generationId);
@@ -74,6 +76,8 @@ private class ODGenerateDocumentActionTest {
       )[0];
       Assert.isFalse(failed.success);
       Assert.isTrue(failed.message.contains('was not found'));
+      Assert.areEqual('Failed', failed.status);
+      Assert.areEqual('TEMPLATE_NOT_FOUND', failed.errorCode);
     }
   }
 
@@ -137,6 +141,74 @@ private class ODGenerateDocumentActionTest {
       Assert.isTrue(outs[0].success, outs[0].message);
       Assert.isFalse(outs[1].success);
       Assert.isTrue(outs[1].message.contains('is not valid'), outs[1].message);
+    }
+  }
+  @IsTest
+  static void overflowIsQueued() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(3);
+      ODTestFactory.template('Overflow', 'Account', '<p>{{Name}}</p>');
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerationService.maxSyncDocuments = 1;
+      List<ODGenerateDocumentAction.Input> inputs = new List<ODGenerateDocumentAction.Input>();
+      for (Account a : accs) {
+        ODGenerateDocumentAction.Input i = new ODGenerateDocumentAction.Input();
+        i.templateName = 'Overflow';
+        i.recordId = a.Id;
+        inputs.add(i);
+      }
+      Test.startTest();
+      List<ODGenerateDocumentAction.Output> outs = ODGenerateDocumentAction.generate(
+        inputs
+      );
+      ODGenerationService.maxSyncDocuments = null;
+      Test.stopTest();
+      Assert.areEqual('Succeeded', outs[0].status);
+      Assert.isNotNull(outs[0].contentDocumentId);
+      for (Integer i = 1; i < outs.size(); i++) {
+        Assert.isTrue(outs[i].success, outs[i].message);
+        Assert.areEqual('Queued', outs[i].status);
+        Assert.isNull(outs[i].errorCode);
+        Assert.isNull(outs[i].contentDocumentId);
+        Assert.isNotNull(outs[i].generationId);
+      }
+    }
+  }
+
+  @IsTest
+  static void listsWarningsForAnInaccessibleField() {
+    User u = ODTestFactory.user(
+      new List<String>{ 'Open_Documents_User' },
+      new List<String>{ 'Phone' },
+      null
+    );
+    Account a = new Account(
+      Name = 'Hidden Co',
+      Phone = '777',
+      Description = 'secret',
+      OwnerId = u.Id
+    );
+    insert a;
+    System.runAs(ODTestFactory.adminUser()) {
+      ODTestFactory.template(
+        'Hidden field',
+        'Account',
+        '{{Name}} {{Phone}} [{{Description}}]'
+      );
+    }
+    System.runAs(u) {
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerateDocumentAction.Input i = new ODGenerateDocumentAction.Input();
+      i.templateName = 'Hidden field';
+      i.recordId = a.Id;
+      ODGenerateDocumentAction.Output o = ODGenerateDocumentAction.generate(
+        new List<ODGenerateDocumentAction.Input>{ i }
+      )[0];
+      Assert.areEqual('Succeeded', o.status, o.message);
+      Assert.isNull(o.errorCode);
+      String all = String.join(o.warnings, ' | ');
+      Assert.isTrue(all.contains('Account.Description'), all);
+      Assert.isFalse(all.contains('secret'));
     }
   }
 }

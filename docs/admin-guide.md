@@ -76,7 +76,7 @@ The setup wizard on the same page covers the one-time settings, so you do not ne
 
 1. **People.** Search users and assign **Open Documents Admin** or **Open Documents User**. You need the Manage Users or Assign Permission Sets permission to do this.
 2. **Branding.** Optional overrides for company name, logo URL and primary colour (see Branding below).
-3. **Hosted renderer.** Turn it on, enter the Named Credential API name, and press **Test connection** (see below).
+3. **Hosted renderer.** Turn it on, enter the Named Credential API name, and press **Test connection** (see below). The same step has **Publish an event when a document finishes** (on by default; see Generation events).
 4. **Email.** It tells you whether your org can send email (see Email deliverability).
 5. **Generation log.** How many days to keep Document Generation records, when to mark unfinished generations failed, and a **Schedule daily** button for the maintenance job (see [Data retention and privacy](#data-retention-and-privacy)).
 
@@ -194,6 +194,103 @@ Documents can be emailed straight from the Generate Document panel, and from Flo
 
 Open Documents sends one email per request with the file attached, and logs the recipients and time on the generation record (`Emailed_To__c`, `Emailed_At__c`). It follows Salesforce's daily limit on single emails, and tells the user in plain words if the limit or the deliverability setting stops the send.
 
+## REST API
+
+External systems can generate documents and check on them with two Apex REST endpoints. They run as the calling user, with that user's sharing and field access, so the integration user needs the **Open Documents User** permission set (and **API Enabled**). Use any OAuth flow that gives you an access token for that user.
+
+**Namespace.** The paths below are for the unlocked package, which has no namespace. Apex REST puts a managed package's namespace in front of the mapping, so in the managed `opendocs` version they become `/services/apexrest/opendocs/opendocs/v1/generate` and `/services/apexrest/opendocs/opendocs/v1/generations/{id}` until the mapping is changed (see the namespace checklist in `scripts/package/README.md`).
+
+### Generate: `POST /services/apexrest/opendocs/v1/generate`
+
+```sh
+curl -X POST "$INSTANCE/services/apexrest/opendocs/v1/generate" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"templateName":"Quote","recordId":"006...","renderer":"Native","emailTo":"pat@example.com, sam@example.com","emailSubject":"Your quote"}'
+```
+
+```json
+{
+  "success": true,
+  "status": "Succeeded",
+  "warnings": [],
+  "message": "Generated Acme Quote.pdf. Emailed to pat@example.com, sam@example.com.",
+  "generationId": "a00...",
+  "contentDocumentId": "069...",
+  "contentVersionId": "068...",
+  "downloadUrl": "https://<my-domain>.my.salesforce.com/sfc/servlet.shepherd/document/download/069...",
+  "durationMs": 468,
+  "emailed": true
+}
+```
+
+| Field                          | Type            | Notes                                                                                       |
+| ------------------------------ | --------------- | ------------------------------------------------------------------------------------------- |
+| `templateName` or `templateId` | string          | Or put the template name at the end of the URL: `/opendocs/v1/generate/Quote`.              |
+| `recordId`                     | string          | Required. A record of the template's object.                                                |
+| `fileName`                     | string          | Default: the template's file name pattern.                                                  |
+| `attachToRecord`               | boolean         | Default `true`. `false` saves the file only to the user's files.                            |
+| `renderer`                     | string          | `Native` or `Hosted`. Default: hosted when it is set up, else native.                       |
+| `emailTo`                      | array or string | Addresses to email the file to: `["a@example.com"]` or `"a@example.com; b@example.com"`.    |
+| `emailSubject`, `emailBody`    | string          | Default: the template's Email Subject and Email Body, merged with the record.               |
+| `locale`, `language`           | string          | See [Language and locale](user-guide.md#language-and-locale). For example `de_DE` and `de`. |
+
+| HTTP | When                                                                                                                                            |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200  | `status` `Succeeded`: the file is saved.                                                                                                        |
+| 202  | `status` `Queued`: the request did not fit in this transaction and will be generated in the background. Read it later with the status endpoint. |
+| 400  | Bad input. The message names the field, for example `"templateName" must be a string.` (`errorCode` `INVALID_REQUEST` or `INVALID_LOCALE`).     |
+| 404  | `errorCode` `TEMPLATE_NOT_FOUND` or `RECORD_NOT_FOUND` (missing, or the user can't see it).                                                     |
+| 422  | Any other failure. `errorCode` says which; `RENDER_FAILED`, `SAVE_FAILED` and `QUEUE_FAILED` are worth retrying later. See `docs/contracts.md`. |
+
+### Status: `GET /services/apexrest/opendocs/v1/generations/{generationId}`
+
+```sh
+curl "$INSTANCE/services/apexrest/opendocs/v1/generations/a00..." -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "generationId": "a00...",
+  "status": "Succeeded",
+  "renderer": "Native",
+  "durationMs": 468,
+  "contentDocumentId": "069...",
+  "contentVersionId": "068...",
+  "downloadUrl": "https://<my-domain>.my.salesforce.com/sfc/servlet.shepherd/document/download/069...",
+  "error": null,
+  "emailedTo": "pat@example.com, sam@example.com",
+  "emailedAt": "2026-12-14T11:21:47.000Z"
+}
+```
+
+`status` is `Queued`, `Running`, `Succeeded`, `Failed` or `Cancelled`. The file fields are filled once it is `Succeeded`, and `error` explains a `Failed` one. A generation the user can't see (another user's, since generations are private) is a 404, the same as one that does not exist. Poll sparingly, or subscribe to the generation event below instead.
+
+## Generation events
+
+Open Documents publishes a **Document Generation Event** (`Document_Generation_Event__e`) after each generation succeeds or fails, from every path: the Generate button, Flow and Agentforce actions, REST, batch runs, and the background job that finishes queued generations. Use it to react when a document is ready instead of polling, for example to send it for e-signature or to tell the record owner.
+
+| Field                    | Value                                |
+| ------------------------ | ------------------------------------ |
+| `Generation_Id__c`       | The Document Generation record       |
+| `Record_Id__c`           | The record the document is for       |
+| `Template_Id__c`         | The template                         |
+| `Status__c`              | `Succeeded` or `Failed`              |
+| `Content_Document_Id__c` | The file, when it succeeded          |
+| `Renderer__c`            | `Native`, `Hosted` or `In_Browser`   |
+| `Error__c`               | Why it failed (first 255 characters) |
+
+The event is published after the generation is committed. Queued generations publish when the background job finishes them; cancelled ones publish nothing.
+
+**Example: tell the owner when a queued quote is ready.**
+
+1. Setup, **Flows**, **New Flow**, **Platform Event—Triggered Flow**. Choose **Document Generation Event**.
+2. Add a **Decision**: `{!$Record.Status__c}` equals `Succeeded`.
+3. On that path, **Get Records** for Document Generation where Id equals `{!$Record.Generation_Id__c}`, and check its Status is still `Succeeded`. (Users who can generate documents can also publish this event, so treat it as a signal and read the record before acting on it.)
+4. Add the action you need: **Send Email**, **Post to Chatter** on `{!$Record.Record_Id__c}`, or a DocuSign or Adobe Sign action with `{!$Record.Content_Document_Id__c}`.
+5. Save and activate.
+
+Platform-event-triggered flows run as the Automated Process user. To stop publishing (for example to save platform event allocations), clear **Publish an event when a document finishes** in the setup wizard's rendering step, or `Publish_Events__c` on the Default Document Settings record.
+
 ## Limits
 
 | Limit                   | Value                                                                                                                                                                                                                                                                                                                                  |
@@ -244,7 +341,7 @@ Yellow warnings above the preview, or in the generation record, tell you the out
 
 ### Generation stays Queued, or shows Failed
 
-Queued rows are finished by the `ODGenerationJob` background job. Check Setup, **Apex Jobs**. If a job failed, the rows are marked Failed with the error on the **Document Generation** record (`Error__c`).
+Queued rows are finished by the `ODGenerationJob` background job. Check Setup, **Apex Jobs**. If a job failed, the rows are marked Failed with the error on the **Document Generation** record (`Error__c`), and a Failed generation event is published. Flow, REST and Agentforce callers get `status` `Queued` for these; read the outcome later from the record, the status endpoint or the event.
 
 **Retry.** Open the Document Generation record and press **Retry** (Open Documents Admin only). It runs the stored request again: same template, record, file name, renderer, pack, locale and email recipients. A Failed generation is a finished record and stays as it was; the retry is logged on a new Document Generation record, and the Failed one can't be retried a second time. A stuck Queued generation is finished on the same record. In Flow, use the **Retry Document Generation** action with the generation's Id. Retry works for:
 

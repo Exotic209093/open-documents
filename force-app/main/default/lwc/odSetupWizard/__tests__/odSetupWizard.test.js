@@ -63,6 +63,7 @@ const STATUS = {
     hostedEnabled: false,
     namedCredential: null,
     warnOnNativeFallback: true,
+    publishEvents: true,
     brandPrimaryColor: null,
     brandLogoUrl: null,
     brandCompanyName: null,
@@ -410,10 +411,33 @@ describe("c-od-setup-wizard", () => {
         values: {
           hostedEnabled: true,
           namedCredential: "OD_Renderer",
-          warnOnNativeFallback: true
+          warnOnNativeFallback: true,
+          publishEvents: true
         }
       });
       expect($(el, "[data-deploy]").dataset.deploy).toBe("done");
+    });
+
+    it("turns generation events off", async () => {
+      saveSettings.mockResolvedValue("0Af000000000003AAA");
+      getDeploymentStatus.mockResolvedValue("Succeeded");
+      const el = await mount();
+      await goTo(el, "rendering");
+      const events = $(el, "lightning-input.od-publish-events");
+      expect(events.checked).toBe(true);
+      events.checked = false;
+      events.dispatchEvent(new CustomEvent("change"));
+      await settle(1);
+      click(el, "lightning-button.od-save-rendering");
+      await settle(10);
+      expect(saveSettings).toHaveBeenCalledWith({
+        values: {
+          hostedEnabled: false,
+          namedCredential: null,
+          warnOnNativeFallback: true,
+          publishEvents: false
+        }
+      });
     });
 
     it("tests the saved connection", async () => {
