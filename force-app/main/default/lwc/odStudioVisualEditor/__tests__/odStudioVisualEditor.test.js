@@ -252,6 +252,142 @@ describe("visualHtml", () => {
       expect(strip("<script>a()</script><iframe></iframe>").removed).toBe(2);
     });
 
+    // Parses source text the way toVisualFragment does, without the parsed-tree pass.
+    function handlersAfterParse(html) {
+      const doc = new DOMParser().parseFromString(
+        `<!doctype html><html><body>${protectTableTags(html)}</body></html>`,
+        "text/html"
+      );
+      const found = [];
+      const walk = (root) =>
+        root.querySelectorAll("*").forEach((el) => {
+          Array.from(el.attributes).forEach((attr) => {
+            if (/^on/i.test(attr.name) || attr.name === "srcdoc") {
+              found.push(`${el.localName} ${attr.name}`);
+            }
+          });
+          if (el.localName === "template" && el.content) {
+            walk(el.content);
+          }
+        });
+      walk(doc);
+      return found;
+    }
+
+    it("strips handlers from tags that follow comments, raw text and CDATA", () => {
+      // In each case the handler is real but sits inside what looks like a quoted value.
+      const img = '<img src=x onerror="a()">';
+      [
+        `<!--<a title="-->${img}">`,
+        `<!--x--!><!--<a title="--!>${img}">`,
+        `<style><a title="</style>${img}"></style>`,
+        `<textarea><a title="</textarea>${img}"></textarea>`,
+        `<title><a title="</title>${img}"></title>`,
+        `<xmp><a title="</xmp>${img}"></xmp>`,
+        `<script><a title="</script>${img}"></script>`,
+        `<svg><![CDATA[<a title="]]>${img}">]]></svg>`,
+        `<![CDATA[ <a title="]]>${img}">`,
+        `</p title="<a title='">${img}'>`,
+        `<? <a title="?>${img}">`,
+        `<a title='<a onclick="x'>${img}">`
+      ].forEach((html) => {
+        const out = stripUnsafeSource(html);
+        expect(out.removed).toBeGreaterThan(0);
+        expect(handlersAfterParse(out.html)).toEqual([]);
+        expect(handlersAfterParse(html).length).toBeGreaterThan(0);
+        const { div } = visual(html);
+        expectClean(div);
+      });
+    });
+
+    it("leaves no handler in the parsed source, whatever the context", () => {
+      // Seeded so failures repeat. Each case opens a context, hides a quote in it, closes the
+      // context, adds a handler and ends the quote, with noise around.
+      const contexts = [
+        "",
+        "<!--",
+        "<!-",
+        "<!",
+        "<?",
+        "</p ",
+        "<style>",
+        "<textarea>",
+        "<title>",
+        "<script>",
+        "<noscript>",
+        "<xmp>",
+        "<svg>",
+        "<svg><style>",
+        "<math><mtext>",
+        "<svg><foreignObject>",
+        "<![CDATA[",
+        "<svg><![CDATA[",
+        "<template>",
+        "<table><tr>",
+        "<plaintext>"
+      ];
+      const hiders = ['<a title="', "<a title='", "<a title=", "<p ", "", '"'];
+      const closers = [
+        "",
+        "-->",
+        "--!>",
+        ">",
+        "?>",
+        "</style>",
+        "</textarea>",
+        "</title>",
+        "</script>",
+        "</noscript>",
+        "</xmp>",
+        "</svg>",
+        "]]>",
+        "</template>",
+        "{{x}}",
+        "</p>"
+      ];
+      const payloads = [
+        "<img src=x onerror=a()>",
+        '<img src=x onerror="a()">',
+        " onclick=b() ",
+        "/onclick='b()'",
+        '"onload="c()"',
+        "<svg onload=c()>",
+        "<iframe srcdoc=x>"
+      ];
+      const noise = ["", '"', "'", ">", " ", "/", "=", "\n", "<b>", "{{y}}"];
+      let seed = 20261214;
+      const pick = (list) => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return list[seed % list.length];
+      };
+      const failures = [];
+      for (let c = 0; c < 2000; c++) {
+        let html = pick(noise);
+        const parts = c % 3 === 0 ? 2 : 1;
+        for (let p = 0; p < parts; p++) {
+          html +=
+            pick(contexts) +
+            pick(hiders) +
+            pick(closers) +
+            pick(payloads) +
+            pick(noise) +
+            pick(closers);
+        }
+        const found = handlersAfterParse(stripUnsafeSource(html).html);
+        if (found.length) {
+          failures.push({ html, found });
+        }
+      }
+      expect(failures).toEqual([]);
+    });
+
+    it("strips source text with many unclosed tags quickly", () => {
+      const html = '<a title="'.repeat(20000);
+      const started = Date.now();
+      stripUnsafeSource(html);
+      expect(Date.now() - started).toBeLessThan(2000);
+    });
+
     it("leaves clean source text unchanged", () => {
       const html =
         '<p class="x" data-on="1" title="Turn on=off">if a < b and c > d {{default Phone "a & b"}}</p>' +

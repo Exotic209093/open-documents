@@ -254,80 +254,131 @@ function isUnsafeSourceAttribute(tag, name, value) {
   );
 }
 
+// The HTML tokenizer's whitespace inside a tag (carriage returns are newlines by then).
+const TAG_SPACE = /[\t\n\f\r ]/;
+const TAG_NAME_END = /[\t\n\f\r />]/;
+const NAME_END = /[\t\n\f\r />=]/;
+const UNQUOTED_END = /[\t\n\f\r >]/;
+
 /**
- * Removes event handler, srcdoc and script URL attributes from the HTML source, and counts
- * unsafe elements, before any parser sees it. Some platforms (Lightning Web Security) clean
- * DOMParser input themselves and may build elements while doing so, so handlers are taken out
- * of the text first. Tags are read the way the HTML tokenizer reads them (quoted and unquoted
- * values, "/" between attributes). Every "<" followed by a letter is treated as a tag, including
- * inside comments and <style>, which can only remove more, never less.
- * @param {string} html
- * @returns {{html: string, removed: number}}
+ * Reads the start tag that would begin at src[i] ("<" followed by a letter) the way the HTML
+ * tokenizer reads one, and records the [start, end) span of every unsafe attribute in it.
+ * `seen` holds attribute start positions already read in the same kind of tag (img or not):
+ * from there on the tokenizer reads the same attributes, so the rest is already recorded.
+ * @returns {string} the tag name, lower case
  */
-export function stripUnsafeSource(html) {
-  const src = String(html || "");
+function scanStartTag(src, i, seen, spans) {
   const n = src.length;
+  let j = i + 1;
+  while (j < n && !TAG_NAME_END.test(src[j])) {
+    j++;
+  }
+  const tag = src.slice(i + 1, j).toLowerCase();
+  const kind = tag === "img" ? "i" : "t";
+  for (;;) {
+    // Before attribute name: whitespace and "/" (self-closing) are skipped.
+    while (j < n && (TAG_SPACE.test(src[j]) || src[j] === "/")) {
+      j++;
+    }
+    if (j >= n || src[j] === ">") {
+      return tag;
+    }
+    const start = j;
+    if (seen.has(kind + start)) {
+      return tag;
+    }
+    seen.add(kind + start);
+    j++; // an attribute name may start with "="
+    while (j < n && !NAME_END.test(src[j])) {
+      j++;
+    }
+    const name = src.slice(start, j).toLowerCase();
+    let k = j;
+    while (k < n && TAG_SPACE.test(src[k])) {
+      k++;
+    }
+    let value = "";
+    if (src[k] === "=") {
+      k++;
+      while (k < n && TAG_SPACE.test(src[k])) {
+        k++;
+      }
+      const quote = src[k];
+      if (quote === '"' || quote === "'") {
+        const close = src.indexOf(quote, k + 1);
+        value = src.slice(k + 1, close < 0 ? n : close);
+        k = close < 0 ? n : close + 1;
+      } else {
+        const valueStart = k;
+        while (k < n && !UNQUOTED_END.test(src[k])) {
+          k++;
+        }
+        value = src.slice(valueStart, k);
+      }
+      j = k;
+    }
+    if (isUnsafeSourceAttribute(tag, name, value)) {
+      spans.push([start, j]);
+    }
+  }
+}
+
+/** One pass of stripUnsafeSource. */
+function stripPass(src, countElements) {
+  const spans = [];
+  const seen = new Set();
+  let elements = 0;
+  for (let i = src.indexOf("<"); i >= 0; i = src.indexOf("<", i + 1)) {
+    if (/[a-z]/i.test(src.charAt(i + 1))) {
+      const tag = scanStartTag(src, i, seen, spans);
+      if (countElements && UNSAFE_ELEMENTS.has(tag)) {
+        elements++;
+      }
+    }
+  }
+  spans.sort((a, b) => a[0] - b[0]);
   let out = "";
   let copied = 0;
   let removed = 0;
-  let i = src.indexOf("<");
-  while (i >= 0) {
-    if (!/[a-z]/i.test(src.charAt(i + 1))) {
-      i = src.indexOf("<", i + 1);
-      continue;
+  spans.forEach(([start, end]) => {
+    if (end <= copied) {
+      return; // inside a span already removed
     }
-    let j = i + 1;
-    while (j < n && !/[\s/>]/.test(src[j])) {
-      j++;
-    }
-    const tag = src.slice(i + 1, j).toLowerCase();
-    if (UNSAFE_ELEMENTS.has(tag)) {
+    if (start >= copied) {
+      out += src.slice(copied, start);
       removed++;
     }
-    while (j < n && src[j] !== ">") {
-      if (/[\s/]/.test(src[j])) {
-        j++;
-        continue;
-      }
-      const start = j;
-      j++; // an attribute name may start with "="
-      while (j < n && !/[\s/>=]/.test(src[j])) {
-        j++;
-      }
-      const name = src.slice(start, j).toLowerCase();
-      let k = j;
-      while (k < n && /\s/.test(src[k])) {
-        k++;
-      }
-      let value = "";
-      if (src[k] === "=") {
-        k++;
-        while (k < n && /\s/.test(src[k])) {
-          k++;
-        }
-        const quote = src[k];
-        if (quote === '"' || quote === "'") {
-          const close = src.indexOf(quote, k + 1);
-          value = src.slice(k + 1, close < 0 ? n : close);
-          k = close < 0 ? n : close + 1;
-        } else {
-          const valueStart = k;
-          while (k < n && !/[\s>]/.test(src[k])) {
-            k++;
-          }
-          value = src.slice(valueStart, k);
-        }
-        j = k;
-      }
-      if (isUnsafeSourceAttribute(tag, name, value)) {
-        out += src.slice(copied, start);
-        copied = j;
-        removed++;
-      }
-    }
-    i = j < n ? src.indexOf("<", j) : -1;
+    copied = end; // a span overlapping the last one extends it
+  });
+  return { html: out + src.slice(copied), removed, elements };
+}
+
+/**
+ * Removes event handler, srcdoc and script URL attributes from the HTML source, and counts
+ * unsafe elements, before any parser sees it. This is defence in depth: sanitizeVisualMarkup,
+ * on the inert tree DOMParser builds, is what keeps script out of the page. The source pass
+ * covers platforms that clean or rebuild DOMParser input themselves (Lightning Web Security)
+ * and reports elements such a platform may drop before the tree pass sees them.
+ *
+ * Which text is markup depends on context (comments, <style>, <textarea>, CDATA, SVG and
+ * MathML), which the parser decides with tree-building rules. This pass does not try to
+ * follow it. It reads a start tag from every "<" followed by a letter, including those inside
+ * comments, raw text and attribute values, the way the HTML tokenizer reads a tag from that
+ * point. Every element the parser can build starts at one of those points, so none keeps an
+ * unsafe attribute, whatever its context. Removing an attribute can change how the text around
+ * it reads, so the pass repeats until it finds nothing more.
+ * @param {string} html
+ * @returns {{html: string, removed: number}} removed counts attributes removed and unsafe
+ *   elements found
+ */
+export function stripUnsafeSource(html) {
+  let pass = stripPass(String(html || ""), true);
+  let removed = pass.removed + pass.elements;
+  while (pass.removed > 0) {
+    pass = stripPass(pass.html, false);
+    removed += pass.removed;
   }
-  return { html: out + src.slice(copied), removed };
+  return { html: pass.html, removed };
 }
 
 /**
