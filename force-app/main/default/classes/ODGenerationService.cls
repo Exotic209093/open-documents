@@ -102,6 +102,17 @@ public with sharing class ODGenerationService {
     if (reqs == null) {
       return new List<Result>();
     }
+    if (!ODTemplateAccess.canGenerate()) {
+      // Without the permission set nothing can be read or logged: refuse every request readably.
+      List<Result> refused = new List<Result>();
+      for (Integer i = 0; i < reqs.size(); i++) {
+        Result r = new Result();
+        r.success = false;
+        r.message = ODTemplateAccess.NO_APP_ACCESS_MESSAGE;
+        refused.add(r);
+      }
+      return refused;
+    }
     for (Integer i = 0; i < reqs.size(); i++) {
       Item it = new Item();
       it.idx = i;
@@ -147,6 +158,7 @@ public with sharing class ODGenerationService {
    * missing, inactive, empty or for another object than the record's.
    */
   public static Document_Pack__c loadPack(Id packId, Id recordId) {
+    ODTemplateAccess.checkCanGenerate();
     List<Document_Pack__c> packs = [
       SELECT
         Id,

@@ -443,3 +443,21 @@ The admin-only allowlists are constants at the top of the script. A class, page 
 | `ADMIN_ONLY_TABS`    | `OD_Template_Studio`                                                               | Template Studio                                                                         |
 
 Add a component to an allowlist only when users never reach it, and say why in the comment beside it.
+
+### Users without a permission set
+
+A user who holds neither permission set gets a readable refusal, not a raw query or DML error:
+
+- `ODTemplateAccess.canGenerate()` is true when the user can read `Document_Template__c` and `Document_Template_Version__c` and create `Document_Generation__c` (what **Open Documents User** grants). `checkCanGenerate()` throws `ODException` with `ODTemplateAccess.NO_APP_ACCESS_MESSAGE`: `You don't have access to Open Documents. Ask your Salesforce admin to assign you the Open Documents User permission set.`
+- `ODGenerateController.getTemplates`, `prepare`, `preparePack`, `complete`, `completeUploaded`, `fail`, `getEmailDefaults` and `emailDocument`, and `ODGenerationService.loadPack`, call `checkCanGenerate()` first.
+- `ODGenerationService.generateAll` (so `generateNative`, REST, the Flow and Agentforce action, `ODBatchGenerate` and `ODGenerationJob`) returns `success` false with that message for every request and logs nothing, since the user can't create a generation row.
+
+### Permission tests
+
+`ODPermissionMatrixTest` runs every entry point as real users rather than as `ODTestFactory.adminUser()` (which has View All and Modify All):
+
+- As **Open Documents User** (`ODTestFactory.basicUser()`): the in-browser path (`prepare`, `complete`, `completeUploaded`, `fail`), email (`getEmailDefaults`, `emailDocument`), `preparePack`, `ODGenerateDocumentAction`, `ODGenerateRest` and `ODBatchGenerate` succeed.
+- Two users with **Open Documents User**: `getHistory` and `getMetrics` return only each user's own generations (`Document_Generation__c` is Private), and `complete`, `fail` and `getEmailDefaults` on the other user's generation fail with `Generation not found, or you don't have access to it.`
+- A Standard User with no Open Documents permission set (`ODTestFactory.noAccessUser()`): `getTemplates`, `prepare`, `preparePack` and `ODGenerateDocumentAction` return the readable message above.
+- A User cannot change templates: `ODTemplateController.saveDraft` and `publish` fail and leave the template unchanged.
+- The class grants themselves are checked through `SetupEntityAccess`, because `System.runAs` does not enforce Apex class access: every entry point class is in **Open Documents User**, and the Template Studio and setup classes (`ODTemplateController`, `ODSetupController`, `ODSampleInstaller`) are not.

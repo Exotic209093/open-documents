@@ -183,6 +183,21 @@ public class ODTestFactory {
     return cachedBasic;
   }
 
+  /** A second Standard User holding Open_Documents_User (not cached), for sharing tests. */
+  public static User anotherBasicUser() {
+    return standardUser('Open_Documents_User', 'user');
+  }
+
+  private static User cachedNoAccess;
+
+  /** A Standard User with no Open Documents permission set, created once per test. */
+  public static User noAccessUser() {
+    if (cachedNoAccess == null) {
+      cachedNoAccess = standardUser(null, 'none');
+    }
+    return cachedNoAccess;
+  }
+
   private static User cachedSysAdmin;
 
   /**
@@ -228,16 +243,18 @@ public class ODTestFactory {
         Username = 'od-' + tag + '-' + uniq + '@example.com.opendocs'
       );
       insert u;
-      insert new PermissionSetAssignment(
-        AssigneeId = u.Id,
-        PermissionSetId = [
-          SELECT Id
-          FROM PermissionSet
-          WHERE Name = :permissionSetName
-          LIMIT 1
-        ]
-        .Id
-      );
+      if (permissionSetName != null) {
+        insert new PermissionSetAssignment(
+          AssigneeId = u.Id,
+          PermissionSetId = [
+            SELECT Id
+            FROM PermissionSet
+            WHERE Name = :permissionSetName
+            LIMIT 1
+          ]
+          .Id
+        );
+      }
     }
     return u;
   }
