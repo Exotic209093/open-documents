@@ -397,6 +397,9 @@ export default class OdTemplateStudio extends LightningElement {
 
   handleTabActive(event) {
     const value = event.target.value;
+    if (this._pendingJump && this._pendingJump.tab !== value) {
+      this._pendingJump = null;
+    }
     this.activeTab = value;
     if (EDITOR_TABS.has(value)) {
       this.mode = value;
@@ -746,11 +749,21 @@ export default class OdTemplateStudio extends LightningElement {
   handleWarningJump(event) {
     const { source, line, column } = event.currentTarget.dataset;
     const tab = source === "css" ? "css" : "code";
+    const target = { tab, line: Number(line), column: Number(column) };
+    const editor = tab === "css" ? this.refs.css : this.refs.code;
+    if (this.activeTab === tab && editor) {
+      // The tab is already open, so nothing re-renders: jump now and drop
+      // any older jump so a later render cannot move the caret back.
+      this._pendingJump = null;
+      editor.jumpTo(target.line, target.column);
+      return;
+    }
     this.activeTab = tab;
     if (tab === "code") {
       this.mode = "code";
     }
-    this._pendingJump = { tab, line: Number(line), column: Number(column) };
+    // The editor's tab opens on the next render; renderedCallback jumps then.
+    this._pendingJump = target;
   }
 
   get versionRows() {

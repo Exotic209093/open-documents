@@ -376,6 +376,37 @@ describe("c-od-template-studio", () => {
       expect(area.selectionStart).toBe(14);
     });
 
+    it("jumps again when the editor tab is already open, and not on later edits", async () => {
+      const SECOND = { ...FLEX, column: 4, feature: "grid" };
+      validate.mockResolvedValue({
+        valid: true,
+        errors: [],
+        warnings: [FLEX, SECOND]
+      });
+      const el = await mountOpen();
+      const jumps = el.shadowRoot.querySelectorAll(".od-warning-jump");
+      expect(jumps).toHaveLength(2);
+      jumps[0].click();
+      await drain();
+      const area = $(el, "c-od-studio-code-editor").shadowRoot.querySelector(
+        "textarea"
+      );
+      expect(area.selectionStart).toBe(14);
+      // The code tab is open now; the second jump must move the caret too.
+      jumps[1].click();
+      await drain();
+      expect(area.selectionStart).toBe(3);
+      // The author types elsewhere; the re-render must not move the caret back.
+      jest.useFakeTimers();
+      const typed = "<p>Hello {{Name}}!</p>";
+      area.value = typed;
+      area.setSelectionRange(18, 18);
+      $(el, "c-od-studio-code-editor").dispatchEvent(editEvent(typed));
+      await drain();
+      expect($(el, ".od-save-state").textContent).toContain("Unsaved changes");
+      expect(area.selectionStart).toBe(18);
+    });
+
     it("marks downgraded warnings as notes", async () => {
       validate.mockResolvedValue({
         valid: true,
