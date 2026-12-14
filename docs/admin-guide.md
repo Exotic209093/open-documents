@@ -325,6 +325,7 @@ Encrypted fields can't be used in SOQL `LIKE` filters or sorted in a query, so t
 
 - **Find Records by Name** (Flow and Agentforce) and the **Template Studio preview record picker** search encrypted name fields (and Case Subject) with SOSL, then sort in Apex. SOSL matches whole words and the beginning of words: "Harb" finds "Shieldcheck Harbour Ltd", but "bour" does not. Search texts of one character find nothing. New and changed records reach the search index after a short delay.
 - Unencrypted name fields keep the usual search, which matches text anywhere in the name.
+- A transaction can run 20 SOSL searches. One Find Records by Name call (for example a Flow on a data load) shares them between the encrypted objects it searches, putting many search texts in each. If none are left for an object, its requests return a "Too many searches" message.
 
 What to avoid:
 

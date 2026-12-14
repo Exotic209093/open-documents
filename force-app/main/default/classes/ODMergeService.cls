@@ -399,22 +399,23 @@ public with sharing class ODMergeService {
   }
 
   /**
-   * Compile cache key of a file name pattern: the version's key plus a hash of the pattern text.
-   * The pattern is a template setting, so editing it doesn't change the version's key.
+   * Compile cache key of a file name pattern: 'fn' plus a hash of the version's key and the pattern
+   * text. The pattern is a template setting, so editing it doesn't change the version's key. Kept
+   * short so the Platform Cache key stays within 50 characters (160 bits of SHA-256).
    */
   @TestVisible
   private static String fileNameCacheKey(String versionKey, String pattern) {
     if (versionKey == null) {
       return null;
     }
-    return versionKey +
-      'fn' +
+    return 'fn' +
       EncodingUtil.convertToHex(
-        Crypto.generateDigest(
-          'SHA-256',
-          Blob.valueOf(pattern == null ? '' : pattern)
+          Crypto.generateDigest(
+            'SHA-256',
+            Blob.valueOf(versionKey + '\n' + (pattern == null ? '' : pattern))
+          )
         )
-      );
+        .left(40);
   }
 
   /**

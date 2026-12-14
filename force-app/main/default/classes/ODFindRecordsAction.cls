@@ -5,7 +5,8 @@
  * SOQL in user mode, so sharing and field-level security apply. When Shield Platform Encryption
  * covers the name field or Subject, it searches with SOSL instead (LIKE and ORDER BY don't work on
  * encrypted fields) and sorts in Apex. Bulk-safe: requests for the same object share queries (up
- * to 20 search texts per query).
+ * to 20 search texts per query), and encrypted objects split the 20 SOSL queries a transaction
+ * allows between them.
  */
 public with sharing class ODFindRecordsAction {
   public static final Integer DEFAULT_LIMIT = 5;
@@ -98,6 +99,7 @@ public with sharing class ODFindRecordsAction {
     List<Output> outs = new List<Output>();
     // Object (lowercase) => request indexes; search texts per object, in first-seen order.
     Map<String, List<Integer>> byObject = new Map<String, List<Integer>>();
+    List<String> objectOrder = new List<String>();
     Map<String, Target> targets = new Map<String, Target>();
     List<String> terms = new List<String>();
     for (Integer i = 0; i < inputs.size(); i++) {
@@ -131,14 +133,44 @@ public with sharing class ODFindRecordsAction {
       }
       if (!byObject.containsKey(key)) {
         byObject.put(key, new List<Integer>());
+        objectOrder.add(key);
       }
       byObject.get(key).add(i);
     }
 
-    for (String key : byObject.keySet()) {
+    // SOSL allows 20 queries per transaction, shared by every object searched with it: count the
+    // distinct texts per SOSL object so each gets a share of the queries left.
+    Map<String, Integer> soslTexts = new Map<String, Integer>();
+    Integer soslTextsLeft = 0;
+    for (String key : objectOrder) {
+      if (targets.get(key).sosl) {
+        Integer n = distinctTerms(byObject.get(key), terms).size();
+        soslTexts.put(key, n);
+        soslTextsLeft += n;
+      }
+    }
+    Integer soslObjectsLeft = soslTexts.size();
+
+    for (String key : objectOrder) {
       Target t = targets.get(key);
       List<Integer> idxs = byObject.get(key);
-      Map<String, List<SObject>> hits = search(t, idxs, terms);
+      Integer budget = null;
+      if (t.sosl) {
+        Integer n = soslTexts.get(key);
+        budget = soslBudget(n, soslTextsLeft, soslObjectsLeft);
+        soslTextsLeft -= n;
+        soslObjectsLeft--;
+        if (budget < 1) {
+          for (Integer i : idxs) {
+            outs[i].message =
+              'Too many searches in one request to search ' +
+              t.label +
+              ' records. Try again with fewer search texts.';
+          }
+          continue;
+        }
+      }
+      Map<String, List<SObject>> hits = search(t, idxs, terms, budget);
       for (Integer i : idxs) {
         Output o = outs[i];
         Integer lim = clampLimit(inputs[i].limitSize);
@@ -172,33 +204,65 @@ public with sharing class ODFindRecordsAction {
     return outs;
   }
 
-  /** Search text (lowercase) => matching rows sorted by name, for the requests in `idxs`. */
-  private static Map<String, List<SObject>> search(
-    Target t,
+  /**
+   * SOSL queries this object may use: a share of the queries left in proportion to its distinct
+   * texts, keeping one for each SOSL object still to search. 0 when none are left.
+   */
+  private static Integer soslBudget(
+    Integer texts,
+    Integer textsLeft,
+    Integer objectsLeft
+  ) {
+    Integer left = Limits.getLimitSoslQueries() - Limits.getSoslQueries();
+    Integer others = objectsLeft - 1;
+    if (left <= others) {
+      // Fewer queries than objects: one each, in order, until they run out.
+      return Math.min(1, Math.max(0, left));
+    }
+    Integer share = textsLeft == 0 ? left : left * texts / textsLeft;
+    return Math.min(left - others, Math.max(1, share));
+  }
+
+  /** The distinct search texts of the requests in `idxs`, in first-seen order. */
+  private static List<String> distinctTerms(
     List<Integer> idxs,
     List<String> terms
   ) {
     List<String> distinct = new List<String>();
-    Map<String, List<SObject>> hits = new Map<String, List<SObject>>();
+    Set<String> seen = new Set<String>();
     for (Integer i : idxs) {
-      String k = terms[i].toLowerCase();
-      if (!hits.containsKey(k)) {
-        hits.put(k, new List<SObject>());
+      if (seen.add(terms[i].toLowerCase())) {
         distinct.add(terms[i]);
       }
     }
+    return distinct;
+  }
+
+  /**
+   * Search text (lowercase) => matching rows sorted by name, for the requests in `idxs`. `budget` is
+   * the most SOSL queries the search may send (null for SOQL).
+   */
+  private static Map<String, List<SObject>> search(
+    Target t,
+    List<Integer> idxs,
+    List<String> terms,
+    Integer budget
+  ) {
+    List<String> distinct = distinctTerms(idxs, terms);
+    Map<String, List<SObject>> hits = new Map<String, List<SObject>>();
+    for (String term : distinct) {
+      hits.put(term.toLowerCase(), new List<SObject>());
+    }
     Integer perQuery = TERMS_PER_QUERY;
     if (t.sosl) {
-      // Only 20 SOSL queries per transaction: put more texts in each when there are many.
-      Integer left = Math.max(
-        1,
-        Limits.getLimitSoslQueries() - Limits.getSoslQueries()
-      );
+      // Put more texts in each query when there are more than the budget allows at 20 each.
       perQuery = Math.max(
         perQuery,
-        (Integer) Math.ceil(distinct.size() / (Decimal) left)
+        (Integer) Math.ceil(distinct.size() / (Decimal) budget)
       );
     }
+    Integer chunks = (Integer) Math.ceil(distinct.size() / (Decimal) perQuery);
+    Integer sent = 0;
     for (Integer start = 0; start < distinct.size(); start += perQuery) {
       List<String> chunk = new List<String>();
       for (
@@ -210,17 +274,15 @@ public with sharing class ODFindRecordsAction {
         ? (t.sosl ? ROWS_PER_SOSL_TEXT : MAX_LIMIT)
         : ROWS_PER_QUERY;
       List<SObject> rows = query(t, chunk, lim);
-      Integer used = t.sosl ? Limits.getSoslQueries() : Limits.getQueries();
-      Integer maxQueries = t.sosl
-        ? Limits.getLimitSoslQueries()
-        : Limits.getLimitQueries();
-      if (
-        chunk.size() > 1 &&
-        rows.size() >= lim &&
-        used + chunk.size() < maxQueries
-      ) {
+      sent++;
+      Integer chunksLeft = chunks - (start / perQuery) - 1;
+      Boolean canSplit = t.sosl
+        ? sent + chunk.size() + chunksLeft <= budget
+        : Limits.getQueries() + chunk.size() < Limits.getLimitQueries();
+      if (chunk.size() > 1 && rows.size() >= lim && canSplit) {
         // A very common search text filled the shared query: search each text on its own.
         for (String term : chunk) {
+          sent++;
           assign(
             t,
             new List<String>{ term },

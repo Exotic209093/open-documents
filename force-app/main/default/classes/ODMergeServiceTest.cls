@@ -314,7 +314,16 @@ private class ODMergeServiceTest {
         ODMergeService.fileNameCacheKey(key, 'Quote {{Name}}'),
         'stable for the same pattern'
       );
-      Assert.isTrue(a.startsWith(key + 'fn'), a);
+      Assert.areNotEqual(
+        a,
+        ODMergeService.fileNameCacheKey(key + '1', 'Quote {{Name}}'),
+        'different versions, same pattern'
+      );
+      Assert.isTrue(a.startsWith('fn'), a);
+      // Platform Cache keys are at most 50 alphanumeric characters.
+      String orgKey = ODTemplateCompiler.orgCacheKey(a);
+      Assert.isTrue(orgKey.length() <= 50, orgKey);
+      Assert.isTrue(orgKey.isAlphanumeric(), orgKey);
       Assert.isNull(ODMergeService.fileNameCacheKey(null, 'Quote {{Name}}'));
 
       // Same version, pattern changed in the same transaction: the new pattern is used.

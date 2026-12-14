@@ -262,6 +262,72 @@ private class ODFindRecordsActionTest {
   }
 
   @IsTest
+  static void encryptedObjectsShareTheSoslLimit() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODRecordSearch.treatAsEncrypted = true;
+      List<Account> accs = new List<Account>();
+      for (Integer i = 0; i < 30; i++) {
+        accs.add(
+          new Account(Name = 'Many ' + String.valueOf(i).leftPad(3, '0'))
+        );
+      }
+      insert accs;
+      Contact con = new Contact(LastName = 'Shared', AccountId = accs[0].Id);
+      insert con;
+      List<SObject> rows = new List<SObject>();
+      rows.addAll(accs);
+      rows.add(con);
+      fixSearch(rows);
+      // Account first with more texts than 20 queries hold at 20 each, then Contact.
+      List<ODFindRecordsAction.Input> inputs = new List<ODFindRecordsAction.Input>();
+      for (Integer i = 0; i < 500; i++) {
+        inputs.add(
+          input('Account', 'Many ' + String.valueOf(i).leftPad(3, '0'), 1)
+        );
+      }
+      inputs.add(input('Contact', 'shared', null));
+      Integer sosl0 = Limits.getSoslQueries();
+      List<ODFindRecordsAction.Output> outs = ODFindRecordsAction.find(inputs);
+      Assert.isTrue(
+        Limits.getSoslQueries() - sosl0 <= Limits.getLimitSoslQueries(),
+        'SOSL queries: ' + Limits.getSoslQueries()
+      );
+      Assert.areEqual(accs[0].Id, outs[0].recordIds[0], outs[0].message);
+      Assert.areEqual(accs[29].Id, outs[29].recordIds[0], outs[29].message);
+      Assert.areEqual(1, outs[500].matches.size(), outs[500].message);
+      Assert.areEqual(con.Id, outs[500].recordIds[0]);
+    }
+  }
+
+  @IsTest
+  static void noSoslLeftReturnsAMessage() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODRecordSearch.treatAsEncrypted = true;
+      Account acc = new Account(Name = 'Spent');
+      insert acc;
+      fixSearch(new List<SObject>{ acc });
+      Integer left = Limits.getLimitSoslQueries() - Limits.getSoslQueries();
+      for (Integer i = 0; i < left - 1; i++) {
+        Search.query('FIND \'spent\' IN NAME FIELDS RETURNING Account(Id)');
+      }
+      List<ODFindRecordsAction.Output> outs = ODFindRecordsAction.find(
+        new List<ODFindRecordsAction.Input>{
+          input('Account', 'spent', null),
+          input('Contact', 'spent', null)
+        }
+      );
+      Assert.areEqual(
+        Limits.getLimitSoslQueries(),
+        Limits.getSoslQueries(),
+        'the last query went to the first object'
+      );
+      Assert.areEqual(acc.Id, outs[0].recordIds[0], outs[0].message);
+      Assert.isTrue(outs[1].matches.isEmpty());
+      Assert.isTrue(outs[1].message.startsWith('Too many'), outs[1].message);
+    }
+  }
+
+  @IsTest
   static void rejectsMissingInputAndUnreadableObjects() {
     User noAccounts = ODTestFactory.user(new List<String>(), null, null);
     System.runAs(noAccounts) {
