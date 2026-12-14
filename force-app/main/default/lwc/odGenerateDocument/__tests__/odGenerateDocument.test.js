@@ -1140,6 +1140,25 @@ describe("c-od-generate-document", () => {
     it("still loads the engine on a click with no earlier signal", async () => {
       const el = card();
       await settle();
+      // No hover or focus first, as with a programmatic click: the click itself starts the engine.
+      expect(loadEngine).not.toHaveBeenCalled();
+      expect($(el, ".od-preview-deferred")).not.toBeNull();
+      clickGenerate(el);
+      await settle();
+      expect(loadEngine).toHaveBeenCalledTimes(1);
+      expect(renderPdf).toHaveBeenCalled();
+      expect(root(el).dataset.odState).toBe("done");
+      expect(root(el).dataset.renderer).toBe("In_Browser");
+      // The deferred preview renders only after the document is done.
+      expect(renderPngPages).toHaveBeenCalledTimes(1);
+      expect(renderPdf.mock.invocationCallOrder[0]).toBeLessThan(
+        renderPngPages.mock.invocationCallOrder[0]
+      );
+    });
+
+    it("puts the document before the preview when the click follows a hover at once", async () => {
+      const el = card();
+      await settle();
       $(el, "lightning-button.od-generate").dispatchEvent(
         new CustomEvent("pointerenter")
       );
