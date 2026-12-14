@@ -1,0 +1,164 @@
+<template>
+  <lightning-card title="Generate Documents" icon-name="standard:document">
+    <template lwc:if={canGoBack}>
+      <lightning-button
+        slot="actions"
+        class="od-back"
+        label="Back to list"
+        onclick={handleBack}
+      ></lightning-button>
+    </template>
+    <div class="slds-p-horizontal_medium">
+      <template lwc:if={noRecords}>
+        <p class="od-no-records slds-text-color_weak">
+          No records were selected. Go back to a list view, select the records
+          and press Generate Documents.
+        </p>
+      </template>
+      <template lwc:elseif={tooMany}>
+        <p class="od-too-many slds-text-color_error" role="alert">
+          {tooManyMessage}
+        </p>
+      </template>
+      <template lwc:else>
+        <p class="od-summary slds-m-bottom_small">{summary}</p>
+
+        <template lwc:if={showPicker}>
+          <div class="slds-is-relative od-picker">
+            <template lwc:if={loadingTemplates}>
+              <lightning-spinner
+                alternative-text="Loading templates"
+                size="small"
+              ></lightning-spinner>
+            </template>
+            <template lwc:if={templateError}>
+              <p class="od-template-error slds-text-color_error" role="alert">
+                Templates could not be loaded: {templateError}
+              </p>
+            </template>
+            <template lwc:if={noTemplates}>
+              <p class="od-no-templates slds-text-color_weak">
+                There are no active templates for {objectName} records that you
+                can use. Ask your admin to publish one.
+              </p>
+            </template>
+            <template lwc:if={hasTemplates}>
+              <lightning-combobox
+                class="od-template-picker"
+                name="template"
+                label="Template"
+                placeholder="Choose a template"
+                options={templateOptions}
+                value={selectedTemplateId}
+                onchange={handleTemplateChange}
+                disabled={starting}
+              ></lightning-combobox>
+              <template lwc:if={selectedDescription}>
+                <p
+                  class="od-description slds-text-body_small slds-text-color_weak slds-m-top_xx-small"
+                >
+                  {selectedDescription}
+                </p>
+              </template>
+              <p
+                class="slds-text-body_small slds-text-color_weak slds-m-top_small"
+              >
+                One document per record is generated in the background and saved
+                to the record's Files.
+              </p>
+              <lightning-button
+                class="od-generate slds-m-top_small"
+                variant="brand"
+                label={generateLabel}
+                disabled={generateDisabled}
+                onclick={handleGenerate}
+              ></lightning-button>
+            </template>
+          </div>
+        </template>
+
+        <template lwc:if={showProgress}>
+          <div class="od-progress">
+            <p class="slds-m-bottom_x-small">
+              Template: <strong>{templateName}</strong>
+            </p>
+            <lightning-progress-bar
+              value={percent}
+              size="large"
+            ></lightning-progress-bar>
+            <dl class="od-counts slds-grid slds-wrap slds-m-vertical_small">
+              <div class="slds-col slds-size_1-of-3 od-count-succeeded">
+                <dt class="slds-text-title">Succeeded</dt>
+                <dd class="slds-text-heading_medium">{succeeded}</dd>
+              </div>
+              <div class="slds-col slds-size_1-of-3 od-count-failed">
+                <dt class="slds-text-title">Failed</dt>
+                <dd class="slds-text-heading_medium">{failed}</dd>
+              </div>
+              <div class="slds-col slds-size_1-of-3 od-count-queued">
+                <dt class="slds-text-title">Queued</dt>
+                <dd class="slds-text-heading_medium">{queued}</dd>
+              </div>
+            </dl>
+            <p class="od-status slds-text-body_small" aria-live="polite">
+              {statusText}
+            </p>
+            <template lwc:if={hasFailures}>
+              <h3 class="slds-text-heading_small slds-m-top_medium">
+                Failures
+              </h3>
+              <ul class="od-failures slds-has-dividers_bottom-space">
+                <template for:each={failures} for:item="f">
+                  <li key={f.key} class="slds-item">
+                    <a class="od-failure-record" href={f.recordUrl}
+                      >{f.recordLabel}</a
+                    >
+                    <template lwc:if={f.generationUrl}>
+                      <span class="slds-text-color_weak"> · </span>
+                      <a class="od-failure-generation" href={f.generationUrl}
+                        >{f.generationLabel}</a
+                      >
+                    </template>
+                    <p class="slds-text-color_error slds-text-body_small">
+                      {f.error}
+                    </p>
+                  </li>
+                </template>
+              </ul>
+              <template lwc:if={moreFailures}>
+                <p
+                  class="od-more-failures slds-text-body_small slds-text-color_weak"
+                >
+                  {moreFailures}
+                </p>
+              </template>
+            </template>
+            <template lwc:if={finished}>
+              <lightning-button
+                class="od-another slds-m-top_small"
+                label="Generate with another template"
+                onclick={handleAnother}
+              ></lightning-button>
+            </template>
+            <template lwc:if={canRefresh}>
+              <lightning-button
+                class="od-refresh slds-m-top_small"
+                label="Check progress again"
+                onclick={handleRefresh}
+              ></lightning-button>
+            </template>
+          </div>
+        </template>
+
+        <template lwc:if={error}>
+          <p
+            class="od-error slds-text-color_error slds-m-top_small"
+            role="alert"
+          >
+            {error}
+          </p>
+        </template>
+      </template>
+    </div>
+  </lightning-card>
+</template>

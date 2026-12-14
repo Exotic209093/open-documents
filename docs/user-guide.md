@@ -16,6 +16,17 @@ Warnings appear above the preview in plain words: a field you cannot read printe
 
 The **Generation History** panel (if your admin added it) lists the documents already generated for this record, with who made them, how long each took, and a link to the file.
 
+### Generate documents for many records
+
+1. Open a list view of Accounts, Contacts, Opportunities or Cases (or any object your admin set up) and select the records, up to 2,000.
+2. Press **Generate Documents** at the top of the list. If you do not see it, ask your admin to add it.
+3. Pick a **Template**. Only active templates for that kind of record are listed.
+4. Press **Generate**. One document per record is generated in the background and saved to each record's **Files**.
+
+The page shows how many documents have **succeeded**, **failed** and are still **queued**, and updates every few seconds. You can leave it; the work carries on. Each failure links to its record and to its Document Generation, with the reason. Press **Back to list** to return to the list view, or **Generate with another template** to run the same records again.
+
+Documents made this way are drawn on the server, by the hosted renderer if your admin turned it on, otherwise by Salesforce's own PDF engine. A template that uses modern CSS can look different from the button on a record page.
+
 ### Email a document **(next release)**
 
 After generating, press **Email**. The form suggests recipients from the record's own email fields and its Contact. The subject and body are filled in from the template, with the record's values already merged in. Edit anything, add addresses, and send. The file goes as an attachment. The send is logged on the generation (who it went to and when).

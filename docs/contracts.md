@@ -404,6 +404,7 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 | `odDocify`               | Service module (no template)          | Loads the Docify WebAssembly engine and renders HTML to PDF / SVG pages. See below.                                         |
 | `odGenerateDocument`     | Record page, quick action (screen)    | Pick template, preview first page, generate, save to Files, download; live step timings                                     |
 | `odGenerateDocumentFlow` | Screen flow (`lightning__FlowScreen`) | Wraps `odGenerateDocument` for screen flows: preset template and format, auto-generate, file Ids as flow outputs. See below |
+| `odBulkGenerate`         | URL (list view button)                | Generate one template for the records selected in a list view; batch progress and failures                                  |
 | `odTemplateStudio`       | App page / tab                        | Template list, code + visual editor, field picker, settings, live preview, publish, versions (view, compare, restore)       |
 | `odGenerationHistory`    | Record page                           | Generated documents for the record with renderer and duration                                                               |
 | `odHome`                 | App page (Open Documents home)        | Getting started, health checks, usage metrics, install sample templates                                                     |
@@ -542,6 +543,36 @@ Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 
 - `odDocify.importDocx(bytes)` → `{ html, css, warnings: [string], tags: [ { text, field } ] }`. Docify's importer converts the document to HTML and reports the merge fields it detected (Word `MERGEFIELD`s and `«Field»`/`{{Field}}` text). Template Studio rewrites detected fields as `{{Field}}` and lets the author map any it can't match.
 - `@AuraEnabled ODTemplateController.saveSourceDocx(Id versionId, String fileName, String base64Docx)` → `Id` (ContentVersion). It stores the original Word file and sets `Document_Template_Version__c.Source_Docx_Id__c` to its ContentDocument Id. Only a Draft version takes a Word file (Template Studio saves the draft first); any other version is refused with `The Word file can only be saved on a draft version.`, so a published version keeps the source it was published with. When the version already has a source file the user can see, the upload becomes a new version of that file instead of a second file. Files over 3 MB are refused.
+
+### List view generation
+
+Users select records in a list view and generate one document per record in the background (`ODBatchGenerate`).
+
+- List button **Generate Documents** (`OD_Generate_Documents`: `massActionButton`, requires row selection, opens a Visualforce page) on Account, Contact, Opportunity and Case. Each object has its own page, because a standard set controller is tied to one object: `ODListViewGenerateAccount`, `ODListViewGenerateContact`, `ODListViewGenerateOpportunity`, `ODListViewGenerateCase` (`recordSetVar`, extension `ODListViewController`, body in the Visualforce component `ODListViewRedirect`). Admins add the button to the object's list view button layout (Search Layouts, List View).
+- `ODListViewController(ApexPages.StandardSetController)` reads the selected Ids and exposes `objectApiName`, `recordCount`, `targetUrl` and `message`. The page sends the user to `targetUrl` with `sforce.one.navigateToURL` (replacing the history entry): `/lightning/cmp/c__odBulkGenerate?c__objectApiName=<object>&c__recordIds=<Id,Id,…>&c__filterName=<list view Id>` (`<ns>__odBulkGenerate` in a namespaced package). With no selection, or more than `MAX_BATCH_RECORDS`, `targetUrl` is blank and `message` says why.
+- `odBulkGenerate` (target `lightning__UrlAddressable`; also takes `@api objectApiName` and `@api recordIds`) lists the templates, starts the batch and polls its progress every 3 seconds until it finishes.
+
+```apex
+public static final Integer MAX_BATCH_RECORDS = 2000; // ODGenerateController
+
+@AuraEnabled(cacheable=true) public static List<TemplateOption> getTemplatesForObject(String objectApiName);
+// the same templates getTemplates returns for a record of that object
+
+@AuraEnabled public static Id startBatch(Id templateId, List<Id> recordIds);
+// Returns the AsyncApexJob Id of ODBatchGenerate (default scope 10). Blank and repeated Ids are dropped.
+// Refuses: an empty selection ("Select at least one record."), more than MAX_BATCH_RECORDS, a template that
+// prepare would refuse (not found in user mode, Required_Permission__c, inactive, unpublished), Ids that are
+// not of the template's root object, and users without read access to that object or create access to
+// Document_Generation__c. Record sharing is checked per record during the run, in user mode, as for every
+// server-side generation: a record the user can't read becomes a Failed generation.
+
+@AuraEnabled public static BatchProgress getBatchProgress(Id jobId, Id templateId, List<Id> recordIds);
+// BatchProgress: jobStatus, jobError, total, succeeded, failed, queued, finished,
+//   failures: [ { generationId, generationName, recordId, recordName, error } ] (at most 100)
+```
+
+- Progress counts the latest `Document_Generation__c` per selected record among the rows the job's submitter created, for any version of the template, since the job was created (all read in user mode). Succeeded and Failed rows count as such; Queued and Running rows (including those `ODGenerationJob` finishes later) and records with no row yet count as queued.
+- `finished` is true when the `AsyncApexJob` is Completed, Failed or Aborted and no row is Queued or Running. Records that still have no row then count as failed, with the job's `ExtendedStatus` (or "No document was generated.") as the error. Only the running user's own job is read; another user's job Id returns `jobStatus` null and progress from the rows alone.
 
 ### Template access control
 

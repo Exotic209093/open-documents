@@ -1,0 +1,15 @@
+<apex:page
+  standardController="Case"
+  recordSetVar="records"
+  extensions="ODListViewController"
+  title="Generate Documents"
+  docType="html-5.0"
+  lightningStylesheets="true"
+>
+  <c:ODListViewRedirect
+    targetUrl="{!targetUrl}"
+    message="{!message}"
+    listUrl="{!listUrl}"
+    recordCount="{!recordCount}"
+  />
+</apex:page>

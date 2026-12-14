@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<ApexComponent xmlns="http://soap.sforce.com/2006/04/metadata">
+    <apiVersion>68.0</apiVersion>
+    <description
+  >Body of the ODListViewGenerate pages: opens odBulkGenerate for the selected records, or says why it can't.</description>
+    <label>ODListViewRedirect</label>
+</ApexComponent>
