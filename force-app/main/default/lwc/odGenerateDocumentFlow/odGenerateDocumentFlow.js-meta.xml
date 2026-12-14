@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<LightningComponentBundle xmlns="http://soap.sforce.com/2006/04/metadata">
+    <apiVersion>68.0</apiVersion>
+    <isExposed>true</isExposed>
+    <masterLabel>Generate Document</masterLabel>
+    <description
+  >Generates a document from a template in the user's browser, saves it to the record's Files and passes the File Id to later flow elements.</description>
+    <targets>
+        <target>lightning__FlowScreen</target>
+    </targets>
+    <targetConfigs>
+        <targetConfig targets="lightning__FlowScreen">
+            <property
+        name="recordId"
+        type="String"
+        label="Record ID"
+        role="inputOnly"
+        required="true"
+        description="The record to merge into the template, for example {!recordId} or {!Get_Opportunity.Id}. The file is saved to this record's Files."
+      />
+            <property
+        name="templateName"
+        type="String"
+        label="Template Name"
+        role="inputOnly"
+        description="Optional. Name of the template or pack to generate, for example Opportunity Quote. Preselects it and hides the template picker."
+      />
+            <property
+        name="templateId"
+        type="String"
+        label="Template ID"
+        role="inputOnly"
+        description="Optional. Id of the Document Template or pack to generate. Preselects it and hides the template picker. Used instead of Template Name when both are set."
+      />
+            <property
+        name="format"
+        type="String"
+        label="Format"
+        role="inputOnly"
+        description="Optional. PDF or DOCX. Replaces the template's output format and hides the format choice. Packs are always PDF."
+      />
+            <property
+        name="autoGenerate"
+        type="Boolean"
+        label="Generate Automatically"
+        role="inputOnly"
+        description="Optional. When true, generates as soon as the template is ready, without the user pressing Generate."
+      />
+            <property
+        name="contentDocumentId"
+        type="String"
+        label="File ID (ContentDocument)"
+        role="outputOnly"
+        description="Id of the saved File (ContentDocument)."
+      />
+            <property
+        name="contentVersionId"
+        type="String"
+        label="File Version ID (ContentVersion)"
+        role="outputOnly"
+        description="Id of the saved file version (ContentVersion)."
+      />
+            <property
+        name="generationId"
+        type="String"
+        label="Generation ID"
+        role="outputOnly"
+        description="Id of the Document Generation log record. After a failure, the failed log record when there is one."
+      />
+            <property
+        name="success"
+        type="Boolean"
+        label="Success"
+        role="outputOnly"
+        description="True once the file is saved. False after a failure; Error Message then says why."
+      />
+            <property
+        name="errorMessage"
+        type="String"
+        label="Error Message"
+        role="outputOnly"
+        description="Why the document could not be generated. Blank on success."
+      />
+        </targetConfig>
+    </targetConfigs>
+</LightningComponentBundle>

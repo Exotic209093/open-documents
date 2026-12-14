@@ -11,6 +11,7 @@ Recipes 1 and 3 come with example metadata in [`samples/flows/`](../samples/flow
 | File in `samples/flows/`                                                 | What it is                                                                         |
 | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
 | `flows/OD_Generate_On_Closed_Won.flow-meta.xml`                          | Recipe 1: generates the quote when an opportunity becomes Closed Won               |
+| `flows/OD_Generate_Quote_Screen.flow-meta.xml`                           | Screen flow: generates the quote in the browser and shows the File Id              |
 | `flows/OD_Quote_Approval_Submit.flow-meta.xml`                           | Recipe 3: generates the draft quote and submits the opportunity for approval       |
 | `flows/OD_Quote_Approval_Send.flow-meta.xml`                             | Recipe 3: emails the quote to the primary contact once it is approved              |
 | `approvalProcesses/Opportunity.OD_Quote_Review.approvalProcess-meta.xml` | Recipe 3: one-step approval by the opportunity owner's manager                     |

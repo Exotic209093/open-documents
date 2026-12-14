@@ -113,6 +113,40 @@ The **Generate Document** component can also sit on the page. It shows the templ
 
 The app ships record pages for Account, Contact, Opportunity and Case (`OD_*_Record_Page`). They apply inside the Open Documents app only.
 
+### The screen flow component
+
+Use **Generate Document** as a component on a flow screen for guided processes, such as "collect the details, then produce the contract". Unlike the **Generate Document** action, which renders on the server (native or hosted), the component renders in the user's browser with the same engine as the button: modern CSS, QR codes and barcodes, and Word output without a hosted renderer. If the engine cannot load, it falls back to the native renderer, as the button does.
+
+| Input                  | What to set                                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Record ID              | Required. The record to merge, usually `{!recordId}`. The file is saved to its Files                           |
+| Template Name          | Optional. The template or pack to use, for example `Opportunity Quote`. Hides the picker                       |
+| Template ID            | Optional. The same by Id; used instead of Template Name when both are set                                      |
+| Format                 | Optional. `PDF` or `DOCX`. Replaces the template's format and hides the format choice                          |
+| Generate Automatically | Optional. `{!$GlobalConstant.True}` generates as soon as the screen opens. Otherwise the user presses Generate |
+
+Leave Template Name and Template ID blank to let the user pick from the templates for the record's object. Outputs, for later elements (tick **Manually assign variables** or use the component's automatic output):
+
+| Output                           | Value                                                                     |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| File ID (ContentDocument)        | The saved File, for example to pass to an e-signature action              |
+| File Version ID (ContentVersion) | The file version                                                          |
+| Generation ID                    | The Document Generation log row; use it with **Email Generated Document** |
+| Success                          | True once the file is saved                                               |
+| Error Message                    | Why it failed, when Success is false                                      |
+
+The user can't press Next while the document is being generated. If generation fails, Next still works and Success is false, so add a Decision on Success after the screen. With Generate Automatically on, going back to the screen generates another file, so turn off **Previous** on the screens that follow.
+
+Example: a screen flow on Opportunity that generates the sample quote and shows the File Id. [`samples/flows/flows/OD_Generate_Quote_Screen.flow-meta.xml`](../samples/flows/flows/OD_Generate_Quote_Screen.flow-meta.xml) is this flow; deploy it as described in the [Flow recipes](recipes.md).
+
+1. Setup, **Flows**, **New Flow**, **Screen Flow**.
+2. **New Resource**: Variable `recordId`, Text, **Available for input**.
+3. Add a **Screen** (Generate Quote). Drag **Generate Document** onto it. Set **Record ID** to `{!recordId}`, **Template Name** to `Opportunity Quote` and **Generate Automatically** to `{!$GlobalConstant.True}`.
+4. Add a second **Screen** (Quote Generated) with a **Display Text**: `File Id: {!Generate_Quote.contentDocumentId}` (use your component's API name), plus Success and Error Message if you like. Turn off **Previous** on this screen.
+5. Save and **Activate**. Add the flow to the Opportunity record page (**Flow** component, pass the record Id into `recordId`) or create a quick action of type **Flow**.
+
+Opening it on an opportunity renders the quote in the browser, saves it to the opportunity's Files, and the second screen shows the File Id (`069…`).
+
 ## Branding
 
 Documents pick up your company colours and logo in two layers. Templates reach them with `{{$Brand.PrimaryColor}}`, `{{$Brand.TextColor}}`, `{{$Brand.LogoUrl}}` and `{{$Brand.CompanyName}}`.

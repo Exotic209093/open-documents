@@ -61,14 +61,30 @@ function freshSteps() {
 export default class OdGenerateDocument extends NavigationMixin(
   LightningElement
 ) {
-  /** "card" on record pages (set by the App Builder default). Blank in the quick action. */
+  /** "card" on record pages (set by the App Builder default). Blank in the quick action. "flow" in screen flows. */
   @api variant;
   @api objectApiName;
+  /** Preselects a template or pack by Id and hides the picker (screen flows). Wins over templateName. */
+  @api templateId;
+  /** Preselects a template or pack by name, ignoring case (screen flows). */
+  @api templateName;
+  /** PDF or DOCX: replaces the template's output format and hides the format choice. */
+  @api defaultFormat;
+  /** Generate as soon as the template is ready, once. */
+  @api autoGenerate = false;
+
+  /** True while merging or generating; screen flows block Next until it is false. */
+  @api
+  get busy() {
+    return this.running || this.preparing;
+  }
 
   templates = [];
   packs = [];
   templatesLoaded = false;
   templatesError;
+  /** Set when templateId or templateName matches nothing the record can use. */
+  presetError;
   selectedTemplateId;
   /** PDF or DOCX; defaults to the template's output format. Packs are always PDF. */
   format = "PDF";
@@ -112,6 +128,7 @@ export default class OdGenerateDocument extends NavigationMixin(
   _completed = false;
   _enginePromise;
   _engineTicker;
+  _autoStarted = false;
 
   @api
   get recordId() {
@@ -200,6 +217,7 @@ export default class OdGenerateDocument extends NavigationMixin(
   async loadTemplates() {
     this.templatesLoaded = false;
     this.templatesError = null;
+    this.presetError = null;
     const recordId = this._recordId;
     // Packs are optional: a failure there must not hide the templates.
     const packsPromise = Promise.resolve()
@@ -218,9 +236,58 @@ export default class OdGenerateDocument extends NavigationMixin(
       this.templatesError = reduceError(error);
     }
     this.templatesLoaded = true;
+    if (this.templatesError) {
+      this.reportFailure(
+        `Templates could not be loaded: ${this.templatesError}`,
+        null
+      );
+      return;
+    }
+    if (this.hasPreset) {
+      const id = this.findPreset();
+      if (id) {
+        this.selectTemplate(id);
+      } else {
+        this.presetError = `The template "${this.templateId || this.templateName}" is not available for this record. Check that it is active, published, made for this object and that you may use it.`;
+        this.reportFailure(this.presetError, null);
+      }
+      return;
+    }
     if (this.templates.length === 1 && !this.packs.length) {
       this.selectTemplate(this.templates[0].id);
     }
+  }
+
+  get hasPreset() {
+    return !!(this.templateId || this.templateName);
+  }
+
+  /** The Id of the preset template or pack, or null when the record can't use it. */
+  findPreset() {
+    const all = [...this.templates, ...this.packs];
+    if (this.templateId) {
+      // Accept 15- and 18-character Ids.
+      const wanted = String(this.templateId).slice(0, 15);
+      const hit = all.find((t) => String(t.id).slice(0, 15) === wanted);
+      return hit ? hit.id : null;
+    }
+    const name = String(this.templateName).trim().toLowerCase();
+    const hit = all.find(
+      (t) =>
+        String(t.name || "")
+          .trim()
+          .toLowerCase() === name
+    );
+    return hit ? hit.id : null;
+  }
+
+  /** Tells a wrapper (the screen flow component) that this run failed. */
+  reportFailure(message, generationId) {
+    this.dispatchEvent(
+      new CustomEvent("failed", {
+        detail: { message, generationId: generationId || null }
+      })
+    );
   }
 
   handleTemplateChange(event) {
@@ -281,7 +348,9 @@ export default class OdGenerateDocument extends NavigationMixin(
       const template = this.templates.find((t) => t.id === templateId);
       this.format = pack
         ? "PDF"
-        : normalizeFormat(template && template.outputFormat);
+        : normalizeFormat(
+            this.defaultFormat || (template && template.outputFormat)
+          );
     }
     this.selectedTemplateId = templateId;
     this.preparing = true;
@@ -315,6 +384,10 @@ export default class OdGenerateDocument extends NavigationMixin(
       );
       this.preparing = false;
       this.renderPreview();
+      if (this.autoGenerate && !this._autoStarted) {
+        this._autoStarted = true;
+        this.handleGenerate();
+      }
     } catch (error) {
       if (seq !== this._prepareSeq) {
         return;
@@ -323,6 +396,10 @@ export default class OdGenerateDocument extends NavigationMixin(
       this.setStep("merge", "error");
       this.odState = "error";
       this.preparing = false;
+      this.reportFailure(
+        `The record data could not be merged: ${this.prepareError}`,
+        null
+      );
     }
   }
 
@@ -522,6 +599,7 @@ export default class OdGenerateDocument extends NavigationMixin(
       this._completed = true;
       this.odState = "error";
       this.running = false;
+      this.reportFailure(message, prepared.generationId);
     };
     if (this.engineState !== "ready") {
       stop(
@@ -659,6 +737,7 @@ export default class OdGenerateDocument extends NavigationMixin(
       this._completed = true;
       this.odState = "error";
       this.running = false;
+      this.reportFailure(this.generateError, prepared.generationId);
     }
   }
 
@@ -698,6 +777,7 @@ export default class OdGenerateDocument extends NavigationMixin(
       this.generateError = `The document could not be generated: ${reduceError(error)}`;
       this.odState = "error";
       this.running = false;
+      this.reportFailure(this.generateError, null);
     }
   }
 
@@ -722,6 +802,17 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.odState = "done";
     this.running = false;
     this.dispatchEvent(new RefreshEvent());
+    this.dispatchEvent(
+      new CustomEvent("generated", {
+        detail: {
+          generationId: this.result.generationId || null,
+          contentDocumentId: this.result.contentDocumentId || null,
+          contentVersionId: this.result.contentVersionId || null,
+          renderer: this.renderer,
+          format: this.result.format
+        }
+      })
+    );
   }
 
   setStep(key, status, ms) {
@@ -770,18 +861,32 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   // ---------- view getters ----------
 
+  get isFlow() {
+    return this.variant === "flow";
+  }
+
   get isAction() {
-    return this.variant !== "card";
+    return this.variant !== "card" && !this.isFlow;
+  }
+
+  /** The screen flow shows its own header, so the flow layout has none. */
+  get showHeader() {
+    return !this.isFlow;
   }
 
   get rootClass() {
+    if (this.isFlow) {
+      return "od-root od-root_flow";
+    }
     return this.isAction
       ? "od-root od-root_action slds-p-around_medium"
       : "od-root slds-card";
   }
 
   get bodyClass() {
-    return this.isAction ? "" : "slds-card__body slds-card__body_inner";
+    return this.isAction || this.isFlow
+      ? ""
+      : "slds-card__body slds-card__body_inner";
   }
 
   get isLoadingTemplates() {
@@ -794,8 +899,24 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   get isEmpty() {
     return (
-      this.templatesLoaded && !this.templatesError && !this.templates.length
+      this.templatesLoaded &&
+      !this.templatesError &&
+      !this.presetError &&
+      !this.templates.length
     );
+  }
+
+  /** A preset template (screen flows) replaces the picker. */
+  get showPicker() {
+    return !this.hasPreset;
+  }
+
+  get presetLabel() {
+    const t = this.selectedTemplate;
+    if (!t) {
+      return "";
+    }
+    return this.isPack(t.id) ? `Pack: ${t.name}` : t.name;
   }
 
   get hasTemplates() {
@@ -835,6 +956,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     return (
       !!this.selectedTemplateId &&
       !this.isPackSelected &&
+      !this.defaultFormat &&
       !this.prepareError &&
       !this.result
     );
@@ -858,6 +980,9 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   get footerClass() {
+    if (this.isFlow) {
+      return "od-footer slds-m-top_small slds-text-align_right";
+    }
     return this.isAction
       ? "od-footer od-footer_action slds-m-top_medium slds-p-top_small slds-text-align_right"
       : "od-footer slds-card__footer slds-text-align_right";
