@@ -53,6 +53,38 @@ export function normalizeTemplate(t, fallbackId) {
   };
 }
 
+/**
+ * ValidationResult.warnings as objects ({ message, line, column, source, feature, severity,
+ * count }); plain strings are accepted too.
+ * @param {Array<object|string>} list
+ */
+export function normalizeWarnings(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((w) => w)
+    .map((w) => {
+      if (typeof w === "string") {
+        return { message: w, severity: "warning", source: "html" };
+      }
+      return {
+        ...w,
+        source: w.source === "css" ? "css" : "html",
+        severity: w.severity === "info" ? "info" : "warning"
+      };
+    });
+}
+
+/**
+ * Text for one warning in the summary under the editor tabs.
+ * @param {object} w normalised warning
+ */
+function warningText(w) {
+  const where = w.line
+    ? `Line ${w.line}, column ${w.column || 1}${w.source === "css" ? " of the CSS" : ""}: `
+    : "";
+  const more = w.count > 1 ? ` (${w.count} places)` : "";
+  return `${where}${w.message}${more}`;
+}
+
 export default class OdTemplateStudio extends LightningElement {
   templateId;
   template;
@@ -86,6 +118,7 @@ export default class OdTemplateStudio extends LightningElement {
   _savePromise;
   _validateSeq = 0;
   _pendingInsert;
+  _pendingJump;
   _loadSeq = 0;
 
   @wire(CurrentPageReference)
@@ -124,6 +157,14 @@ export default class OdTemplateStudio extends LightningElement {
       const snippet = this._pendingInsert;
       this._pendingInsert = null;
       this.insertInto(this.activeTab, snippet);
+    }
+    if (this._pendingJump) {
+      const { tab, line, column } = this._pendingJump;
+      const editor = tab === "css" ? this.refs.css : this.refs.code;
+      if (editor && this.activeTab === tab) {
+        this._pendingJump = null;
+        editor.jumpTo(line, column);
+      }
     }
   }
 
@@ -225,6 +266,7 @@ export default class OdTemplateStudio extends LightningElement {
     }
     this.css = event.detail.value;
     this.markDirty();
+    this.scheduleValidate();
   }
 
   markDirty() {
@@ -304,12 +346,16 @@ export default class OdTemplateStudio extends LightningElement {
     clearTimeout(this._validateTimer);
     const seq = ++this._validateSeq;
     try {
-      const res = await validate({ bodyHtml: this.bodyHtml });
+      const res = await validate({
+        bodyHtml: this.bodyHtml,
+        css: this.css,
+        templateId: this.templateId
+      });
       if (seq !== this._validateSeq) {
         return;
       }
       this.errors = (res && res.errors) || [];
-      this.validationWarnings = (res && res.warnings) || [];
+      this.validationWarnings = normalizeWarnings(res && res.warnings);
     } catch {
       // Validation is advisory here; publish validates again on the server.
       if (seq === this._validateSeq) {
@@ -351,6 +397,9 @@ export default class OdTemplateStudio extends LightningElement {
 
   handleTabActive(event) {
     const value = event.target.value;
+    if (this._pendingJump && this._pendingJump.tab !== value) {
+      this._pendingJump = null;
+    }
     this.activeTab = value;
     if (EDITOR_TABS.has(value)) {
       this.mode = value;
@@ -380,6 +429,8 @@ export default class OdTemplateStudio extends LightningElement {
       orientation: s.orientation,
       marginMm: s.marginMm
     };
+    // The preferred renderer sets the severity of native renderer warnings.
+    this.validateNow();
     const list = this.refs.list;
     if (list) {
       list.refresh();
@@ -665,10 +716,54 @@ export default class OdTemplateStudio extends LightningElement {
   }
 
   get validationWarningItems() {
-    return this.validationWarnings.map((text, index) => ({
-      key: `v${index}`,
-      text
-    }));
+    return this.validationWarnings.map((w, index) => {
+      const info = w.severity === "info";
+      return {
+        key: `v${index}`,
+        text: warningText(w),
+        located: !!w.line,
+        source: w.source,
+        line: w.line,
+        column: w.column || 1,
+        icon: info ? "utility:info" : "utility:warning",
+        variant: info ? "" : "warning",
+        alt: info ? "Note" : "Warning"
+      };
+    });
+  }
+
+  get htmlWarnings() {
+    return this.validationWarnings.filter((w) => w.source === "html");
+  }
+
+  get cssWarnings() {
+    return this.validationWarnings.filter((w) => w.source === "css");
+  }
+
+  /** Some warnings are downgraded: the template normally renders in the browser or hosted. */
+  get hasNativeInfo() {
+    return this.validationWarnings.some((w) => w.severity === "info");
+  }
+
+  /** Opens the editor that holds the warning and moves the caret to it. */
+  handleWarningJump(event) {
+    const { source, line, column } = event.currentTarget.dataset;
+    const tab = source === "css" ? "css" : "code";
+    const target = { tab, line: Number(line), column: Number(column) };
+    const editor = tab === "css" ? this.refs.css : this.refs.code;
+    if (this.activeTab === tab && editor) {
+      // The tab is already open, so nothing re-renders: jump now and drop
+      // any older jump so a later render cannot move the caret back.
+      this._pendingJump = null;
+      editor.jumpTo(target.line, target.column);
+      return;
+    }
+    this.activeTab = tab;
+    if (tab === "code") {
+      this.mode = "code";
+    }
+    // The editor's tab opens on the next render; renderedCallback jumps then.
+    this._pendingJump = target;
   }
 
   get versionRows() {

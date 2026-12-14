@@ -53,6 +53,7 @@ Rules:
 
 - A missing or inaccessible field renders as blank and adds a warning to the merge result. It never throws.
 - Unknown helpers and unbalanced blocks are template errors, reported with line and column at save time (`ODTemplateCompiler.validate`).
+- CSS and helpers the native renderer cannot draw (flexbox, grid, CSS variables, `{{qr}}` and others) are warnings, not errors, also with line and column (`ODTemplateController.validate`; see [Native renderer warnings](#native-renderer-warnings)).
 - The engine compiles a template once into a node list and caches it per version (`Platform.Cache` org partition if available, else static map).
 - HTML-escape `& < > " '` on every `{{ }}` output.
 
@@ -223,7 +224,7 @@ Server-side generation uses the hosted renderer when `Document_Settings__mdt.Hos
 @AuraEnabled public static Id saveDraft(Id templateId, String bodyHtml, String css); // creates or updates the Draft version
 @AuraEnabled public static Id publish(Id versionId);                            // validates, sets Published, archives previous, sets Active_Version__c, caches query plan
 @AuraEnabled public static Id createTemplate(String name, String rootObject, String pageSize, String orientation);
-@AuraEnabled public static ValidationResult validate(String bodyHtml);          // errors with line/col, warnings
+@AuraEnabled public static ValidationResult validate(String bodyHtml, String css, Id templateId); // errors and warnings with line/col; css and templateId optional
 @AuraEnabled(cacheable=true) public static List<FieldNode> describeFields(String objectApiName); // fields, parent relationships (lazy), child relationships
 // objectApiName may be a path: 'Opportunity.Account.Owner' (lookups add a prefix to `path`: Account.Owner.Email) or
 // 'Opportunity.OpportunityLineItems' (a child relationship starts a loop context: paths restart, e.g. Quantity).
@@ -239,7 +240,7 @@ Shapes (all `@AuraEnabled` fields):
 - `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, requiredPermission`
 - `TemplateDetail`: `template` (all `Document_Template__c` fields above, as a map or inner class, plus `locked`, `requiredPermission`, `canEdit` and `canManageLocked`; see Template access control), `draft` (`id, versionNumber, bodyHtml, css`; when there is no Draft version, the latest version's `bodyHtml` and `css` with `id` null, so the editor always opens on the current content; null only for a template with no versions), `versions` (list of `id, versionNumber, status, publishedDate`)
 - `FieldNode`: `apiName, label, type` (`string`, `currency`, `date`, `reference`, `child`, …), `path` (full merge path), `referenceTo` (object for lookups), `relationshipName` (lookups and children), `isChild`
-- `ValidationResult`: `valid`, `errors` (`message, line, column`), `warnings` (strings)
+- `ValidationResult`: `valid`, `errors` (`message, line, column`), `warnings` (list of `ODNativeCompat.Warning`: `message, line, column, source, feature, severity, count`; see [Native renderer warnings](#native-renderer-warnings))
 - `RecordOption`: `id, name`
 - `TemplateOption`: `id, name, description, preferredRenderer, pageSize, orientation, outputFormat` (`PDF` or `DOCX`; the Generate card's default format)
 - `PrepareResult`: `generationId`, `merge` (`MergeResult`)
@@ -248,6 +249,43 @@ Shapes (all `@AuraEnabled` fields):
 - `Metrics`: `orgName` (`UserInfo.getOrganizationName()`, for the odHome heading), `days` (30), `total`, `counts` (list of `CountRow`), `averageMs`, `p50Ms`, `p95Ms`, `sampled` (percentiles from the latest 10,000 rows only), `slowest` (top 5 `GenerationRow` by `durationMs`)
 - `CountRow`: `renderer`, `status` (picklist API values), `count`; one row per renderer and status pair
 - `InstallResult`: `created`, `createdNames`, `skipped`
+
+### Native renderer warnings
+
+`ODTemplateController.validate` reports constructs the native renderer (`Blob.toPdf`, CSS 2.1) cannot draw. They are warnings, never errors: saving and publishing still work, and the in-browser and hosted renderers draw them. `ODNativeCompat.check(bodyHtml, css, severity)` does the scan.
+
+`ODNativeCompat.Warning` fields (all `@AuraEnabled`):
+
+- `message`: what the native renderer does and what to use instead.
+- `line`, `column`: 1-based position of the first occurrence, in the template HTML or the CSS. Null for warnings about the whole template (length).
+- `source`: `html` (the template body, including `style` attributes and `<style>` blocks) or `css` (the template's CSS field).
+- `feature`: stable key, one of the table below, or `size` (body over 131,072 characters).
+- `severity`: `warning`, or `info` when the template is unlikely to reach the native renderer (below).
+- `count`: occurrences in that source. Each feature is reported once per source, at its first occurrence.
+
+Only CSS is scanned: `style="…"` attributes and `<style>` blocks in the body, and the CSS field. Text, HTML comments, merge-tag comments and CSS comments are skipped. Each feature below was checked against `Blob.toPdf` in a Developer Edition scratch org (December 2026); the native renderer ignored the declaration or selector.
+
+| `feature`       | Detected                                                                            | Native result                                    |
+| --------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `flexbox`       | `display: flex`, `inline-flex` (also `-webkit-` / `-ms-` prefixed)                  | Items stack as blocks                            |
+| `grid`          | `display: grid`, `inline-grid`                                                      | Items stack as blocks                            |
+| `css-variables` | `var(--…)`, custom property declarations `--name: …`                                | Declaration dropped                              |
+| `css-math`      | `calc()`, `min()`, `max()`, `clamp()`                                               | Declaration dropped                              |
+| `units`         | `rem`, `vh`, `vw`, `vmin`, `vmax`                                                   | Declaration dropped                              |
+| `alpha-colour`  | `rgba()`, `hsl()`, `hsla()`, 8-digit hex colours                                    | Declaration dropped (`rgb()` and `#rrggbb` work) |
+| `gradient`      | `linear-gradient()`, `radial-gradient()`, `conic-gradient()` and `repeating-` forms | No background                                    |
+| `transform`     | `transform` (also prefixed)                                                         | Not rotated, scaled or moved                     |
+| `shadow`        | `box-shadow`, `text-shadow`                                                         | No shadow                                        |
+| `opacity`       | `opacity`                                                                           | Fully opaque                                     |
+| `filter`        | `filter`                                                                            | No filter                                        |
+| `border-radius` | `border-radius` and the four corner properties                                      | Square corners                                   |
+| `multi-column`  | `columns`, `column-count`, `column-width`                                           | One column                                       |
+| `css3-selector` | `:nth-child()`, `:nth-of-type()`, `:first-of-type`, `:last-child`, `:not()`         | Rule never matches (`:first-child` and `+` work) |
+| `qr`, `barcode` | `{{qr …}}`, `{{barcode …}}` (located at the helper name)                            | Left out, with a warning at generation           |
+
+Severity and `Preferred_Renderer__c`: **Decided** (December 2026): warnings are downgraded, never suppressed, because no setting rules native out completely (the Generate button falls back to native when the in-browser engine fails, and a request can ask for `Native`). `severity` is `warning` when server-side generation would use native by default, that is when `Preferred_Renderer__c` is `Native` or the hosted renderer is not configured (`ODSettings.hostedRendererConfigured()`). Otherwise (`Auto`, `In_Browser` or `Hosted` with a hosted renderer configured) it is `info`. Without a `templateId`, the template is treated as `Auto`.
+
+Template Studio shows the warnings under the editor tabs; HTML warnings also appear under the Code editor and CSS warnings under the CSS editor, and each located warning jumps to its line and column. `info` warnings use the info icon and say the template normally renders elsewhere.
 
 ## Lightning web components
 

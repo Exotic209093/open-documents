@@ -13,7 +13,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.od-error {
+.od-error,
+.od-warning {
   text-align: left;
   white-space: normal;
 }

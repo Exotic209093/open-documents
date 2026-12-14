@@ -287,20 +287,29 @@ private class ODTemplateControllerTest {
   static void validateReportsErrorsAndWarnings() {
     System.runAs(ODTestFactory.adminUser()) {
       ODTemplateController.ValidationResult ok = ODTemplateController.validate(
-        '{{Name}} {{qr Id}}'
+        '{{Name}} {{qr Id}}',
+        null,
+        null
       );
       Assert.isTrue(ok.valid);
-      Assert.isTrue(ok.warnings[0].contains('QR codes'));
+      Assert.isTrue(ok.warnings[0].message.contains('QR codes'));
+      Assert.areEqual(1, ok.warnings[0].line);
+      Assert.areEqual(12, ok.warnings[0].column);
       ODTemplateController.ValidationResult bad = ODTemplateController.validate(
-        'ok\n {{#each}}'
+        'ok\n {{#each}}',
+        null,
+        null
       );
       Assert.isFalse(bad.valid);
       Assert.areEqual(2, bad.errors[0].line);
       Assert.areEqual(2, bad.errors[0].column);
       ODTemplateController.ValidationResult tooLong = ODTemplateController.validate(
-        'x'.repeat(131073)
+        'x'.repeat(131073),
+        null,
+        null
       );
       Assert.isFalse(tooLong.valid);
+      Assert.areEqual('size', tooLong.warnings[0].feature);
     }
   }
 
@@ -484,14 +493,76 @@ private class ODTemplateControllerTest {
   }
 
   @IsTest
+  static void validateWarnsAboutCssTheNativeRendererCannotDraw() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.draftTemplate(
+        'Native CSS',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODSettings.testOverride = new Document_Settings__mdt(
+        Hosted_Renderer_Enabled__c = true,
+        Named_Credential__c = 'OD_Hosted'
+      );
+      String body = '<p>{{Name}}</p>\n<div style="display: flex">x</div>';
+      String css = 'h1 { color: red; }\n.a { color: var(--brand); }';
+
+      // Auto with a hosted renderer: native is only a fallback, so the warnings are info.
+      ODTemplateController.ValidationResult auto = ODTemplateController.validate(
+        body,
+        css,
+        t.Id
+      );
+      Assert.isTrue(auto.valid);
+      Assert.areEqual(2, auto.warnings.size(), String.valueOf(auto.warnings));
+      ODNativeCompat.Warning flex = auto.warnings[0];
+      Assert.areEqual('flexbox', flex.feature);
+      Assert.areEqual('html', flex.source);
+      Assert.areEqual(2, flex.line);
+      Assert.areEqual(22, flex.column);
+      Assert.areEqual('info', flex.severity);
+      ODNativeCompat.Warning vars = auto.warnings[1];
+      Assert.areEqual('css-variables', vars.feature);
+      Assert.areEqual('css', vars.source);
+      Assert.areEqual(2, vars.line);
+      Assert.areEqual(13, vars.column);
+
+      // A template that prefers Native gets full warnings.
+      update new Document_Template__c(
+        Id = t.Id,
+        Preferred_Renderer__c = 'Native'
+      );
+      ODTemplateController.ValidationResult nat = ODTemplateController.validate(
+        body,
+        css,
+        t.Id
+      );
+      Assert.areEqual('warning', nat.warnings[0].severity);
+      Assert.areEqual('warning', nat.warnings[1].severity);
+
+      // Without a template, severity follows the hosted setting alone.
+      ODSettings.testOverride = new Document_Settings__mdt(
+        Hosted_Renderer_Enabled__c = false
+      );
+      Assert.areEqual(
+        'warning',
+        ODTemplateController.validate(body, null, null).warnings[0].severity
+      );
+    }
+  }
+
+  @IsTest
   static void validateWarnsAboutBarcodes() {
     System.runAs(ODTestFactory.adminUser()) {
       ODTemplateController.ValidationResult r = ODTemplateController.validate(
-        '{{barcode Name}}'
+        '{{barcode Name}}',
+        null,
+        null
       );
       Assert.isTrue(r.valid);
+      Assert.areEqual('barcode', r.warnings[0].feature);
       Assert.isTrue(
-        String.join(r.warnings, ' ').contains('Barcodes'),
+        r.warnings[0].message.contains('Barcodes'),
         String.valueOf(r.warnings)
       );
     }

@@ -179,16 +179,19 @@
                   read-only={readOnly}
                   value={bodyHtml}
                   errors={errors}
+                  warnings={htmlWarnings}
                   onedit={handleBodyChange}
                 ></c-od-studio-code-editor>
               </lightning-tab>
               <lightning-tab label="CSS" value="css" onactive={handleTabActive}>
                 <c-od-studio-code-editor
                   class="od-css-editor"
+                  lwc:ref="css"
                   label="Template CSS"
                   language="css"
                   read-only={readOnly}
                   value={css}
+                  warnings={cssWarnings}
                   onedit={handleCssChange}
                 ></c-od-studio-code-editor>
               </lightning-tab>
@@ -248,13 +251,51 @@
               </lightning-tab>
             </lightning-tabset>
             <template lwc:if={hasValidationWarnings}>
-              <ul
-                class="od-validation-warnings slds-list_dotted slds-text-body_small slds-m-top_x-small"
+              <div
+                class="od-validation-warnings slds-text-body_small slds-m-top_x-small"
               >
-                <template for:each={validationWarningItems} for:item="w">
-                  <li key={w.key}>{w.text}</li>
+                <template lwc:if={hasNativeInfo}>
+                  <p class="od-native-info slds-text-color_weak">
+                    This template normally renders in the browser or with the
+                    hosted renderer, so the native renderer notes below matter
+                    only if it falls back to the native renderer.
+                  </p>
                 </template>
-              </ul>
+                <ul>
+                  <template for:each={validationWarningItems} for:item="w">
+                    <li key={w.key} class="od-validation-warning">
+                      <template lwc:if={w.located}>
+                        <button
+                          class="slds-button od-warning-jump"
+                          data-source={w.source}
+                          data-line={w.line}
+                          data-column={w.column}
+                          onclick={handleWarningJump}
+                        >
+                          <lightning-icon
+                            class="slds-m-right_xx-small"
+                            icon-name={w.icon}
+                            variant={w.variant}
+                            size="xx-small"
+                            alternative-text={w.alt}
+                          ></lightning-icon>
+                          {w.text}
+                        </button>
+                      </template>
+                      <template lwc:else>
+                        <lightning-icon
+                          class="slds-m-right_xx-small"
+                          icon-name={w.icon}
+                          variant={w.variant}
+                          size="xx-small"
+                          alternative-text={w.alt}
+                        ></lightning-icon>
+                        {w.text}
+                      </template>
+                    </li>
+                  </template>
+                </ul>
+              </div>
             </template>
           </template>
         </div>
