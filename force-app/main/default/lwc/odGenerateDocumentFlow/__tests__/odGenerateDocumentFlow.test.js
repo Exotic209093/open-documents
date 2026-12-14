@@ -55,6 +55,7 @@ jest.mock(
     renderSvgPages: jest.fn(),
     renderPngPages: jest.fn(),
     engineInfo: jest.fn(),
+    engineStarted: jest.fn(),
     uploadPdf: jest.fn(),
     toBase64: jest.fn()
   }),
