@@ -128,6 +128,7 @@ public with sharing class ODGenerateController {
       if (recordId == null) {
         return new List<TemplateOption>();
       }
+      ODTemplateAccess.checkCanGenerate();
       String objectName = String.valueOf(recordId.getSObjectType());
       List<TemplateOption> out = new List<TemplateOption>();
       for (Document_Template__c t : [
@@ -895,6 +896,7 @@ public with sharing class ODGenerateController {
   }
 
   private static Document_Template__c activeTemplate(Id templateId) {
+    ODTemplateAccess.checkCanGenerate();
     List<Document_Template__c> ts = [
       SELECT Id, Name, Active__c, Active_Version__c, Required_Permission__c
       FROM Document_Template__c
@@ -927,6 +929,7 @@ public with sharing class ODGenerateController {
   }
 
   private static Document_Generation__c loadGeneration(Id generationId) {
+    ODTemplateAccess.checkCanGenerate();
     List<Document_Generation__c> gs = [
       SELECT
         Id,

@@ -65,7 +65,13 @@ All Apex that the UI or automation calls is declared `with sharing` and enforces
 - **Merge output is escaped.** Every `{{ }}` output is HTML-escaped. Triple braces (`{{{ }}}`) pass through the merge engine's sanitiser (no `<script>`, no `on*` attributes, no `javascript:` URLs).
 - **Permission sets.** `Open_Documents_Admin` and `Open_Documents_User` list every Apex class and every field the UI uses. The package grants nothing through profiles.
 - **Apex REST.** `ODGenerateRest` is `global with sharing`, needs an authenticated user, and runs the same user-mode merge. It exposes no data other than the generated file's download link.
-- **Tests.** Apex tests run as a generated user that holds the permission set (`ODTestFactory`), so CRUD and FLS paths are exercised, not bypassed.
+- **Users without a permission set** get a readable refusal (`You don't have access to Open Documents. Ask your Salesforce admin to assign you the Open Documents User permission set.`) from the Generate card, packs, REST, the Flow and Agentforce action and batches, through `ODTemplateAccess.checkCanGenerate()`, instead of a raw query or DML error.
+- **Tests.** Most Apex tests run as a generated user holding **Open Documents Admin**, which has View All and Modify All, so they cannot show a missing grant or a sharing leak on their own. The evidence for this section is `ODPermissionMatrixTest`, which runs the entry points as real users:
+  - as **Open Documents User**: the in-browser path (`prepare`, `complete`, `completeUploaded`, `fail`), `generateNative`, email (`getEmailDefaults`, `emailDocument`), packs (`getPacks`, `preparePack`), `ODGenerateDocumentAction`, `ODGenerateRest` and `ODBatchGenerate` all succeed, and the User can read every Open Documents field;
+  - with two **Open Documents Users**: `getHistory` and `getMetrics` return only each user's own Private generations, and `complete`, `completeUploaded`, `fail`, `getEmailDefaults` and `emailDocument` on the other user's generation fail with `Generation not found, or you don't have access to it.`;
+  - as a Standard User with no Open Documents permission set: `getTemplates`, `prepare`, `preparePack`, `generateNative` and `ODGenerateDocumentAction` return the readable refusal above and log nothing;
+  - as **Open Documents User**: `ODTemplateController.saveDraft` and `publish` fail and the template is unchanged;
+  - the permission sets themselves (through `SetupEntityAccess`, because `System.runAs` does not enforce Apex class access): every entry point class is granted to **Open Documents User**, and `ODTemplateController`, `ODSetupController` and `ODSampleInstaller` only to **Open Documents Admin**.
 
 ## 3. Sharing model
 

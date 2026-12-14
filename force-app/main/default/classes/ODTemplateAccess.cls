@@ -32,6 +32,27 @@ public with sharing class ODTemplateAccess {
     return ok;
   }
 
+  // ------------------------------------------------------------------ app access
+
+  public static final String NO_APP_ACCESS_MESSAGE = 'You don\'t have access to Open Documents. Ask your Salesforce admin to assign you the Open Documents User permission set.';
+
+  /**
+   * True when the user can read templates and their versions and create generation log rows,
+   * which is what the Open Documents User permission set grants.
+   */
+  public static Boolean canGenerate() {
+    return Schema.SObjectType.Document_Template__c.isAccessible() &&
+      Schema.SObjectType.Document_Template_Version__c.isAccessible() &&
+      Schema.SObjectType.Document_Generation__c.isCreateable();
+  }
+
+  /** Throws ODException with NO_APP_ACCESS_MESSAGE when the user can't generate (see canGenerate). */
+  public static void checkCanGenerate() {
+    if (!canGenerate()) {
+      throw new ODException(NO_APP_ACCESS_MESSAGE);
+    }
+  }
+
   // ------------------------------------------------------------------ locked templates
 
   public static Boolean canManageLocked() {
