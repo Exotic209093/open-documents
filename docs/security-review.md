@@ -50,6 +50,8 @@ The page uses `{!JSENCODE($Api.Session_ID)}` as the Bearer token for that call. 
 
 This is the same pattern Salesforce documents for large file uploads from Lightning. It is only needed above 3 MB. Documents below that size use `ODGenerateController.complete` and never touch the bridge.
 
+The bridge also reads Salesforce Files for `{{image}}` pictures (message `od-fetch`). A Lightning page cannot read `/sfc/servlet.shepherd/version/download/<id>` itself, because the servlet redirects to the org's file domain, so the renderer asks the bridge, which calls `GET /services/data/v68.0/sobjects/ContentVersion/<id>/VersionData` with the same session. Only Ids that match `^068[a-zA-Z0-9]{12}([a-zA-Z0-9]{3})?$` (ContentVersion) are requested, at most 100 per message; anything else is answered with an error and not requested. The REST API applies the user's own sharing, so the page returns only Files the user can already open, and it sends the bytes only to the Lightning origin that asked.
+
 ### The browser extension
 
 The Open Documents Companion browser extension (`extension/`) is a **separate, optional product**. It is not part of the Salesforce package and it is not in the security review scope. It is for template authors, makes images, and uploads them as Files with the user's own session. See [extension.md](extension.md) for its permissions and privacy table. Nothing in the package depends on it.

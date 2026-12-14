@@ -353,7 +353,7 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 
 ### Timing markup (benchmark contract)
 
-`odGenerateDocument` renders each step of its timeline as an element with `data-step` (`merge`, `render`, `save`, `total`) and `data-ms` (integer milliseconds, set when the step finishes), plus `data-status` (`pending`, `running`, `done`, `error`). On success the component root gets `data-od-state="done"` (`"error"` on failure) and `data-renderer` (`In_Browser` or `Native`) and `data-pages`. The root also carries `data-format` (`PDF` or `DOCX`) and, once the e-mail composer opens, `data-email` (`open`, then `sent`). For a pack, each part is a row with `data-part` (1-based), `data-ms` and `data-status` under the timeline; the `render` step's `data-ms` is the sum of the part renders plus the join. `scripts/bench/bench-browser.mjs` reads these attributes.
+`odGenerateDocument` renders each step of its timeline as an element with `data-step` (`merge`, `render`, `save`, `total`) and `data-ms` (integer milliseconds, set when the step finishes), plus `data-status` (`pending`, `running`, `done`, `error`). On success the component root gets `data-od-state="done"` (`"error"` on failure) and `data-renderer` (`In_Browser` or `Native`) and `data-pages`. The root also carries `data-format` (`PDF` or `DOCX`) and, once the e-mail composer opens, `data-email` (`open`, then `sent`). Once a file is saved the root also carries `data-bytes` (size of the saved file in bytes; absent for the native renderer, which saves on the server), `data-save-path` (`complete` for base64 through Apex, `upload` for the upload bridge plus `completeUploaded`, `native` for `generateNative`) and `data-content-version` (the saved ContentVersion Id). For a pack, each part is a row with `data-part` (1-based), `data-ms` and `data-status` under the timeline; the `render` step's `data-ms` is the sum of the part renders plus the join. `scripts/bench/bench-browser.mjs` reads these attributes.
 
 ### `odDocify` interface
 
@@ -382,7 +382,15 @@ const b64 = toBase64(bytes); // for ODGenerateController.complete
 
 Measured in a scratch org (headless Chromium, December 2026): engine load 300–600 ms once per page; a 1-page PDF 8 ms, 6 pages 27 ms, 28 pages (1,000 table rows) 90 ms; one PNG preview page 60 ms; upload bridge 1.5 s cold.
 
-Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they render as boxes); page sizes A4, Letter and Legal only (A3 falls back to A4 with a warning); images must be same-origin (Salesforce Files, static resources) or data URIs.
+Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they render as boxes); page sizes A4, Letter and Legal only (A3 falls back to A4 with a warning); images must be same-origin (Salesforce Files, static resources) or data URIs. The engine embeds every picture as decoded pixels (RGB, Flate), not as the original JPEG, so a picture adds about width × height × 3 bytes to the PDF before compression (a 0.5 MB photo of 1,324 × 1,324 pixels can add 5 MB).
+
+Salesforce Files: `/sfc/servlet.shepherd/version/download/<ContentVersion Id>` redirects to the org's file domain, which a Lightning page cannot read. `odDocify` tries the URL first and, on a network or CORS failure (`TypeError`), reads the Files through the upload bridge instead:
+
+```js
+const files = await fetchFiles(["068…"]); // Map<contentVersionId, { bytes?: Uint8Array, error?: string }>
+```
+
+Bridge messages (`ODUploadBridge`, only between the org's own Lightning and Visualforce origins): `{ type: "od-fetch", id, contentVersionIds }` → `{ type: "od-fetch-result", id, files: [{ contentVersionId, bytes?: ArrayBuffer, error?: string }] }`, besides `od-upload` → `od-upload-result` for PDFs. A ContentVersion never changes, so bytes are cached per Id for the life of the page (up to 64 MB), and the preview and the PDF read each File once.
 
 `odDocify` is owned by the renderer work. Other components import it and mock it in Jest (`jest.mock("c/odDocify", …)`).
 

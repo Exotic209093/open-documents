@@ -67,6 +67,27 @@ Hosts are classed as `org` (its My Domain label is in the host), `salesforce` (s
 
 The host rules live in `network-hosts.mjs`; their tests run with `node --test "scripts/bench/test/*.test.mjs"`.
 
+## Max document size (in-browser, 5 to 60 MB)
+
+`bench-large-pdf.mjs` measures metric 5. It uploads up to 12 pictures (`OD Bench picture NN`, 1,324 × 1,324 random-pixel JPEGs of about 0.5 MB, made in the browser) and creates templates `OD Bench PDF NN pictures` on Opportunity: NN pictures, one per page, then every line item of the record. The engine embeds each picture as 5 MiB of pixels, so a target of T MB uses T / 5 pictures. Both steps are idempotent.
+
+```sh
+npm i --no-save playwright pdf-lib  # neither is a project dependency; do not commit them
+npx playwright install chromium
+
+node scripts/bench/bench-large-pdf.mjs --org od-bench --sizes 5,10,20,40,60 --runs 5 --warmup 1 > large-pdf.json
+```
+
+Each run starts a new browser, logs in, generates with the component and then:
+
+- reads `data-bytes`, `data-save-path` (`complete` or `upload`), `data-pages` and the step timings;
+- reads the peak working set of each browser process from the operating system (Windows and Linux), so `memory.rendererPeakBytes` is the tab's highest memory use in that run;
+- downloads the saved File from `/sfc/servlet.shepherd/version/download/<id>`, checks its size, and parses it with pdf-lib to compare the page count (`file.opens`);
+- reads `Document_Generation__c.Status__c`;
+- deletes the File and empties it from the recycle bin (pass `--keep-files` to keep it). A scratch Developer org has 50 MB of file storage, so a 40 MB and a 60 MB PDF do not fit together.
+
+`prepareResponseBytes` is the size of the Lightning response that carried the merged HTML, for the 4 MB response check. The default record is `[OD Demo] Quote 1000 lines`. `--screenshot-dir <dir>` saves a screenshot when a run fails.
+
 ## Measuring the other benchmarks
 
 `docs/benchmarks.md` lists the exact method for each metric, including the ones these scripts do not cover (time to first document, bulk throughput, engine download size).

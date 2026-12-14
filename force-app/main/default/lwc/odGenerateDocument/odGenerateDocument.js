@@ -647,6 +647,7 @@ export default class OdGenerateDocument extends NavigationMixin(
         sizeBytes,
         pageCount,
         uploaded,
+        savePath: uploaded ? "upload" : "complete",
         clickedAt
       });
     } catch (error) {
@@ -688,6 +689,7 @@ export default class OdGenerateDocument extends NavigationMixin(
         sizeBytes: null,
         pageCount: null,
         uploaded: false,
+        savePath: "native",
         clickedAt
       });
     } catch (error) {
@@ -712,6 +714,7 @@ export default class OdGenerateDocument extends NavigationMixin(
       sizeBytes: info.sizeBytes,
       pageCount: info.pageCount,
       uploaded: info.uploaded,
+      savePath: info.savePath,
       contentDocumentId: res && res.contentDocumentId,
       contentVersionId: res && res.contentVersionId,
       generationId: res && res.generationId
@@ -1098,5 +1101,19 @@ export default class OdGenerateDocument extends NavigationMixin(
     return this.result && this.result.pageCount
       ? String(this.result.pageCount)
       : null;
+  }
+
+  get bytesAttr() {
+    return this.result && this.result.sizeBytes
+      ? String(this.result.sizeBytes)
+      : null;
+  }
+
+  get savePathAttr() {
+    return (this.result && this.result.savePath) || null;
+  }
+
+  get contentVersionAttr() {
+    return (this.result && this.result.contentVersionId) || null;
   }
 }

@@ -34,9 +34,37 @@
     try { target.postMessage(message, origin); } catch (e) { /* the requesting frame has gone */ }
   }
 
+  // Reads Salesforce Files for the in-browser renderer's {{image}} pictures. Lightning pages can't
+  // read /sfc/servlet.shepherd themselves (it redirects to the file domain), so they ask here.
+  // Only ContentVersion Ids are accepted, and the REST API applies the user's own access.
+  var FILE_ID = /^068[a-zA-Z0-9]{12}([a-zA-Z0-9]{3})?$/;
+  var MAX_FILES = 100;
+
+  function fetchFiles(event, data) {
+    var id = data.id;
+    var ids = Array.isArray(data.contentVersionIds) ? data.contentVersionIds.slice(0, MAX_FILES) : [];
+    Promise.all(ids.map(function (cv) {
+      if (!FILE_ID.test(String(cv))) {
+        return Promise.resolve({ contentVersionId: String(cv), error: "Not a ContentVersion Id" });
+      }
+      return fetch(API + "/" + cv + "/VersionData", { headers: { Authorization: "Bearer " + SESSION } })
+        .then(function (r) {
+          if (!r.ok) { return { contentVersionId: cv, error: "HTTP " + r.status }; }
+          return r.arrayBuffer().then(function (bytes) { return { contentVersionId: cv, bytes: bytes }; });
+        })
+        .catch(function (e) { return { contentVersionId: cv, error: String(e && e.message || e) }; });
+    })).then(function (files) {
+      var buffers = files.filter(function (f) { return f.bytes; }).map(function (f) { return f.bytes; });
+      try {
+        event.source.postMessage({ type: "od-fetch-result", id: id, files: files }, event.origin, buffers);
+      } catch (e) { /* the requesting frame has gone */ }
+    });
+  }
+
   window.addEventListener("message", function (event) {
     if (!allowed || event.origin !== allowed) { return; }
     var data = event.data || {};
+    if (data.type === "od-fetch") { fetchFiles(event, data); return; }
     if (data.type !== "od-upload") { return; }
     var id = data.id;
     try {

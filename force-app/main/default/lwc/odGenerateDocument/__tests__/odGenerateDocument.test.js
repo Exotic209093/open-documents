@@ -288,6 +288,9 @@ describe("c-od-generate-document", () => {
     expect(root.dataset.odState).toBe("done");
     expect(root.dataset.renderer).toBe("In_Browser");
     expect(root.dataset.pages).toBe("2");
+    expect(root.dataset.bytes).toBe("4");
+    expect(root.dataset.savePath).toBe("complete");
+    expect(root.dataset.contentVersion).toBe("068000000000001AAA");
     ["merge", "render", "save", "total"].forEach((key) => {
       expect(step(el, key).dataset.status).toBe("done");
       expect(step(el, key).dataset.ms).toMatch(/^\d+$/);
@@ -336,7 +339,10 @@ describe("c-od-generate-document", () => {
       pageCount: 90
     });
     expect(step(el, "save").textContent).toContain("over 3 MB");
-    expect($(el, ".od-root").dataset.odState).toBe("done");
+    const root = $(el, ".od-root");
+    expect(root.dataset.odState).toBe("done");
+    expect(root.dataset.bytes).toBe(String(3 * 1024 * 1024 + 1));
+    expect(root.dataset.savePath).toBe("upload");
   });
 
   it("keeps base64 for a PDF of exactly 3 MB", async () => {
@@ -381,6 +387,8 @@ describe("c-od-generate-document", () => {
     expect(root.dataset.odState).toBe("done");
     expect(root.dataset.renderer).toBe("Native");
     expect(root.hasAttribute("data-pages")).toBe(false);
+    expect(root.hasAttribute("data-bytes")).toBe(false);
+    expect(root.dataset.savePath).toBe("native");
   });
 
   it("falls back to the basic renderer when rendering throws", async () => {
