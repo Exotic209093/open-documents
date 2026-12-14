@@ -938,6 +938,7 @@ public with sharing class ODGenerateController {
         Status__c,
         Output_Format__c,
         Output_File_Id__c,
+        Duration_ms__c,
         Template_Version__c,
         Pack__c
       FROM Document_Generation__c
@@ -961,6 +962,20 @@ public with sharing class ODGenerateController {
     Integer pageCount,
     Integer saveMs
   ) {
+    CompleteResult r = new CompleteResult();
+    r.generationId = g.Id;
+    r.contentVersionId = contentVersionId;
+    r.contentDocumentId = contentDocumentId;
+    if (
+      g.Status__c == ODGenerationService.STATUS_SUCCEEDED &&
+      g.Output_File_Id__c == contentDocumentId
+    ) {
+      // Already completed with this file (a retried call): a finished log row is read-only.
+      r.durationMs = g.Duration_ms__c == null
+        ? null
+        : g.Duration_ms__c.intValue();
+      return r;
+    }
     Integer mergeMs = g.Merge_ms__c == null ? 0 : g.Merge_ms__c.intValue();
     Integer render = renderMs == null ? 0 : renderMs;
     g.Status__c = ODGenerationService.STATUS_SUCCEEDED;
@@ -970,10 +985,6 @@ public with sharing class ODGenerateController {
     g.Duration_ms__c = mergeMs + render + saveMs;
     g.Error__c = null;
     Database.update(g, AccessLevel.USER_MODE);
-    CompleteResult r = new CompleteResult();
-    r.generationId = g.Id;
-    r.contentVersionId = contentVersionId;
-    r.contentDocumentId = contentDocumentId;
     r.durationMs = (Integer) g.Duration_ms__c;
     return r;
   }

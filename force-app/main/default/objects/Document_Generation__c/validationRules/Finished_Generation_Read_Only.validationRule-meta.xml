@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<ValidationRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Finished_Generation_Read_Only</fullName>
+    <active>true</active>
+    <description
+  >A Succeeded, Failed or Cancelled generation is an audit record: its status, record, template version, renderer, output and timings can&apos;t change. The email log fields stay writable.</description>
+    <errorConditionFormula>AND(
+  NOT(ISNEW()),
+  OR(
+    ISPICKVAL(PRIORVALUE(Status__c), &apos;Succeeded&apos;),
+    ISPICKVAL(PRIORVALUE(Status__c), &apos;Failed&apos;),
+    ISPICKVAL(PRIORVALUE(Status__c), &apos;Cancelled&apos;)
+  ),
+  OR(
+    ISCHANGED(Status__c),
+    ISCHANGED(Record_Id__c),
+    ISCHANGED(Template_Version__c),
+    ISCHANGED(Renderer__c),
+    ISCHANGED(Output_File_Id__c),
+    ISCHANGED(Output_Format__c),
+    ISCHANGED(Pack__c),
+    ISCHANGED(Error__c),
+    ISCHANGED(Page_Count__c),
+    ISCHANGED(Merge_ms__c),
+    ISCHANGED(Render_ms__c),
+    ISCHANGED(Duration_ms__c)
+  )
+)</errorConditionFormula>
+    <errorMessage
+  >This generation has finished and its log can&apos;t be changed.</errorMessage>
+</ValidationRule>

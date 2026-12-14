@@ -465,6 +465,7 @@ public with sharing class ODTemplateController {
         )
       );
       Database.update(changes, AccessLevel.USER_MODE);
+      recordPublisher(new Set<Id>{ v.Id });
       Database.update(
         new Document_Template__c(Id = v.Template__c, Active_Version__c = v.Id),
         AccessLevel.USER_MODE
@@ -472,6 +473,30 @@ public with sharing class ODTemplateController {
       return v.Id;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /**
+   * Sets Published_By__c to the running user on versions that user has just published. The field is
+   * read-only in both permission sets, so nobody can name someone else as the publisher; this one field
+   * is written in system mode, only on Published versions the user can see that have no publisher yet,
+   * and after the user-mode DML that published them. The Published_Version_Read_Only rule still applies.
+   */
+  public static void recordPublisher(Set<Id> versionIds) {
+    List<Document_Template_Version__c> rows = [
+      SELECT Id
+      FROM Document_Template_Version__c
+      WHERE
+        Id IN :versionIds
+        AND Status__c = 'Published'
+        AND Published_By__c = NULL
+      WITH USER_MODE
+    ];
+    for (Document_Template_Version__c row : rows) {
+      row.Published_By__c = UserInfo.getUserId();
+    }
+    if (!rows.isEmpty()) {
+      Database.update(rows, AccessLevel.SYSTEM_MODE);
     }
   }
 
@@ -591,7 +616,12 @@ public with sharing class ODTemplateController {
   ) {
     try {
       List<Document_Template_Version__c> vs = [
-        SELECT Id, Source_Docx_Id__c, Template__r.Name, Template__r.Locked__c
+        SELECT
+          Id,
+          Status__c,
+          Source_Docx_Id__c,
+          Template__r.Name,
+          Template__r.Locked__c
         FROM Document_Template_Version__c
         WHERE Id = :versionId
         WITH USER_MODE
@@ -603,6 +633,12 @@ public with sharing class ODTemplateController {
         );
       }
       ODTemplateAccess.checkEditable(vs[0].Template__r);
+      // A published or archived version keeps the source it was published with.
+      if (vs[0].Status__c != 'Draft') {
+        throw new ODException(
+          'The Word file can only be saved on a draft version.'
+        );
+      }
       if (String.isBlank(base64Docx)) {
         throw new ODException('The Word file is empty.');
       }

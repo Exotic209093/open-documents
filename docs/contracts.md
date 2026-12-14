@@ -222,7 +222,7 @@ Server-side generation uses the hosted renderer when `Document_Settings__mdt.Hos
 @AuraEnabled public static List<TemplateRow> listTemplates();
 @AuraEnabled public static TemplateDetail getTemplate(Id templateId);           // template + latest draft + published versions
 @AuraEnabled public static Id saveDraft(Id templateId, String bodyHtml, String css); // creates or updates the Draft version
-@AuraEnabled public static Id publish(Id versionId);                            // validates, sets Published, archives previous, sets Active_Version__c, caches query plan
+@AuraEnabled public static Id publish(Id versionId);                            // validates, sets Published, Published_Date__c and Published_By__c, archives previous, sets Active_Version__c, caches query plan
 @AuraEnabled public static Id createTemplate(String name, String rootObject, String pageSize, String orientation);
 @AuraEnabled public static ValidationResult validate(String bodyHtml, String css, Id templateId); // errors and warnings with line/col; css and templateId optional
 @AuraEnabled(cacheable=true) public static List<FieldNode> describeFields(String objectApiName); // fields, parent relationships (lazy), child relationships
@@ -370,7 +370,7 @@ Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they 
 ### Word import
 
 - `odDocify.importDocx(bytes)` → `{ html, css, warnings: [string], tags: [ { text, field } ] }`. Docify's importer converts the document to HTML and reports the merge fields it detected (Word `MERGEFIELD`s and `«Field»`/`{{Field}}` text). Template Studio rewrites detected fields as `{{Field}}` and lets the author map any it can't match.
-- `@AuraEnabled ODTemplateController.saveSourceDocx(Id versionId, String fileName, String base64Docx)` → `Id` (ContentVersion). It stores the original Word file and sets `Document_Template_Version__c.Source_Docx_Id__c` to its ContentDocument Id. When the version already has a source file the user can see, the upload becomes a new version of that file instead of a second file. Files over 3 MB are refused.
+- `@AuraEnabled ODTemplateController.saveSourceDocx(Id versionId, String fileName, String base64Docx)` → `Id` (ContentVersion). It stores the original Word file and sets `Document_Template_Version__c.Source_Docx_Id__c` to its ContentDocument Id. Only a Draft version takes a Word file (Template Studio saves the draft first); any other version is refused with `The Word file can only be saved on a draft version.`, so a published version keeps the source it was published with. When the version already has a source file the user can see, the upload becomes a new version of that file instead of a second file. Files over 3 MB are refused.
 
 ### Template access control
 
@@ -421,6 +421,17 @@ Server-side generation takes an optional `locale` and `language` per request: `O
 - Templates choose static text by language with the comparison helpers, for example `{{#if (eq $Language "de")}}Angebot{{else}}Quote{{/if}}`. One template holds every language, so it previews, versions and publishes as one unit and needs no Translation Workbench setup. (Chosen over a Custom Label helper, which would need a label and translations per phrase in Setup.)
 - An unsupported or malformed `locale`, or a malformed `language`, fails that request with a readable message (`ODGenerateRest` returns 400). Other requests in the same call are unaffected; requests with different locales merge in separate groups.
 - Without a request (the Generate card, Template Studio preview), `$Locale` and `$Language` are the running user's locale and language.
+
+### Record integrity
+
+Published template versions and finished generations are the record of what was sent. Validation rules keep them unchanged on every path (record pages, list views, the API, other Apex):
+
+- `Document_Template_Version__c.Published_By__c` (Lookup(User), relationship `Published_Template_Versions`): who published the version. Read-only in both permission sets. `ODTemplateController.publish` and `ODSampleInstaller` set it to the running user after their user-mode DML, with a system-mode update of this one field.
+- `Document_Template_Version__c.Published_Version_Read_Only`: once `PRIORVALUE(Status__c)` is not `Draft`, `Body_Html__c`, `Css__c`, `Query_Tree__c`, `Version_Number__c`, `Template__c`, `Published_Date__c` and `Source_Docx_Id__c` can't change, and no version goes back to `Draft`. `Published_By__c` can be set once, only to the running user, and never changed. Message: `This version is published or archived and can't be changed. Save a new draft instead.` Archiving (Published to Archived) and inserting a Published version (`ODSampleInstaller`) are allowed.
+- `Document_Generation__c.Finished_Generation_Read_Only`: once `PRIORVALUE(Status__c)` is `Succeeded`, `Failed` or `Cancelled`, `Status__c`, `Record_Id__c`, `Template_Version__c`, `Renderer__c`, `Output_File_Id__c`, `Output_Format__c`, `Pack__c`, `Error__c`, `Page_Count__c`, `Merge_ms__c`, `Render_ms__c` and `Duration_ms__c` can't change. Message: `This generation has finished and its log can't be changed.` Package code only moves Queued or Running rows to a final status; anything that retries a generation inserts a new row. `ODGenerateController.completeUploaded` (and `complete`) called again for a generation that already Succeeded with the same file returns the stored result without writing, so a retried upload is harmless; `fail` on a finished generation throws the rule's message.
+- `Document_Generation__c.Email_Log_Kept`: `Emailed_To__c` and `Emailed_At__c` stay writable, so a later email can be logged on a finished row, but can't be cleared once set. Message: `The email log on a generation can't be cleared.`
+- Field history is on for `Document_Generation__c.Status__c`, `Output_File_Id__c` and `Emailed_To__c`.
+- A user with create access can still insert a generation row directly. Rows the package writes are recognised by `CreatedBy` and the linked File (`Output_File_Id__c`); see [security review section 3](security-review.md#3-sharing-model).
 
 ## Permissions
 

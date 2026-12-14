@@ -74,7 +74,7 @@ Open the **Fields** tab. It lists the fields of the template's object.
 
 ### Versions
 
-**Versions** lists every published version. Each publish creates a new numbered version. Old versions stay for the record.
+**Versions** lists every published version. Each publish creates a new numbered version and records who published it (**Published By**). Old versions stay for the record: a published or archived version can't be edited, from Template Studio or anywhere else, so edit the draft and publish again. Import a Word file into the draft, not into a published version.
 
 ## Tags: every one, with an example
 

@@ -6,6 +6,7 @@
     <label>Output File</label>
     <length>18</length>
     <required>false</required>
+    <trackHistory>true</trackHistory>
     <type>Text</type>
     <unique>false</unique>
     <externalId>false</externalId>

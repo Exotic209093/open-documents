@@ -186,6 +186,9 @@ public with sharing class ODSampleInstaller {
       );
     }
     Database.insert(versions, AccessLevel.USER_MODE);
+    ODTemplateController.recordPublisher(
+      new Map<Id, Document_Template_Version__c>(versions).keySet()
+    );
     for (Integer i = 0; i < templates.size(); i++) {
       templates[i].Active_Version__c = versions[i].Id;
       res.createdNames.add(templates[i].Name);
