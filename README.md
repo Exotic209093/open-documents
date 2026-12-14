@@ -43,7 +43,7 @@ The full tag language is in [docs/contracts.md](docs/contracts.md).
 - **Generate Document:** a record page component and quick action (Account, Contact, Opportunity and Case out of the box; works on any object). PDF or Word output, a first-page preview, step-by-step timings, the saved File, and an email composer.
 - **Document packs:** several templates generated as one PDF.
 - **Output:** PDF and Word (.docx); QR codes and Code 128 barcodes; running headers and footers with page numbers; Chinese, Japanese and Korean text.
-- **Automation:** Flow and Agentforce actions (Generate Document, with optional email; Find Document Templates; Find Records by Name), a batch class, and a REST endpoint (`POST /services/apexrest/opendocs/v1/generate`). An optional [Agentforce agent kit](docs/agentforce.md) is proven with live agent tests.
+- **Automation:** Flow and Agentforce actions (Generate Document, with optional email; Email Generated Document; Find Document Templates; Find Records by Name), [Flow recipes](docs/recipes.md) for record-triggered generation, e-signature hand-off and approval before sending, a batch class, and a REST endpoint (`POST /services/apexrest/opendocs/v1/generate`). An optional [Agentforce agent kit](docs/agentforce.md) is proven with live agent tests.
 - **Setup wizard and metrics:** permissions, branding overrides, renderer settings and samples from the home page; every generation is logged with renderer, timings and outcome.
 - **Five sample templates**, installed with one click: quote, proposal, account statement, letter, case summary.
 - **[Hosted renderer](docs/hosted.md):** a small Node service on the same engine for full-fidelity automation (2,358 forty-four-page documents a minute on 4 workers).
@@ -57,7 +57,7 @@ The full tag language is in [docs/contracts.md](docs/contracts.md).
 | `extension/`     | The Open Documents Companion browser extension                         |
 | `hosted/`        | The hosted render service                                              |
 | `agentforce/`    | Optional Agentforce agent kit                                          |
-| `samples/`       | Sample templates (HTML and CSS) and the generated `samples.json`       |
+| `samples/`       | Sample templates, `samples.json`, example flows (`docs/recipes.md`)    |
 | `scripts/`       | Demo data, benchmarks and build scripts                                |
 | `vendor/docify/` | Licence and version of the compiled render engine                      |
 | `config/`        | Scratch org definition                                                 |

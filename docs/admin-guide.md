@@ -151,7 +151,7 @@ Follow [hosted.md](hosted.md): run the container, create the External Credential
 
 ## Email deliverability
 
-Documents can be emailed straight from the Generate Document panel, and from Flow with the Generate Document action. Salesforce has to be allowed to send email:
+Documents can be emailed straight from the Generate Document panel, and from Flow with the Generate Document action, or later with the Email Generated Document action (for example after an approval; see the [Flow recipes](recipes.md)). Salesforce has to be allowed to send email:
 
 1. Setup, **Deliverability**.
 2. **Access level**: **All email**. New scratch orgs and sandboxes default to **System email only**, which blocks these messages. Sandboxes are often set to **No access** after a refresh.
