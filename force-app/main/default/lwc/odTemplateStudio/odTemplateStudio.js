@@ -4,16 +4,29 @@ import { getRecord, getFieldValue } from "lightning/uiRecordApi";
 import BODY_FIELD from "@salesforce/schema/Document_Template_Version__c.Body_Html__c";
 import CSS_FIELD from "@salesforce/schema/Document_Template_Version__c.Css__c";
 import { ShowToastEvent } from "lightning/platformShowToastEvent";
+import LightningConfirm from "lightning/confirm";
 import getTemplate from "@salesforce/apex/ODTemplateController.getTemplate";
+import getVersion from "@salesforce/apex/ODTemplateController.getVersion";
 import saveDraft from "@salesforce/apex/ODTemplateController.saveDraft";
 import publish from "@salesforce/apex/ODTemplateController.publish";
 import validate from "@salesforce/apex/ODTemplateController.validate";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
-import { formatMs, normalizeFormat, now, pick, reduceError } from "c/odUtils";
+import {
+  diffLines,
+  formatMs,
+  normalizeFormat,
+  now,
+  pick,
+  reduceError
+} from "c/odUtils";
 
 export const AUTOSAVE_MS = 1500;
 export const VALIDATE_MS = 500;
+/** Start of saveDraft's and publish's error when the draft changed elsewhere (docs/contracts.md). */
+export const DRAFT_CONFLICT = "DRAFT_CONFLICT";
+/** Unchanged lines kept around each change in a comparison. */
+export const DIFF_CONTEXT = 3;
 
 const EDITOR_TABS = new Set(["visual", "code"]);
 
@@ -74,6 +87,119 @@ export function normalizeWarnings(list) {
 }
 
 /**
+ * The message of a DRAFT_CONFLICT error without its code, or null for any other error.
+ * @param {*} error
+ * @returns {string|null}
+ */
+export function conflictMessage(error) {
+  const text = reduceError(error);
+  return text.startsWith(DRAFT_CONFLICT)
+    ? text.slice(DRAFT_CONFLICT.length).replace(/^[:\s]+/, "")
+    : null;
+}
+
+/**
+ * Display rows for a line diff: long unchanged runs collapse to one gap row, keeping
+ * `context` lines next to each change.
+ * @param {Array<{type: string, text: string, oldLine: number, newLine: number}>} rows from diffLines
+ * @param {number} context
+ */
+export function diffDisplayRows(rows, context = DIFF_CONTEXT) {
+  const out = [];
+  const keep = rows.map(() => false);
+  rows.forEach((r, i) => {
+    if (r.type !== "same") {
+      for (
+        let k = Math.max(0, i - context);
+        k <= Math.min(rows.length - 1, i + context);
+        k++
+      ) {
+        keep[k] = true;
+      }
+    }
+  });
+  let i = 0;
+  while (i < rows.length) {
+    if (keep[i]) {
+      const r = rows[i];
+      out.push({
+        key: `l${i}`,
+        type: r.type,
+        sign: r.type === "add" ? "+" : r.type === "del" ? "-" : " ",
+        text: r.text,
+        oldLine: r.oldLine,
+        newLine: r.newLine,
+        rowClass: `od-diff-line od-diff-${r.type}`,
+        isGap: false
+      });
+      i++;
+    } else {
+      let j = i;
+      while (j < rows.length && !keep[j]) {
+        j++;
+      }
+      const n = j - i;
+      out.push({
+        key: `g${i}`,
+        type: "gap",
+        text: `${n} unchanged line${n === 1 ? "" : "s"}`,
+        rowClass: "od-diff-line od-diff-gap",
+        isGap: true
+      });
+      i = j;
+    }
+  }
+  return out;
+}
+
+/**
+ * Diff summary for one source (HTML or CSS): display rows and counts.
+ * @param {string} label
+ * @param {string} oldText
+ * @param {string} newText
+ */
+function compareSource(label, oldText, newText) {
+  const rows = diffLines(oldText, newText);
+  const added = rows.filter((r) => r.type === "add").length;
+  const removed = rows.filter((r) => r.type === "del").length;
+  const summary =
+    added + removed
+      ? `${added} line${added === 1 ? "" : "s"} added, ${removed} removed`
+      : "No differences";
+  return {
+    label,
+    heading: `${label}: ${summary}`,
+    added,
+    removed,
+    changed: added + removed > 0,
+    summary,
+    rows: added + removed ? diffDisplayRows(rows) : []
+  };
+}
+
+/**
+ * "14:05:09" today, otherwise date and time, in the browser's locale.
+ * @param {string|Date} value
+ */
+function formatWhen(value) {
+  if (!value) {
+    return "";
+  }
+  const d = new Date(value);
+  if (isNaN(d.getTime())) {
+    return "";
+  }
+  const time = d.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  });
+  return d.toDateString() === new Date().toDateString()
+    ? time
+    : `${d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })} ${time}`;
+}
+
+/**
  * Text for one warning in the summary under the editor tabs.
  * @param {object} w normalised warning
  */
@@ -91,6 +217,13 @@ export default class OdTemplateStudio extends LightningElement {
   versions = [];
   draftId;
   draftVersionNumber;
+  /** SystemModstamp of the version the editor last loaded or saved; sent as expectedStamp. */
+  draftStamp;
+  /** Set when another tab or author changed the draft: { text, detail, loading }. */
+  conflict;
+  /** The View or Compare panel on the Versions tab. */
+  versionPanel;
+  restoring = false;
   bodyHtml = "";
   css = "";
   loadingTemplate = false;
@@ -120,6 +253,8 @@ export default class OdTemplateStudio extends LightningElement {
   _pendingInsert;
   _pendingJump;
   _loadSeq = 0;
+  _versionCache = new Map();
+  _panelSeq = 0;
 
   @wire(CurrentPageReference)
   wiredPageRef(ref) {
@@ -213,6 +348,10 @@ export default class OdTemplateStudio extends LightningElement {
     const draft = d.draft || {};
     this.draftId = draft.id || null;
     this.draftVersionNumber = draft.versionNumber;
+    this.draftStamp = draft.stamp || null;
+    this.conflict = null;
+    this.versionPanel = null;
+    this._versionCache = new Map();
     this.bodyHtml = draft.bodyHtml || "";
     this.css = draft.css || "";
     this.versions = d.versions || [];
@@ -239,7 +378,12 @@ export default class OdTemplateStudio extends LightningElement {
     };
   }
 
-  async reloadDetail() {
+  /**
+   * Refreshes the template, the version list and the draft Id without touching the editors.
+   * @param {boolean} takeStamp also adopt the server's stamp: only after this tab changed the
+   *   version itself (publish, storing the Word file), never to paper over someone else's save.
+   */
+  async reloadDetail(takeStamp = false) {
     const detail = await getTemplate({ templateId: this.templateId });
     const d = detail || {};
     this.template = normalizeTemplate(d.template, this.templateId);
@@ -247,6 +391,9 @@ export default class OdTemplateStudio extends LightningElement {
     const draft = d.draft || {};
     this.draftId = draft.id || null;
     this.draftVersionNumber = draft.versionNumber;
+    if (takeStamp) {
+      this.draftStamp = draft.stamp || null;
+    }
   }
 
   // ---------- editing ----------
@@ -271,6 +418,10 @@ export default class OdTemplateStudio extends LightningElement {
 
   markDirty() {
     if (!this.templateId || this.readOnly) {
+      return;
+    }
+    if (this.saveState === "conflict") {
+      // Autosave stays off until the author chooses a version in the conflict banner.
       return;
     }
     this.saveState = "dirty";
@@ -301,12 +452,21 @@ export default class OdTemplateStudio extends LightningElement {
     this.saveState = "saving";
     this._savePromise = (async () => {
       try {
-        const id = await saveDraft({
+        const res = await saveDraft({
           templateId: this.templateId,
           bodyHtml: body,
-          css
+          css,
+          expectedStamp: this.draftStamp || null
         });
-        this.draftId = id || this.draftId;
+        // DraftSaveResult; older servers return the version Id.
+        const saved = res && typeof res === "object" ? res : { id: res };
+        this.draftId = saved.id || this.draftId;
+        if (saved.stamp) {
+          this.draftStamp = saved.stamp;
+        }
+        if (saved.versionNumber) {
+          this.draftVersionNumber = saved.versionNumber;
+        }
         this.savedAt = new Date();
         this.saveError = null;
         const changed = body !== this.bodyHtml || css !== this.css;
@@ -320,8 +480,13 @@ export default class OdTemplateStudio extends LightningElement {
           });
         }
       } catch (error) {
-        this.saveState = "error";
-        this.saveError = reduceError(error);
+        const conflict = conflictMessage(error);
+        if (conflict !== null) {
+          this.startConflict(conflict);
+        } else {
+          this.saveState = "error";
+          this.saveError = reduceError(error);
+        }
       }
     })();
     try {
@@ -334,6 +499,103 @@ export default class OdTemplateStudio extends LightningElement {
 
   handleRetrySave() {
     this.saveNow();
+  }
+
+  // ---------- concurrent edits ----------
+
+  /**
+   * Stops autosaving and loads the other version for the banner.
+   * @param {string} message the server's "<name> changed this draft at <time>." text
+   */
+  async startConflict(message) {
+    clearTimeout(this._saveTimer);
+    this.saveState = "conflict";
+    this.saveError = null;
+    this.conflict = { text: message, detail: null, loading: true };
+    const templateId = this.templateId;
+    try {
+      const detail = await getTemplate({ templateId });
+      if (templateId !== this.templateId || !this.conflict) {
+        return;
+      }
+      const draft = (detail && detail.draft) || {};
+      const who = draft.lastModifiedByName || "Someone";
+      const when = formatWhen(draft.stamp);
+      const verb = draft.id ? "changed" : "published";
+      this.conflict = {
+        text: when
+          ? `${who} ${verb} this draft at ${when}.`
+          : `${who} ${verb} this draft.`,
+        detail,
+        loading: false
+      };
+    } catch {
+      if (this.conflict) {
+        this.conflict = { ...this.conflict, loading: false };
+      }
+    }
+  }
+
+  /** Replaces the editor with the other author's version and resumes autosave. */
+  async handleLoadTheirs() {
+    const conflict = this.conflict;
+    if (!conflict || conflict.loading) {
+      return;
+    }
+    let detail = conflict.detail;
+    try {
+      if (!detail) {
+        detail = await getTemplate({ templateId: this.templateId });
+      }
+      this.applyDetail(detail, this.templateId);
+      this.validateNow();
+      const list = this.refs.list;
+      if (list) {
+        list.refresh();
+      }
+    } catch (error) {
+      this.toast("Not loaded", reduceError(error), "error");
+    }
+  }
+
+  /** Saves the editor's content over the other version. */
+  async handleKeepMine() {
+    const conflict = this.conflict;
+    if (!conflict || conflict.loading) {
+      return;
+    }
+    const d = conflict.detail;
+    if (d) {
+      const draft = d.draft || {};
+      this.template = normalizeTemplate(d.template, this.templateId);
+      this.versions = d.versions || [];
+      this.draftId = draft.id || null;
+      this.draftVersionNumber = draft.versionNumber;
+      this.draftStamp = draft.stamp || null;
+    } else {
+      // Their version could not be loaded: overwrite without a check.
+      this.draftStamp = null;
+    }
+    this.conflict = null;
+    this.saveState = "dirty";
+    await this.saveNow();
+    if (!d && this.saveState === "saved") {
+      this.reloadDetail().catch(() => {
+        // The version list refreshes on the next load.
+      });
+    }
+  }
+
+  get hasConflict() {
+    return !!this.conflict;
+  }
+
+  get conflictText() {
+    return this.conflict ? this.conflict.text : "";
+  }
+
+  get conflictBusy() {
+    return !!this.conflict && this.conflict.loading;
   }
 
   scheduleValidate() {
@@ -458,6 +720,11 @@ export default class OdTemplateStudio extends LightningElement {
       this.baseLoaded = false;
       this.saveState = "dirty";
       const draftId = await this.saveNow();
+      if (this.saveState === "conflict") {
+        throw new Error(
+          `The draft was not saved: ${this.conflictText} Choose a version in the banner, then import again.`
+        );
+      }
       if (this.saveState === "error" || !draftId) {
         throw new Error(`The draft could not be saved: ${this.saveError}`);
       }
@@ -472,6 +739,10 @@ export default class OdTemplateStudio extends LightningElement {
             versionId: draftId,
             fileName: d.fileName,
             base64Docx: d.base64Docx
+          });
+          // Storing the file changed the version, so take its new stamp.
+          await this.reloadDetail(true).catch(() => {
+            // The next save reports a conflict and the banner offers both versions.
           });
         } catch (error) {
           notes.push(
@@ -539,6 +810,11 @@ export default class OdTemplateStudio extends LightningElement {
     this.publishing = true;
     try {
       await this.saveNow();
+      if (this.saveState === "conflict") {
+        throw new Error(
+          `${this.conflictText} Choose a version in the banner, then publish.`
+        );
+      }
       if (this.saveState === "error") {
         throw new Error(`The draft could not be saved: ${this.saveError}`);
       }
@@ -555,8 +831,24 @@ export default class OdTemplateStudio extends LightningElement {
         throw new Error("There are no changes to publish.");
       }
       const number = this.draftVersionNumber;
-      await publish({ versionId: this.draftId });
-      await this.reloadDetail();
+      try {
+        await publish({
+          versionId: this.draftId,
+          expectedStamp: this.draftStamp || null
+        });
+      } catch (error) {
+        const conflict = conflictMessage(error);
+        if (conflict === null) {
+          throw error;
+        }
+        this.startConflict(conflict);
+        throw new Error(
+          `${conflict} Choose a version in the banner, then publish.`
+        );
+      }
+      // Publishing changed the version, so take its new stamp.
+      await this.reloadDetail(true);
+      this._versionCache = new Map();
       this.saveState = "saved";
       const list = this.refs.list;
       if (list) {
@@ -650,6 +942,8 @@ export default class OdTemplateStudio extends LightningElement {
         return `Saved ${this.savedAt ? this.savedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : ""}`.trim();
       case "error":
         return `Save failed: ${this.saveError}`;
+      case "conflict":
+        return "Not saved: changed elsewhere";
       default:
         return this.draftId ? "Draft" : "No unpublished changes";
     }
@@ -661,6 +955,8 @@ export default class OdTemplateStudio extends LightningElement {
         return "utility:check";
       case "error":
         return "utility:error";
+      case "conflict":
+        return "utility:warning";
       case "saving":
         return "utility:sync";
       case "dirty":
@@ -673,6 +969,9 @@ export default class OdTemplateStudio extends LightningElement {
   get saveIconVariant() {
     if (this.saveState === "error") {
       return "error";
+    }
+    if (this.saveState === "conflict") {
+      return "warning";
     }
     return this.saveState === "saved" ? "success" : "";
   }
@@ -698,6 +997,7 @@ export default class OdTemplateStudio extends LightningElement {
     return (
       this.readOnly ||
       this.publishing ||
+      this.saveState === "conflict" ||
       !this.templateId ||
       (!this.draftId && this.saveState !== "dirty")
     );
@@ -777,12 +1077,18 @@ export default class OdTemplateStudio extends LightningElement {
         status: "Draft"
       });
     }
+    const panel = this.versionPanel;
     return rows
       .sort((a, b) => (b.versionNumber || 0) - (a.versionNumber || 0))
       .map((v) => ({
         ...v,
         label: `Version ${v.versionNumber}`,
         isLive: v.id === activeId,
+        isDraft: v.status === "Draft",
+        canRestore: v.status !== "Draft" && !this.readOnly,
+        restoreDisabled: this.restoring || this.saveState === "conflict",
+        noLive: !activeId || v.id === activeId,
+        selected: !!panel && panel.versionId === v.id,
         badgeClass:
           v.status === "Published"
             ? "slds-badge slds-theme_success"
@@ -794,6 +1100,177 @@ export default class OdTemplateStudio extends LightningElement {
 
   get hasVersions() {
     return this.versions.length > 0 || !!this.draftId;
+  }
+
+  // ---------- versions: view, compare, restore ----------
+
+  /** One version's content; published and archived versions don't change, so they are cached. */
+  async loadVersion(versionId) {
+    const cached = this._versionCache.get(versionId);
+    if (cached) {
+      return cached;
+    }
+    const v = await getVersion({ versionId });
+    if (v && v.status !== "Draft") {
+      this._versionCache.set(versionId, v);
+    }
+    return v;
+  }
+
+  versionNumberOf(versionId) {
+    const row = this.versionRows.find((r) => r.id === versionId);
+    return row ? row.versionNumber : null;
+  }
+
+  async openVersionPanel(versionId, mode, target) {
+    const seq = ++this._panelSeq;
+    const number = this.versionNumberOf(versionId);
+    this.versionPanel = {
+      versionId,
+      mode,
+      target,
+      loading: true,
+      error: null,
+      title:
+        mode === "view"
+          ? `Version ${number}`
+          : `Version ${number} compared with the ${target === "live" ? "live version" : "current draft"}`
+    };
+    try {
+      const version = await this.loadVersion(versionId);
+      let other;
+      if (mode === "compare") {
+        if (target === "live") {
+          const liveId = this.template && this.template.activeVersionId;
+          if (!liveId) {
+            throw new Error("No version is live yet.");
+          }
+          other = await this.loadVersion(liveId);
+        } else {
+          other = { bodyHtml: this.bodyHtml, css: this.css };
+        }
+      }
+      if (seq !== this._panelSeq) {
+        return;
+      }
+      this.versionPanel = {
+        ...this.versionPanel,
+        loading: false,
+        bodyHtml: version.bodyHtml || "",
+        css: version.css || "",
+        sources: other
+          ? [
+              compareSource("HTML", version.bodyHtml, other.bodyHtml),
+              compareSource("CSS", version.css, other.css)
+            ]
+          : null
+      };
+    } catch (error) {
+      if (seq === this._panelSeq) {
+        this.versionPanel = {
+          ...this.versionPanel,
+          loading: false,
+          error: reduceError(error)
+        };
+      }
+    }
+  }
+
+  handleVersionView(event) {
+    this.openVersionPanel(event.currentTarget.dataset.id, "view");
+  }
+
+  handleVersionCompare(event) {
+    this.openVersionPanel(
+      event.currentTarget.dataset.id,
+      "compare",
+      event.detail.value === "live" ? "live" : "draft"
+    );
+  }
+
+  handleCloseVersionPanel() {
+    this._panelSeq++;
+    this.versionPanel = null;
+  }
+
+  /**
+   * Copies a version's HTML and CSS into the draft through saveDraft, so history stays linear:
+   * publishing the draft creates a new version number. Asks first when a draft or unsaved changes exist.
+   */
+  async handleVersionRestore(event) {
+    const versionId = event.currentTarget.dataset.id;
+    if (
+      !versionId ||
+      this.readOnly ||
+      this.restoring ||
+      this.saveState === "conflict"
+    ) {
+      return;
+    }
+    const number = this.versionNumberOf(versionId);
+    const unsaved = ["dirty", "saving", "error"].includes(this.saveState);
+    if (unsaved || this.draftId) {
+      const ok = await LightningConfirm.open({
+        label: `Restore version ${number}?`,
+        message: unsaved
+          ? `Your unsaved changes will be replaced by version ${number}.`
+          : `The current draft will be replaced by version ${number}. Published versions are not changed.`,
+        theme: "warning"
+      });
+      if (!ok) {
+        return;
+      }
+    }
+    this.restoring = true;
+    try {
+      const version = await this.loadVersion(versionId);
+      clearTimeout(this._saveTimer);
+      this.bodyHtml = version.bodyHtml || "";
+      this.css = version.css || "";
+      this.baseLoaded = false;
+      this.saveState = "dirty";
+      await this.saveNow();
+      if (this.saveState === "conflict") {
+        throw new Error(
+          `${this.conflictText} Choose a version in the banner, then restore again.`
+        );
+      }
+      if (this.saveState === "error") {
+        throw new Error(`The draft could not be saved: ${this.saveError}`);
+      }
+      await this.reloadDetail().catch(() => {
+        // The version list refreshes on the next load.
+      });
+      this.validateNow();
+      this.versionPanel = null;
+      this.toast(
+        "Version restored",
+        `Version ${number} is now draft version ${this.draftVersionNumber}. Publish it to make it live.`,
+        "success"
+      );
+    } catch (error) {
+      this.toast("Not restored", reduceError(error), "error");
+    } finally {
+      this.restoring = false;
+    }
+  }
+
+  get hasVersionPanel() {
+    return !!this.versionPanel;
+  }
+
+  get versionPanelIsView() {
+    return (
+      !!this.versionPanel &&
+      this.versionPanel.mode === "view" &&
+      !this.versionPanel.loading &&
+      !this.versionPanel.error
+    );
+  }
+
+  get versionPanelSources() {
+    const p = this.versionPanel;
+    return p && !p.loading && !p.error && p.sources ? p.sources : [];
   }
 
   get previewPageSize() {

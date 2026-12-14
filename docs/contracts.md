@@ -253,8 +253,11 @@ Server-side generation uses the hosted renderer when `Document_Settings__mdt.Hos
 ```apex
 @AuraEnabled public static List<TemplateRow> listTemplates();
 @AuraEnabled public static TemplateDetail getTemplate(Id templateId);           // template + latest draft + published versions
-@AuraEnabled public static Id saveDraft(Id templateId, String bodyHtml, String css); // creates or updates the Draft version
-@AuraEnabled public static Id publish(Id versionId);                            // validates, sets Published, Published_Date__c and Published_By__c, archives previous, sets Active_Version__c, caches query plan
+@AuraEnabled public static DraftSaveResult saveDraft(Id templateId, String bodyHtml, String css, Datetime expectedStamp); // creates or updates the Draft version; see Concurrent edits
+public static Id saveDraft(Id templateId, String bodyHtml, String css);         // Apex convenience: no stamp check, returns the version Id
+@AuraEnabled public static Id publish(Id versionId, Datetime expectedStamp);    // validates, sets Published, Published_Date__c and Published_By__c, archives previous, sets Active_Version__c, caches query plan
+public static Id publish(Id versionId);                                         // Apex convenience: no stamp check
+@AuraEnabled public static VersionDetail getVersion(Id versionId);              // one version's HTML and CSS, in user mode (View, Compare, Restore)
 @AuraEnabled public static Id createTemplate(String name, String rootObject, String pageSize, String orientation);
 @AuraEnabled public static ValidationResult validate(String bodyHtml, String css, Id templateId); // errors and warnings with line/col; css and templateId optional
 @AuraEnabled(cacheable=true) public static List<FieldNode> describeFields(String objectApiName); // fields, parent relationships (lazy), child relationships
@@ -270,7 +273,9 @@ Server-side generation uses the hosted renderer when `Document_Settings__mdt.Hos
 Shapes (all `@AuraEnabled` fields):
 
 - `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, requiredPermission`
-- `TemplateDetail`: `template` (all `Document_Template__c` fields above, as a map or inner class, plus `locked`, `requiredPermission`, `canEdit` and `canManageLocked`; see Template access control), `draft` (`id, versionNumber, bodyHtml, css`; when there is no Draft version, the latest version's `bodyHtml` and `css` with `id` null, so the editor always opens on the current content; null only for a template with no versions), `versions` (list of `id, versionNumber, status, publishedDate`)
+- `TemplateDetail`: `template` (all `Document_Template__c` fields above, as a map or inner class, plus `locked`, `requiredPermission`, `canEdit` and `canManageLocked`; see Template access control), `draft` (`id, versionNumber, bodyHtml, css, stamp, lastModifiedByName`; when there is no Draft version, the latest version's `bodyHtml`, `css`, `stamp` and `lastModifiedByName` with `id` null, so the editor always opens on the current content; null only for a template with no versions), `versions` (list of `id, versionNumber, status, publishedDate`)
+- `DraftSaveResult`: `id, versionNumber, stamp` (the saved Draft version and its new `SystemModstamp`, to send as the next `expectedStamp`)
+- `VersionDetail`: `id, versionNumber, status, bodyHtml, css, publishedDate, lastModifiedByName`
 - `FieldNode`: `apiName, label, type` (`string`, `currency`, `date`, `reference`, `child`, …), `path` (full merge path), `referenceTo` (object for lookups), `relationshipName` (lookups and children), `isChild`
 - `ValidationResult`: `valid`, `errors` (`message, line, column`), `warnings` (list of `ODNativeCompat.Warning`: `message, line, column, source, feature, severity, count`; see [Native renderer warnings](#native-renderer-warnings))
 - `RecordOption`: `id, name`
@@ -281,6 +286,23 @@ Shapes (all `@AuraEnabled` fields):
 - `Metrics`: `orgName` (`UserInfo.getOrganizationName()`, for the odHome heading), `days` (30), `total`, `counts` (list of `CountRow`), `averageMs`, `p50Ms`, `p95Ms`, `sampled` (percentiles from the latest 10,000 rows only), `slowest` (top 5 `GenerationRow` by `durationMs`)
 - `CountRow`: `renderer`, `status` (picklist API values), `count`; one row per renderer and status pair
 - `InstallResult`: `created`, `createdNames`, `skipped`
+
+### Concurrent edits
+
+Two authors (or two browser tabs) editing one template must not silently overwrite each other.
+
+- `stamp` is the `SystemModstamp` of the latest version of the template: the Draft when there is one, otherwise the version whose content the editor opened. `getTemplate` returns it with `lastModifiedByName` (the `LastModifiedBy` user's name) on `draft`.
+- `saveDraft(templateId, bodyHtml, css, expectedStamp)`: when `expectedStamp` is not null and the latest version's `SystemModstamp` differs (someone saved the draft, started a new one, or published it), nothing is saved and it throws an `AuraHandledException` whose message starts with `DRAFT_CONFLICT: ` (`ODTemplateController.DRAFT_CONFLICT`), followed by `<name> changed this draft at <time>.`. A null `expectedStamp` saves unconditionally, as before.
+- `publish(versionId, expectedStamp)`: when `expectedStamp` is not null and the version's `SystemModstamp` differs, it refuses with the same `DRAFT_CONFLICT: ` error. Null publishes unconditionally.
+- `SystemModstamp` has one-second precision, so two saves within the same second are not told apart.
+- Template Studio sends the stamp with every save and publish and keeps the one each save returns. On a conflict it stops autosaving, reloads the template in the background and shows a banner: "<name> changed this draft at <time>" (or "published", when there is no longer a draft), with **Load their version** (replaces the editor with theirs) and **Keep mine** (saves the editor's content with their stamp, overwriting theirs). After the Studio stores the original Word file on the draft (`saveSourceDocx` changes the version), it reloads the stamp.
+
+### Versions: view, compare, restore
+
+- `getVersion(versionId)` returns one version's `VersionDetail` in user mode. A version that is missing or that the user cannot read throws `Version not found, or you don't have access to it.`
+- The Template Studio Versions tab lists every version with **View** (read-only HTML and CSS), **Compare** (with the current draft, meaning the editor's content, or with the live version) and **Restore as draft** (not on the draft itself).
+- Compare shows a line diff of the HTML and of the CSS from `odUtils.diffLines(oldText, newText)`: a list of `{ type: "same" | "add" | "del", text, oldLine, newLine }` (1-based line numbers; `oldLine` null for `add`, `newLine` null for `del`). It is a longest-common-subsequence diff after trimming the common start and end, with no third-party library; when the changed middle is too large (over 4,000,000 line pairs) it reports the middle as deleted then added.
+- Restore as draft copies the version's HTML and CSS into the draft through `saveDraft` (with the stamp), so history stays linear: publishing it creates a new version number. When there is a draft or unsaved changes, the Studio asks for confirmation first.
 
 ### Native renderer warnings
 
@@ -321,13 +343,13 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 
 ## Lightning web components
 
-| Component             | Target                             | Purpose                                                                                      |
-| --------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------- |
-| `odDocify`            | Service module (no template)       | Loads the Docify WebAssembly engine and renders HTML to PDF / SVG pages. See below.          |
-| `odGenerateDocument`  | Record page, quick action (screen) | Pick template, preview first page, generate, save to Files, download; live step timings      |
-| `odTemplateStudio`    | App page / tab                     | Template list, code + visual editor, field picker, settings, live preview, publish, versions |
-| `odGenerationHistory` | Record page                        | Generated documents for the record with renderer and duration                                |
-| `odHome`              | App page (Open Documents home)     | Getting started, health checks, usage metrics, install sample templates                      |
+| Component             | Target                             | Purpose                                                                                                               |
+| --------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `odDocify`            | Service module (no template)       | Loads the Docify WebAssembly engine and renders HTML to PDF / SVG pages. See below.                                   |
+| `odGenerateDocument`  | Record page, quick action (screen) | Pick template, preview first page, generate, save to Files, download; live step timings                               |
+| `odTemplateStudio`    | App page / tab                     | Template list, code + visual editor, field picker, settings, live preview, publish, versions (view, compare, restore) |
+| `odGenerationHistory` | Record page                        | Generated documents for the record with renderer and duration                                                         |
+| `odHome`              | App page (Open Documents home)     | Getting started, health checks, usage metrics, install sample templates                                               |
 
 ### Timing markup (benchmark contract)
 

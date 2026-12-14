@@ -11,3 +11,66 @@
   text-align: left;
   white-space: normal;
 }
+
+.od-conflict {
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  text-align: left;
+}
+
+.od-version-actions {
+  flex-wrap: wrap;
+}
+
+.od-version-loading {
+  min-height: 3rem;
+}
+
+.od-diff-lines {
+  max-height: 24rem;
+  overflow: auto;
+  font-family: Consolas, Menlo, Monaco, monospace;
+  font-size: 0.75rem;
+  background: #f3f3f3;
+  border-radius: 0.25rem;
+}
+
+.od-diff-line {
+  display: flex;
+  min-height: 1.25em;
+}
+
+.od-diff-num {
+  flex: 0 0 2.75rem;
+  padding-right: 0.5rem;
+  text-align: right;
+  color: #706e6b;
+  user-select: none;
+}
+
+.od-diff-sign {
+  flex: 0 0 1rem;
+  user-select: none;
+}
+
+.od-diff-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.od-diff-add {
+  background: #ebf7e6;
+}
+
+.od-diff-del {
+  background: #fddde3;
+}
+
+.od-diff-gap {
+  color: #706e6b;
+  font-style: italic;
+  padding-left: 0.5rem;
+  background: #ecebea;
+}

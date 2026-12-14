@@ -204,3 +204,101 @@ export function templateStudioPageRef(templateId) {
   }
   return ref;
 }
+
+/** Above this many line pairs in the changed middle, diffLines reports a plain replacement. */
+export const MAX_DIFF_CELLS = 4000000;
+
+/**
+ * Splits text into lines; CRLF and CR count as line breaks. Empty or missing text has no lines.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function splitLines(text) {
+  if (text === null || text === undefined || text === "") {
+    return [];
+  }
+  return String(text).replace(/\r\n?/g, "\n").split("\n");
+}
+
+/**
+ * Line diff from oldText to newText: the common start and end are trimmed, then the middle is
+ * compared with a longest common subsequence table. Within a change, deletions come before
+ * insertions. When the middle exceeds MAX_DIFF_CELLS line pairs it is reported as deleted then added.
+ * @param {string} oldText
+ * @param {string} newText
+ * @returns {{type: "same"|"add"|"del", text: string, oldLine: number|null, newLine: number|null}[]}
+ */
+export function diffLines(oldText, newText) {
+  const a = splitLines(oldText);
+  const b = splitLines(newText);
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) {
+    start++;
+  }
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const out = [];
+  let oldLine = 1;
+  let newLine = 1;
+  const same = (text) =>
+    out.push({ type: "same", text, oldLine: oldLine++, newLine: newLine++ });
+  const del = (text) =>
+    out.push({ type: "del", text, oldLine: oldLine++, newLine: null });
+  const add = (text) =>
+    out.push({ type: "add", text, oldLine: null, newLine: newLine++ });
+
+  for (let i = 0; i < start; i++) {
+    same(a[i]);
+  }
+  const n = endA - start;
+  const m = endB - start;
+  if (n * m > MAX_DIFF_CELLS) {
+    for (let i = start; i < endA; i++) {
+      del(a[i]);
+    }
+    for (let j = start; j < endB; j++) {
+      add(b[j]);
+    }
+  } else {
+    // lcs[i * w + j]: length of the common subsequence of a[start + i..endA) and b[start + j..endB).
+    const w = m + 1;
+    const lcs = new Uint32Array((n + 1) * w);
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        lcs[i * w + j] =
+          a[start + i] === b[start + j]
+            ? lcs[(i + 1) * w + j + 1] + 1
+            : Math.max(lcs[(i + 1) * w + j], lcs[i * w + j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (a[start + i] === b[start + j]) {
+        same(a[start + i]);
+        i++;
+        j++;
+      } else if (lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) {
+        del(a[start + i]);
+        i++;
+      } else {
+        add(b[start + j]);
+        j++;
+      }
+    }
+    for (; i < n; i++) {
+      del(a[start + i]);
+    }
+    for (; j < m; j++) {
+      add(b[start + j]);
+    }
+  }
+  for (let i = endA; i < a.length; i++) {
+    same(a[i]);
+  }
+  return out;
+}

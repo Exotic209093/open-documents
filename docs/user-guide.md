@@ -74,7 +74,20 @@ Open the **Fields** tab. It lists the fields of the template's object.
 
 ### Versions
 
-**Versions** lists every published version. Each publish creates a new numbered version and records who published it (**Published By**). Old versions stay for the record: a published or archived version can't be edited, from Template Studio or anywhere else, so edit the draft and publish again. Import a Word file into the draft, not into a published version.
+**Versions** lists the draft and every published version. Each publish creates a new numbered version and records who published it (**Published By**). Old versions stay for the record: a published or archived version can't be edited, from Template Studio or anywhere else, so edit the draft and publish again. Import a Word file into the draft, not into a published version. Each row has:
+
+- **View**: the version's HTML and CSS, read-only.
+- **Compare**: a line-by-line comparison **With the current draft** (what is in the editor now) or **With the live version**. Lines marked − are only in the version you chose; lines marked + are only in the one you compare it with. Long unchanged stretches are folded.
+- **Restore as draft**: copies the version's HTML and CSS into the draft. Nothing published changes: the old version keeps its number, and publishing the draft creates a new one. For example, restoring version 1 while version 3 is live makes draft version 4, and publishing it makes version 4 live. If you have a draft or unsaved changes, the Studio asks first, because they are replaced.
+
+### Two people editing one template
+
+The Studio saves your draft about 1.5 seconds after you stop typing. If someone else (or you, in another browser tab) saved the same draft since you opened it, the Studio does not overwrite their work. It stops saving and shows who changed the draft and when, with two choices:
+
+- **Load their version** replaces what is in your editor with theirs. Copy anything you want to keep first.
+- **Keep mine** saves your version over theirs.
+
+Publishing checks the same thing, so you never publish a draft you have not seen.
 
 ## Tags: every one, with an example
 
