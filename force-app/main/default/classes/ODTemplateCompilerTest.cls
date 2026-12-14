@@ -390,4 +390,174 @@ private class ODTemplateCompilerTest {
     Assert.isFalse(ODTemplateCompiler.compile('{{qr Id}}').usesBarcode);
     Assert.isFalse(ODTemplateCompiler.compile('{{barcode Id Name}}').isValid());
   }
+
+  @IsTest
+  static void recordsSourceOffsetsOnNodesAndExpressions() {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '<p>\n  {{#each Contacts}}{{ LastName }}{{/each}}{{eq (lower A) "x"}}'
+    );
+    Assert.isTrue(t.isValid(), String.valueOf(t.errors));
+    Assert.isNull(t.nodes[0].offset, 'text has no tag');
+    ODTemplateCompiler.Node each = t.nodes[1];
+    Assert.areEqual(6, each.offset);
+    Assert.areEqual(14, each.expr.offset);
+    Assert.areEqual(22, each.expr.endOffset);
+    ODTemplateCompiler.Node lastName = each.body[0];
+    Assert.areEqual(24, lastName.offset);
+    Assert.areEqual(27, lastName.expr.offset);
+    Assert.areEqual(35, lastName.expr.endOffset);
+    // {{eq (lower A) "x"}} starts at 47.
+    ODTemplateCompiler.Node eqNode = t.nodes[2];
+    Assert.areEqual(47, eqNode.offset);
+    ODTemplateCompiler.Expr eq = eqNode.expr;
+    Assert.areEqual(
+      49,
+      eq.offset,
+      'a call without parentheses starts at its name'
+    );
+    Assert.areEqual(65, eq.endOffset);
+    Assert.areEqual(52, eq.args[0].offset, 'a subexpression starts at (');
+    Assert.areEqual(61, eq.args[0].endOffset);
+    Assert.areEqual(59, eq.args[0].args[0].offset);
+    Assert.areEqual(62, eq.args[1].offset);
+    Assert.areEqual(65, eq.args[1].endOffset);
+  }
+
+  @IsTest
+  static void collectsFieldUsesWithOffsets() {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '{{Name}}{{#each Contacts}}{{Email}}{{../Phone}}{{sum Cases "Amount__c"}}{{/each}}'
+    );
+    List<ODTemplateCompiler.FieldUse> uses = t.collectFieldUses();
+    List<String> seen = new List<String>();
+    for (ODTemplateCompiler.FieldUse u : uses) {
+      seen.add(u.context + '|' + u.path + '|' + u.isLoop + '|' + u.offset);
+    }
+    Assert.areEqual(
+      new List<String>{
+        '|name|false|2',
+        'contacts|null|true|16',
+        'contacts|email|false|28',
+        '|phone|false|37',
+        'contacts.cases|null|true|53',
+        'contacts.cases|amount__c|false|59'
+      },
+      seen
+    );
+    // The field paths are the same as before.
+    Assert.isTrue(t.collectFieldPaths().get('').contains('Phone'));
+    Assert.isTrue(
+      t.collectFieldPaths().get('Contacts.Cases').contains('Amount__c')
+    );
+  }
+
+  @IsTest
+  static void reportsHelperArgumentsOfTheWrongKind() {
+    assertLint(
+      '{{sum OpportunityLineItems TotalPrice}}',
+      'Put the field name in quotes: {{sum OpportunityLineItems "TotalPrice"}}',
+      1,
+      28
+    );
+    assertLint(
+      'x\n{{count "Lines"}}',
+      'Leave the quotes off the child list: {{count Lines}}',
+      2,
+      9
+    );
+    assertLint(
+      '{{count 5}}',
+      'Helper "count" needs a child list first, for example {{count OpportunityLineItems}}',
+      1,
+      9
+    );
+    assertLint(
+      '{{currency (sum Lines Amount)}}',
+      'Put the field name in quotes: (sum Lines "Amount")',
+      1,
+      23
+    );
+    assertLint(
+      '{{sum Lines 5}}',
+      'Helper "sum" needs a field name in quotes, for example {{sum OpportunityLineItems "TotalPrice"}}',
+      1,
+      13
+    );
+    assertLint(
+      '{{number Quantity "2"}}',
+      'Write the number of decimal places without quotes: {{number Quantity 2}}',
+      1,
+      19
+    );
+    assertLint(
+      '{{round Amount "two"}}',
+      'Helper "round" takes the number of decimal places as a number, for example {{round Amount 2}}',
+      1,
+      16
+    );
+    assertLint(
+      '{{percent Discount null}}',
+      'Helper "percent" takes the number of decimal places as a number, for example {{percent Discount 1}}',
+      1,
+      20
+    );
+    assertLint(
+      '{{date CloseDate dd.MM.yyyy}}',
+      'Put the date pattern in quotes: {{date CloseDate "dd.MM.yyyy"}}',
+      1,
+      18
+    );
+    assertLint(
+      '{{date CloseDate 5}}',
+      'Helper "date" takes the pattern in quotes, for example {{date CloseDate "d MMMM yyyy"}}',
+      1,
+      18
+    );
+    assertLint(
+      '{{#if (gt (count "Contacts") 0)}}x{{/if}}',
+      'Leave the quotes off the child list: (count Contacts)',
+      1,
+      18
+    );
+    assertLint(
+      '{{~  sum Lines Amount }}',
+      'Put the field name in quotes: {{sum Lines "Amount"}}',
+      1,
+      16
+    );
+    assertLint(
+      '<p>\n {{{ sum Lines Amount }}}',
+      'Put the field name in quotes: {{sum Lines "Amount"}}',
+      2,
+      16
+    );
+    Assert.areEqual(13, checks, 'every check ran');
+
+    ODTemplateCompiler.Template ok = ODTemplateCompiler.compile(
+      '{{sum Lines "Amount"}} {{count Lines}} {{count (where Lines "A")}} ' +
+        '{{sum ../Lines "X"}} {{number Quantity 2}} {{number Quantity Places__c}} ' +
+        '{{round (mul A 1.5) (add 1 1)}} {{date CloseDate "yyyy"}} ' +
+        '{{date CloseDate (default Pattern__c "yyyy")}} {{date CloseDate}} ' +
+        '{{percent Discount}} {{#each Lines}}{{count Rows}}{{/each}}'
+    );
+    Assert.isTrue(ok.isValid(), String.valueOf(ok.errors));
+    Assert.isTrue(ok.lint.isEmpty(), String.valueOf(ok.lint));
+  }
+
+  private static void assertLint(
+    String source,
+    String message,
+    Integer line,
+    Integer col
+  ) {
+    checks++;
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(source);
+    // The merge path compiles exactly as before: argument kinds are not errors there.
+    Assert.isTrue(t.isValid(), source + ' => ' + String.valueOf(t.errors));
+    Assert.isTrue(ODTemplateCompiler.validate(source).isEmpty(), source);
+    Assert.areEqual(1, t.lint.size(), source + ' => ' + String.valueOf(t.lint));
+    Assert.areEqual(message, t.lint[0].message, source);
+    Assert.areEqual(line, t.lint[0].line, source);
+    Assert.areEqual(col, t.lint[0].column, source);
+  }
 }

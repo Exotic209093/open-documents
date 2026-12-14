@@ -8,7 +8,7 @@ import LightningConfirm from "lightning/confirm";
 import getTemplate from "@salesforce/apex/ODTemplateController.getTemplate";
 import getVersion from "@salesforce/apex/ODTemplateController.getVersion";
 import saveDraft from "@salesforce/apex/ODTemplateController.saveDraft";
-import publish from "@salesforce/apex/ODTemplateController.publish";
+import publishVersion from "@salesforce/apex/ODTemplateController.publishVersion";
 import validate from "@salesforce/apex/ODTemplateController.validate";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
@@ -29,6 +29,9 @@ export const DRAFT_CONFLICT = "DRAFT_CONFLICT";
 export const DIFF_CONTEXT = 3;
 
 const EDITOR_TABS = new Set(["visual", "code"]);
+/** ValidationResult warning features about fields and relationships (ODTemplateLint). */
+const FIELD_FEATURES = new Set(["field", "relationship"]);
+const CONFIRM_LIST_MAX = 5;
 
 /**
  * Accepts TemplateDetail.template as an SObject-style map (API names) or an inner class (camelCase).
@@ -209,6 +212,25 @@ function warningText(w) {
     : "";
   const more = w.count > 1 ? ` (${w.count} places)` : "";
   return `${where}${w.message}${more}`;
+}
+
+/**
+ * Text of the confirm dialog shown before publishing a template with field warnings.
+ * @param {object[]} list normalised field warnings
+ */
+export function fieldWarningPrompt(list) {
+  const n = list.length;
+  const lines = list
+    .slice(0, CONFIRM_LIST_MAX)
+    .map((w) => `• ${warningText(w)}`);
+  if (n > CONFIRM_LIST_MAX) {
+    lines.push(`…and ${n - CONFIRM_LIST_MAX} more.`);
+  }
+  return [
+    `${n} field warning${n === 1 ? "" : "s"}: these tags will print blank.`,
+    ...lines,
+    "Publish anyway?"
+  ].join("\n");
 }
 
 export default class OdTemplateStudio extends LightningElement {
@@ -830,9 +852,24 @@ export default class OdTemplateStudio extends LightningElement {
       if (!this.draftId) {
         throw new Error("There are no changes to publish.");
       }
+      // Field warnings don't block publishing, but the author confirms them first.
+      const fieldWarnings = this.validationWarnings.filter((w) =>
+        FIELD_FEATURES.has(w.feature)
+      );
+      if (fieldWarnings.length) {
+        const ok = await LightningConfirm.open({
+          label: "Publish with field warnings?",
+          message: fieldWarningPrompt(fieldWarnings),
+          theme: "warning"
+        });
+        if (!ok) {
+          return;
+        }
+      }
       const number = this.draftVersionNumber;
+      let result;
       try {
-        await publish({
+        result = await publishVersion({
           versionId: this.draftId,
           expectedStamp: this.draftStamp || null
         });
@@ -846,6 +883,7 @@ export default class OdTemplateStudio extends LightningElement {
           `${conflict} Choose a version in the banner, then publish.`
         );
       }
+      const warnings = normalizeWarnings(result && result.warnings);
       // Publishing changed the version, so take its new stamp.
       await this.reloadDetail(true);
       this._versionCache = new Map();
@@ -854,13 +892,21 @@ export default class OdTemplateStudio extends LightningElement {
       if (list) {
         list.refresh();
       }
-      this.toast(
-        "Published",
-        number
-          ? `Version ${number} of ${this.template.name} is live.`
-          : `${this.template.name} is live.`,
-        "success"
-      );
+      const live = number
+        ? `Version ${number} of ${this.template.name} is live.`
+        : `${this.template.name} is live.`;
+      if (warnings.length) {
+        const n = warnings.length;
+        // Toast messages treat braces as placeholders, so the warnings stay in the list
+        // under the editor tabs instead of being quoted here.
+        this.toast(
+          "Published with warnings",
+          `${live} It has ${n} field warning${n === 1 ? "" : "s"}, listed under the editor.`,
+          "warning"
+        );
+      } else {
+        this.toast("Published", live, "success");
+      }
     } catch (error) {
       this.toast("Not published", reduceError(error), "error");
     } finally {

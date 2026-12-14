@@ -258,7 +258,11 @@ export default class OdStudioCodeEditor extends LightningElement {
 
   get warningSummary() {
     const n = this._warnings.length;
-    return `${n} native renderer warning${n === 1 ? "" : "s"}`;
+    // Field warnings (ODTemplateLint) are not about the native renderer.
+    const native = this._warnings.every(
+      (w) => w.feature !== "field" && w.feature !== "relationship"
+    );
+    return `${n} ${native ? "native renderer " : ""}warning${n === 1 ? "" : "s"}`;
   }
 
   get errorSummary() {

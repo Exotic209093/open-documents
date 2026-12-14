@@ -2,6 +2,7 @@ import { createElement } from "lwc";
 import OdTemplateStudio, {
   conflictMessage,
   diffDisplayRows,
+  fieldWarningPrompt,
   normalizeTemplate,
   normalizeWarnings
 } from "c/odTemplateStudio";
@@ -11,7 +12,7 @@ import { CurrentPageReference } from "lightning/navigation";
 import { getRecord } from "lightning/uiRecordApi";
 import getTemplate from "@salesforce/apex/ODTemplateController.getTemplate";
 import saveDraft from "@salesforce/apex/ODTemplateController.saveDraft";
-import publish from "@salesforce/apex/ODTemplateController.publish";
+import publishVersion from "@salesforce/apex/ODTemplateController.publishVersion";
 import validate from "@salesforce/apex/ODTemplateController.validate";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
 import describeFields from "@salesforce/apex/ODTemplateController.describeFields";
@@ -57,7 +58,7 @@ jest.mock(
   { virtual: true }
 );
 jest.mock(
-  "@salesforce/apex/ODTemplateController.publish",
+  "@salesforce/apex/ODTemplateController.publishVersion",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -165,7 +166,10 @@ describe("c-od-template-studio", () => {
   beforeEach(() => {
     getTemplate.mockResolvedValue(DETAIL);
     saveDraft.mockResolvedValue(DETAIL.draft.id);
-    publish.mockResolvedValue(DETAIL.draft.id);
+    publishVersion.mockResolvedValue({
+      versionId: DETAIL.draft.id,
+      warnings: []
+    });
     validate.mockResolvedValue({ valid: true, errors: [], warnings: [] });
     listTemplates.mockResolvedValue([
       {
@@ -527,10 +531,11 @@ describe("c-od-template-studio", () => {
     $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
     await drain(30);
     expect(saveDraft).toHaveBeenCalledTimes(1);
-    expect(publish).toHaveBeenCalledWith({
+    expect(publishVersion).toHaveBeenCalledWith({
       versionId: DETAIL.draft.id,
       expectedStamp: STAMP
     });
+    expect(LightningConfirm.open).not.toHaveBeenCalled();
     expect(getTemplate).toHaveBeenCalledTimes(2);
     expect(toast.mock.calls[0][0].detail).toEqual(
       expect.objectContaining({
@@ -552,10 +557,154 @@ describe("c-od-template-studio", () => {
     });
     $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
     await drain(30);
-    expect(publish).not.toHaveBeenCalled();
+    expect(publishVersion).not.toHaveBeenCalled();
     expect(toast.mock.calls[0][0].detail.message).toBe(
       "Fix 1 template error before publishing."
     );
+  });
+
+  describe("field warnings and helper arguments", () => {
+    // DETAIL's body is "<p>Hello {{Name}}</p>": column 12 is the N of Name.
+    const UNKNOWN_FIELD = {
+      message:
+        '{{Nmae}}: field "Nmae" doesn\'t exist on Opportunity. It will be blank.',
+      line: 1,
+      column: 12,
+      source: "html",
+      feature: "field",
+      severity: "warning",
+      count: 1
+    };
+    const BAD_LOOP = {
+      message: '"LineItems" is not a child relationship of Opportunity.',
+      line: 3,
+      column: 9,
+      source: "html",
+      feature: "relationship",
+      severity: "warning",
+      count: 1
+    };
+
+    it("lists field warnings with their position and jumps to them", async () => {
+      validate.mockResolvedValue({
+        valid: true,
+        errors: [],
+        warnings: [UNKNOWN_FIELD]
+      });
+      const el = await mountOpen();
+      const items = el.shadowRoot.querySelectorAll(".od-validation-warning");
+      expect(items).toHaveLength(1);
+      expect(items[0].textContent).toContain(
+        'Line 1, column 12: {{Nmae}}: field "Nmae" doesn\'t exist on Opportunity.'
+      );
+      const code = $(el, "c-od-studio-code-editor");
+      expect(code.warnings).toEqual([UNKNOWN_FIELD]);
+      expect(code.shadowRoot.querySelector(".od-warnings p").textContent).toBe(
+        "1 warning"
+      );
+      $(el, ".od-warning-jump").click();
+      await drain();
+      expect(
+        el.shadowRoot.querySelectorAll("lightning-tabset")[1].activeTabValue
+      ).toBe("code");
+      const area = code.shadowRoot.querySelector("textarea");
+      expect(area.selectionStart).toBe(11);
+    });
+
+    it("shows helper argument errors in the code editor's error list", async () => {
+      const SUM = {
+        message:
+          'Put the field name in quotes: {{sum OpportunityLineItems "TotalPrice"}}',
+        line: 1,
+        column: 35
+      };
+      validate.mockResolvedValue({ valid: false, errors: [SUM], warnings: [] });
+      const el = await mountOpen();
+      const code = $(el, "c-od-studio-code-editor");
+      expect(code.errors).toEqual([SUM]);
+      const listed = code.shadowRoot.querySelectorAll(".od-error");
+      expect(listed).toHaveLength(1);
+      expect(listed[0].textContent).toContain(
+        'Line 1, column 35: Put the field name in quotes: {{sum OpportunityLineItems "TotalPrice"}}'
+      );
+      expect(el.shadowRoot.querySelectorAll("lightning-tab")[3].label).toBe(
+        "Code (1)"
+      );
+    });
+
+    it("asks before publishing a template with field warnings", async () => {
+      const toast = jest.fn();
+      validate.mockResolvedValue({
+        valid: true,
+        errors: [],
+        warnings: [UNKNOWN_FIELD, BAD_LOOP]
+      });
+      LightningConfirm.open.mockResolvedValue(false);
+      const el = await mountOpen();
+      el.addEventListener("lightning__showtoast", toast);
+      $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+      await drain(30);
+      expect(LightningConfirm.open).toHaveBeenCalledTimes(1);
+      const args = LightningConfirm.open.mock.calls[0][0];
+      expect(args.label).toBe("Publish with field warnings?");
+      expect(args.theme).toBe("warning");
+      expect(args.message).toContain("2 field warnings");
+      expect(args.message).toContain(
+        'Line 3, column 9: "LineItems" is not a child relationship'
+      );
+      // Cancel leaves the template unpublished, without an error.
+      expect(publishVersion).not.toHaveBeenCalled();
+      expect(toast).not.toHaveBeenCalled();
+
+      LightningConfirm.open.mockResolvedValue(true);
+      publishVersion.mockResolvedValue({
+        versionId: DETAIL.draft.id,
+        warnings: [UNKNOWN_FIELD, BAD_LOOP]
+      });
+      $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+      await drain(30);
+      expect(publishVersion).toHaveBeenCalledWith({
+        versionId: DETAIL.draft.id,
+        expectedStamp: STAMP
+      });
+      expect(toast.mock.calls[0][0].detail).toEqual(
+        expect.objectContaining({
+          title: "Published with warnings",
+          variant: "warning"
+        })
+      );
+      expect(toast.mock.calls[0][0].detail.message).toBe(
+        "Version 2 of Quote is live. It has 2 field warnings, listed under the editor."
+      );
+    });
+
+    it("does not ask about native renderer warnings", async () => {
+      validate.mockResolvedValue({
+        valid: true,
+        errors: [],
+        warnings: [{ ...UNKNOWN_FIELD, feature: "flexbox" }]
+      });
+      const el = await mountOpen();
+      $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+      await drain(30);
+      expect(LightningConfirm.open).not.toHaveBeenCalled();
+      expect(publishVersion).toHaveBeenCalled();
+    });
+
+    it("lists at most five warnings in the confirm text", () => {
+      const many = Array.from({ length: 7 }, (_, i) => ({
+        ...UNKNOWN_FIELD,
+        line: i + 1
+      }));
+      const text = fieldWarningPrompt(many);
+      expect(text.split("\n")).toHaveLength(8);
+      expect(text).toContain("Line 5, column 12");
+      expect(text).not.toContain("Line 6, column 12");
+      expect(text).toContain("…and 2 more.");
+      expect(fieldWarningPrompt([UNKNOWN_FIELD])).toContain(
+        "1 field warning: these tags will print blank."
+      );
+    });
   });
 
   it("shows save failures with a retry", async () => {
@@ -890,11 +1039,11 @@ describe("c-od-template-studio", () => {
       const toast = jest.fn();
       const el = await mountOpen();
       el.addEventListener("lightning__showtoast", toast);
-      publish.mockRejectedValueOnce(CONFLICT);
+      publishVersion.mockRejectedValueOnce(CONFLICT);
       getTemplate.mockResolvedValueOnce(theirs());
       $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
       await drain(30);
-      expect(publish).toHaveBeenCalledWith({
+      expect(publishVersion).toHaveBeenCalledWith({
         versionId: DETAIL.draft.id,
         expectedStamp: STAMP
       });

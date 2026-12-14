@@ -51,6 +51,19 @@ public with sharing class ODQueryPlanner {
     public List<ChildPlan> children = new List<ChildPlan>();
     public List<String> warnings = new List<String>();
     public List<String> invalidPaths = new List<String>();
+    /** Where each warning comes from, in the same order (docs/contracts.md, Field warnings). */
+    public List<PathWarning> pathWarnings = new List<PathWarning>();
+  }
+
+  /**
+   * One planner warning: the context key (lowercase, '' = root) and path (lowercase, relative to
+   * the context) it is about. `isLoop` warnings are about the context itself.
+   */
+  public class PathWarning {
+    public String context;
+    public String path;
+    public Boolean isLoop;
+    public String message;
   }
 
   /** A child relationship in the plan. */
@@ -303,7 +316,7 @@ public with sharing class ODQueryPlanner {
       }
       List<String> segs = ctx.split('\\.');
       if (segs.size() > 2) {
-        warn(
+        warnLoop(
           p,
           ctx,
           'Loops can be nested at most two levels deep. {{#each ' +
@@ -315,7 +328,7 @@ public with sharing class ODQueryPlanner {
       }
       Builder b = child(root, segs[0]);
       if (b == null) {
-        warn(
+        warnLoop(
           p,
           ctx,
           '"' +
@@ -330,7 +343,7 @@ public with sharing class ODQueryPlanner {
       if (segs.size() == 2) {
         Builder b2 = child(b, segs[1]);
         if (b2 == null) {
-          warn(
+          warnLoop(
             p,
             ctx,
             '"' +
@@ -356,7 +369,7 @@ public with sharing class ODQueryPlanner {
       List<String> sorted = new List<String>(paths.get(ctx));
       sorted.sort();
       for (String path : sorted) {
-        addPath(p, b, path);
+        addPath(p, b, ctx, path);
       }
     }
 
@@ -404,7 +417,7 @@ public with sharing class ODQueryPlanner {
     return b;
   }
 
-  private static void addPath(Plan p, Builder b, String path) {
+  private static void addPath(Plan p, Builder b, String ctx, String path) {
     if (String.isBlank(path)) {
       return;
     }
@@ -418,6 +431,7 @@ public with sharing class ODQueryPlanner {
         if (b.level >= 2 || child(b, segs[0]) == null) {
           warn(
             p,
+            ctx,
             path,
             '"' + segs[0] + '" is nested too deeply to load. It will be empty.'
           );
@@ -425,7 +439,7 @@ public with sharing class ODQueryPlanner {
         return;
       }
     }
-    String soql = resolveField(p, b.info, segs, path);
+    String soql = resolveField(p, b.info, segs, ctx, path);
     if (soql != null) {
       b.add(soql);
     }
@@ -435,6 +449,7 @@ public with sharing class ODQueryPlanner {
     Plan p,
     ObjectInfo start,
     List<String> segs,
+    String ctx,
     String path
   ) {
     List<String> out = new List<String>();
@@ -451,6 +466,7 @@ public with sharing class ODQueryPlanner {
         } else {
           warn(
             p,
+            ctx,
             path,
             '{{' +
               path +
@@ -484,6 +500,7 @@ public with sharing class ODQueryPlanner {
         }
         warn(
           p,
+          ctx,
           path,
           '{{' +
             path +
@@ -506,6 +523,7 @@ public with sharing class ODQueryPlanner {
         }
         warn(
           p,
+          ctx,
           path,
           '{{' +
             path +
@@ -521,6 +539,7 @@ public with sharing class ODQueryPlanner {
       if (rel == null) {
         warn(
           p,
+          ctx,
           path,
           '{{' +
             path +
@@ -536,6 +555,7 @@ public with sharing class ODQueryPlanner {
       if (out.size() > MAX_PARENT_HOPS) {
         warn(
           p,
+          ctx,
           path,
           '{{' +
             path +
@@ -552,6 +572,7 @@ public with sharing class ODQueryPlanner {
       if (cur == null) {
         warn(
           p,
+          ctx,
           path,
           '{{' +
             path +
@@ -565,9 +586,31 @@ public with sharing class ODQueryPlanner {
     return String.join(out, '.');
   }
 
-  private static void warn(Plan p, String path, String message) {
+  /** A field path that can't be loaded: `path` is relative to the context `ctx`. */
+  private static void warn(Plan p, String ctx, String path, String message) {
+    addWarning(p, ctx, path, false, message);
+  }
+
+  /** A loop context (child relationship path) that can't be loaded. */
+  private static void warnLoop(Plan p, String ctx, String message) {
+    addWarning(p, ctx, ctx, true, message);
+  }
+
+  private static void addWarning(
+    Plan p,
+    String ctx,
+    String path,
+    Boolean isLoop,
+    String message
+  ) {
     p.warnings.add(message);
     p.invalidPaths.add(path.toLowerCase());
+    PathWarning w = new PathWarning();
+    w.context = ctx == null ? '' : ctx.toLowerCase();
+    w.path = path.toLowerCase();
+    w.isLoop = isLoop;
+    w.message = message;
+    p.pathWarnings.add(w);
   }
 
   // ------------------------------------------------------------------ SOQL
