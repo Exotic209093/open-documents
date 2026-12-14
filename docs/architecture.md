@@ -9,6 +9,12 @@ Status: draft, December 2026. Decisions marked **Decided** are settled. Everythi
 - Use a hosted renderer only for work Salesforce can't do itself, and let anyone self-host it.
 - Distribute as a free managed package on AppExchange. The package source stays here under Apache-2.0. The render engine is a prebuilt binary with its own licence (see [Render engine](#render-engine)).
 
+## Non-goals
+
+- **Excel and PowerPoint output.** **Decided** (14 December 2026): out of scope for now. Output formats come from the Docify engine, which only the maintainer updates; PDF and DOCX are supported. Revisit if users ask for it.
+- **Data from outside the org.** **Decided** (14 December 2026): templates read only the org's own records, through the query plan, in user mode with CRUD and FLS. Merging external sources into one document (as Conga Composer does) is not planned; bring the data into Salesforce first.
+- **Built-in e-signature.** **Decided** (14 December 2026): hand the generated file to DocuSign or Adobe Sign from Flow instead (see the e-signature recipe).
+
 ## Template format
 
 **Decided:** HTML is the template format.
