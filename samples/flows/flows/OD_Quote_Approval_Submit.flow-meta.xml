@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Flow xmlns="http://soap.sforce.com/2006/04/metadata">
+    <actionCalls>
+        <description
+    >Generates the draft quote and saves it to the opportunity's Files. Email To is left empty: the quote is emailed only after approval.</description>
+        <name>Generate_Draft</name>
+        <label>Generate Draft</label>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <actionName>ODGenerateDocumentAction</actionName>
+        <actionType>apex</actionType>
+        <connector>
+            <targetReference>Draft_Ready</targetReference>
+        </connector>
+        <flowTransactionModel>CurrentTransaction</flowTransactionModel>
+        <inputParameters>
+            <name>recordId</name>
+            <value>
+                <elementReference>$Record.Id</elementReference>
+            </value>
+        </inputParameters>
+        <inputParameters>
+            <name>templateName</name>
+            <value>
+                <elementReference>TemplateName</elementReference>
+            </value>
+        </inputParameters>
+        <nameSegment>ODGenerateDocumentAction</nameSegment>
+        <storeOutputAutomatically>true</storeOutputAutomatically>
+    </actionCalls>
+    <actionCalls>
+        <description
+    >Submits the opportunity to the OD Quote Review approval process. The reviewer opens the quote from the opportunity's Files.</description>
+        <name>Submit_for_Review</name>
+        <label>Submit for Review</label>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <actionName>submit</actionName>
+        <actionType>submit</actionType>
+        <flowTransactionModel>CurrentTransaction</flowTransactionModel>
+        <inputParameters>
+            <name>objectId</name>
+            <value>
+                <elementReference>$Record.Id</elementReference>
+            </value>
+        </inputParameters>
+        <inputParameters>
+            <name>processDefinitionNameOrId</name>
+            <value>
+                <stringValue>OD_Quote_Review</stringValue>
+            </value>
+        </inputParameters>
+        <inputParameters>
+            <name>comment</name>
+            <value>
+                <elementReference>ReviewComment</elementReference>
+            </value>
+        </inputParameters>
+        <nameSegment>submit</nameSegment>
+        <storeOutputAutomatically>true</storeOutputAutomatically>
+    </actionCalls>
+    <apiVersion>68.0</apiVersion>
+    <constants>
+        <description
+    >Name of the Open Documents template to generate. Opportunity Quote is one of the sample templates.</description>
+        <name>TemplateName</name>
+        <dataType>String</dataType>
+        <value>
+            <stringValue>Opportunity Quote</stringValue>
+        </value>
+    </constants>
+    <decisions>
+        <description
+    >Submits only when the file exists. A generation that failed or was queued has no file to review yet.</description>
+        <name>Draft_Ready</name>
+        <label>Draft Ready?</label>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <defaultConnectorLabel>No file</defaultConnectorLabel>
+        <rules>
+            <name>File_Saved</name>
+            <conditionLogic>and</conditionLogic>
+            <conditions>
+                <leftValueReference>Generate_Draft.success</leftValueReference>
+                <operator>EqualTo</operator>
+                <rightValue>
+                    <booleanValue>true</booleanValue>
+                </rightValue>
+            </conditions>
+            <conditions>
+                <leftValueReference
+        >Generate_Draft.contentDocumentId</leftValueReference>
+                <operator>IsNull</operator>
+                <rightValue>
+                    <booleanValue>false</booleanValue>
+                </rightValue>
+            </conditions>
+            <connector>
+                <targetReference>Submit_for_Review</targetReference>
+            </connector>
+            <label>File Saved</label>
+        </rules>
+    </decisions>
+    <description
+  >Open Documents sample: when an opportunity moves to Proposal/Price Quote, generates the draft quote without emailing it and submits the opportunity for approval (OD Quote Review). OD Quote Approval Send emails the quote once it is approved. See docs/recipes.md.</description>
+    <environments>Default</environments>
+    <interviewLabel
+  >OD Quote Approval Submit {!$Flow.CurrentDateTime}</interviewLabel>
+    <label>OD Quote Approval Submit</label>
+    <processMetadataValues>
+        <name>BuilderType</name>
+        <value>
+            <stringValue>LightningFlowBuilder</stringValue>
+        </value>
+    </processMetadataValues>
+    <processMetadataValues>
+        <name>CanvasMode</name>
+        <value>
+            <stringValue>AUTO_LAYOUT_CANVAS</stringValue>
+        </value>
+    </processMetadataValues>
+    <processMetadataValues>
+        <name>OriginBuilderType</name>
+        <value>
+            <stringValue>LightningFlowBuilder</stringValue>
+        </value>
+    </processMetadataValues>
+    <processType>AutoLaunchedFlow</processType>
+    <start>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <doesRequireRecordChangedToMeetCriteria
+    >true</doesRequireRecordChangedToMeetCriteria>
+        <filterLogic>and</filterLogic>
+        <filters>
+            <field>StageName</field>
+            <operator>EqualTo</operator>
+            <value>
+                <stringValue>Proposal/Price Quote</stringValue>
+            </value>
+        </filters>
+        <object>Opportunity</object>
+        <recordTriggerType>CreateAndUpdate</recordTriggerType>
+        <scheduledPaths>
+            <connector>
+                <targetReference>Generate_Draft</targetReference>
+            </connector>
+            <pathType>AsyncAfterCommit</pathType>
+        </scheduledPaths>
+        <triggerType>RecordAfterSave</triggerType>
+    </start>
+    <status>Draft</status>
+    <textTemplates>
+        <name>ReviewComment</name>
+        <isViewedAsPlainText>true</isViewedAsPlainText>
+        <text
+    >Please review the quote {!Generate_Draft.message} It is in the opportunity's Files.</text>
+    </textTemplates>
+</Flow>

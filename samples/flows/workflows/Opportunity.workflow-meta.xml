@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Workflow xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fieldUpdates>
+        <fullName>OD_Quote_Approved</fullName>
+        <description
+    >Open Documents sample: marks the quote approved.</description>
+        <field>OD_Quote_Approval__c</field>
+        <literalValue>Approved</literalValue>
+        <name>OD Quote Approved</name>
+        <notifyAssignee>false</notifyAssignee>
+        <operation>Literal</operation>
+        <protected>false</protected>
+        <reevaluateOnChange>true</reevaluateOnChange>
+    </fieldUpdates>
+    <fieldUpdates>
+        <fullName>OD_Quote_In_Review</fullName>
+        <description
+    >Open Documents sample: marks the quote in review.</description>
+        <field>OD_Quote_Approval__c</field>
+        <literalValue>In Review</literalValue>
+        <name>OD Quote In Review</name>
+        <notifyAssignee>false</notifyAssignee>
+        <operation>Literal</operation>
+        <protected>false</protected>
+        <reevaluateOnChange>false</reevaluateOnChange>
+    </fieldUpdates>
+    <fieldUpdates>
+        <fullName>OD_Quote_Rejected</fullName>
+        <description
+    >Open Documents sample: marks the quote rejected.</description>
+        <field>OD_Quote_Approval__c</field>
+        <literalValue>Rejected</literalValue>
+        <name>OD Quote Rejected</name>
+        <notifyAssignee>false</notifyAssignee>
+        <operation>Literal</operation>
+        <protected>false</protected>
+        <reevaluateOnChange>false</reevaluateOnChange>
+    </fieldUpdates>
+</Workflow>

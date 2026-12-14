@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <description
+  >Open Documents sample: lets sales users and reviewers see where a quote is in review (OD Quote Approval). Read only; the approval process sets the field.</description>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>Opportunity.OD_Quote_Approval__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <hasActivationRequired>false</hasActivationRequired>
+    <label>OD Quote Review</label>
+</PermissionSet>

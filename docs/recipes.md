@@ -1,0 +1,215 @@
+# Flow recipes
+
+Three ways to use Open Documents from Flow without writing code:
+
+1. [Generate a document when a record changes](#generate-a-document-when-a-record-changes)
+2. [Send the generated file for e-signature](#send-the-generated-file-for-e-signature) (DocuSign or Adobe Acrobat Sign)
+3. [Review and approve a document before it is sent](#review-and-approve-a-document-before-it-is-sent)
+
+Recipes 1 and 3 come with example metadata in [`samples/flows/`](../samples/flows/). It is not part of the package: deploy it only if you want it.
+
+| File in `samples/flows/`                                                 | What it is                                                                         |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `flows/OD_Generate_On_Closed_Won.flow-meta.xml`                          | Recipe 1: generates the quote when an opportunity becomes Closed Won               |
+| `flows/OD_Quote_Approval_Submit.flow-meta.xml`                           | Recipe 3: generates the draft quote and submits the opportunity for approval       |
+| `flows/OD_Quote_Approval_Send.flow-meta.xml`                             | Recipe 3: emails the quote to the primary contact once it is approved              |
+| `approvalProcesses/Opportunity.OD_Quote_Review.approvalProcess-meta.xml` | Recipe 3: one-step approval by the opportunity owner's manager                     |
+| `objects/Opportunity/fields/OD_Quote_Approval__c.field-meta.xml`         | Recipe 3: picklist the approval process sets (`In Review`, `Approved`, `Rejected`) |
+| `workflows/Opportunity.workflow-meta.xml`                                | Recipe 3: the three field updates the approval process uses                        |
+| `permissionsets/OD_Quote_Review.permissionset-meta.xml`                  | Recipe 3: read access to `OD_Quote_Approval__c`                                    |
+
+Prerequisites: Open Documents installed, the sample templates installed (Open Documents home page, **Install sample templates**), and the Salesforce CLI. From the repository root:
+
+```sh
+sf project deploy start --source-dir samples/flows --target-org <org>
+```
+
+The flows deploy as **Draft**, so nothing runs until you open each one in Flow Builder, check the template name and click **Activate**. They use the **Opportunity Quote** sample template; change the `TemplateName` constant to use your own.
+
+## Generate a document when a record changes
+
+Example: when an opportunity's stage becomes **Closed Won**, generate the quote and save it to the opportunity's Files. This is what Conga Trigger does; in Open Documents it is a record-triggered flow that calls the **Generate Document** action.
+
+### Build it
+
+1. Setup, **Flows**, **New Flow**, **Record-Triggered Flow**.
+2. **Object**: Opportunity. **Trigger the flow when**: A record is created or updated.
+3. **Condition requirements**: All conditions are met. `StageName` Equals `Closed Won`.
+4. **When to run the flow for updated records**: Only when a record is updated to meet the condition requirements. Without this, every later edit of a won opportunity makes another file.
+5. **Optimize the flow for**: Actions and Related Records.
+6. Under **Configure Start**, select **Include a Run Asynchronously path to access an external system after the original transaction for the triggering record is successfully committed**.
+7. On the **Run Asynchronously** path, add an **Action**: category **Open Documents**, **Generate Document**. Set:
+   - **Template Name**: `Opportunity Quote` (or **Template Id**).
+   - **Record Id**: `{!$Record.Id}`.
+   - To email it too, set **Email To** to a text collection variable holding the addresses, and optionally **Email Subject** and **Email Body**. Blank subject and body use the template's own (Template Studio, Settings).
+8. Save and activate.
+
+The sample flow `OD_Generate_On_Closed_Won` is exactly these steps, without the email.
+
+### Why the asynchronous path
+
+- The asynchronous path runs after the opportunity is saved, in its own transaction, so a slow render never holds up the user's save, and a failed render never rolls it back.
+- The hosted renderer is an HTTP callout. Salesforce does not allow a callout after uncommitted DML in the same transaction; the asynchronous path starts clean.
+- It runs as the user who changed the record (checked in a scratch org: the `Document_Generation__c` row is created by that user), so sharing and field-level security apply as usual. That user needs the **Open Documents User** permission set.
+- Many records changed together (a data load, a mass update) go to the action in bulk. Open Documents renders while CPU and heap allow and saves the rest as **Queued** generations that a background job finishes.
+
+### Use the result
+
+The action returns `success`, `contentDocumentId`, `contentVersionId`, `downloadUrl`, `generationId`, `message` and `emailed`. A Queued generation returns `success` true with blank file Ids; check `contentDocumentId` before using the file in the same flow. Every run, including failures, is logged as a `Document_Generation__c` row (the **Generation History** panel on the record shows them).
+
+### Checked
+
+14 December 2026, Developer Edition scratch org, API 68.0, sample deployed and activated, no hosted renderer. Updating an opportunity from Prospecting to Closed Won ran the asynchronous path: one `Document_Generation__c` row, Succeeded, Native renderer, 498 ms, and the file `Quote - Recipe Won.pdf` in the opportunity's Files.
+
+## Send the generated file for e-signature
+
+Open Documents has no e-signature of its own (see [architecture.md](architecture.md#non-goals)). Generate the document with Open Documents, then hand the file to the e-signature package you already use.
+
+**Untested:** we have not installed DocuSign eSignature for Salesforce or Adobe Acrobat Sign for Salesforce. The action names and inputs below come from the vendors' public documentation (December 2026). Check them against the version you have installed.
+
+### What Open Documents gives you
+
+| Generate Document output | Use it for                                                                                                                                                 |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contentVersionId`       | The file version. DocuSign's Apex Toolkit takes ContentVersion Ids (`dfsle.DocumentService.getDocuments`).                                                 |
+| `contentDocumentId`      | The file. Use it to find or link the file (`ContentDocumentLink`). With **Attach To Record** true (the default) the file is already on the record's Files. |
+| `downloadUrl`            | A link for signed-in Salesforce users. Not for signers outside Salesforce: don't email it.                                                                 |
+| `generationId`           | The `Document_Generation__c` log row; its `Output_File_Id__c` is the ContentDocument Id.                                                                   |
+
+These outputs are enough for both packages; no new output was needed. Both packages can also pick the newest file from the record by themselves, so the no-code routes below need only the record Id.
+
+### Keep the send in its own transaction
+
+E-signature packages call their own service over HTTP. Salesforce refuses a callout after DML in the same transaction ("You have uncommitted work pending"), and Generate Document inserts the file and its log row. So don't put the signature step straight after Generate Document. Start it from the generation instead:
+
+1. Build the generation flow as in [recipe 1](#generate-a-document-when-a-record-changes) (asynchronous path, Attach To Record left true).
+2. Create a second **Record-Triggered Flow** on **Document Generation** (`Document_Generation__c`): created or updated, condition `Status__c` Equals `Succeeded`, **Only when a record is updated to meet the condition requirements**, with a **Run Asynchronously** path. This also covers generations that were Queued and finished later.
+3. On that path, add a **Decision** so only the right template is sent, for example `{!$Record.Template_Version__r.Template__r.Name}` Equals `Opportunity Quote`. Generations made from the Generate Document button create rows too.
+4. Add the vendor's action (below). The record Id is `{!$Record.Record_Id__c}`. If you need the ContentVersion Id, add a **Get Records** on Content Version where `ContentDocumentId` Equals `{!$Record.Output_File_Id__c}` and `IsLatest` Equals true.
+
+### DocuSign eSignature for Salesforce
+
+No code, with an envelope template (Docusign Apps Launcher 6.1 or later):
+
+1. In Docusign Apps Launcher, create a **Docusign Envelope Template** for Opportunity. On the documents step select **Attach documents from Salesforce record** and **Document Selection**: **Latest Document**, or **File Name Contains** with the start of your file name pattern (for example `Quote - `). Add the recipients (for example the primary contact role) and tabs.
+2. In the flow, add the action **Send with Docusign**:
+   - **Envelope Template ID**: the Salesforce record Id of that envelope template record (not the Docusign template GUID).
+   - **Source Id**: `{!$Record.Record_Id__c}`, the opportunity.
+
+With Apex, using the Docusign Apex Toolkit and the exact file Open Documents made. This is a sketch, not shipped or compiled here; the running user needs the **Docusign Sender** permission set, and the callout runs in a `@future` method as in Docusign's own Flow example:
+
+```apex
+public with sharing class SendQuoteForSignature {
+  public class Input {
+    @InvocableVariable(required=true)
+    public Id recordId; // the opportunity
+    @InvocableVariable(required=true)
+    public Id contentVersionId; // from Generate Document, or Get Records on ContentVersion
+    @InvocableVariable(required=true)
+    public Id contactId; // the signer
+  }
+
+  @InvocableMethod(label='Send Quote for Signature')
+  public static void send(List<Input> inputs) {
+    for (Input i : inputs) {
+      sendLater(i.recordId, i.contentVersionId, i.contactId);
+    }
+  }
+
+  @future(callout=true)
+  private static void sendLater(
+    Id recordId,
+    Id contentVersionId,
+    Id contactId
+  ) {
+    Contact c = [
+      SELECT Name, Email
+      FROM Contact
+      WHERE Id = :contactId
+      WITH USER_MODE
+    ];
+    dfsle.Envelope env = dfsle.EnvelopeService.getEmptyEnvelope(
+        new dfsle.Entity(recordId)
+      )
+      .withDocuments(
+        dfsle.DocumentService.getDocuments(
+          ContentVersion.getSObjectType(),
+          new Set<Id>{ contentVersionId }
+        )
+      )
+      .withRecipients(
+        new List<dfsle.Recipient>{
+          dfsle.Recipient.fromSource(
+            c.Name,
+            c.Email,
+            null,
+            'Signer 1',
+            new dfsle.Entity(c.Id)
+          )
+        }
+      );
+    dfsle.EnvelopeService.sendEnvelope(env, true);
+  }
+}
+```
+
+`@future` methods are limited to 50 calls per transaction; for larger volumes use a Queueable that sends several envelopes per job.
+
+### Adobe Acrobat Sign for Salesforce
+
+No code, with an agreement template:
+
+1. In Adobe Acrobat Sign, create an **Agreement Template** with **Salesforce Object** (master object) Opportunity, at least one recipient (for example from the primary contact role or a runtime variable), and **Auto Send** selected.
+2. Add an attachment: **Document from Master Object**, **Source Type** File, **Document Selection** Latest Document.
+3. In the flow, add the Apex action **Load Agreement Template** (`AgreementTemplateLoadInvocableAction`):
+   - **Agreement Template ID**: the Salesforce record Id of the agreement template.
+   - **Master Record ID**: `{!$Record.Record_Id__c}`, the opportunity.
+   - **Async Processing**: true is the safer choice from a flow.
+
+With Auto Send the agreement is created and sent in one step. Without it, the action creates a Draft agreement and returns its Id; send it with the **Send Agreement** action (`AgreementSendInvocableAction`, input: the agreement Id), or by setting the agreement's **Background Action** field to `Send` with **Update Records**. Adobe's community reports that linking a file to an agreement yourself (`ContentDocumentLink`) and then sending can fail with "Invalid or no file info is provided"; the template route above avoids that.
+
+## Review and approve a document before it is sent
+
+Example: when an opportunity reaches **Proposal/Price Quote**, generate the quote but don't send it. The owner's manager reviews the file and approves or rejects it. Only an approved quote is emailed to the customer. Everything is standard Flow and Approval Process, plus one Open Documents action made for this: **Email Generated Document**.
+
+### Email Generated Document
+
+Emails the file of an existing generation, so a flow can generate now and email later.
+
+| Input (API name) | Type         | Required | Notes                                                                                                                      |
+| ---------------- | ------------ | -------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `generationId`   | Id           | Yes      | The `Document_Generation__c` row: Generate Document's `generationId` output, or a **Get Records**. It must have succeeded. |
+| `emailTo`        | List<String> | Yes      | Up to 100 addresses. Commas and semicolons inside one entry also separate addresses.                                       |
+| `emailCc`        | List<String> | No       | Up to 25 addresses.                                                                                                        |
+| `emailSubject`   | String       | No       | Blank uses the template's Email Subject, merged with the generation's record, then the file name.                          |
+| `emailBody`      | String       | No       | HTML or plain text. Blank uses the template's Email Body, merged with the record, then a one-line message.                 |
+
+| Output (API name) | Type         | Notes                                                                                                          |
+| ----------------- | ------------ | -------------------------------------------------------------------------------------------------------------- |
+| `success`         | Boolean      | True when the email was sent.                                                                                  |
+| `message`         | String       | Who it went to, or why not: still Queued, Failed, not found, deliverability off, or the daily email limit hit. |
+| `recipients`      | List<String> | To and CC addresses after removing blanks and duplicates.                                                      |
+
+It never throws for a delivery problem, so check `success`. A sent email is logged on the generation (`Emailed_To__c`, `Emailed_At__c`) like any other Open Documents email. It runs in user mode: the running user needs **Open Documents User** and read access to the generation and its file.
+
+### How the sample works
+
+1. **OD Quote Approval Submit** (record-triggered on Opportunity, `StageName` becomes `Proposal/Price Quote`, asynchronous path): **Generate Document** with no Email To, then, if `success` is true and `contentDocumentId` is set, the core action **Submit for Approval** with **Record ID** `{!$Record.Id}` and **Approval Process Name or ID** `OD_Quote_Review`.
+2. **OD Quote Review** (approval process on Opportunity): one step, approver is the owner's **Manager**. Submitting sets **OD Quote Approval** to `In Review`; approval sets `Approved`; rejection sets `Rejected`. The opportunity is locked while in review (administrators can still edit) and unlocked afterwards. The reviewer opens the quote from the opportunity's Files.
+3. **OD Quote Approval Send** (record-triggered on Opportunity, `OD_Quote_Approval__c` becomes `Approved`, asynchronous path): **Get Records** for the newest Succeeded `Document_Generation__c` whose `Record_Id__c` is the opportunity, **Get Records** for the primary `OpportunityContactRole` and its Contact, then **Email Generated Document** to the contact's email. Nothing is sent if there is no quote or no primary contact with an email.
+
+A rejected quote is never sent. To try again, fix the opportunity and move it out of Proposal/Price Quote and back, which generates a new draft and submits it again.
+
+### Set it up
+
+1. Deploy `samples/flows` (see the top of this page) and activate the three flows.
+2. Give every opportunity owner a **Manager** (Setup, Users). The approval process needs one; without it the submit step fails and the flow emails its error to the admin.
+3. Assign **OD Quote Review** to the sales users and managers who should see the OD Quote Approval field, and add the field to the opportunity page if you like.
+4. Make sure the reviewers have **Open Documents User**. The send flow runs as the user who approves, and `Document_Generation__c` is private: the reviewer sees the owner's generations through the role hierarchy (managers above owners) or through a sharing rule on Document Generation that you add.
+5. Turn on email (Setup, **Deliverability**, **All email**); see the [admin guide](admin-guide.md#email-deliverability).
+
+To approve the generation row instead of the opportunity, put the approval process on `Document_Generation__c` and pass the Generate Document `generationId` to **Submit for Approval**. The rest is the same.
+
+### Checked
+
+14 December 2026, Developer Edition scratch org, API 68.0, sample deployed and activated, no hosted renderer. An opportunity with a primary contact moved to Proposal/Price Quote: the quote was generated (Succeeded, Native, 979 ms) and the approval request went to the owner's manager, with nothing emailed. After approval, OD Quote Approval became Approved and the send flow emailed the file to the primary contact; the generation's `Emailed_To__c` and `Emailed_At__c` were set.

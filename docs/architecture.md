@@ -13,7 +13,7 @@ Status: draft, December 2026. Decisions marked **Decided** are settled. Everythi
 
 - **Excel and PowerPoint output.** **Decided** (14 December 2026): out of scope for now. Output formats come from the Docify engine, which only the maintainer updates; PDF and DOCX are supported. Revisit if users ask for it.
 - **Data from outside the org.** **Decided** (14 December 2026): templates read only the org's own records, through the query plan, in user mode with CRUD and FLS. Merging external sources into one document (as Conga Composer does) is not planned; bring the data into Salesforce first.
-- **Built-in e-signature.** **Decided** (14 December 2026): hand the generated file to DocuSign or Adobe Sign from Flow instead (see the e-signature recipe).
+- **Built-in e-signature.** **Decided** (14 December 2026): hand the generated file to DocuSign or Adobe Sign from Flow instead (see the [e-signature recipe](recipes.md#send-the-generated-file-for-e-signature)).
 
 ## Template format
 
