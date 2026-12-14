@@ -109,6 +109,10 @@ describe("c-od-studio-field-picker", () => {
     expect(tagFor("CreatedDate", "datetime")).toBe("{{date CreatedDate}}");
     expect(tagFor("Discount__c", "percent")).toBe("{{percent Discount__c}}");
     expect(tagFor("Name", "string")).toBe("{{Name}}");
+    expect(tagFor("StageName", "picklist")).toBe("{{StageName}}");
+    expect(tagFor("IsPrivate", "boolean")).toBe(
+      '{{yesno IsPrivate "Yes" "No"}}'
+    );
   });
 
   it("builds a child table scaffold with useful columns", () => {
@@ -239,6 +243,16 @@ describe("c-od-studio-field-picker", () => {
       "{{default ",
       "{{upper ",
       "{{lower ",
+      "(addDays ",
+      "(addMonths ",
+      "{{daysBetween ",
+      "{{truncate ",
+      "{{replace ",
+      "{{trim ",
+      "{{capitalize ",
+      "{{lines ",
+      "{{value ",
+      "{{yesno ",
       "{{image ",
       "{{qr ",
       "$Org.Name",

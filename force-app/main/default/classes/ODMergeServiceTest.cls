@@ -136,6 +136,45 @@ private class ODMergeServiceTest {
   }
 
   @IsTest
+  static void queriedPicklistsPrintLabelsAndCheckboxesWords() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.template(
+        'Picklist labels',
+        'Account',
+        '{{Name}}'
+      );
+      t.Preferred_Renderer__c = 'In_Browser';
+      update t;
+      String label;
+      for (
+        Schema.PicklistEntry pe : Document_Template__c.Preferred_Renderer__c.getDescribe()
+          .getPicklistValues()
+      ) {
+        if (pe.getValue() == 'In_Browser') {
+          label = pe.getLabel();
+        }
+      }
+      ODMergeService.MergeResult r = ODMergeService.mergeDraft(
+        '<p>{{Preferred_Renderer__c}}|{{value Preferred_Renderer__c}}|' +
+          '{{#if (eq Preferred_Renderer__c "In_Browser")}}api{{/if}}|{{yesno Active__c "on" "off"}}|' +
+          '{{yesno Locked__c "on" "off"}}|{{daysBetween CreatedDate $Today}}</p>',
+        null,
+        'Document_Template__c',
+        t.Id
+      );
+      Assert.isTrue(
+        r.html.contains(
+          '<p>' +
+            ODMergeEngine.escapeHtml(label) +
+            '|In_Browser|api|on|off|0</p>'
+        ),
+        r.html
+      );
+      Assert.isTrue(r.warnings.isEmpty(), String.valueOf(r.warnings));
+    }
+  }
+
+  @IsTest
   static void rejectsWrongObjectMissingRecordAndBadTemplates() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'X');

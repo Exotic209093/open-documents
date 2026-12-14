@@ -112,7 +112,17 @@ const HELPERS = new Set([
   "sortBy",
   "limit",
   "groupBy",
-  "concat"
+  "concat",
+  "addDays",
+  "addMonths",
+  "daysBetween",
+  "truncate",
+  "replace",
+  "trim",
+  "capitalize",
+  "lines",
+  "value",
+  "yesno"
 ]);
 const BLOCKS = new Set(["each", "if", "unless"]);
 

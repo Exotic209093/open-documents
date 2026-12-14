@@ -55,10 +55,10 @@ The **Code** tab is the template's HTML with merge tags. The **CSS** tab is its 
 
 Open the **Fields** tab. It lists the fields of the template's object.
 
-- Click a field to insert its merge tag at the cursor, formatted for the field type (a currency field inserts `{{currency Amount}}`, a percent field `{{percent Probability}}`, a date field `{{date CloseDate}}`). A date with no pattern prints in your locale's short format. Add a pattern to change it: `{{date CloseDate "d MMMM yyyy"}}`.
+- Click a field to insert its merge tag at the cursor, formatted for the field type (a currency field inserts `{{currency Amount}}`, a percent field `{{percent Probability}}`, a date field `{{date CloseDate}}`, a checkbox `{{yesno IsPrivate "Yes" "No"}}`). A date with no pattern prints in your locale's short format. Add a pattern to change it: `{{date CloseDate "d MMMM yyyy"}}`.
 - Click the arrow on a lookup (Account, Owner) to open the parent record and pick its fields, which inserts paths such as `{{Account.Owner.Name}}`.
 - Click a child list (Opportunity Products, Contacts, Cases) to insert a ready-made table with a loop, using the first useful columns. Edit the columns afterwards.
-- **Helpers** (below the field list) inserts snippets for conditions, formatting, sums, QR codes, images and headers.
+- **Helpers** (below the field list) inserts snippets for conditions, formatting, date arithmetic, text changes, sums, QR codes, images and headers.
 
 ### Settings
 
@@ -92,6 +92,7 @@ Examples below use an Opportunity.
 | `{{Account.Name}}`       | A field from the parent Account.                                                                                                 |
 | `{{Account.Owner.Name}}` | Two levels up: the Account's owner.                                                                                              |
 | `{{{Description}}}`      | Three braces print rich text with its formatting. Use only for **rich text fields**. Scripts and `on…` attributes are removed.   |
+| `{{StageName}}`          | A picklist prints its **label** in your language. See [Picklists and checkboxes](#picklists-and-checkboxes).                     |
 
 ### Loops
 
@@ -140,20 +141,25 @@ Comparison helpers go inside brackets: `eq` (equal), `ne` (not equal), `gt`, `gt
 {{#if (or IsWon IsClosed)}}Finished{{/if}} {{#if (not IsClosed)}}Open{{/if}}
 ```
 
-Text comparison is case-sensitive: `(eq "a" "A")` is false. Numbers compare as numbers, even when one side is text: `(eq "10" 10.0)` is true. Dates compare as dates.
+Text comparison is case-sensitive: `(eq "a" "A")` is false. Numbers compare as numbers, even when one side is text: `(eq "10" 10.0)` is true. Dates compare as dates. A date and a date-time field compare by day, so `(eq CreatedDate $Today)` is true for a record created today. A picklist compares its API value, not its label.
 
 ### Formatting
 
-| Tag                                       | Example result                                                                                                   |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `{{date CloseDate "d MMMM yyyy"}}`        | `9 March 2026`. With no pattern, the date uses your locale.                                                      |
-| `{{date CreatedDate "yyyy-MM-dd HH:mm"}}` | `2026-03-09 14:05`. Patterns follow Java `SimpleDateFormat`: `yyyy`, `MM`, `MMM`, `MMMM`, `dd`, `d`, `HH`, `mm`. |
-| `{{number Quantity 2}}`                   | `1,234.50`. The second value is the number of decimals.                                                          |
-| `{{currency Amount}}`                     | The amount in the record's currency (multi-currency orgs) or your org's.                                         |
-| `{{currency Amount "USD"}}`               | In a currency you choose, by ISO code.                                                                           |
-| `{{percent Discount}}`                    | `12.5%` for a value of 12.5. `{{percent Discount 2}}` gives `12.50%`.                                            |
-| `{{default Phone "n/a"}}`                 | The value, or `n/a` when blank.                                                                                  |
-| `{{upper Name}}`, `{{lower Name}}`        | Upper or lower case.                                                                                             |
+| Tag                                       | Example result                                                                                                                             |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `{{date CloseDate "d MMMM yyyy"}}`        | `9 March 2026`. With no pattern, the date uses your locale.                                                                                |
+| `{{date CreatedDate "yyyy-MM-dd HH:mm"}}` | `2026-03-09 14:05`. Patterns follow Java `SimpleDateFormat`: `yyyy`, `MM`, `MMM`, `MMMM`, `dd`, `d`, `HH`, `mm`.                           |
+| `{{number Quantity 2}}`                   | `1,234.50`. The second value is the number of decimals.                                                                                    |
+| `{{currency Amount}}`                     | The amount in the record's currency (multi-currency orgs) or your org's.                                                                   |
+| `{{currency Amount "USD"}}`               | In a currency you choose, by ISO code.                                                                                                     |
+| `{{percent Discount}}`                    | `12.5%` for a value of 12.5. `{{percent Discount 2}}` gives `12.50%`.                                                                      |
+| `{{default Phone "n/a"}}`                 | The value, or `n/a` when blank.                                                                                                            |
+| `{{upper Name}}`, `{{lower Name}}`        | Upper or lower case.                                                                                                                       |
+| `{{capitalize Name}}`                     | `Mary Ann Smith` for `mary ann smith`: the first letter of each word in capitals. For text in capitals, use `{{capitalize (lower Name)}}`. |
+| `{{trim Name}}`                           | Removes spaces at the start and end.                                                                                                       |
+| `{{truncate Description 80}}`             | The first 80 characters, then `…` if anything was cut. Choose the ending: `{{truncate Description 80 "..."}}`, or `""` for none.           |
+| `{{replace Name "Ltd" "Limited"}}`        | Replaces every `Ltd` with `Limited`. The text is matched exactly, capitals included.                                                       |
+| `{{lines Description}}`                   | Keeps the line breaks of a multi-line field (an address or a description).                                                                 |
 
 ### Totals and arithmetic
 
@@ -167,6 +173,38 @@ OpportunityLineItems)) 2}}
 - `{{count List}}` and `{{sum List "Field"}}` work on a child list. They give plain numbers, so wrap them in `currency` or `number` with brackets, as above.
 - `{{add a b}}`, `{{sub a b}}`, `{{mul a b}}`, `{{div a b}}` and `{{round x 2}}` work on numbers and can be nested. Dividing by zero prints nothing and adds a warning. `round` with no second value rounds to whole numbers.
 - A missing number counts as nothing: the result is blank rather than an error.
+
+### Dates
+
+```html
+Due: {{date (addDays CloseDate 30) "d MMMM yyyy"}} Renewal: {{date (addMonths
+Contract_Start__c 12) "d MMMM yyyy"}} Open for {{daysBetween CreatedDate
+$Today}} days. {{#if (lt (addDays CloseDate 30) $Today)}}Overdue{{/if}}
+```
+
+- `{{addDays Date 30}}` and `{{addMonths Date 12}}` add days or months. Use a negative number to go back: `{{addDays CloseDate -7}}`. A date-time keeps its time.
+- Adding months keeps the day, or uses the last day of a shorter month: 31 January plus one month is 28 February (29 February in a leap year).
+- `{{daysBetween A B}}` is the number of days from A to B. It is negative when B is earlier.
+- Wrap them in `date` to choose the format, as above. They also work inside conditions.
+- A blank date prints nothing.
+
+### Text
+
+The text helpers in the [Formatting](#formatting) table can be combined and used inside conditions and `default`: `{{default (trim Phone) "n/a"}}`, `{{#if (trim Phone)}}…{{/if}}`, `{{upper (truncate Name 20)}}`.
+
+### Picklists and checkboxes
+
+| Tag                                      | Result                                                                                                                                    |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `{{Status__c}}`                          | The picklist value's label, for example `In Progress` for the API value `In_Progress`. A multi-select picklist prints `Red, Green, Blue`. |
+| `{{value Status__c}}`                    | The API value as stored: `In_Progress`, or `Red;Green;Blue` for a multi-select picklist.                                                  |
+| `{{yesno IsPrivate}}`                    | `Yes` when the checkbox is ticked, `No` when it is not.                                                                                   |
+| `{{yesno IsPrivate "Private" "Public"}}` | Your own words for ticked and not ticked.                                                                                                 |
+
+- Labels are in the language of the person generating the document. A Flow or REST request's **Language** does not change them.
+- Comparisons use the API value, so `{{#if (eq Status__c "In_Progress")}}` keeps working if an admin renames or translates the label.
+- `upper`, `lower`, `truncate`, `replace`, `trim`, `capitalize`, `lines`, `concat` and `default` use the label. `{{Key}}` in a `groupBy` loop prints the API value.
+- A checkbox on its own, `{{IsPrivate}}`, prints `true` or `false`.
 
 ### Filtering, sorting and grouping lists
 
@@ -282,7 +320,7 @@ The in-browser and hosted renderers (the same engine) draw modern CSS. The nativ
 - Avoid `border-radius`, shadows, gradients and web fonts. Use `Arial`, `Helvetica`, `Georgia` or `Times New Roman` and let the renderer map them.
 - Set colours with `{{$Brand.PrimaryColor}}` in `style` attributes, so branding follows the org.
 - Use real units: `mm` and `pt`, not `vh` or `vw`.
-- For multi-line text from a field (an address or a description), add `white-space: pre-line` to its class, so line breaks show.
+- For multi-line text from a field (an address or a description), use `{{lines Description}}`, or add `white-space: pre-line` to its class, so line breaks show.
 - Add `body { overflow-wrap: break-word; }` so long words and URLs do not run off the page.
 - Use `page-break-inside: avoid` on table rows, totals and signature blocks.
 - Put QR codes and barcodes only in templates that are generated in the browser or by a hosted renderer. The native renderer leaves them out.

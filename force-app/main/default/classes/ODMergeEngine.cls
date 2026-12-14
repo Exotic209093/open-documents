@@ -810,7 +810,10 @@ public with sharing class ODMergeEngine {
         return '';
       }
       if (v instanceof String) {
-        return (String) v;
+        return e.kind == ODTemplateCompiler.EXPR_PATH &&
+          lastContainer != null
+          ? labelFor(e, (String) v)
+          : (String) v;
       }
       if (v instanceof SafeHtml) {
         lastSafe = true;
@@ -848,6 +851,51 @@ public with sharing class ODMergeEngine {
         }
       }
       return toText(v);
+    }
+
+    /**
+     * The label of a picklist value (labels of a multi-select value, joined with ", ") when the
+     * path just evaluated is a picklist field of an SObject; otherwise the value as stored.
+     */
+    String labelFor(ODTemplateCompiler.Expr e, String v) {
+      Object type = lastContainer.get('@type');
+      if (!(type instanceof String)) {
+        return v;
+      }
+      String typeName = (String) type;
+      if (e.cachedType != typeName) {
+        e.cachedType = typeName;
+        e.cachedKind = ODQueryPlanner.fieldKind(typeName, lastField);
+      }
+      String kind = e.cachedKind;
+      if (kind != 'picklist' && kind != 'multipicklist') {
+        return v;
+      }
+      return pickLabel(
+        kind,
+        ODQueryPlanner.picklistLabels(typeName, lastField),
+        v
+      );
+    }
+
+    /** A value with picklist labels applied: what default and concat pass on. */
+    Object evalLabelled(ODTemplateCompiler.Expr x, Frame f) {
+      Object v = eval(x, f);
+      if (
+        v instanceof String &&
+        x.kind == ODTemplateCompiler.EXPR_PATH &&
+        lastContainer != null
+      ) {
+        return labelFor(x, (String) v);
+      }
+      return v;
+    }
+
+    /** The input of the text helpers: the value as text, with picklist labels; never null. */
+    String evalText(ODTemplateCompiler.Expr x, Frame f) {
+      String s = toText(evalLabelled(x, f));
+      clearLast();
+      return s;
     }
 
     String currencyFor(Map<String, Object> container, Frame f) {
@@ -1015,19 +1063,19 @@ public with sharing class ODMergeEngine {
             : 0;
         }
         when 16 {
-          Object v = eval(a[0], f);
+          Object v = evalLabelled(a[0], f);
           if (
             v == null || (v instanceof String && String.isBlank((String) v))
           ) {
-            return eval(a[1], f);
+            return evalLabelled(a[1], f);
           }
           return v;
         }
         when 17 {
-          return toText(eval(a[0], f)).toUpperCase();
+          return evalText(a[0], f).toUpperCase();
         }
         when 18 {
-          return toText(eval(a[0], f)).toLowerCase();
+          return evalText(a[0], f).toLowerCase();
         }
         when 19 {
           String src = imageSrc(toText(eval(a[0], f)));
@@ -1079,10 +1127,71 @@ public with sharing class ODMergeEngine {
         when 31 {
           List<String> parts = new List<String>();
           for (ODTemplateCompiler.Expr x : a) {
-            parts.add(concatText(eval(x, f)));
+            parts.add(concatText(evalLabelled(x, f)));
           }
           lastContainer = null;
           return String.join(parts, '');
+        }
+        when 32, 33 {
+          return shiftDate(
+            code == 32 ? 'addDays' : 'addMonths',
+            eval(a[0], f),
+            toDecimal(eval(a[1], f))
+          );
+        }
+        when 34 {
+          Date x = dayOf(dateArg(eval(a[0], f), 'daysBetween'));
+          Date y = dayOf(dateArg(eval(a[1], f), 'daysBetween'));
+          clearLast();
+          return x == null ||
+            y == null
+            ? null
+            : Decimal.valueOf(x.daysBetween(y));
+        }
+        when 35 {
+          String s = evalText(a[0], f);
+          Decimal n = toDecimal(eval(a[1], f));
+          String ellipsis = a.size() > 2 ? toText(eval(a[2], f)) : '…';
+          clearLast();
+          return truncateText(s, n, ellipsis);
+        }
+        when 36 {
+          String s = evalText(a[0], f);
+          String target = toText(eval(a[1], f));
+          String replacement = toText(eval(a[2], f));
+          clearLast();
+          return String.isEmpty(target) ? s : s.replace(target, replacement);
+        }
+        when 37 {
+          return evalText(a[0], f).trim();
+        }
+        when 38 {
+          return capitalizeWords(evalText(a[0], f));
+        }
+        when 39 {
+          String s = evalText(a[0], f);
+          if (String.isEmpty(s)) {
+            return '';
+          }
+          return new SafeHtml(
+            escapeHtml(s)
+              .replace('\r\n', '\n')
+              .replace('\r', '\n')
+              .replace('\n', '<br>')
+          );
+        }
+        when 40 {
+          Object v = eval(a[0], f);
+          clearLast();
+          return v;
+        }
+        when 41 {
+          Boolean yes = truthy(eval(a[0], f));
+          clearLast();
+          if (yes) {
+            return a.size() > 1 ? toText(eval(a[1], f)) : 'Yes';
+          }
+          return a.size() > 2 ? toText(eval(a[2], f)) : 'No';
         }
         when else {
           // qr (the only remaining helper; the compiler rejects unknown names)
@@ -1121,6 +1230,51 @@ public with sharing class ODMergeEngine {
           escapeHtml(value) +
           '" alt="Barcode">'
       );
+    }
+
+    /** addDays and addMonths: a Date stays a Date, a Datetime keeps its time; blank in, blank out. */
+    Object shiftDate(String helper, Object value, Decimal n) {
+      Object d = dateArg(value, helper);
+      clearLast();
+      if (d == null || n == null) {
+        return null;
+      }
+      Integer k = n.intValue();
+      try {
+        // Date first: a Date value also passes "instanceof Datetime".
+        if (d instanceof Date) {
+          return helper == 'addDays'
+            ? ((Date) d).addDays(k)
+            : ((Date) d).addMonths(k);
+        }
+        Datetime dt = (Datetime) d;
+        return helper == 'addDays' ? dt.addDays(k) : dt.addMonths(k);
+      } catch (Exception ex) {
+        warnings.add(
+          '{{' + helper + '}} gave a date out of range, so it was left blank.'
+        );
+        return null;
+      }
+    }
+
+    /** A Date or Datetime argument (ISO text is parsed); blank gives null, anything else warns. */
+    Object dateArg(Object v, String helper) {
+      if (v == null || v instanceof Date || v instanceof Datetime) {
+        return v;
+      }
+      if (v instanceof String) {
+        if (String.isBlank((String) v)) {
+          return null;
+        }
+        Object parsed = parseDateString((String) v);
+        if (parsed != null) {
+          return parsed;
+        }
+      }
+      warnings.add(
+        '{{' + helper + '}} needs a date, so the result was left blank.'
+      );
+      return null;
     }
 
     Decimal arithmetic(String op, Decimal x, Decimal y) {
@@ -1272,6 +1426,67 @@ public with sharing class ODMergeEngine {
     }
   }
 
+  /** Picklist label, or the labels of a multi-select value joined with ", "; unknown values as stored. */
+  @TestVisible
+  private static String pickLabel(
+    String kind,
+    Map<String, String> labels,
+    String value
+  ) {
+    if (kind != 'multipicklist') {
+      String label = labels.get(value);
+      return label == null ? value : label;
+    }
+    List<String> out = new List<String>();
+    for (String part : value.split(';')) {
+      String label = labels.get(part);
+      out.add(label == null ? part : label);
+    }
+    return String.join(out, ', ');
+  }
+
+  /** The date of a Date or Datetime (in the running user's time zone); null otherwise. */
+  private static Date dayOf(Object v) {
+    // Date first: a Date value also passes "instanceof Datetime".
+    if (v instanceof Date) {
+      return (Date) v;
+    }
+    if (v instanceof Datetime) {
+      return ((Datetime) v).date();
+    }
+    return null;
+  }
+
+  /**
+   * At most n characters (code points, so a surrogate pair is never split); when cut, trailing
+   * white space is removed and the ellipsis added. A null n leaves the text unchanged.
+   */
+  @TestVisible
+  private static String truncateText(String s, Decimal n, String ellipsis) {
+    if (String.isEmpty(s) || n == null) {
+      return s;
+    }
+    Integer max = Math.max(0, n.intValue());
+    if (s.codePointCount(0, s.length()) <= max) {
+      return s;
+    }
+    String cut = s.substring(0, s.offsetByCodePoints(0, max))
+      .replaceAll('\\s+$', '');
+    return cut + (ellipsis == null ? '' : ellipsis);
+  }
+
+  /** Upper-cases the first letter of each word (after white space); the rest is unchanged. */
+  private static String capitalizeWords(String s) {
+    if (String.isBlank(s)) {
+      return s;
+    }
+    List<String> words = s.split('(?<=\\s)');
+    for (Integer i = 0; i < words.size(); i++) {
+      words[i] = words[i].capitalize();
+    }
+    return String.join(words, '');
+  }
+
   private static List<Object> asList(Object v) {
     return v instanceof List<Object> ? (List<Object>) v : new List<Object>();
   }
@@ -1414,7 +1629,10 @@ public with sharing class ODMergeEngine {
     return null;
   }
 
-  /** Compares two values: numbers numerically, dates by time, otherwise as text. */
+  /**
+   * Compares two values: numbers numerically; two Datetimes by instant; two Dates, or a Date and
+   * a Datetime, by day (the Datetime's date in the running user's time zone); otherwise as text.
+   */
   public static Integer compareValues(Object a, Object b) {
     if (a == null && b == null) {
       return 0;
@@ -1428,14 +1646,19 @@ public with sharing class ODMergeEngine {
     ) {
       return da == db ? 0 : (da < db ? -1 : 1);
     }
-    if (a instanceof Date && b instanceof Date) {
-      Date x = (Date) a;
-      Date y = (Date) b;
-      return x == y ? 0 : (x < y ? -1 : 1);
-    }
-    if (a instanceof Datetime && b instanceof Datetime) {
+    // Date first: a Date value also passes "instanceof Datetime".
+    Boolean aDay = a instanceof Date;
+    Boolean bDay = b instanceof Date;
+    Boolean aTime = !aDay && a instanceof Datetime;
+    Boolean bTime = !bDay && b instanceof Datetime;
+    if (aTime && bTime) {
       Long x = ((Datetime) a).getTime();
       Long y = ((Datetime) b).getTime();
+      return x == y ? 0 : (x < y ? -1 : 1);
+    }
+    if ((aDay || aTime) && (bDay || bTime)) {
+      Date x = dayOf(a);
+      Date y = dayOf(b);
       return x == y ? 0 : (x < y ? -1 : 1);
     }
     String sa = a == null ? '' : String.valueOf(a);

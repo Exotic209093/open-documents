@@ -76,6 +76,15 @@
     <tr><th>percent Probability</th><td>{{percent Probability}}</td></tr>
     <tr><th>currency Amount</th><td>{{currency Amount}}</td></tr>
     <tr><th>upper / lower Name</th><td>{{upper Name}} / {{lower Name}}</td></tr>
+    <tr><th>addDays CloseDate 30</th><td>{{date (addDays CloseDate 30) "d MMMM yyyy"}}</td></tr>
+    <tr><th>addMonths CloseDate -1 (month end)</th><td>{{date (addMonths CloseDate -1) "d MMMM yyyy"}}</td></tr>
+    <tr><th>daysBetween CreatedDate $Today</th><td>{{daysBetween CreatedDate $Today}}</td></tr>
+    <tr><th>truncate Name 10</th><td>{{truncate Name 10}}</td></tr>
+    <tr><th>replace / trim / capitalize</th><td>{{replace Name " " "_"}} / [{{trim Name}}] / {{capitalize (lower Name)}}</td></tr>
+    <tr><th>lines Description (escaped, line breaks kept)</th><td>{{lines Description}}</td></tr>
+    <tr><th>StageName label / API value</th><td>{{StageName}} / {{value StageName}}</td></tr>
+    <tr><th>ForecastCategory label / API value</th><td>{{ForecastCategory}} / {{value ForecastCategory}}</td></tr>
+    <tr><th>yesno IsPrivate / IsClosed</th><td>{{yesno IsPrivate}} / {{yesno IsClosed "Closed" "Open"}}</td></tr>
   </table>
 
   <h2>5. Conditions and comparison helpers</h2>
@@ -89,6 +98,8 @@
     <tr><th>and (gt Amount 0) (not (eq StageName "Closed Lost"))</th><td>{{#if (and (gt Amount 0) (not (eq StageName "Closed Lost")))}}yes{{else}}no{{/if}}</td></tr>
     <tr><th>or (eq StageName "Prospecting") (eq StageName "Qualification")</th><td>{{#if (or (eq StageName "Prospecting") (eq StageName "Qualification"))}}yes{{else}}no{{/if}}</td></tr>
     <tr><th>if Amount (0 and null are falsy)</th><td>{{#if Amount}}truthy{{else}}falsy{{/if}}</td></tr>
+    <tr><th>lt (addDays CloseDate 30) $Today (overdue)</th><td>{{#if (lt (addDays CloseDate 30) $Today)}}yes{{else}}no{{/if}}</td></tr>
+    <tr><th>eq CreatedDate $Today (Datetime against Date)</th><td>{{#if (eq CreatedDate $Today)}}yes{{else}}no{{/if}}</td></tr>
   </table>
 
   <h2>6. Aggregates</h2>

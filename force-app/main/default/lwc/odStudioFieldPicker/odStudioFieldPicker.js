@@ -48,6 +48,9 @@ export function tagFor(path, type) {
   if (t === "richtext" || t === "html") {
     return `{{{${path}}}}`;
   }
+  if (t === "boolean") {
+    return `{{yesno ${path} "Yes" "No"}}`;
+  }
   return `{{${path}}}`;
 }
 
