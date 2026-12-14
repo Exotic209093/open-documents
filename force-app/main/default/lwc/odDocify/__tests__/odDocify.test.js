@@ -108,11 +108,16 @@ import {
   needsCjkFonts,
   isOwnVisualforceOrigin,
   namespacePrefix,
-  toBase64
+  toBase64,
+  clearFileCache
 } from "c/odDocify";
 import init, { WasmDocument } from "../docifyGlue";
 
 const { __mocks } = jest.requireMock("../docifyGlue");
+
+const bridgeFrameEl = () =>
+  Array.from(document.body.children).find((el) => el.tagName === "IFRAME") ||
+  null;
 
 const MERGED = `<!DOCTYPE html><html><head><style data-od-native="true">@page { size: A4; } .od-header { position: running(odHeader); }</style><style>h1 { color: red; }</style></head><body>
 <div class="od-header">Quote</div>
@@ -124,6 +129,7 @@ const MERGED = `<!DOCTYPE html><html><head><style data-od-native="true">@page { 
 
 describe("c-od-docify", () => {
   beforeEach(() => {
+    clearFileCache();
     global.fetch = jest.fn(() =>
       Promise.resolve({
         ok: true,
@@ -235,6 +241,48 @@ describe("c-od-docify", () => {
     const result = await renderPdf(MERGED, {});
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toContain("HTTP 404");
+  });
+
+  it("reads each Salesforce File once per page", async () => {
+    await renderPdf(MERGED, {});
+    await renderPngPages(MERGED, {}, { maxPages: 1 });
+    const fileCalls = global.fetch.mock.calls.filter(([url]) =>
+      String(url).includes("shepherd")
+    );
+    expect(fileCalls).toHaveLength(1);
+  });
+
+  it("asks the upload bridge for a File the page can't fetch itself", async () => {
+    jest.useFakeTimers();
+    try {
+      global.fetch = jest.fn((url) => {
+        if (String(url).includes("shepherd")) {
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          arrayBuffer: () => Promise.resolve(new ArrayBuffer(4))
+        });
+      });
+      const pending = renderPdf(MERGED, {});
+      let frame = null;
+      for (let i = 0; i < 50 && !frame; i++) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+        frame = bridgeFrameEl();
+      }
+      expect(frame.getAttribute("src")).toBe("/apex/ODUploadBridge");
+      // The bridge never answers here, so the picture is reported and the PDF still renders.
+      jest.advanceTimersByTime(120000);
+      const result = await pending;
+      expect(result.warnings).toEqual([
+        "Image not loaded (/sfc/servlet.shepherd/version/download/068000000000001): Reading the files timed out"
+      ]);
+      expect(bridgeFrameEl()).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("renders PNG preview pages as data URLs, limited by maxPages", async () => {

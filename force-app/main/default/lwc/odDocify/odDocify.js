@@ -265,6 +265,81 @@ async function fetchImage(src) {
   }
 }
 
+// {{image}} with a ContentVersion Id, as the merge engine writes it.
+const FILE_SRC =
+  /^\/sfc\/servlet\.shepherd\/version\/download\/(068[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?)$/;
+// A ContentVersion's content never changes, so bytes read once serve every later render on the
+// page (the preview, then the PDF). Capped so a page that renders many documents stays small.
+const FILE_CACHE_LIMIT_BYTES = 64 * 1024 * 1024;
+const fileCache = new Map();
+let fileCacheBytes = 0;
+
+function cacheFile(contentVersionId, bytes) {
+  if (fileCacheBytes + bytes.length <= FILE_CACHE_LIMIT_BYTES) {
+    fileCache.set(contentVersionId, bytes);
+    fileCacheBytes += bytes.length;
+  }
+}
+
+/** Empties the Salesforce Files cache. For tests. */
+export function clearFileCache() {
+  fileCache.clear();
+  fileCacheBytes = 0;
+}
+
+/**
+ * Fetches every image of a document. Salesforce Files are read from the page first and, when the
+ * file servlet's redirect to the file domain blocks that, through the upload bridge.
+ * @returns {Promise<Map<string, Uint8Array>>} src to bytes; failures are added to warnings
+ */
+async function loadImages(srcs, warnings) {
+  const loaded = new Map();
+  const viaBridge = new Map();
+  await Promise.all(
+    srcs.map(async (src) => {
+      const file = FILE_SRC.exec(src);
+      if (file && fileCache.has(file[1])) {
+        loaded.set(src, fileCache.get(file[1]));
+        return;
+      }
+      try {
+        const bytes = await fetchImage(src);
+        loaded.set(src, bytes);
+        if (file) {
+          cacheFile(file[1], bytes);
+        }
+      } catch (e) {
+        // A TypeError is a network or CORS failure (the redirect to the file domain); an HTTP
+        // error status means the servlet answered, so the bridge would not do better.
+        if (file && e instanceof TypeError) {
+          viaBridge.set(src, file[1]);
+        } else {
+          warnings.push(`Image not loaded (${src}): ${e.message}`);
+        }
+      }
+    })
+  );
+  if (viaBridge.size) {
+    let files;
+    try {
+      files = await fetchFiles(Array.from(viaBridge.values()));
+    } catch (e) {
+      files = new Map();
+      viaBridge.forEach((cv) => files.set(cv, { error: e.message }));
+    }
+    viaBridge.forEach((cv, src) => {
+      const result = files.get(cv) || { error: "not returned" };
+      if (result.bytes) {
+        loaded.set(src, result.bytes);
+        cacheFile(cv, result.bytes);
+      } else {
+        warnings.push(`Image not loaded (${src}): ${result.error}`);
+      }
+    });
+  }
+  return loaded;
+}
+
 async function buildDocument(html, opts) {
   await loadEngine();
   const parts = extractChrome(html);
@@ -293,17 +368,8 @@ async function buildDocument(html, opts) {
       );
     }
   }
-  const images = await Promise.all(
-    parts.images.map(async (src) => {
-      try {
-        return { src, bytes: await fetchImage(src) };
-      } catch (e) {
-        warnings.push(`Image not loaded (${src}): ${e.message}`);
-        return null;
-      }
-    })
-  );
-  images.filter(Boolean).forEach(({ src, bytes }) => {
+  const images = await loadImages(parts.images, warnings);
+  images.forEach((bytes, src) => {
     doc = doc.withAsset(src, bytes);
   });
   parts.qrs.forEach(({ name, value }) => {
@@ -634,6 +700,71 @@ export function uploadPdf(
   recordId,
   { timeoutMs = 120000 } = {}
 ) {
+  return callBridge(
+    (id) => {
+      const copy = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength
+      );
+      return {
+        message: { type: "od-upload", id, fileName, recordId, bytes: copy },
+        transfer: [copy]
+      };
+    },
+    "od-upload-result",
+    timeoutMs,
+    "Upload timed out"
+  ).then((data) => {
+    if (data.contentVersionId) {
+      return data.contentVersionId;
+    }
+    throw new Error(data.error || "Upload failed");
+  });
+}
+
+/**
+ * Reads Salesforce Files (ContentVersion Ids) through the upload bridge, which uses the REST API.
+ * Lightning pages can't read /sfc/servlet.shepherd themselves: the servlet redirects to the org's
+ * separate file domain, which a same-origin fetch may not follow. See docs/contracts.md.
+ * @param {string[]} contentVersionIds
+ * @returns {Promise<Map<string, {bytes?: Uint8Array, error?: string}>>}
+ */
+export function fetchFiles(contentVersionIds, { timeoutMs = 120000 } = {}) {
+  const ids = Array.from(new Set(contentVersionIds || []));
+  if (!ids.length) {
+    return Promise.resolve(new Map());
+  }
+  return callBridge(
+    (id) => ({
+      message: { type: "od-fetch", id, contentVersionIds: ids },
+      transfer: []
+    }),
+    "od-fetch-result",
+    timeoutMs,
+    "Reading the files timed out"
+  ).then((data) => {
+    if (data.error) {
+      throw new Error(data.error);
+    }
+    const out = new Map();
+    (data.files || []).forEach((f) => {
+      out.set(
+        f.contentVersionId,
+        f.bytes instanceof ArrayBuffer
+          ? { bytes: new Uint8Array(f.bytes) }
+          : { error: f.error || "not returned" }
+      );
+    });
+    return out;
+  });
+}
+
+/**
+ * Opens the ODUploadBridge Visualforce page in a hidden frame, sends it one message once it is
+ * ready and resolves with its reply. Messages are exchanged only with the org's own Visualforce
+ * origin.
+ */
+function callBridge(makeMessage, resultType, timeoutMs, timeoutMessage) {
   return new Promise((resolve, reject) => {
     const id = `od-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const frame = document.createElement("iframe");
@@ -657,30 +788,19 @@ export function uploadPdf(
       }
       const data = event.data || {};
       if (data.type === "od-bridge-ready") {
-        const copy = bytes.buffer.slice(
-          bytes.byteOffset,
-          bytes.byteOffset + bytes.byteLength
-        );
-        frame.contentWindow.postMessage(
-          { type: "od-upload", id, fileName, recordId, bytes: copy },
-          event.origin,
-          [copy]
-        );
-      } else if (data.type === "od-upload-result" && data.id === id) {
+        const { message, transfer } = makeMessage(id);
+        frame.contentWindow.postMessage(message, event.origin, transfer);
+      } else if (data.type === resultType && data.id === id) {
         cleanup();
-        if (data.contentVersionId) {
-          resolve(data.contentVersionId);
-        } else {
-          reject(new Error(data.error || "Upload failed"));
-        }
+        resolve(data);
       }
     };
     window.addEventListener("message", onMessage);
-    // An upload timeout, not UI timing.
+    // A network timeout, not UI timing.
     // eslint-disable-next-line @lwc/lwc/no-async-operation
     timer = setTimeout(() => {
       cleanup();
-      reject(new Error("Upload timed out"));
+      reject(new Error(timeoutMessage));
     }, timeoutMs);
     frame.src = `/apex/${namespacePrefix()}ODUploadBridge`;
     document.body.appendChild(frame);

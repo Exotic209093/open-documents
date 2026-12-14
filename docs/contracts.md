@@ -382,7 +382,15 @@ const b64 = toBase64(bytes); // for ODGenerateController.complete
 
 Measured in a scratch org (headless Chromium, December 2026): engine load 300–600 ms once per page; a 1-page PDF 8 ms, 6 pages 27 ms, 28 pages (1,000 table rows) 90 ms; one PNG preview page 60 ms; upload bridge 1.5 s cold.
 
-Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they render as boxes); page sizes A4, Letter and Legal only (A3 falls back to A4 with a warning); images must be same-origin (Salesforce Files, static resources) or data URIs.
+Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they render as boxes); page sizes A4, Letter and Legal only (A3 falls back to A4 with a warning); images must be same-origin (Salesforce Files, static resources) or data URIs. The engine embeds every picture as decoded pixels (RGB, Flate), not as the original JPEG, so a picture adds about width × height × 3 bytes to the PDF before compression (a 0.5 MB photo of 1,324 × 1,324 pixels can add 5 MB).
+
+Salesforce Files: `/sfc/servlet.shepherd/version/download/<ContentVersion Id>` redirects to the org's file domain, which a Lightning page cannot read. `odDocify` tries the URL first and, on a network or CORS failure (`TypeError`), reads the Files through the upload bridge instead:
+
+```js
+const files = await fetchFiles(["068…"]); // Map<contentVersionId, { bytes?: Uint8Array, error?: string }>
+```
+
+Bridge messages (`ODUploadBridge`, only between the org's own Lightning and Visualforce origins): `{ type: "od-fetch", id, contentVersionIds }` → `{ type: "od-fetch-result", id, files: [{ contentVersionId, bytes?: ArrayBuffer, error?: string }] }`, besides `od-upload` → `od-upload-result` for PDFs. A ContentVersion never changes, so bytes are cached per Id for the life of the page (up to 64 MB), and the preview and the PDF read each File once.
 
 `odDocify` is owned by the renderer work. Other components import it and mock it in Jest (`jest.mock("c/odDocify", …)`).
 
