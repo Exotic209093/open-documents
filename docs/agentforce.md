@@ -53,6 +53,8 @@ The search uses SOQL in user mode: the user only finds records they can see. It 
 | `fileName`       | String       | No                         | Defaults to the template's file name pattern. `.pdf` is added if missing.               |
 | `attachToRecord` | Boolean      | No                         | Default true: save to the record's Files.                                               |
 | `emailTo`        | List<String> | No                         | Email the file as an attachment to these addresses.                                     |
+| `emailCc`        | List<String> | No                         | CC addresses, at most 25. Used only with `emailTo`.                                     |
+| `emailBcc`       | List<String> | No                         | BCC addresses, at most 25. Used only with `emailTo`.                                    |
 | `emailSubject`   | String       | No                         | Defaults to the template's Email Subject, then the file name. Used only with `emailTo`. |
 | `emailBody`      | String       | No                         | Defaults to the template's Email Body. Used only with `emailTo`.                        |
 | `locale`         | String       | No                         | Formats dates, numbers and currency, for example `de_DE`. Default: the user's locale.   |
@@ -72,6 +74,8 @@ The search uses SOQL in user mode: the user only finds records they can see. It 
 | `emailed`           | Boolean      | True when the file was also emailed.                                                                                                                                                                                            |
 
 Every input and output carries an Agentforce-ready description, so the planner can fill them without extra prompting.
+
+An agent that reads text written by outsiders could be talked into emailing a document to the wrong address. Limit recipients to your own domains, or turn off email from automation, in the setup wizard's Email step (see [Safeguards](admin-guide.md#safeguards-allowed-domains-and-email-from-automation)).
 
 ## Deploy the Document Assistant agent
 

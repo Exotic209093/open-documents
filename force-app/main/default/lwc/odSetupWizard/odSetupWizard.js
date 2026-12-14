@@ -27,6 +27,7 @@ const STEPS = [
   { name: "branding", label: "Branding" },
   { name: "rendering", label: "Rendering" },
   { name: "templates", label: "Templates" },
+  { name: "email", label: "Email" },
   { name: "action", label: "Generate action" },
   { name: "maintenance", label: "Generation log" }
 ];
@@ -37,13 +38,30 @@ export const ABANDONED_MIN_MINUTES = 5;
 export const ABANDONED_MAX_MINUTES = 10080;
 
 const HEX = /^#[0-9a-f]{6}$/i;
+const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+const DOMAIN =
+  /^\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+
+/**
+ * Allowed recipient domains as the server stores them: lowercase, no blanks or duplicates,
+ * separated by ", ". Commas, semicolons, spaces and new lines separate entries.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function parseDomains(text) {
+  const seen = new Set();
+  return String(text || "")
+    .split(/[,;\s]+/)
+    .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+    .filter((d) => d && !seen.has(d) && seen.add(d));
+}
 /** ODBranding's fallback colour; only compared against, never used for styling. */
 const SLDS_DEFAULT_BRAND = "#0176d3";
 
 /**
  * Setup wizard on the Open Documents home page (docs/contracts.md, "Setup").
- * Six steps: permissions, branding, rendering, templates, the Generate action and the
- * generation log (retention and the scheduled maintenance job).
+ * Seven steps: permissions, branding, rendering, templates, email, the Generate action and
+ * the generation log (retention and the scheduled maintenance job).
  * Each step shows done or not done from ODSetupController.getStatus.
  */
 export default class OdSetupWizard extends LightningElement {
@@ -68,9 +86,10 @@ export default class OdSetupWizard extends LightningElement {
   selectedUserIds = [];
   assigning = false;
 
-  // branding and rendering forms
+  // branding, rendering and email forms
   brandForm = {};
   renderForm = {};
+  emailForm = {};
   savingSection;
   deployState;
   deployMessage;
@@ -141,6 +160,12 @@ export default class OdSetupWizard extends LightningElement {
       retentionDays: s.retentionDays == null ? "" : String(s.retentionDays),
       abandonedAfterMinutes:
         s.abandonedAfterMinutes == null ? "" : String(s.abandonedAfterMinutes)
+    };
+    this.emailForm = {
+      emailFromAddress: s.emailFromAddress || "",
+      emailAllowedDomains: s.emailAllowedDomains || "",
+      emailFromAutomation: s.emailFromAutomation !== false,
+      emailLogActivity: !!s.emailLogActivity
     };
   }
 
@@ -314,6 +339,46 @@ export default class OdSetupWizard extends LightningElement {
     });
   }
 
+  // ---------- step 5: email ----------
+
+  handleEmailField(event) {
+    const field = event.target.dataset.field;
+    const value =
+      event.target.type === "checkbox" || event.target.type === "toggle"
+        ? event.target.checked
+        : event.target.value;
+    this.emailForm = { ...this.emailForm, [field]: value };
+  }
+
+  handleSaveEmail() {
+    const f = this.emailForm;
+    const from = String(f.emailFromAddress || "").trim();
+    if (from && !EMAIL.test(from)) {
+      this.emailError("Enter one email address, such as billing@example.com.");
+      return;
+    }
+    const domains = parseDomains(f.emailAllowedDomains);
+    const bad = domains.find((d) => !DOMAIN.test(d));
+    if (bad) {
+      this.emailError(
+        `"${bad}" is not a domain. Use domains such as example.com, or .example.com to allow its subdomains too.`
+      );
+      return;
+    }
+    this.save("email", {
+      emailFromAddress: from || null,
+      emailAllowedDomains: domains.length ? domains.join(", ") : null,
+      emailFromAutomation: !!f.emailFromAutomation,
+      emailLogActivity: !!f.emailLogActivity
+    });
+  }
+
+  emailError(message) {
+    this.deployState = "error";
+    this.savingSection = "email";
+    this.deployMessage = message;
+  }
+
   /**
    * Saves Document_Settings.Default through a metadata deployment and polls until it
    * finishes. Custom metadata changes take a few seconds to deploy.
@@ -389,7 +454,7 @@ export default class OdSetupWizard extends LightningElement {
     }
   }
 
-  // ---------- step 6: generation log ----------
+  // ---------- step 7: generation log ----------
 
   handleLogField(event) {
     const field = event.target.dataset.field;
@@ -527,6 +592,7 @@ export default class OdSetupWizard extends LightningElement {
       branding: !!b.source && b.source !== "default",
       rendering: !s.hostedEnabled || !!s.namedCredential,
       templates: c.templates > 0 || !!(this.status && this.status.hasSamples),
+      email: !!this.status && this.status.emailDeliverability !== false,
       maintenance: this.maintenance.scheduled
     };
     return STEPS.map((step) => ({
@@ -605,6 +671,10 @@ export default class OdSetupWizard extends LightningElement {
 
   get isTemplates() {
     return this.activeStep === "templates";
+  }
+
+  get isEmail() {
+    return this.activeStep === "email";
   }
 
   get isAction() {
@@ -744,6 +814,10 @@ export default class OdSetupWizard extends LightningElement {
 
   get logSaveState() {
     return this.savingSection === "log" ? this.deployView : null;
+  }
+
+  get emailSaveState() {
+    return this.savingSection === "email" ? this.deployView : null;
   }
 
   get deployView() {

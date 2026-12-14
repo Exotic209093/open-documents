@@ -258,4 +258,46 @@ private class ODEmailDocumentActionTest {
       Assert.isTrue(o.message.contains('not found'), o.message);
     }
   }
+
+  @IsTest
+  static void bccAndTheAutomationSwitchApply() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Bcc Approved');
+      insert a;
+      ODTestFactory.template('Bcc quote', 'Account', '<p>{{Name}}</p>');
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerateDocumentAction.Output gen = generate('Bcc quote', a.Id);
+      ODTestFactory.FakeEmailSender f = new ODTestFactory.FakeEmailSender();
+      ODEmailService.sender = f;
+
+      ODEmailDocumentAction.Input inp = input(gen.generationId);
+      inp.emailBcc = new List<String>{ 'audit@example.com' };
+      ODEmailDocumentAction.Output o = ODEmailDocumentAction.email(
+        new List<ODEmailDocumentAction.Input>{ inp }
+      )[0];
+      Assert.isTrue(o.success, o.message);
+      Assert.areEqual(
+        new List<String>{ 'approved@example.com', 'audit@example.com' },
+        o.recipients
+      );
+      Assert.areEqual(
+        new List<String>{ 'audit@example.com' },
+        f.sent[0].getBccAddresses()
+      );
+      Assert.isTrue(ODEmailDocumentAction.lastMessages[0].fromAutomation);
+
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        null,
+        null,
+        false,
+        false
+      );
+      o = ODEmailDocumentAction.email(
+        new List<ODEmailDocumentAction.Input>{ input(gen.generationId) }
+      )[0];
+      Assert.isFalse(o.success);
+      Assert.areEqual(ODEmailService.AUTOMATION_OFF, o.message);
+      Assert.areEqual(1, f.calls, 'nothing more was sent');
+    }
+  }
 }

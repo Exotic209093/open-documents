@@ -211,4 +211,90 @@ private class ODGenerateDocumentActionTest {
       Assert.isFalse(all.contains('secret'));
     }
   }
+
+  @IsTest
+  static void passesCcAndBccAndFromAddressToTheEmail() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Cc Flow');
+      insert a;
+      ODTestFactory.template('Cc letter', 'Account', '<p>{{Name}}</p>');
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODTestFactory.FakeEmailSender f = new ODTestFactory.FakeEmailSender();
+      ODEmailService.sender = f;
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        'billing@example.com',
+        null,
+        true,
+        false
+      );
+      OrgWideEmailAddress billing = ODTestFactory.orgWide(
+        'billing@example.com',
+        true
+      );
+      ODEmailService.orgWideOverride = new List<OrgWideEmailAddress>{ billing };
+      ODGenerateDocumentAction.Input i = new ODGenerateDocumentAction.Input();
+      i.templateName = 'Cc letter';
+      i.recordId = a.Id;
+      i.emailTo = new List<String>{ 'flow@example.com' };
+      i.emailCc = new List<String>{ 'manager@example.com' };
+      i.emailBcc = new List<String>{ 'archive@example.com' };
+      ODGenerateDocumentAction.Output o = ODGenerateDocumentAction.generate(
+        new List<ODGenerateDocumentAction.Input>{ i }
+      )[0];
+      Assert.isTrue(o.success && o.emailed, o.message);
+      Assert.isTrue(
+        o.message.contains(
+          'Emailed to flow@example.com, manager@example.com, archive@example.com from billing@example.com.'
+        ),
+        o.message
+      );
+      Messaging.SingleEmailMessage e = f.sent[0];
+      Assert.areEqual(
+        new List<String>{ 'flow@example.com' },
+        e.getToAddresses()
+      );
+      Assert.areEqual(
+        new List<String>{ 'manager@example.com' },
+        e.getCcAddresses()
+      );
+      Assert.areEqual(
+        new List<String>{ 'archive@example.com' },
+        e.getBccAddresses()
+      );
+      Assert.areEqual(billing.Id, e.getOrgWideEmailAddressId());
+    }
+  }
+
+  @IsTest
+  static void automationSwitchStopsTheActionEmail() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Switched Flow');
+      insert a;
+      ODTestFactory.template('Switched letter', 'Account', '<p>{{Name}}</p>');
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODTestFactory.FakeEmailSender f = new ODTestFactory.FakeEmailSender();
+      ODEmailService.sender = f;
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        null,
+        null,
+        false,
+        false
+      );
+      ODGenerateDocumentAction.Input i = new ODGenerateDocumentAction.Input();
+      i.templateName = 'Switched letter';
+      i.recordId = a.Id;
+      i.emailTo = new List<String>{ 'agent@example.com' };
+      ODGenerateDocumentAction.Output o = ODGenerateDocumentAction.generate(
+        new List<ODGenerateDocumentAction.Input>{ i }
+      )[0];
+      Assert.isTrue(o.success, 'the document is still generated');
+      Assert.isNotNull(o.contentDocumentId);
+      Assert.isFalse(o.emailed);
+      Assert.isTrue(
+        o.message.contains(ODEmailService.AUTOMATION_OFF),
+        o.message
+      );
+      Assert.areEqual(0, f.calls);
+    }
+  }
 }

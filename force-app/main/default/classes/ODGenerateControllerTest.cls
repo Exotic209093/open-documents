@@ -787,4 +787,73 @@ private class ODGenerateControllerTest {
       }
     }
   }
+
+  @IsTest
+  static void generateCardEmailIgnoresTheAutomationSwitch() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Card Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Card letter',
+        'Account',
+        '{{Name}}'
+      );
+      update new Document_Template__c(
+        Id = t.Id,
+        Email_From_Address__c = 'sales@example.com'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerateController.CompleteResult done = ODGenerateController.generateNative(
+        t.Id,
+        a.Id
+      );
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        'billing@example.com',
+        'example.com',
+        false,
+        false
+      );
+      Map<String, Object> d = ODGenerateController.getEmailDefaults(
+        done.generationId
+      );
+      Assert.isNull(d.get('from'), 'not an org-wide address here');
+      Assert.areEqual(
+        '"sales@example.com" is not an Org-Wide Email Address in this org',
+        d.get('fromProblem')
+      );
+      ODEmailService.orgWideOverride = new List<OrgWideEmailAddress>{
+        ODTestFactory.orgWide('sales@example.com', true)
+      };
+      d = ODGenerateController.getEmailDefaults(done.generationId);
+      Assert.areEqual('sales@example.com', d.get('from'));
+      Assert.isNull(d.get('fromProblem'));
+      ODEmailService.orgWideOverride = null;
+
+      ODTestFactory.FakeEmailSender f = new ODTestFactory.FakeEmailSender();
+      ODEmailService.sender = f;
+      ODGenerateController.emailDocument(
+        done.generationId,
+        new List<String>{ 'buyer@example.com' },
+        null,
+        'Subject',
+        'Body'
+      );
+      Assert.areEqual(1, f.sent.size(), 'users can still email from the card');
+      try {
+        ODGenerateController.emailDocument(
+          done.generationId,
+          new List<String>{ 'buyer@elsewhere.com' },
+          null,
+          'Subject',
+          'Body'
+        );
+        Assert.fail('the domain list applies to the card too');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('"buyer@elsewhere.com"'),
+          e.getMessage()
+        );
+      }
+    }
+  }
 }

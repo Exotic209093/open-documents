@@ -312,4 +312,445 @@ private class ODEmailServiceTest {
       Assert.areEqual(limitCount, Limits.getLimitEmailInvocations());
     }
   }
+
+  // ------------------------------------------------- from address, BCC, activity, safeguards
+
+  private static ODTestFactory.FakeEmailSender fakeSender() {
+    ODTestFactory.FakeEmailSender f = new ODTestFactory.FakeEmailSender();
+    ODEmailService.sender = f;
+    return f;
+  }
+
+  private static ODEmailService.Message msgTo(Id cvId, Id whatId, String to) {
+    ODEmailService.Message m = new ODEmailService.Message();
+    m.contentVersionId = cvId;
+    m.toAddresses = new List<String>{ to };
+    m.whatId = whatId;
+    return m;
+  }
+
+  @IsTest
+  static void sendsFromAVerifiedOrgWideAddress() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'From Co');
+      insert a;
+      ContentVersion cv = file(a.Id);
+      Document_Template__c t = ODTestFactory.template(
+        'From template',
+        'Account',
+        '{{Name}}'
+      );
+      update new Document_Template__c(
+        Id = t.Id,
+        Email_From_Address__c = 'sales@example.com'
+      );
+      Id versionId = [
+        SELECT Active_Version__c
+        FROM Document_Template__c
+        WHERE Id = :t.Id
+      ]
+      .Active_Version__c;
+      Document_Generation__c g = new Document_Generation__c(
+        Record_Id__c = a.Id,
+        Status__c = 'Succeeded',
+        Renderer__c = 'Native',
+        Template_Version__c = versionId,
+        Output_File_Id__c = cv.ContentDocumentId
+      );
+      insert g;
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        'billing@example.com',
+        null,
+        true,
+        false
+      );
+      OrgWideEmailAddress billing = ODTestFactory.orgWide(
+        'Billing@Example.com',
+        true
+      );
+      OrgWideEmailAddress sales = ODTestFactory.orgWide(
+        'sales@example.com',
+        true
+      );
+      sales.Id = Id.valueOf(String.valueOf(billing.Id).left(14) + '1');
+      ODEmailService.orgWideOverride = new List<OrgWideEmailAddress>{
+        billing,
+        sales
+      };
+      ODTestFactory.FakeEmailSender f = fakeSender();
+
+      // No generation: the settings default applies. With a generation: its template's address.
+      ODEmailService.Message plain = msgTo(cv.Id, a.Id, 'jane@example.com');
+      ODEmailService.Message logged = msgTo(cv.Id, a.Id, 'joe@example.com');
+      logged.generationId = g.Id;
+      List<ODEmailService.Result> rs = ODEmailService.sendAll(
+        new List<ODEmailService.Message>{ plain, logged }
+      );
+
+      Assert.areEqual(1, f.calls);
+      Assert.isTrue(rs[0].success, rs[0].message);
+      Assert.areEqual(
+        'Emailed to jane@example.com from Billing@Example.com.',
+        rs[0].message
+      );
+      Assert.areEqual(billing.Id, f.sent[0].getOrgWideEmailAddressId());
+      Assert.areEqual(sales.Id, f.sent[1].getOrgWideEmailAddressId());
+      Assert.isTrue(rs[1].message.contains('from sales@example.com'));
+      ODEmailService.FromLine own = ODEmailService.fromLineFor(g.Id);
+      Assert.areEqual('sales@example.com', own.address);
+      Assert.isNull(own.problem);
+      Assert.areEqual(
+        'Billing@Example.com',
+        ODEmailService.fromLineFor(null).address,
+        'the org-wide row\'s own spelling'
+      );
+      Assert.areEqual(
+        'joe@example.com',
+        [SELECT Emailed_To__c FROM Document_Generation__c WHERE Id = :g.Id]
+        .Emailed_To__c
+      );
+    }
+  }
+
+  @IsTest
+  static void unknownOrUnverifiedAddressFallsBackToTheUser() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Fallback Co');
+      insert a;
+      Id cvId = file(a.Id).Id;
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        null,
+        null,
+        true,
+        false
+      );
+      ODEmailService.orgWideOverride = new List<OrgWideEmailAddress>{
+        ODTestFactory.orgWide('pending@example.com', false)
+      };
+      ODTestFactory.FakeEmailSender f = fakeSender();
+      ODEmailService.Message unknown = msgTo(cvId, a.Id, 'a@example.com');
+      unknown.fromAddress = 'nobody@example.com';
+      ODEmailService.Message unverified = msgTo(cvId, a.Id, 'b@example.com');
+      unverified.fromAddress = 'pending@example.com';
+      ODEmailService.Message own = msgTo(cvId, a.Id, 'c@example.com');
+      List<ODEmailService.Result> rs = ODEmailService.sendAll(
+        new List<ODEmailService.Message>{ unknown, unverified, own }
+      );
+      for (ODEmailService.Result r : rs) {
+        Assert.isTrue(r.success, r.message);
+      }
+      for (Messaging.SingleEmailMessage e : f.sent) {
+        Assert.isNull(e.getOrgWideEmailAddressId());
+      }
+      Assert.areEqual(
+        'Emailed to a@example.com. The org-wide address "nobody@example.com" is not an Org-Wide Email Address in this org, so the email was sent from your own address.',
+        rs[0].message
+      );
+      Assert.isTrue(rs[1].message.contains('is not verified yet'));
+      Assert.areEqual('Emailed to c@example.com.', rs[2].message);
+
+      // The composer's From line reports the same problem before sending.
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        'pending@example.com',
+        null,
+        true,
+        false
+      );
+      ODEmailService.FromLine pending = ODEmailService.fromLineFor(null);
+      Assert.isNull(pending.address);
+      Assert.areEqual(
+        '"pending@example.com" is not verified yet',
+        pending.problem
+      );
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        'nobody@example.com',
+        null,
+        true,
+        false
+      );
+      Assert.areEqual(
+        '"nobody@example.com" is not an Org-Wide Email Address in this org',
+        ODEmailService.fromLineFor(null).problem
+      );
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        null,
+        null,
+        true,
+        false
+      );
+      ODEmailService.FromLine user = ODEmailService.fromLineFor(null);
+      Assert.isNull(user.address);
+      Assert.isNull(user.problem);
+    }
+  }
+
+  @IsTest
+  static void addressTheUserMayNotUseIsSentAgainFromTheUser() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Refused Co');
+      insert a;
+      Id cvId = file(a.Id).Id;
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        'billing@example.com',
+        null,
+        true,
+        false
+      );
+      ODEmailService.orgWideOverride = new List<OrgWideEmailAddress>{
+        ODTestFactory.orgWide('billing@example.com', true)
+      };
+      ODTestFactory.FakeEmailSender f = fakeSender();
+      f.refuseOrgWide = true;
+      ODEmailService.Result r = ODEmailService.sendAll(
+        new List<ODEmailService.Message>{ msgTo(cvId, a.Id, 'a@example.com') }
+      )[0];
+      Assert.isTrue(r.success, r.message);
+      Assert.areEqual(2, f.calls, 'one retry from the user');
+      Assert.isNull(f.sent[0].getOrgWideEmailAddressId());
+      Assert.isTrue(r.message.contains('can\'t be used by you'), r.message);
+
+      Assert.isTrue(
+        ODEmailService.isSenderError('UNVERIFIED_SENDER_ADDRESS', null, 'x')
+      );
+      Assert.isTrue(
+        ODEmailService.isSenderError(
+          'INVALID_ID_FIELD',
+          new List<String>{ 'orgWideEmailAddressId' },
+          'x'
+        )
+      );
+      Assert.isFalse(
+        ODEmailService.isSenderError(
+          'INVALID_EMAIL_ADDRESS',
+          new List<String>(),
+          'bad address'
+        )
+      );
+    }
+  }
+
+  @IsTest
+  static void bccIsSentAndLimited() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Bcc Co');
+      insert a;
+      Id cvId = file(a.Id).Id;
+      ODTestFactory.FakeEmailSender f = fakeSender();
+      ODEmailService.Message m = msgTo(cvId, a.Id, 'to@example.com');
+      m.ccAddresses = new List<String>{ 'cc@example.com' };
+      m.bccAddresses = new List<String>{ 'audit@example.com; ' };
+      List<String> tooMany = new List<String>();
+      for (Integer i = 0; i <= ODEmailService.MAX_BCC; i++) {
+        tooMany.add('b' + i + '@example.com');
+      }
+      ODEmailService.Message over = msgTo(cvId, a.Id, 'to@example.com');
+      over.bccAddresses = tooMany;
+      List<ODEmailService.Result> rs = ODEmailService.sendAll(
+        new List<ODEmailService.Message>{ m, over }
+      );
+      Assert.isTrue(rs[0].success, rs[0].message);
+      Assert.areEqual(
+        new List<String>{
+          'to@example.com',
+          'cc@example.com',
+          'audit@example.com'
+        },
+        rs[0].recipients
+      );
+      Assert.areEqual(
+        new List<String>{ 'audit@example.com' },
+        f.sent[0].getBccAddresses()
+      );
+      Assert.isFalse(rs[1].success);
+      Assert.isTrue(rs[1].message.contains('25 BCC'), rs[1].message);
+    }
+  }
+
+  @IsTest
+  static void activityIsLoggedWhereSalesforceAllows() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Activity Co');
+      insert a;
+      Contact c = new Contact(LastName = 'Target', AccountId = a.Id);
+      insert c;
+      Id cvId = file(a.Id).Id;
+      Document_Template__c t = ODTestFactory.template(
+        'No activities',
+        'Account',
+        '{{Name}}'
+      );
+      ODTestFactory.FakeEmailSender f = fakeSender();
+      List<ODEmailService.Message> msgs = new List<ODEmailService.Message>{
+        msgTo(cvId, a.Id, 'a@example.com'),
+        msgTo(cvId, c.Id, 'c@example.com'),
+        msgTo(cvId, UserInfo.getUserId(), 'u@example.com'),
+        msgTo(cvId, t.Id, 't@example.com'),
+        msgTo(cvId, null, 'n@example.com')
+      };
+
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        null,
+        null,
+        true,
+        false
+      );
+      ODEmailService.sendAll(msgs);
+      for (Messaging.SingleEmailMessage e : f.sent) {
+        Assert.isFalse(e.getSaveAsActivity(), 'the setting is off');
+      }
+
+      f.sent.clear();
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        null,
+        null,
+        true,
+        true
+      );
+      for (ODEmailService.Result r : ODEmailService.sendAll(msgs)) {
+        Assert.isTrue(r.success, r.message);
+      }
+      Assert.isTrue(f.sent[0].getSaveAsActivity(), 'Account has activities');
+      Assert.areEqual(a.Id, f.sent[0].getWhatId());
+      Assert.isTrue(f.sent[1].getSaveAsActivity(), 'Contact is the target');
+      Assert.areEqual(c.Id, f.sent[1].getTargetObjectId());
+      Assert.isNull(f.sent[1].getWhatId());
+      Assert.isFalse(f.sent[2].getSaveAsActivity(), 'not for Users');
+      Assert.isNull(f.sent[2].getTargetObjectId());
+      Assert.isFalse(
+        f.sent[3].getSaveAsActivity(),
+        'templates have no activities'
+      );
+      Assert.isFalse(f.sent[4].getSaveAsActivity(), 'no record');
+    }
+  }
+
+  @IsTest
+  static void allowedDomainsRefuseOtherAddresses() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Domain Co');
+      insert a;
+      Id cvId = file(a.Id).Id;
+      ODTestFactory.FakeEmailSender f = fakeSender();
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        null,
+        'Example.com, .partner.org',
+        true,
+        false
+      );
+      ODEmailService.Message ok = msgTo(cvId, a.Id, 'A@EXAMPLE.COM');
+      ok.ccAddresses = new List<String>{ 'b@eu.partner.org', 'c@partner.org' };
+      ODEmailService.Message badCc = msgTo(cvId, a.Id, 'a@example.com');
+      badCc.ccAddresses = new List<String>{ 'x@evil.com' };
+      ODEmailService.Message badTo = msgTo(cvId, a.Id, 'y@sub.example.com');
+      badTo.bccAddresses = new List<String>{ 'z@notexample.com' };
+      List<ODEmailService.Result> rs = ODEmailService.sendAll(
+        new List<ODEmailService.Message>{ ok, badCc, badTo }
+      );
+      Assert.isTrue(rs[0].success, rs[0].message);
+      Assert.isFalse(rs[1].success);
+      Assert.areEqual(
+        'Not sent: email can only go to these domains: example.com, .partner.org. Refused: "x@evil.com".',
+        rs[1].message
+      );
+      Assert.isFalse(rs[2].success);
+      Assert.isTrue(
+        rs[2].message.contains('"y@sub.example.com", "z@notexample.com"'),
+        rs[2].message
+      );
+      Assert.areEqual(1, f.sent.size(), 'only the allowed email is sent');
+
+      // A blank list allows any domain.
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        null,
+        ' ',
+        true,
+        false
+      );
+      Assert.isTrue(
+        ODEmailService.sendAll(
+            new List<ODEmailService.Message>{ msgTo(cvId, a.Id, 'x@evil.com') }
+          )[0]
+          .success
+      );
+
+      Assert.areEqual(
+        'example.com, .partner.org',
+        ODEmailService.normaliseDomains(
+          ' Example.com ;@.Partner.org\nexample.com'
+        )
+      );
+      Assert.isNull(ODEmailService.normaliseDomains(' '));
+      try {
+        ODEmailService.normaliseDomains('example.com, bad_domain!.com');
+        Assert.fail('invalid entries are refused');
+      } catch (ODException e) {
+        Assert.isTrue(
+          e.getMessage().contains('"bad_domain!.com"'),
+          e.getMessage()
+        );
+      }
+      Assert.isTrue(ODEmailService.domainAllowed('a@b.com', null));
+      Assert.isFalse(
+        ODEmailService.domainAllowed('no-at-sign', new List<String>{ 'b.com' })
+      );
+    }
+  }
+
+  @IsTest
+  static void automationSwitchBlocksOnlyAutomation() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Switch Co');
+      insert a;
+      Id cvId = file(a.Id).Id;
+      ODTestFactory.FakeEmailSender f = fakeSender();
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        null,
+        null,
+        false,
+        false
+      );
+      ODEmailService.Message flow = msgTo(cvId, a.Id, 'a@example.com');
+      flow.fromAutomation = true;
+      ODEmailService.Message card = msgTo(cvId, a.Id, 'a@example.com');
+      List<ODEmailService.Result> rs = ODEmailService.sendAll(
+        new List<ODEmailService.Message>{ flow, card }
+      );
+      Assert.isFalse(rs[0].success);
+      Assert.areEqual(ODEmailService.AUTOMATION_OFF, rs[0].message);
+      Assert.isTrue(rs[1].success, rs[1].message);
+      Assert.areEqual(1, f.sent.size());
+    }
+  }
+
+  @IsTest
+  static void testEmailGoesToTheUserFromTheAddress() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODTestFactory.FakeEmailSender f = fakeSender();
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        'billing@example.com',
+        'example.com',
+        false,
+        false
+      );
+      OrgWideEmailAddress billing = ODTestFactory.orgWide(
+        'billing@example.com',
+        true
+      );
+      ODEmailService.orgWideOverride = new List<OrgWideEmailAddress>{ billing };
+      ODEmailService.Result r = ODEmailService.sendTest(null, null, null);
+      Assert.isTrue(r.success, r.message);
+      Assert.areEqual(
+        new List<String>{ UserInfo.getUserEmail() },
+        f.sent[0].getToAddresses()
+      );
+      Assert.areEqual(billing.Id, f.sent[0].getOrgWideEmailAddressId());
+      Assert.areEqual('Open Documents test email', f.sent[0].getSubject());
+
+      ODEmailService.deliverabilityOverride = 'Email is switched off.';
+      Assert.areEqual(
+        'Email is switched off.',
+        ODEmailService.sendTest('x@example.com', 'S', 'B').message
+      );
+    }
+  }
 }

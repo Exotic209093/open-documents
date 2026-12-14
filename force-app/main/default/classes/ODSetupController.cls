@@ -74,6 +74,18 @@ public with sharing class ODSetupController {
     /** Publish Document_Generation_Event__e when a generation finishes. */
     @AuraEnabled
     public Boolean publishEvents;
+    /** Default From address (an Org-Wide Email Address); blank sends as the user. */
+    @AuraEnabled
+    public String emailFromAddress;
+    /** Log document emails as activities on the record. */
+    @AuraEnabled
+    public Boolean emailLogActivity;
+    /** Domains documents may be emailed to, as `a.com, .b.com`; blank allows any. */
+    @AuraEnabled
+    public String emailAllowedDomains;
+    /** Whether Flow, REST, batch and Agentforce may send email. */
+    @AuraEnabled
+    public Boolean emailFromAutomation;
   }
 
   public class UserRow {
@@ -184,6 +196,10 @@ public with sharing class ODSetupController {
     i.retentionDays = s.Generation_Retention_Days__c;
     i.abandonedAfterMinutes = s.Abandoned_After_Minutes__c;
     i.publishEvents = s.Publish_Events__c != false;
+    i.emailFromAddress = s.Email_From_Address__c;
+    i.emailLogActivity = s.Email_Log_Activity__c == true;
+    i.emailAllowedDomains = s.Email_Allowed_Domains__c;
+    i.emailFromAutomation = s.Email_From_Automation__c != false;
     return i;
   }
 
@@ -356,7 +372,8 @@ public with sharing class ODSetupController {
    * Writes the Document_Settings.Default record through a metadata deployment and returns the
    * deployment Id. Keys: hostedEnabled, namedCredential, warnOnNativeFallback, brandPrimaryColor,
    * brandLogoUrl, brandCompanyName, maxChildRows, retentionDays, abandonedAfterMinutes,
-   * publishEvents. Values not given keep their current value.
+   * publishEvents, emailFromAddress, emailLogActivity, emailAllowedDomains,
+   * emailFromAutomation. Values not given keep their current value.
    * The caller needs Customize Application or Modify Metadata.
    */
   @AuraEnabled
@@ -472,6 +489,23 @@ public with sharing class ODSetupController {
             ? ODSettings.DEFAULT_ABANDONED_MINUTES
             : d.intValue();
         }
+        when 'emailFromAddress' {
+          if (String.isNotBlank(str) && !ODEmailService.isAddress(str)) {
+            throw new ODException(
+              '"' + str + '" is not a valid email address for the From address.'
+            );
+          }
+          s.emailFromAddress = String.isBlank(str) ? null : str;
+        }
+        when 'emailLogActivity' {
+          s.emailLogActivity = toBoolean(v);
+        }
+        when 'emailAllowedDomains' {
+          s.emailAllowedDomains = ODEmailService.normaliseDomains(str);
+        }
+        when 'emailFromAutomation' {
+          s.emailFromAutomation = toBoolean(v);
+        }
         when else {
           throw new ODException('"' + key + '" is not a setting.');
         }
@@ -512,6 +546,14 @@ public with sharing class ODSetupController {
           ? ODSettings.DEFAULT_ABANDONED_MINUTES
           : s.abandonedAfterMinutes
       )
+    );
+    md.values.add(field(prefix, 'Email_From_Address__c', s.emailFromAddress));
+    md.values.add(field(prefix, 'Email_Log_Activity__c', s.emailLogActivity));
+    md.values.add(
+      field(prefix, 'Email_Allowed_Domains__c', s.emailAllowedDomains)
+    );
+    md.values.add(
+      field(prefix, 'Email_From_Automation__c', s.emailFromAutomation)
     );
     Metadata.DeployContainer container = new Metadata.DeployContainer();
     container.addMetadata(md);

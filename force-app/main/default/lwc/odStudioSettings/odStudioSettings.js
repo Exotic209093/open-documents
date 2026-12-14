@@ -1,6 +1,7 @@
 import { LightningElement, api } from "lwc";
 import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
+import sendTestEmail from "@salesforce/apex/ODTemplateController.sendTestEmail";
 import { OUTPUT_FORMATS, reduceError } from "c/odUtils";
 
 export const PAGE_SIZES = [
@@ -39,6 +40,8 @@ export default class OdStudioSettings extends LightningElement {
   saving = false;
   error;
   dirty = false;
+  testSending = false;
+  testResult;
 
   _template;
 
@@ -51,6 +54,7 @@ export default class OdStudioSettings extends LightningElement {
     this.form = { ...(value || {}) };
     this.dirty = false;
     this.error = null;
+    this.testResult = null;
   }
 
   handleField(event) {
@@ -68,6 +72,9 @@ export default class OdStudioSettings extends LightningElement {
     }
     this.form = { ...this.form, [field]: value };
     this.dirty = true;
+    if (field === "emailFromAddress") {
+      this.testResult = null;
+    }
     if (
       field === "pageSize" ||
       field === "orientation" ||
@@ -122,6 +129,7 @@ export default class OdStudioSettings extends LightningElement {
       Output_Format__c: f.outputFormat === "DOCX" ? "DOCX" : "PDF",
       Email_Subject__c: f.emailSubject || null,
       Email_Body__c: f.emailBody || null,
+      Email_From_Address__c: String(f.emailFromAddress || "").trim() || null,
       Locked__c: !!f.locked,
       Required_Permission__c: String(f.requiredPermission || "").trim() || null
     };
@@ -143,6 +151,42 @@ export default class OdStudioSettings extends LightningElement {
     } finally {
       this.saving = false;
     }
+  }
+
+  /**
+   * Sends a test email to the running user from the From address in the form (saved or not),
+   * so the author can check the org-wide address works before relying on it.
+   */
+  async handleSendTest() {
+    if (!this._template || !this._template.id) {
+      return;
+    }
+    this.testSending = true;
+    this.testResult = null;
+    try {
+      const message = await sendTestEmail({
+        templateId: this._template.id,
+        fromAddress: String(this.form.emailFromAddress || "").trim() || null
+      });
+      this.testResult = { ok: true, text: message || "Test email sent." };
+    } catch (error) {
+      this.testResult = { ok: false, text: reduceError(error) };
+    } finally {
+      this.testSending = false;
+    }
+  }
+
+  get testClass() {
+    if (!this.testResult) {
+      return "";
+    }
+    return this.testResult.ok
+      ? "od-test-email-result slds-text-body_small slds-m-top_xx-small"
+      : "od-test-email-result slds-text-body_small slds-text-color_error slds-m-top_xx-small";
+  }
+
+  get testDisabled() {
+    return this.testSending || !(this._template && this._template.id);
   }
 
   get saveDisabled() {

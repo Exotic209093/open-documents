@@ -23,6 +23,22 @@
         <value xsi:nil="true" />
     </values>
     <values>
+        <field>Email_Allowed_Domains__c</field>
+        <value xsi:nil="true" />
+    </values>
+    <values>
+        <field>Email_From_Address__c</field>
+        <value xsi:nil="true" />
+    </values>
+    <values>
+        <field>Email_From_Automation__c</field>
+        <value xsi:type="xsd:boolean">true</value>
+    </values>
+    <values>
+        <field>Email_Log_Activity__c</field>
+        <value xsi:type="xsd:boolean">false</value>
+    </values>
+    <values>
         <field>Generation_Retention_Days__c</field>
         <value xsi:nil="true" />
     </values>

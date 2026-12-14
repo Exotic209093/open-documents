@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Email_From_Address__c</fullName>
+    <description
+  >Address of a verified Org-Wide Email Address that this template's emails come from, for example billing@example.com. Blank uses the Open Documents default, or the sending user.</description>
+    <inlineHelpText
+  >Address of a verified Org-Wide Email Address that this template's emails come from, for example billing@example.com. Blank uses the Open Documents default, or the sending user.</inlineHelpText>
+    <label>Email From Address</label>
+    <required>false</required>
+    <type>Email</type>
+    <unique>false</unique>
+    <externalId>false</externalId>
+</CustomField>

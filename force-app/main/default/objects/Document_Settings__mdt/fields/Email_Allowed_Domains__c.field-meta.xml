@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Email_Allowed_Domains__c</fullName>
+    <description
+  >Comma-separated domains that documents may be emailed to, for example example.com, .example.org (a leading dot also allows subdomains). Blank allows any domain.</description>
+    <inlineHelpText
+  >Comma-separated domains that documents may be emailed to, for example example.com, .example.org (a leading dot also allows subdomains). Blank allows any domain.</inlineHelpText>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <label>Email Allowed Domains</label>
+    <length>32768</length>
+    <type>LongTextArea</type>
+    <visibleLines>3</visibleLines>
+</CustomField>

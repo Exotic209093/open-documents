@@ -2,7 +2,8 @@ import { createElement } from "lwc";
 import OdSetupWizard, {
   POLL_LIMIT,
   POLL_MS,
-  SEARCH_DELAY_MS
+  SEARCH_DELAY_MS,
+  parseDomains
 } from "c/odSetupWizard";
 import getStatus from "@salesforce/apex/ODSetupController.getStatus";
 import searchUsers from "@salesforce/apex/ODSetupController.searchUsers";
@@ -68,7 +69,11 @@ const STATUS = {
     brandLogoUrl: null,
     brandCompanyName: null,
     retentionDays: null,
-    abandonedAfterMinutes: 60
+    abandonedAfterMinutes: 60,
+    emailFromAddress: null,
+    emailAllowedDomains: null,
+    emailFromAutomation: true,
+    emailLogActivity: false
   },
   branding: {
     primarycolor: "#0176d3",
@@ -146,11 +151,12 @@ describe("c-od-setup-wizard", () => {
       "todo",
       "done",
       "todo",
+      "done",
       "manual",
       "todo"
     ]);
     expect(items[2].iconName).toBe("utility:success");
-    expect($(el, ".od-setup-progress").textContent).toBe("1 of 5 done");
+    expect($(el, ".od-setup-progress").textContent).toBe("2 of 6 done");
     expect($(el, ".od-setup-step").dataset.step).toBe("permissions");
     expect($(el, ".od-access-summary").textContent).toBe(
       "1 admin and 0 users have Open Documents access."
@@ -160,7 +166,7 @@ describe("c-od-setup-wizard", () => {
   it("collapses when every step is done and expands on request", async () => {
     getStatus.mockResolvedValue(DONE_STATUS);
     const el = await mount();
-    expect($(el, ".od-setup-progress").textContent).toBe("5 of 5 done");
+    expect($(el, ".od-setup-progress").textContent).toBe("6 of 6 done");
     expect($(el, "lightning-vertical-navigation")).toBeNull();
     click(el, "lightning-button-icon.od-setup-toggle");
     await settle(1);
@@ -512,7 +518,111 @@ describe("c-od-setup-wizard", () => {
         "/lightning/setup/ObjectManager/Account/PageLayouts/view"
       );
       expect($(el, ".od-step-state").textContent).toBe("Check by hand");
+      expect($(el, ".od-email-note")).toBeNull();
+    });
+  });
+
+  describe("email", () => {
+    it("shows deliverability and the saved email settings", async () => {
+      getStatus.mockResolvedValue({
+        ...STATUS,
+        emailDeliverability: false,
+        settings: {
+          ...STATUS.settings,
+          emailFromAddress: "billing@example.com",
+          emailAllowedDomains: "example.com, .partner.org",
+          emailFromAutomation: false,
+          emailLogActivity: true
+        }
+      });
+      const el = await mount();
+      const items = $$(el, "lightning-vertical-navigation-item-icon");
+      expect(items[4].dataset.state).toBe("todo");
+      await goTo(el, "email");
       expect($(el, ".od-email-note").textContent).toContain("deliverability");
+      expect($(el, "lightning-input.od-email-from").value).toBe(
+        "billing@example.com"
+      );
+      expect($(el, "lightning-textarea.od-email-domains").value).toBe(
+        "example.com, .partner.org"
+      );
+      expect($(el, "lightning-input.od-email-automation").checked).toBe(false);
+      expect($(el, "lightning-input.od-email-activity").checked).toBe(true);
+    });
+
+    it("saves the allowed domains and the automation switch", async () => {
+      saveSettings.mockResolvedValue("0Af000000000003AAA");
+      getDeploymentStatus.mockResolvedValue("Succeeded");
+      const el = await mount();
+      await goTo(el, "email");
+      expect($(el, ".od-email-ok")).not.toBeNull();
+      setValue(
+        el,
+        "lightning-textarea.od-email-domains",
+        " Example.com;\n.Partner.org, example.com "
+      );
+      const automation = $(el, "lightning-input.od-email-automation");
+      expect(automation.checked).toBe(true);
+      automation.checked = false;
+      automation.dispatchEvent(new CustomEvent("change"));
+      setValue(el, "lightning-input.od-email-from", " billing@example.com ");
+      await settle(1);
+      click(el, "lightning-button.od-save-email");
+      await settle(10);
+      expect(saveSettings).toHaveBeenCalledWith({
+        values: {
+          emailFromAddress: "billing@example.com",
+          emailAllowedDomains: "example.com, .partner.org",
+          emailFromAutomation: false,
+          emailLogActivity: false
+        }
+      });
+      expect($(el, "[data-deploy]").dataset.deploy).toBe("done");
+    });
+
+    it("clears the domain list to allow any domain", async () => {
+      saveSettings.mockResolvedValue("0Af000000000004AAA");
+      getDeploymentStatus.mockResolvedValue("Succeeded");
+      getStatus.mockResolvedValue({
+        ...STATUS,
+        settings: { ...STATUS.settings, emailAllowedDomains: "example.com" }
+      });
+      const el = await mount();
+      await goTo(el, "email");
+      setValue(el, "lightning-textarea.od-email-domains", "  ");
+      click(el, "lightning-button.od-save-email");
+      await settle(10);
+      expect(saveSettings.mock.calls[0][0].values).toEqual(
+        expect.objectContaining({
+          emailAllowedDomains: null,
+          emailFromAutomation: true
+        })
+      );
+    });
+
+    it("checks the address and domains before saving", async () => {
+      const el = await mount();
+      await goTo(el, "email");
+      setValue(el, "lightning-input.od-email-from", "billing");
+      click(el, "lightning-button.od-save-email");
+      await settle(1);
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect($(el, "[data-deploy]").textContent).toContain("email address");
+
+      setValue(el, "lightning-input.od-email-from", "");
+      setValue(el, "lightning-textarea.od-email-domains", "example.com, nope");
+      click(el, "lightning-button.od-save-email");
+      await settle(1);
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect($(el, "[data-deploy]").textContent).toContain('"nope"');
+    });
+
+    it("parses domain lists like the server", () => {
+      expect(parseDomains(" A.com ;@b.org\n a.com ")).toEqual([
+        "a.com",
+        "b.org"
+      ]);
+      expect(parseDomains(null)).toEqual([]);
     });
   });
 

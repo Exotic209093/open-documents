@@ -37,9 +37,21 @@ public with sharing class ODGenerateDocumentAction {
 
     @InvocableVariable(
       label='Email To'
-      description='Optional email addresses to send the generated document to, as an attachment. Leave empty to only save the file. Example: ["jane@example.com"].'
+      description='Optional email addresses to send the generated document to, as an attachment, at most 100. Leave empty to only save the file. Example: ["jane@example.com"]. The email comes from the template\'s From address when one is set. Admins can limit recipient domains or switch off email from automation; the message then says why nothing was sent.'
     )
     public List<String> emailTo;
+
+    @InvocableVariable(
+      label='Email Cc'
+      description='Optional CC addresses for the email, at most 25. Example: ["accounts@example.com"]. Used only when Email To is set. Admins can limit which domains documents may be emailed to.'
+    )
+    public List<String> emailCc;
+
+    @InvocableVariable(
+      label='Email Bcc'
+      description='Optional BCC addresses for the email, at most 25. Recipients don\'t see them. Used only when Email To is set.'
+    )
+    public List<String> emailBcc;
 
     @InvocableVariable(
       label='Email Subject'
@@ -143,6 +155,8 @@ public with sharing class ODGenerateDocumentAction {
       r.fileName = i.fileName;
       r.attachToRecord = i.attachToRecord != false;
       r.emailTo = i.emailTo;
+      r.emailCc = i.emailCc;
+      r.emailBcc = i.emailBcc;
       r.emailSubject = i.emailSubject;
       r.emailBody = i.emailBody;
       r.locale = i.locale;

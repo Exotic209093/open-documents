@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Email_Log_Activity__c</fullName>
+    <description
+  >Log each document email as an activity on the record, where Salesforce allows it (Contacts, Leads and objects with activities).</description>
+    <inlineHelpText
+  >Log each document email as an activity on the record, where Salesforce allows it (Contacts, Leads and objects with activities).</inlineHelpText>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <label>Email Log Activity</label>
+    <defaultValue>false</defaultValue>
+    <type>Checkbox</type>
+</CustomField>

@@ -379,7 +379,7 @@
               ></lightning-button>
             </template>
 
-            <!-- 5. Generate action -->
+            <!-- 6. Generate action -->
             <template lwc:if={isAction}>
               <p class="slds-m-bottom_x-small">
                 The Generate Document action is ready on these objects. Page
@@ -423,9 +423,74 @@
                 Lightning Web Component quick action that uses
                 odGenerateDocument.
               </p>
+            </template>
+
+            <!-- 5. Email -->
+            <template lwc:if={isEmail}>
               <template lwc:if={emailNote}>
-                <p class="od-email-note slds-text-body_small slds-m-top_small">
+                <p
+                  class="od-email-note slds-text-color_error slds-m-bottom_small"
+                >
                   {emailNote}
+                </p>
+              </template>
+              <template lwc:else>
+                <p class="od-email-ok slds-m-bottom_small">
+                  Email deliverability is on, so users and automation can email
+                  documents.
+                </p>
+              </template>
+              <lightning-input
+                class="od-email-from"
+                type="email"
+                label="From address"
+                placeholder="billing@yourcompany.com"
+                field-level-help="A verified Org-Wide Email Address that document emails come from. Templates can set their own. Leave blank to send from the user."
+                data-field="emailFromAddress"
+                value={emailForm.emailFromAddress}
+                onchange={handleEmailField}
+              ></lightning-input>
+              <lightning-textarea
+                class="od-email-domains slds-m-top_x-small"
+                label="Allowed recipient domains"
+                placeholder="Any domain"
+                field-level-help="Comma-separated, such as example.com, .example.org. A leading dot also allows subdomains. Emails to any other domain are not sent. Leave blank to allow any domain."
+                data-field="emailAllowedDomains"
+                value={emailForm.emailAllowedDomains}
+                onchange={handleEmailField}
+              ></lightning-textarea>
+              <lightning-input
+                class="od-email-automation slds-m-top_x-small"
+                type="checkbox"
+                label="Let Flow, REST, batch jobs and Agentforce email documents"
+                data-field="emailFromAutomation"
+                checked={emailForm.emailFromAutomation}
+                onchange={handleEmailField}
+              ></lightning-input>
+              <lightning-input
+                class="od-email-activity slds-m-top_x-small"
+                type="checkbox"
+                label="Log each email as an activity on the record"
+                data-field="emailLogActivity"
+                checked={emailForm.emailLogActivity}
+                onchange={handleEmailField}
+              ></lightning-input>
+              <div class="slds-m-top_small">
+                <lightning-button
+                  class="od-save-email"
+                  variant="brand"
+                  label="Save email settings"
+                  disabled={isSaving}
+                  onclick={handleSaveEmail}
+                ></lightning-button>
+              </div>
+              <template lwc:if={emailSaveState}>
+                <p
+                  class={emailSaveState.className}
+                  role="status"
+                  data-deploy={emailSaveState.state}
+                >
+                  {emailSaveState.message}
                 </p>
               </template>
             </template>
