@@ -1,0 +1,395 @@
+@IsTest
+private class ODConsolidatedOutputTest {
+  private static List<Id> idsOf(List<SObject> records) {
+    List<Id> ids = new List<Id>();
+    for (SObject r : records) {
+      ids.add(r.Id);
+    }
+    return ids;
+  }
+
+  private static Document_Generation__c consolidated(String format) {
+    return [
+      SELECT
+        Status__c,
+        Record_Count__c,
+        Output_File_Id__c,
+        Error__c,
+        Record_Id__c,
+        Renderer__c,
+        Template_Version__c
+      FROM Document_Generation__c
+      WHERE Record_Count__c != NULL AND Output_Format__c = :format
+    ];
+  }
+
+  private static ContentVersion fileOf(Document_Generation__c g) {
+    return [
+      SELECT Id, Title, PathOnClient, FileExtension, VersionData, ContentSize
+      FROM ContentVersion
+      WHERE ContentDocumentId = :g.Output_File_Id__c AND IsLatest = TRUE
+    ];
+  }
+
+  /** True when the bytes start with %PDF (they are binary, so compare as hex). */
+  private static Boolean isPdf(Blob data) {
+    return EncodingUtil.convertToHex(data).startsWith('25504446');
+  }
+
+  private static Map<String, Blob> unzip(Blob archive) {
+    Compression.ZipReader reader = new Compression.ZipReader(archive);
+    Map<String, Blob> out = new Map<String, Blob>();
+    for (Compression.ZipEntry e : reader.getEntries()) {
+      out.put(e.getName(), reader.extract(e));
+    }
+    return out;
+  }
+
+  @IsTest
+  static void batchBuildsZipAndCombinedPdf() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(3);
+      Document_Template__c t = ODTestFactory.template(
+        'Statement',
+        'Account',
+        '<div class="od-footer">Page <span class="od-page"></span></div><p>{{Name}}</p>'
+      );
+      Account target = new Account(Name = 'Campaign holder');
+      insert target;
+      ODBatchGenerate.Options o = new ODBatchGenerate.Options();
+      o.zip = true;
+      o.combinedPdf = true;
+      o.linkToId = target.Id;
+      o.fileName = 'March statements';
+      ODBatchGenerate job = new ODBatchGenerate(t.Id, idsOf(accs))
+        .withOptions(o);
+      Test.startTest();
+      Database.executeBatch(job, 20);
+      Test.stopTest();
+
+      Assert.areEqual(
+        3,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Record_Count__c = NULL AND Status__c = 'Succeeded'
+        ]
+      );
+      Document_Generation__c zipRow = consolidated('ZIP');
+      Assert.areEqual('Succeeded', zipRow.Status__c);
+      Assert.areEqual(3, zipRow.Record_Count__c);
+      Assert.isNull(zipRow.Error__c);
+      Assert.areEqual(String.valueOf(target.Id), zipRow.Record_Id__c);
+      Assert.areEqual(
+        t.Id,
+        [
+          SELECT Template__c
+          FROM Document_Template_Version__c
+          WHERE Id = :zipRow.Template_Version__c
+        ]
+        .Template__c
+      );
+      ContentVersion zipFile = fileOf(zipRow);
+      Assert.areEqual('March statements.zip', zipFile.PathOnClient);
+      Assert.areEqual('March statements', zipFile.Title);
+      Map<String, Blob> entries = unzip(zipFile.VersionData);
+      Assert.areEqual(
+        new Set<String>{ 'Bulk 0.pdf', 'Bulk 1.pdf', 'Bulk 2.pdf' },
+        entries.keySet()
+      );
+      Assert.isTrue(
+        isPdf(entries.get('Bulk 0.pdf')),
+        'ZIP entries are the generated PDFs'
+      );
+
+      Document_Generation__c pdfRow = consolidated('PDF');
+      Assert.areEqual('Succeeded', pdfRow.Status__c);
+      Assert.areEqual(3, pdfRow.Record_Count__c);
+      Assert.areEqual('Native', pdfRow.Renderer__c);
+      ContentVersion pdf = fileOf(pdfRow);
+      Assert.areEqual('March statements.pdf', pdf.PathOnClient);
+      Assert.isTrue(isPdf(pdf.VersionData));
+      Assert.areEqual(
+        1,
+        [
+          SELECT COUNT()
+          FROM ContentDocumentLink
+          WHERE
+            LinkedEntityId = :target.Id
+            AND ContentDocumentId = :pdfRow.Output_File_Id__c
+        ],
+        'Linked to the named record'
+      );
+    }
+  }
+
+  @IsTest
+  static void partialFailureKeepsTheRestAndReportsIt() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      ODTestFactory.template('Named', 'Account', '<p>{{Name}}</p>');
+      Contact wrongType = new Contact(LastName = 'Wrong');
+      insert wrongType;
+      ODBatchGenerate.Options o = new ODBatchGenerate.Options();
+      o.zip = true;
+      o.combinedPdf = true;
+      ODBatchGenerate job = new ODBatchGenerate(
+          'Named',
+          new List<Id>{ accs[0].Id, wrongType.Id, accs[1].Id }
+        )
+        .withOptions(o);
+      Test.startTest();
+      Database.executeBatch(job, 20);
+      Test.stopTest();
+
+      for (String format : new List<String>{ 'ZIP', 'PDF' }) {
+        Document_Generation__c g = consolidated(format);
+        Assert.areEqual('Succeeded', g.Status__c, format);
+        Assert.areEqual(2, g.Record_Count__c, format);
+        Assert.areEqual(
+          String.valueOf(UserInfo.getUserId()),
+          g.Record_Id__c,
+          'No link target: the running user'
+        );
+        Assert.isTrue(
+          g.Error__c.startsWith('Left out 1 of 3 records: ' + wrongType.Id),
+          g.Error__c
+        );
+        Assert.isTrue(
+          g.Error__c.contains('is for Account records'),
+          g.Error__c
+        );
+      }
+      Map<String, Blob> entries = unzip(
+        fileOf(consolidated('ZIP')).VersionData
+      );
+      Assert.areEqual(3, entries.size(), String.valueOf(entries.keySet()));
+      String csv = entries.get('failures.csv').toString();
+      Assert.isTrue(csv.startsWith('Record Id,Reason'), csv);
+      Assert.isTrue(csv.contains(String.valueOf(wrongType.Id)), csv);
+    }
+  }
+
+  @IsTest
+  static void nothingSucceededLogsFailedOutputs() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODTestFactory.template('Only accounts', 'Account', '<p>{{Name}}</p>');
+      Contact c = new Contact(LastName = 'Wrong');
+      insert c;
+      ODBatchGenerate.Options o = new ODBatchGenerate.Options();
+      o.zip = true;
+      o.combinedPdf = true;
+      Test.startTest();
+      ODBatchGenerate.run(
+        (Id) [SELECT Id FROM Document_Template__c LIMIT 1].Id,
+        new List<Id>{ c.Id },
+        5,
+        o
+      );
+      Test.stopTest();
+      Document_Generation__c zipRow = consolidated('ZIP');
+      Assert.areEqual('Failed', zipRow.Status__c);
+      Assert.areEqual(0, zipRow.Record_Count__c);
+      Assert.isNull(zipRow.Output_File_Id__c);
+      Assert.isTrue(zipRow.Error__c.startsWith('No file could be added'));
+      Assert.areEqual('Failed', consolidated('PDF').Status__c);
+    }
+  }
+
+  @IsTest
+  static void enforcesTheRecordCap() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Id> ids = new List<Id>();
+      Id fake = ODTestFactory.fakeId(Account.SObjectType);
+      for (Integer i = 0; i <= ODBatchGenerate.MAX_CONSOLIDATED_RECORDS; i++) {
+        ids.add(fake);
+      }
+      ODBatchGenerate.Options o = new ODBatchGenerate.Options();
+      o.zip = true;
+      try {
+        ODBatchGenerate.run((Id) null, ids, 10, o);
+        Assert.fail('Expected the cap to be enforced');
+      } catch (ODException e) {
+        Assert.isTrue(
+          e.getMessage().contains('at most 500 records'),
+          e.getMessage()
+        );
+      }
+      // At the cap it is accepted; without consolidated output there is no cap.
+      ids.remove(0);
+      new ODBatchGenerate((Id) null, ids).withOptions(o);
+      ids.add(fake);
+      ids.add(fake);
+      new ODBatchGenerate((Id) null, ids)
+        .withOptions(new ODBatchGenerate.Options());
+    }
+  }
+
+  @IsTest
+  static void leavesOutWhatDoesNotFitTheHeapBudget() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(3);
+      ODTestFactory.template('Budget', 'Account', '<p>{{Name}}</p>');
+      List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
+      for (Account a : accs) {
+        ODGenerationService.Request r = new ODGenerationService.Request();
+        r.templateName = 'Budget';
+        r.recordId = a.Id;
+        reqs.add(r);
+      }
+      ODConsolidatedOutput.Tracker tracker = new ODConsolidatedOutput.Tracker();
+      List<ODGenerationService.Result> results = ODGenerationService.generateAll(
+        reqs
+      );
+      for (Integer i = 0; i < accs.size(); i++) {
+        tracker.add(accs[i].Id, results[i]);
+      }
+      Integer one = [
+        SELECT ContentSize
+        FROM ContentVersion
+        WHERE Id = :results[0].contentVersionId
+      ]
+      .ContentSize;
+      // Room for about one file and one record body.
+      Decimal free = Limits.getLimitHeapSize() - Limits.getHeapSize();
+      ODConsolidatedOutput.zipHeapRatio = (one * 1.5) / free;
+      ODConsolidatedOutput.htmlHeapRatio = 0.0000001;
+      ODConsolidatedOutput.Request req = new ODConsolidatedOutput.Request();
+      req.templateName = 'Budget';
+      req.zip = true;
+      req.combinedPdf = true;
+      req.tracker = tracker;
+      List<Id> ids = ODConsolidatedOutput.build(req);
+      Assert.areEqual(2, ids.size());
+
+      Document_Generation__c zipRow = consolidated('ZIP');
+      Assert.areEqual('Succeeded', zipRow.Status__c);
+      Assert.areEqual(1, zipRow.Record_Count__c);
+      Assert.isTrue(
+        zipRow.Error__c.contains('Left out 2 of 3') &&
+        zipRow.Error__c.contains('size limit'),
+        zipRow.Error__c
+      );
+      Document_Generation__c pdfRow = consolidated('PDF');
+      Assert.areEqual('Failed', pdfRow.Status__c);
+      Assert.isTrue(pdfRow.Error__c.contains('size limit'), pdfRow.Error__c);
+    }
+  }
+
+  @IsTest
+  static void queuedRecordsAndHostedRenderer() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(3);
+      ODTestFactory.template('Hosted', 'Account', '<p>{{Name}}</p>');
+      ODGenerationService.Request r = new ODGenerationService.Request();
+      r.templateName = 'Hosted';
+      r.recordId = accs[0].Id;
+      ODGenerationService.Result done = ODGenerationService.generate(r);
+      // A record ODGenerationJob finished later, one still queued, one failed in the job.
+      Document_Generation__c finished = [
+        SELECT Id, Output_File_Id__c
+        FROM Document_Generation__c
+        WHERE Id = :done.generationId
+      ];
+      Document_Generation__c stillQueued = new Document_Generation__c(
+        Status__c = 'Queued',
+        Renderer__c = 'Native'
+      );
+      Document_Generation__c failedLater = new Document_Generation__c(
+        Status__c = 'Failed',
+        Renderer__c = 'Native',
+        Error__c = 'CPU time limit exceeded'
+      );
+      insert new List<Document_Generation__c>{ stillQueued, failedLater };
+      ODConsolidatedOutput.Tracker tracker = new ODConsolidatedOutput.Tracker();
+      tracker.add(accs[0].Id, queuedResult(finished.Id));
+      tracker.add(accs[1].Id, queuedResult(stillQueued.Id));
+      tracker.add(accs[2].Id, queuedResult(failedLater.Id));
+      tracker.add(null, null);
+
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
+      Test.setMock(HttpCalloutMock.class, mock);
+      ODConsolidatedOutput.Request req = new ODConsolidatedOutput.Request();
+      req.templateName = 'Hosted';
+      req.zip = true;
+      req.combinedPdf = true;
+      req.tracker = tracker;
+      Test.startTest();
+      ODConsolidatedOutput.build(req);
+      Test.stopTest();
+
+      Document_Generation__c pdfRow = consolidated('PDF');
+      Assert.areEqual('Succeeded', pdfRow.Status__c);
+      Assert.areEqual('Hosted', pdfRow.Renderer__c);
+      Assert.areEqual(1, pdfRow.Record_Count__c);
+      Assert.isTrue(mock.lastRequest.getBody().contains('Bulk 0'));
+      Document_Generation__c zipRow = consolidated('ZIP');
+      Assert.areEqual(1, zipRow.Record_Count__c);
+      Assert.isTrue(
+        zipRow.Error__c.contains('Still being generated') &&
+          zipRow.Error__c.contains('CPU time limit exceeded') &&
+          zipRow.Error__c.contains('(no record Id): No result.'),
+        zipRow.Error__c
+      );
+    }
+  }
+
+  private static ODGenerationService.Result queuedResult(Id generationId) {
+    ODGenerationService.Result r = new ODGenerationService.Result();
+    r.success = true;
+    r.generationId = generationId;
+    r.message = 'Queued.';
+    return r;
+  }
+
+  @IsTest
+  static void missingTemplateFailsTheCombinedPdfOnly() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODConsolidatedOutput.Tracker tracker = new ODConsolidatedOutput.Tracker();
+      ODGenerationService.Result bad = new ODGenerationService.Result();
+      bad.success = false;
+      bad.message = 'Template "Gone" was not found.';
+      tracker.add(ODTestFactory.fakeId(Account.SObjectType), bad);
+      ODConsolidatedOutput.Request req = new ODConsolidatedOutput.Request();
+      req.templateName = 'Gone';
+      req.combinedPdf = true;
+      req.tracker = tracker;
+      ODConsolidatedOutput.build(req);
+      Document_Generation__c g = consolidated('PDF');
+      Assert.areEqual('Failed', g.Status__c);
+      Assert.isTrue(
+        g.Error__c.startsWith('The template was not found'),
+        g.Error__c
+      );
+      Assert.areEqual(0, ODConsolidatedOutput.build(null).size());
+    }
+  }
+
+  @IsTest
+  static void helpers() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Set<String> used = new Set<String>();
+      Assert.areEqual('A.pdf', ODConsolidatedOutput.uniqueName('A.pdf', used));
+      Assert.areEqual(
+        'a (2).pdf',
+        ODConsolidatedOutput.uniqueName('a.pdf', used)
+      );
+      Assert.areEqual(
+        'A (3).pdf',
+        ODConsolidatedOutput.uniqueName('A.pdf', used)
+      );
+      Assert.areEqual(
+        'README',
+        ODConsolidatedOutput.uniqueName('README', used)
+      );
+      Assert.areEqual(
+        '<p>x</p>',
+        ODConsolidatedOutput.innerBody(
+          '<html><head></head><body class="a"><p>x</p></body></html>'
+        )
+      );
+      Assert.areEqual('<p>x</p>', ODConsolidatedOutput.innerBody('<p>x</p>'));
+    }
+  }
+}
