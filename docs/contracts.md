@@ -478,7 +478,7 @@ Public API that `odGenerateDocument` adds for this (unused on record pages and q
 
 ### Timing markup (benchmark contract)
 
-`odGenerateDocument` renders each step of its timeline as an element with `data-step` (`merge`, `render`, `save`, `total`) and `data-ms` (integer milliseconds, set when the step finishes), plus `data-status` (`pending`, `running`, `done`, `error`). On success the component root gets `data-od-state="done"` (`"error"` on failure) and `data-renderer` (`In_Browser` or `Native`) and `data-pages`. The root also carries `data-format` (`PDF` or `DOCX`) and, once the e-mail composer opens, `data-email` (`open`, then `sent`). Once a file is saved the root also carries `data-bytes` (size of the saved file in bytes; absent for the native renderer, which saves on the server), `data-save-path` (`complete` for base64 through Apex, `upload` for the upload bridge plus `completeUploaded`, `native` for `generateNative`) and `data-content-version` (the saved ContentVersion Id). For a pack, each part is a row with `data-part` (1-based), `data-ms` and `data-status` under the timeline; the `render` step's `data-ms` is the sum of the part renders plus the join. `scripts/bench/bench-browser.mjs` reads these attributes.
+`odGenerateDocument` renders each step of its timeline as an element with `data-step` (`merge`, `render`, `save`, `total`) and `data-ms` (integer milliseconds, set when the step finishes), plus `data-status` (`pending`, `running`, `done`, `error`). On success the component root gets `data-od-state="done"` (`"error"` on failure) and `data-renderer` (`In_Browser` or `Native`) and `data-pages`. Between the render and the end of the save, `data-od-state` is `"saving"`: the rendered file is already offered to the user (open and download from the browser) while the Salesforce File is saved. The root also carries `data-engine` (`idle` until a signal of intent, then `loading`, `ready` or `failed`) and, once ready, `data-engine-ms` (the engine's `engineInfo().loadMs`). The root also carries `data-format` (`PDF` or `DOCX`) and, once the e-mail composer opens, `data-email` (`open`, then `sent`). Once a file is saved the root also carries `data-bytes` (size of the saved file in bytes; absent for the native renderer, which saves on the server), `data-save-path` (`complete` for base64 through Apex, `upload` for the upload bridge plus `completeUploaded`, `native` for `generateNative`) and `data-content-version` (the saved ContentVersion Id). For a pack, each part is a row with `data-part` (1-based), `data-ms` and `data-status` under the timeline; the `render` step's `data-ms` is the sum of the part renders plus the join. `scripts/bench/bench-browser.mjs` reads these attributes.
 
 ### `odDocify` interface
 
@@ -498,10 +498,13 @@ const { pages, pageCount, ms, diagnostics, warnings } = await renderPngPages(
 );
 // pages: string[] of "data:image/png;base64,…" URLs; show them in <img> elements.
 const svg = await renderSvgPages(html, opts, { maxPages: 1 }); // SVG markup; text uses the browser's fonts, so it is not exact
-engineInfo(); // { loaded, version, loadMs, error }
+engineInfo(); // { loaded, version, loadMs, fetchMs, compileMs, error }
+engineStarted(); // true once any component on the page has called loadEngine()
 const contentVersionId = await uploadPdf(bytes, fileName, recordId); // for PDFs over 3 MB
 const b64 = toBase64(bytes); // for ODGenerateController.complete
 ```
+
+**When the engine loads.** Never on page load. `odGenerateDocument` calls `loadEngine()` on a signal of intent: pointer over or focus on Generate, the template picker or the preview area, choosing a template, **Show preview**, or the click on Generate itself. Opening the quick action counts as intent, and so does an engine another component on the page already started (`engineStarted()`). A template chosen automatically (the only one for the record) is merged straight away, but its preview waits for intent. A page that shows no intent downloads 0 engine bytes. The compiled module is kept for the page session; `fetchMs` is the engine download, `compileMs` its compile and instantiation, and the fonts download alongside both.
 
 `renderPdf` and the preview functions all return `diagnostics` (CSS the engine did not understand) and `warnings` (for example images that could not be loaded). Show both to template authors.
 

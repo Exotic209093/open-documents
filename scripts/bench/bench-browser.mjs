@@ -21,6 +21,13 @@
 //                          (for example the quick action "Generate Document")
 //   --channel <name>       Playwright browser channel, for example "chrome" or "msedge"
 //   --app <devName>        open this Lightning app first (e.g. Open_Documents), so its record pages apply
+//   --hover-ms <n>         hover over Generate for n ms before clicking, as a user does (the hover is
+//                          a signal of intent that starts the render engine); default 0
+//   --profile              also record every Apex call (Aura request) from the click to the end:
+//                          class and method only, bytes sent, wait and total time
+//   --idle-check-ms <n>    before the runs, open the record page in a fresh browser context (empty
+//                          cache), touch nothing for n ms and count the engine bytes downloaded
+//                          (static resources odDocify*, odPdfLib); the target is 0
 //
 // Security: the login URL from `sf org open --url-only --json` contains a session token. It is read
 // in memory, passed to the browser and never printed, logged or saved. Error messages are scrubbed.
@@ -33,14 +40,19 @@
 //     [data-step="merge" | "render" | "save" | "total"]
 //       data-ms      integer milliseconds, set when the step finishes
 //       data-status  "pending" | "running" | "done" | "error"
+//   the root's data-od-state is "saving" while the rendered file is already in the user's hands
+//   and the Salesforce File is being saved; data-engine ("idle" | "loading" | "ready" | "failed")
+//   and data-engine-ms (engineInfo().loadMs) describe the render engine.
 // Two more hooks are used to drive the component (they match the current markup):
 //   .od-template-picker   the lightning-combobox that chooses the template
 //   .od-generate          the lightning-button that starts generation
 // The measured wall time (clickToDoneMs) is taken in this script from the click on .od-generate to
 // the moment [data-od-state] becomes "done" or "error". It includes the step timeline plus UI work.
+// clickToReadyMs ends when the rendered file is in the user's hands ("saving" or "done").
 
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
+import { apexActionsOf, requestTiming } from "./aura-actions.mjs";
 
 const { values: opt } = parseArgs({
   options: {
@@ -54,7 +66,10 @@ const { values: opt } = parseArgs({
     "timeout-ms": { type: "string", default: "120000" },
     "action-label": { type: "string" },
     channel: { type: "string" },
-    app: { type: "string" }
+    app: { type: "string" },
+    "hover-ms": { type: "string", default: "0" },
+    profile: { type: "boolean", default: false },
+    "idle-check-ms": { type: "string" }
   }
 });
 
@@ -85,8 +100,16 @@ if (opt["record-name"] && /["%^\r\n]/.test(opt["record-name"])) {
 const runs = Number(opt.runs);
 const warmup = Number(opt.warmup);
 const timeoutMs = Number(opt["timeout-ms"]);
-if (!(runs >= 1) || !(warmup >= 0) || !(timeoutMs > 0)) {
-  usage("--runs must be >= 1, --warmup >= 0, --timeout-ms > 0");
+const hoverMs = Number(opt["hover-ms"]);
+const idleCheckMs =
+  opt["idle-check-ms"] === undefined ? null : Number(opt["idle-check-ms"]);
+if (!(runs >= 1) || !(warmup >= 0) || !(timeoutMs > 0) || !(hoverMs >= 0)) {
+  usage(
+    "--runs must be >= 1, --warmup >= 0, --timeout-ms > 0, --hover-ms >= 0"
+  );
+}
+if (idleCheckMs !== null && !(idleCheckMs > 0)) {
+  usage("--idle-check-ms must be > 0");
 }
 
 // Run the Salesforce CLI. On Windows `sf` is a .cmd file, which needs a shell; the command line is
@@ -175,6 +198,8 @@ const SELECTORS = {
   root: "c-od-generate-document [data-od-state]",
   finished:
     'c-od-generate-document [data-od-state="done"], c-od-generate-document [data-od-state="error"]',
+  ready:
+    'c-od-generate-document [data-od-state="saving"], c-od-generate-document [data-od-state="done"], c-od-generate-document [data-od-state="error"]',
   picker: "c-od-generate-document .od-template-picker",
   generate: "c-od-generate-document .od-generate button:not([disabled])"
 };
@@ -195,10 +220,14 @@ async function readState(page) {
     };
   }
   const pages = await root.getAttribute("data-pages");
+  const engineMs = await root.getAttribute("data-engine-ms");
   return {
     state: await root.getAttribute("data-od-state"),
     renderer: await root.getAttribute("data-renderer"),
     pages: pages === null || pages === "" ? null : Number(pages),
+    engine: await root.getAttribute("data-engine"),
+    engineLoadMs:
+      engineMs === null || engineMs === "" ? null : Number(engineMs),
     steps
   };
 }
@@ -225,17 +254,66 @@ async function oneRun(page, recordUrl) {
   if (opt.template) {
     const picker = page.locator(SELECTORS.picker).first();
     await picker.waitFor({ state: "visible", timeout: timeoutMs });
-    await picker.locator('[role="combobox"]').first().click();
-    await page
-      .locator('[role="option"]', { hasText: opt.template })
-      .first()
-      .click();
+    // Scoped to the picker: other comboboxes on a Lightning page have hidden options too. While
+    // the page is still loading, the list can fail to open or re-render under the click, so open,
+    // pick and check the picked value, a few times if needed (as bench-network.mjs does).
+    const combobox = picker.locator('[role="combobox"]').first();
+    const option = picker
+      .locator('[role="option"]:visible', { hasText: opt.template })
+      .first();
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await combobox.click({ timeout: 10000 });
+        await option.click({ timeout: 5000 });
+        await page.waitForFunction(
+          ([el, text]) => `${el.value ?? ""} ${el.textContent}`.includes(text),
+          [await combobox.elementHandle(), opt.template],
+          { timeout: 5000 }
+        );
+        break;
+      } catch (error) {
+        if (attempt >= 5) throw error;
+        await page.keyboard.press("Escape").catch(() => {});
+        await page.waitForTimeout(1000);
+      }
+    }
   }
   const generate = page.locator(SELECTORS.generate).first();
   await generate.waitFor({ state: "visible", timeout: timeoutMs });
+  if (hoverMs > 0) {
+    await generate.hover();
+    await page.waitForTimeout(hoverMs);
+  }
 
-  const started = Date.now();
+  const requests = [];
+  let started = 0;
+  const onFinished = async (req) => {
+    if (!started || req.method() !== "POST" || !/\/aura\b/.test(req.url())) {
+      return;
+    }
+    const apex = apexActionsOf(req.postData());
+    if (!apex.length) return;
+    const entry = {
+      apex,
+      startMs: null,
+      sentBytes: req.postDataBuffer()?.length ?? 0,
+      ...requestTiming(req.timing())
+    };
+    const t = req.timing();
+    if (Number.isFinite(t.startTime)) {
+      entry.startMs = Math.round(t.startTime - started);
+    }
+    requests.push(entry);
+  };
+  if (opt.profile) page.on("requestfinished", onFinished);
+
+  started = Date.now();
   await generate.click();
+  await page
+    .locator(SELECTORS.ready)
+    .first()
+    .waitFor({ state: "attached", timeout: timeoutMs });
+  const clickToReadyMs = Date.now() - started;
   await page
     .locator(SELECTORS.finished)
     .first()
@@ -243,8 +321,85 @@ async function oneRun(page, recordUrl) {
   const clickToDoneMs = Date.now() - started;
 
   const state = await readState(page);
+  if (opt.profile) {
+    // Let the last response events arrive before the listener goes.
+    await page.waitForTimeout(500);
+    page.off("requestfinished", onFinished);
+  }
   if (!state) throw new Error("component state not found after generation");
-  return { clickToDoneMs, ...state };
+  return {
+    clickToReadyMs,
+    clickToDoneMs,
+    ...state,
+    ...(opt.profile ? { requests } : {})
+  };
+}
+
+// Engine and font static resources: /resource/<timestamp>/[ns__]odDocify…/… and odPdfLib.
+const ENGINE_RESOURCE =
+  /\/resource\/(\d+\/)?([A-Za-z0-9]+__)?od(Docify|PdfLib)/;
+
+/** Opens the record page in a fresh context, touches nothing and sums the engine bytes. */
+async function idleCheck(storageState, recordUrl) {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    storageState
+  });
+  try {
+    const page = await context.newPage();
+    const engine = [];
+    const pending = [];
+    page.on("requestfinished", (req) => {
+      if (!ENGINE_RESOURCE.test(new URL(req.url()).pathname)) return;
+      pending.push(
+        req
+          .sizes()
+          .then((s) => engine.push(s.responseBodySize))
+          .catch(() => engine.push(0))
+      );
+    });
+    await page.goto(recordUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: timeoutMs
+    });
+    await page
+      .locator(SELECTORS.component)
+      .first()
+      .waitFor({ state: "attached", timeout: timeoutMs });
+    await page.waitForTimeout(idleCheckMs);
+    await Promise.all(pending);
+    return {
+      idleMs: idleCheckMs,
+      engineRequests: engine.length,
+      engineBytes: engine.reduce((a, b) => a + b, 0)
+    };
+  } finally {
+    await context.close();
+  }
+}
+
+/** Per Apex method: how many calls, and median bytes sent, wait and total time. */
+function profileSummary(samples) {
+  const by = new Map();
+  for (const r of samples) {
+    for (const q of r.requests ?? []) {
+      const key = q.apex.join("+");
+      if (!by.has(key)) by.set(key, []);
+      by.get(key).push(q);
+    }
+  }
+  return Object.fromEntries(
+    [...by].map(([key, qs]) => [
+      key,
+      {
+        calls: qs.length,
+        sentBytes: median(qs.map((q) => q.sentBytes)),
+        startMs: median(qs.map((q) => q.startMs)),
+        waitMs: summarise(qs.map((q) => q.waitMs)),
+        totalMs: summarise(qs.map((q) => q.totalMs))
+      }
+    ])
+  );
 }
 
 let browser;
@@ -285,6 +440,15 @@ try {
   }
   const recordUrl = `${origin}/lightning/r/${opt.object}/${recordId}/view`;
 
+  let idle = null;
+  if (idleCheckMs !== null) {
+    // The session cookies only, held in memory: nothing is written to disk.
+    idle = await idleCheck(await context.storageState(), recordUrl);
+    process.stderr.write(
+      `idle check: ${idle.engineRequests} engine requests, ${idle.engineBytes} bytes\n`
+    );
+  }
+
   const measured = [];
   const total = warmup + runs;
   for (let i = 0; i < total; i++) {
@@ -316,11 +480,16 @@ try {
     warmupRuns: warmup,
     runs: measured.length,
     succeeded: ok.length,
+    hoverMs,
     renderer: [...new Set(ok.map((r) => r.renderer))],
     pages: [...new Set(ok.map((r) => r.pages))],
+    idleCheck: idle,
     summary: {
+      clickToReadyMs: summarise(ok.map((r) => r.clickToReadyMs)),
       clickToDoneMs: summarise(ok.map((r) => r.clickToDoneMs)),
-      steps
+      engineLoadMs: summarise(ok.map((r) => r.engineLoadMs)),
+      steps,
+      ...(opt.profile ? { apex: profileSummary(ok) } : {})
     },
     samples: measured
   };

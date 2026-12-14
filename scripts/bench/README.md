@@ -47,7 +47,15 @@ node scripts/bench/bench-browser.mjs --org od-bench \
 
 Repeat for the 1, 5, 25, 150, 200 and 1,000-line records. The 1-page and 10-page quote cases in `docs/benchmarks.md` are the 1-line and 150-line quotes (check `pages` in the output).
 
-The output holds `summary.clickToDoneMs` (click on Generate to the finished state, measured by the script) and `summary.steps.{merge,render,save,total}` (the component's own timings), each with `min`, `median`, `p95`, `max`. `samples` has every run.
+The output holds `summary.clickToDoneMs` (click on Generate to the finished state, measured by the script), `summary.clickToReadyMs` (click to the moment the rendered file is offered to the user, before the Salesforce File is saved), `summary.engineLoadMs` (`engineInfo().loadMs`) and `summary.steps.{merge,render,save,total}` (the component's own timings), each with `min`, `median`, `p95`, `max`. `samples` has every run.
+
+More options:
+
+- `--hover-ms <n>` hovers over **Generate** for n ms before the click, as a user does. On a record page the render engine starts on a signal of intent (hover or focus on Generate, the picker or the preview, or choosing a template), so this measures warming. Picking a template with `--template` is itself a signal.
+- `--profile` records every Apex call between the click and the end: `Class.method` only (never the request body), bytes sent, start time after the click, wait (request sent to first response byte) and total time. `summary.apex` has the medians per method. The parsing is in `aura-actions.mjs`.
+- `--idle-check-ms <n>` first opens the record page in a fresh browser context (empty cache), touches nothing for n ms and reports `idleCheck.engineBytes`: the bytes downloaded for the engine and font static resources. The target is 0.
+
+Without warming, use a record whose object has one template (it is chosen automatically, which is not a signal of intent) and no `--template`, for example `--object Account --record-name "[OD Demo] Acme Corporation Ltd"`. With `--hover-ms 0` the engine then starts at the click.
 
 The selector contract the script relies on is in the header of `bench-browser.mjs` and in [docs/contracts.md](../../docs/contracts.md) ("Timing markup (benchmark contract)"). If the component markup changes, change both.
 
@@ -65,7 +73,7 @@ node scripts/bench/bench-network.mjs --org od-bench --path native     # native p
 
 Hosts are classed as `org` (its My Domain label is in the host), `salesforce` (shared Salesforce hosts such as `b.static.lightning.force.com`) or `other`, and printed as patterns (`<org>.my.salesforce.com`), so the output names no org. `pass` is true only when there is no request to an `other` host, no record data on any host but the org's own, the in-browser document was saved, and the native transaction made 0 callouts; the exit code is 1 otherwise. `recordDataSeenOnOrgHosts` above 0 shows the detector works (the org's own requests carry the record).
 
-The host rules live in `network-hosts.mjs`; their tests run with `node --test "scripts/bench/test/*.test.mjs"`.
+The host rules live in `network-hosts.mjs`; their tests, and those of `aura-actions.mjs`, run with `node --test "scripts/bench/test/*.test.mjs"`.
 
 ## Max document size (in-browser, 5 to 60 MB)
 

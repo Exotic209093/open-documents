@@ -10,6 +10,7 @@ import getPacks from "@salesforce/apex/ODGenerateController.getPacks";
 import preparePack from "@salesforce/apex/ODGenerateController.preparePack";
 import {
   loadEngine,
+  engineStarted,
   renderPdf,
   renderDocx,
   mergePdfs,
@@ -40,6 +41,7 @@ jest.mock(
   "c/odDocify",
   () => ({
     loadEngine: jest.fn(),
+    engineStarted: jest.fn(),
     renderPdf: jest.fn(),
     renderDocx: jest.fn(),
     mergePdfs: jest.fn(),
@@ -198,6 +200,9 @@ describe("c-od-generate-document", () => {
       generationId: "a02000000000009AAA"
     });
     getPacks.mockResolvedValue([]);
+    engineStarted.mockReturnValue(false);
+    URL.createObjectURL = jest.fn(() => "blob:local-file");
+    URL.revokeObjectURL = jest.fn();
   });
 
   afterEach(() => {
@@ -1060,6 +1065,292 @@ describe("c-od-generate-document", () => {
       expect($(el, ".slds-card__header")).not.toBeNull();
       expect($(el, "lightning-combobox.od-template-picker")).not.toBeNull();
       expect($(el, ".od-preset-name")).toBeNull();
+    });
+  });
+
+  describe("engine warm-up on intent (record page)", () => {
+    const card = () => mount({ variant: "card" });
+    const root = (el) => $(el, ".od-root");
+
+    it("downloads nothing until the user shows intent, then previews", async () => {
+      const el = card();
+      await settle();
+
+      // The single template is chosen and merged, but that is not the user's intent.
+      expect(prepare).toHaveBeenCalled();
+      expect(loadEngine).not.toHaveBeenCalled();
+      expect(renderPngPages).not.toHaveBeenCalled();
+      expect(root(el).dataset.engine).toBe("idle");
+      expect(root(el).hasAttribute("data-engine-ms")).toBe(false);
+      expect($(el, ".od-preview-deferred")).not.toBeNull();
+      expect($(el, ".od-engine").textContent).toContain(
+        "Engine loads when you are ready to generate"
+      );
+
+      $(el, "lightning-button.od-generate").dispatchEvent(
+        new CustomEvent("pointerenter")
+      );
+      await settle();
+      expect(loadEngine).toHaveBeenCalledTimes(1);
+      expect(root(el).dataset.engine).toBe("ready");
+      expect(root(el).dataset.engineMs).toBe("42");
+      expect($(el, ".od-preview-deferred")).toBeNull();
+      expect($(el, ".od-preview img").getAttribute("src")).toBe(PNG);
+
+      // Further signals reuse the same load.
+      $(el, "lightning-button.od-generate").dispatchEvent(
+        new CustomEvent("focusin")
+      );
+      await settle();
+      expect(loadEngine).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["focus on the template picker", "lightning-combobox", "focusin"],
+      [
+        "pointer over the template picker",
+        "lightning-combobox",
+        "pointerenter"
+      ],
+      ["pointer over the preview", ".od-preview-area", "pointerenter"],
+      ["Show preview", "lightning-button.od-show-preview", "click"]
+    ])("starts the engine on %s", async (_, selector, type) => {
+      const el = card();
+      await settle();
+      expect(loadEngine).not.toHaveBeenCalled();
+      $(el, selector).dispatchEvent(new CustomEvent(type));
+      await settle();
+      expect(loadEngine).toHaveBeenCalledTimes(1);
+      expect($(el, ".od-preview img")).not.toBeNull();
+    });
+
+    it("starts the engine when the user chooses a template", async () => {
+      getTemplates.mockResolvedValue([TEMPLATE, TEMPLATE_2]);
+      const el = card();
+      await settle();
+      expect(loadEngine).not.toHaveBeenCalled();
+      $(el, "lightning-combobox.od-template-picker").dispatchEvent(
+        new CustomEvent("change", { detail: { value: TEMPLATE_2.id } })
+      );
+      await settle();
+      expect(loadEngine).toHaveBeenCalledTimes(1);
+      expect(renderPngPages).toHaveBeenCalled();
+    });
+
+    it("still loads the engine on a click with no earlier signal", async () => {
+      const el = card();
+      await settle();
+      // No hover or focus first, as with a programmatic click: the click itself starts the engine.
+      expect(loadEngine).not.toHaveBeenCalled();
+      expect($(el, ".od-preview-deferred")).not.toBeNull();
+      clickGenerate(el);
+      await settle();
+      expect(loadEngine).toHaveBeenCalledTimes(1);
+      expect(renderPdf).toHaveBeenCalled();
+      expect(root(el).dataset.odState).toBe("done");
+      expect(root(el).dataset.renderer).toBe("In_Browser");
+      // The deferred preview renders only after the document is done.
+      expect(renderPngPages).toHaveBeenCalledTimes(1);
+      expect(renderPdf.mock.invocationCallOrder[0]).toBeLessThan(
+        renderPngPages.mock.invocationCallOrder[0]
+      );
+    });
+
+    it("puts the document before the preview when the click follows a hover at once", async () => {
+      const el = card();
+      await settle();
+      $(el, "lightning-button.od-generate").dispatchEvent(
+        new CustomEvent("pointerenter")
+      );
+      clickGenerate(el);
+      await settle();
+      expect(loadEngine).toHaveBeenCalledTimes(1);
+      expect(renderPdf).toHaveBeenCalled();
+      expect(root(el).dataset.odState).toBe("done");
+      expect(root(el).dataset.renderer).toBe("In_Browser");
+      // The preview waited until the document was done, so it did not delay the click.
+      expect(renderPngPages).toHaveBeenCalledTimes(1);
+      expect(renderPdf.mock.invocationCallOrder[0]).toBeLessThan(
+        renderPngPages.mock.invocationCallOrder[0]
+      );
+    });
+
+    it("uses an engine another component on the page already loaded", async () => {
+      engineStarted.mockReturnValue(true);
+      const el = card();
+      await settle();
+      expect(loadEngine).toHaveBeenCalledTimes(1);
+      expect($(el, ".od-preview img")).not.toBeNull();
+    });
+
+    it("starts at once in the quick action, which is itself the intent", async () => {
+      const el = mount();
+      await settle();
+      expect(loadEngine).toHaveBeenCalledTimes(1);
+      expect(root(el).dataset.engine).toBe("ready");
+    });
+  });
+
+  describe("file in hand before it is saved", () => {
+    beforeEach(() => {
+      // Earlier tests may leave one-off render results queued.
+      renderPdf.mockReset();
+      renderPdf.mockResolvedValue({
+        bytes: new Uint8Array([37, 80, 68, 70]),
+        pageCount: 2,
+        ms: 55,
+        diagnostics: [],
+        warnings: []
+      });
+    });
+
+    function deferredComplete() {
+      let resolve;
+      let reject;
+      complete.mockReturnValue(
+        new Promise((res, rej) => {
+          resolve = res;
+          reject = rej;
+        })
+      );
+      return {
+        resolve: (v) => resolve(v),
+        reject: (e) => reject(e)
+      };
+    }
+
+    it("offers the PDF while saving, then the saved File", async () => {
+      const pending = deferredComplete();
+      const el = mount();
+      await settle();
+      clickGenerate(el);
+      await settle();
+
+      expect($(el, ".od-root").dataset.odState).toBe("saving");
+      expect(step(el, "render").dataset.status).toBe("done");
+      expect(step(el, "save").dataset.status).toBe("running");
+      expect(step(el, "save").textContent).toContain(
+        "saving it to Salesforce Files"
+      );
+      expect($(el, ".od-saving").textContent).toContain(
+        "Saving to Salesforce Files"
+      );
+      const blob = URL.createObjectURL.mock.calls[0][0];
+      expect(blob.type).toBe("application/pdf");
+      expect(blob.size).toBe(4);
+      expect($(el, "a.od-open-local").getAttribute("href")).toBe(
+        "blob:local-file"
+      );
+      const download = $(el, "a.od-download-local");
+      expect(download.getAttribute("href")).toBe("blob:local-file");
+      expect(download.getAttribute("download")).toBe("Quote-Acme.pdf");
+      expect($(el, "a.od-download")).toBeNull();
+      expect($(el, "lightning-button.od-email")).toBeNull();
+
+      pending.resolve(COMPLETE);
+      await settle();
+      expect($(el, ".od-root").dataset.odState).toBe("done");
+      expect($(el, ".od-saving")).toBeNull();
+      expect($(el, "a.od-download-local")).toBeNull();
+      expect($(el, "a.od-download").getAttribute("href")).toBe(
+        "/sfc/servlet.shepherd/document/download/069000000000001AAA"
+      );
+
+      // Generating again frees the local copy.
+      $(el, "lightning-button.od-again").dispatchEvent(
+        new CustomEvent("click")
+      );
+      await settle();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:local-file");
+    });
+
+    it("keeps the local copy and the generation log when saving fails", async () => {
+      const pending = deferredComplete();
+      const el = mount();
+      await settle();
+      clickGenerate(el);
+      await settle();
+      pending.reject({ body: { message: "Storage full" } });
+      await settle();
+
+      expect($(el, ".od-root").dataset.odState).toBe("error");
+      expect($(el, ".od-generate-error").textContent).toContain(
+        "could not be saved to Salesforce: Storage full You can still download this copy."
+      );
+      expect($(el, ".od-saving")).toBeNull();
+      expect($(el, "a.od-download-local").getAttribute("href")).toBe(
+        "blob:local-file"
+      );
+      expect(fail).toHaveBeenCalledWith({
+        generationId: PREPARED.generationId,
+        error: "Storage full"
+      });
+    });
+
+    it("offers a Word file for download only", async () => {
+      deferredComplete();
+      renderDocx.mockResolvedValue({
+        bytes: new Uint8Array([80, 75, 3, 4, 20]),
+        pageCount: 1,
+        ms: 12,
+        diagnostics: [],
+        warnings: []
+      });
+      getTemplates.mockResolvedValue([{ ...TEMPLATE, outputFormat: "DOCX" }]);
+      const el = mount();
+      await settle();
+      clickGenerate(el);
+      await settle();
+      expect(URL.createObjectURL.mock.calls[0][0].type).toBe(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      );
+      expect($(el, "a.od-open-local")).toBeNull();
+      expect($(el, "a.od-download-local").getAttribute("download")).toBe(
+        "Quote-Acme.docx"
+      );
+    });
+
+    it("copies a large PDF before the upload bridge takes its buffer", async () => {
+      const big = new Uint8Array(3 * 1024 * 1024 + 1);
+      renderPdf.mockResolvedValue({ bytes: big, pageCount: 90, ms: 900 });
+      uploadPdf.mockResolvedValue("068000000000002AAA");
+      const el = mount();
+      await settle();
+      clickGenerate(el);
+      await settle();
+      expect(URL.createObjectURL.mock.invocationCallOrder[0]).toBeLessThan(
+        uploadPdf.mock.invocationCallOrder[0]
+      );
+      expect(URL.createObjectURL.mock.calls[0][0].size).toBe(big.length);
+      expect($(el, ".od-root").dataset.odState).toBe("done");
+    });
+
+    it("still saves where the browser cannot make a local URL", async () => {
+      URL.createObjectURL = jest.fn(() => {
+        throw new Error("blocked");
+      });
+      const el = mount();
+      await settle();
+      clickGenerate(el);
+      await settle();
+      expect($(el, "a.od-download-local")).toBeNull();
+      expect($(el, ".od-root").dataset.odState).toBe("done");
+      expect(complete).toHaveBeenCalled();
+    });
+
+    it("frees the local copy when closed, and lets the save finish", async () => {
+      const pending = deferredComplete();
+      const el = mount();
+      await settle();
+      clickGenerate(el);
+      await settle();
+      document.body.removeChild(el);
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:local-file");
+      // The generation is still saving: it must not be logged as cancelled.
+      expect(fail).not.toHaveBeenCalled();
+      pending.resolve(COMPLETE);
+      await settle();
+      expect(fail).not.toHaveBeenCalled();
     });
   });
 });

@@ -12,6 +12,7 @@ import getPacks from "@salesforce/apex/ODGenerateController.getPacks";
 import preparePack from "@salesforce/apex/ODGenerateController.preparePack";
 import {
   loadEngine,
+  engineStarted,
   renderPdf,
   renderDocx,
   renderPngPages,
@@ -54,8 +55,34 @@ const STATUS_ICONS = {
   error: { icon: "utility:error", variant: "error", alt: "Failed" }
 };
 
+const MIME_TYPES = {
+  PDF: "application/pdf",
+  DOCX: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+};
+
 function freshSteps() {
   return STEP_DEFS.map((s) => ({ ...s, status: "pending", ms: null }));
+}
+
+/**
+ * A browser-local URL for the rendered bytes, so the user can open or download the file while it
+ * is saved to Salesforce. Copies the bytes (the upload bridge takes ownership of the original
+ * buffer). Null where object URLs are unavailable.
+ */
+function localFileUrl(bytes, format) {
+  try {
+    if (
+      typeof URL === "undefined" ||
+      typeof URL.createObjectURL !== "function"
+    ) {
+      return null;
+    }
+    return URL.createObjectURL(
+      new Blob([bytes], { type: MIME_TYPES[format] || MIME_TYPES.PDF })
+    );
+  } catch {
+    return null;
+  }
 }
 
 export default class OdGenerateDocument extends NavigationMixin(
@@ -107,7 +134,8 @@ export default class OdGenerateDocument extends NavigationMixin(
   renderNotes = [];
   previewNote;
 
-  engineState = "loading";
+  /** idle (not started: no intent yet), loading, ready or failed. */
+  engineState = "idle";
   engineLoadMs;
   engineElapsedMs = 0;
   engineError;
@@ -129,6 +157,7 @@ export default class OdGenerateDocument extends NavigationMixin(
   _enginePromise;
   _engineTicker;
   _autoStarted = false;
+  _localUrl;
 
   @api
   get recordId() {
@@ -147,7 +176,12 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   connectedCallback() {
     this._connected = true;
-    this.startEngine();
+    // Opening the quick action is itself the intent to generate. On a record page the engine
+    // waits for a signal of intent (see handleIntent), so pages that never generate download
+    // nothing; if another component on the page already loaded it, it costs nothing to use.
+    if (this.isAction || engineStarted()) {
+      this.startEngine();
+    }
     if (this._recordId) {
       this.loadTemplates();
     }
@@ -157,11 +191,32 @@ export default class OdGenerateDocument extends NavigationMixin(
     this._connected = false;
     this.stopEngineTicker();
     this.releasePrepared("Closed before generating.");
+    this.releaseLocalFile();
   }
 
   // ---------- engine ----------
 
+  /**
+   * A signal that the user is about to generate: pointer over or focus on Generate, the template
+   * picker or the preview. Starts loading and compiling the engine so it is ready by the click.
+   */
+  handleIntent() {
+    this.startEngine();
+    // A preview waiting for intent renders now, unless a generation is using the engine: the
+    // engine is single-threaded, and the click must not wait for a preview.
+    if (this.previewState === "deferred" && !this.running) {
+      this.renderPreview();
+    }
+  }
+
+  /**
+   * Starts the engine once per component; later calls return the same promise. Resolves (never
+   * rejects) when the engine is ready or has failed; engineState tells which.
+   */
   startEngine() {
+    if (this._enginePromise) {
+      return this._enginePromise;
+    }
     const started = now();
     this.engineState = "loading";
     // eslint-disable-next-line @lwc/lwc/no-async-operation
@@ -203,6 +258,7 @@ export default class OdGenerateDocument extends NavigationMixin(
         clearTimeout(timeoutId);
         this.stopEngineTicker();
       });
+    return this._enginePromise;
   }
 
   stopEngineTicker() {
@@ -291,6 +347,8 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   handleTemplateChange(event) {
+    // Choosing a template is a signal of intent; an automatic choice (one template) is not.
+    this.startEngine();
     this.selectTemplate(event.detail.value);
   }
 
@@ -404,7 +462,9 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   releasePrepared(reason) {
-    if (this.prepared && !this._completed) {
+    // While a generation runs (for example its file is saving) it finishes on its own and logs
+    // its own outcome; cancelling it here would mislabel a saved file.
+    if (this.prepared && !this._completed && !this.running) {
       this.failQuietly(this.prepared.generationId, `Cancelled: ${reason}`);
     }
     this.prepared = null;
@@ -420,6 +480,7 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   resetRun() {
+    this.releaseLocalFile();
     this.steps = freshSteps();
     this.result = null;
     this.renderer = null;
@@ -456,9 +517,20 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (!prepared) {
       return;
     }
+    if (!this._enginePromise) {
+      // No intent yet: the preview renders once the engine starts (handleIntent).
+      this.previewState = "deferred";
+      return;
+    }
     this.previewState = "loading";
     await this._enginePromise;
     if (prepared !== this.prepared) {
+      return;
+    }
+    if (this.running && !this.previewPages.length) {
+      // Generate was clicked while the engine loaded: the document goes first, the preview
+      // follows when it is done (finish).
+      this.previewState = "deferred";
       return;
     }
     if (this.engineState !== "ready") {
@@ -536,7 +608,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.setStep("total", "running");
     const clickedAt = now();
 
-    await this._enginePromise;
+    await this.startEngine();
 
     if (prepared.pack) {
       await this.generatePack(prepared, clickedAt);
@@ -684,14 +756,18 @@ export default class OdGenerateDocument extends NavigationMixin(
     });
   }
 
-  /** Saves rendered bytes: base64 through Apex up to 3 MB, the upload bridge above that. */
+  /**
+   * Saves rendered bytes: base64 through Apex up to 3 MB, the upload bridge above that. The file
+   * is offered to the user (open, download) as soon as it is rendered, while it saves.
+   */
   async save(
     prepared,
     { bytes, fileName, format, renderMs, pageCount, clickedAt }
   ) {
     this.setStep("save", "running");
-    // uploadPdf transfers the buffer to the bridge, so read the size first.
+    // uploadPdf transfers the buffer to the bridge, so read the size and copy the bytes first.
     const sizeBytes = bytes.length;
+    this.showLocalFile(bytes, { fileName, format, sizeBytes, pageCount });
     const saveStarted = now();
     let uploaded = false;
     try {
@@ -732,12 +808,41 @@ export default class OdGenerateDocument extends NavigationMixin(
       const message = reduceError(error);
       this.setStep("save", "error");
       this.setStep("total", "error");
-      this.generateError = `The ${format === "DOCX" ? "Word file" : "PDF"} was rendered but could not be saved: ${message}`;
+      const kind = format === "DOCX" ? "Word file" : "PDF";
+      this.generateError = this._localUrl
+        ? `The ${kind} was rendered but could not be saved to Salesforce: ${message} You can still download this copy.`
+        : `The ${kind} was rendered but could not be saved: ${message}`;
+      if (this.result) {
+        this.result = { ...this.result, saving: false };
+      }
       this.failQuietly(prepared.generationId, message);
       this._completed = true;
       this.odState = "error";
       this.running = false;
       this.reportFailure(this.generateError, prepared.generationId);
+    }
+  }
+
+  /** Puts the rendered file in the user's hands (state "saving") before it is saved. */
+  showLocalFile(bytes, info) {
+    this.releaseLocalFile();
+    const url = localFileUrl(bytes, info.format);
+    if (!url) {
+      return;
+    }
+    this._localUrl = url;
+    this.result = { ...info, uploaded: false, localUrl: url, saving: true };
+    this.odState = "saving";
+  }
+
+  releaseLocalFile() {
+    if (this._localUrl) {
+      try {
+        URL.revokeObjectURL(this._localUrl);
+      } catch {
+        // Nothing to free.
+      }
+      this._localUrl = null;
     }
   }
 
@@ -813,6 +918,10 @@ export default class OdGenerateDocument extends NavigationMixin(
         }
       })
     );
+    // Generated without a preview (clicked with no earlier intent): show it now the engine is free.
+    if (this.previewState === "deferred") {
+      this.renderPreview();
+    }
   }
 
   setStep(key, status, ms) {
@@ -1006,6 +1115,10 @@ export default class OdGenerateDocument extends NavigationMixin(
     return this.previewState === "unavailable";
   }
 
+  get isPreviewDeferred() {
+    return this.previewState === "deferred" && !this.preparing;
+  }
+
   get showEngineWait() {
     return (
       this.engineState === "loading" && this.engineElapsedMs >= SLOW_ENGINE_MS
@@ -1032,6 +1145,9 @@ export default class OdGenerateDocument extends NavigationMixin(
     }
     if (this.engineState === "failed") {
       return "Engine unavailable: the basic renderer will be used";
+    }
+    if (this.engineState === "idle") {
+      return "Engine loads when you are ready to generate";
     }
     return this.engineWaitLabel;
   }
@@ -1087,6 +1203,8 @@ export default class OdGenerateDocument extends NavigationMixin(
         if (this.prepared && this.prepared.pack && s.status === "done") {
           detail += ` · joined in ${formatMs(this.joinMs)}`;
         }
+      } else if (s.key === "save" && this.isSaving) {
+        detail = "Your file is ready; saving it to Salesforce Files";
       } else if (s.key === "save" && this.renderer === "Native") {
         detail = "Saved by the server";
       } else if (s.key === "save" && this.result && this.result.uploaded) {
@@ -1187,6 +1305,19 @@ export default class OdGenerateDocument extends NavigationMixin(
     return !!(this.result && this.result.contentDocumentId);
   }
 
+  /** Rendered and offered from the browser, not (yet) a Salesforce File. */
+  get hasLocalFile() {
+    return !this.hasFile && !!(this.result && this.result.localUrl);
+  }
+
+  get isSaving() {
+    return !!(this.result && this.result.saving);
+  }
+
+  get canOpenLocal() {
+    return this.hasLocalFile && this.result.format !== "DOCX";
+  }
+
   get resultIcon() {
     return this.result && this.result.format === "DOCX"
       ? "doctype:word"
@@ -1220,6 +1351,14 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   get rendererAttr() {
     return this.renderer || null;
+  }
+
+  get engineMsAttr() {
+    return this.engineState === "ready" &&
+      this.engineLoadMs !== undefined &&
+      this.engineLoadMs !== null
+      ? String(this.engineLoadMs)
+      : null;
   }
 
   get pagesAttr() {
