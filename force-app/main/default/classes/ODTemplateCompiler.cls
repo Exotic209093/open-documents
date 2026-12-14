@@ -179,6 +179,35 @@ public with sharing class ODTemplateCompiler {
     'unless'
   };
   private static final Pattern PATH_CHARS = Pattern.compile('[A-Za-z0-9_.]+');
+  // HtmlContext states. The four value states stay consecutive (see HtmlContext.note).
+  private static final Integer H_DATA = 0;
+  private static final Integer H_TAG_OPEN = 1;
+  private static final Integer H_END_TAG_OPEN = 2;
+  private static final Integer H_TAG_NAME = 3;
+  private static final Integer H_BEFORE_ATTR = 4;
+  private static final Integer H_ATTR_NAME = 5;
+  private static final Integer H_AFTER_ATTR_NAME = 6;
+  private static final Integer H_BEFORE_VALUE = 7;
+  private static final Integer H_VALUE_DQ = 8;
+  private static final Integer H_VALUE_SQ = 9;
+  private static final Integer H_VALUE_UNQ = 10;
+  private static final Integer H_COMMENT = 11;
+  private static final Integer H_BOGUS = 12;
+  private static final Integer H_RAWTEXT = 13;
+  private static final Integer PREFIX_KEEP = 256;
+  private static final Pattern TAG_NAME_RUN = Pattern.compile('[^\\s/>]+');
+  private static final Pattern ATTR_NAME_RUN = Pattern.compile('[^\\s/>=]+');
+  // A whole tag as the HTML tokenizer reads it (possessive, so it can't backtrack). A tag it
+  // doesn't match is read step by step.
+  private static final Pattern WHOLE_TAG = Pattern.compile(
+    '<(/?)([a-zA-Z][^\\s/>]*+)(?:[\\s/]++[^\\s/>][^\\s/>=]*+(?:\\s*+=\\s*+(?:"[^"]*+"|\'[^\']*+\'|[^\\s>"\'][^\\s>]*+))?)*+[\\s/]*+>'
+  );
+  private static final Pattern UNQUOTED_RUN = Pattern.compile('[^\\s>]+');
+  // Raw-text elements. Others (title, textarea) are read as markup, which is only stricter.
+  private static final Set<String> RAW_ELEMENTS = new Set<String>{
+    'script',
+    'style'
+  };
   private static final Map<String, Template> STATIC_CACHE = new Map<String, Template>();
 
   /** One compiled node. */
@@ -190,6 +219,20 @@ public with sharing class ODTemplateCompiler {
     public List<Node> elseBody;
     /** Source offset of the tag's opening braces (null for text). */
     public Integer offset;
+    /**
+     * For a tag inside an HTML tag (docs/contracts.md, Rules): the attribute name in lower case,
+     * '*' (merged name), '#tag' (element name), '#name' (attribute name) or '#script'
+     * (script element). Null in text.
+     */
+    public String attr;
+    /** The value's quote: '"', "'" or '' (unquoted, or no value). */
+    public String attrQuote;
+    /** Template text in the value (or name) since its start or the previous tag in it. */
+    public String attrPrefix;
+    /** True for the first tag in the value. */
+    public Boolean attrFirst;
+    /** Which attribute value the tag is in, numbered in source order. */
+    public Integer attrSeq;
   }
 
   /** One expression: a path, a literal or a helper call. */
@@ -337,7 +380,8 @@ public with sharing class ODTemplateCompiler {
     if (t != null) {
       return t;
     }
-    String cacheKey = 'odtpl' + key.replaceAll('[^A-Za-z0-9]', '');
+    // odtpl2: nodes carry their HTML attribute context.
+    String cacheKey = 'odtpl2' + key.replaceAll('[^A-Za-z0-9]', '');
     cacheKey = cacheKey.left(250);
     try {
       Object cached = Cache.Org.get(cacheKey);
@@ -551,6 +595,257 @@ public with sharing class ODTemplateCompiler {
     }
   }
 
+  /**
+   * Follows the template's HTML (a small subset of the HTML tokenizer) so each {{ }} and {{{ }}}
+   * tag knows whether it sits in text, an element or attribute name, an attribute value or a
+   * script or style element. Block tags don't change the state; text is read in source order.
+   */
+  private class HtmlContext {
+    private Integer state = H_DATA;
+    private String tagName = '';
+    private Boolean endTag = false;
+    private String attrName = '';
+    private Boolean nameHasTag = false;
+    // script, style or another raw-text element while inside one.
+    private String rawElement;
+    private String quote = '';
+    private String prefix = '';
+    private Boolean first = true;
+    private Integer seq = 0;
+
+    void scan(String t) {
+      Integer n = t.length();
+      Integer i = 0;
+      Matcher whole;
+      while (i < n) {
+        Integer st = state;
+        if (st == H_DATA) {
+          Integer lt = t.indexOf('<', i);
+          if (lt < 0) {
+            return;
+          }
+          // Fast path: a whole start or end tag in this text holds no tag of ours.
+          if (whole == null) {
+            whole = WHOLE_TAG.matcher(t);
+          }
+          whole.region(lt, n);
+          if (whole.lookingAt()) {
+            endTag = whole.group(1) == '/';
+            tagName = whole.group(2).toLowerCase();
+            endOfTag();
+            i = whole.end();
+            continue;
+          }
+          state = H_TAG_OPEN;
+          i = lt + 1;
+        } else if (st == H_VALUE_DQ || st == H_VALUE_SQ) {
+          Integer q = t.indexOf(st == H_VALUE_DQ ? '"' : '\'', i);
+          addPrefix(t.substring(i, q < 0 ? n : q));
+          if (q < 0) {
+            return;
+          }
+          state = H_BEFORE_ATTR;
+          i = q + 1;
+        } else if (st == H_COMMENT || st == H_BOGUS) {
+          String close = st == H_COMMENT ? '-->' : '>';
+          Integer e = t.indexOf(close, i);
+          if (e < 0) {
+            return;
+          }
+          state = H_DATA;
+          i = e + close.length();
+        } else if (st == H_RAWTEXT) {
+          String close = '</' + rawElement;
+          Integer e = t.toLowerCase().indexOf(close, i);
+          addPrefix(t.substring(i, e < 0 ? n : e));
+          if (e < 0) {
+            return;
+          }
+          rawElement = null;
+          tagName = close.substring(2);
+          endTag = true;
+          state = H_TAG_NAME;
+          i = e + close.length();
+        } else {
+          i = step(t, i);
+        }
+      }
+    }
+
+    // One step inside a tag: a character, or a run of name or unquoted value characters.
+    private Integer step(String t, Integer i) {
+      Integer c = t.charAt(i);
+      Integer st = state;
+      Boolean ws = c == 32 || c == 9 || c == 10 || c == 13 || c == 12;
+      if (st == H_TAG_OPEN || st == H_END_TAG_OPEN) {
+        if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+          Integer e = runEnd(TAG_NAME_RUN, t, i);
+          tagName = t.substring(i, e).toLowerCase();
+          endTag = st == H_END_TAG_OPEN;
+          state = H_TAG_NAME;
+          return e;
+        }
+        if (st == H_TAG_OPEN && c == 47) {
+          state = H_END_TAG_OPEN;
+        } else if (st == H_TAG_OPEN && c == 33) {
+          Boolean comment = t.mid(i + 1, 2) == '--';
+          state = comment ? H_COMMENT : H_BOGUS;
+          return i + (comment ? 3 : 1);
+        } else if (st == H_TAG_OPEN && c == 63) {
+          state = H_BOGUS;
+        } else if (st == H_END_TAG_OPEN) {
+          state = c == 62 ? H_DATA : H_BOGUS;
+        } else {
+          // "<" not followed by a letter is text; read this character again as text.
+          state = H_DATA;
+          return i;
+        }
+        return i + 1;
+      }
+      if (c == 62) {
+        endOfTag();
+        return i + 1;
+      }
+      if (st == H_TAG_NAME) {
+        if (ws || c == 47) {
+          state = H_BEFORE_ATTR;
+          return i + 1;
+        }
+        Integer e = runEnd(TAG_NAME_RUN, t, i);
+        tagName += t.substring(i, e).toLowerCase();
+        return e;
+      }
+      if (st == H_ATTR_NAME || st == H_AFTER_ATTR_NAME || st == H_BEFORE_ATTR) {
+        if (ws) {
+          if (st == H_ATTR_NAME) {
+            state = H_AFTER_ATTR_NAME;
+          }
+        } else if (c == 47) {
+          state = H_BEFORE_ATTR;
+        } else if (c == 61 && st != H_BEFORE_ATTR) {
+          state = H_BEFORE_VALUE;
+        } else {
+          Integer e = Math.max(runEnd(ATTR_NAME_RUN, t, i), i + 1);
+          String part = t.substring(i, e).toLowerCase();
+          if (st == H_ATTR_NAME) {
+            attrName += part;
+          } else {
+            attrName = part;
+            nameHasTag = false;
+            state = H_ATTR_NAME;
+          }
+          return e;
+        }
+        return i + 1;
+      }
+      if (st == H_BEFORE_VALUE) {
+        if (c == 34 || c == 39) {
+          startValue(c == 34 ? '"' : '\'');
+          state = c == 34 ? H_VALUE_DQ : H_VALUE_SQ;
+          return i + 1;
+        }
+        if (ws) {
+          return i + 1;
+        }
+        startValue('');
+        state = H_VALUE_UNQ;
+      }
+      // An unquoted value.
+      if (ws) {
+        state = H_BEFORE_ATTR;
+        return i + 1;
+      }
+      Integer e = runEnd(UNQUOTED_RUN, t, i);
+      addPrefix(t.substring(i, e));
+      return e;
+    }
+
+    // The end of the run of `run` characters starting at i.
+    private Integer runEnd(Pattern run, String t, Integer i) {
+      Matcher m = run.matcher(t);
+      m.region(i, t.length());
+      return m.lookingAt() ? m.end() : i;
+    }
+
+    private void startValue(String q) {
+      quote = q;
+      prefix = '';
+      first = true;
+      seq++;
+    }
+
+    private void addPrefix(String s) {
+      if (String.isNotEmpty(s)) {
+        prefix = (prefix + s.right(PREFIX_KEEP)).right(PREFIX_KEEP);
+      }
+    }
+
+    private void endOfTag() {
+      if (!endTag && RAW_ELEMENTS.contains(tagName)) {
+        rawElement = tagName;
+        startValue('"');
+        state = H_RAWTEXT;
+      } else {
+        state = H_DATA;
+      }
+    }
+
+    /** Records where a {{ }} or {{{ }}} tag sits; a value merged there doesn't change the state. */
+    void note(Node n) {
+      Integer st = state;
+      if (st == H_RAWTEXT) {
+        if (rawElement == 'script') {
+          n.attr = '#script';
+        } else if (rawElement == 'style') {
+          noteValue(n, 'style');
+        }
+      } else if (st == H_TAG_OPEN || st == H_END_TAG_OPEN || st == H_TAG_NAME) {
+        n.attr = '#tag';
+        n.attrQuote = '';
+        n.attrPrefix = st == H_TAG_NAME ? tagName : '';
+        if (st != H_TAG_NAME) {
+          tagName = '';
+          endTag = st == H_END_TAG_OPEN;
+          state = H_TAG_NAME;
+        }
+      } else if (
+        st == H_BEFORE_ATTR ||
+        st == H_ATTR_NAME ||
+        st == H_AFTER_ATTR_NAME
+      ) {
+        n.attr = '#name';
+        n.attrQuote = '';
+        n.attrPrefix = st == H_ATTR_NAME ? attrName : '';
+        if (st != H_ATTR_NAME) {
+          attrName = '';
+        }
+        nameHasTag = true;
+        state = H_ATTR_NAME;
+      } else if (st >= H_BEFORE_VALUE && st <= H_VALUE_UNQ) {
+        if (st == H_BEFORE_VALUE) {
+          startValue('');
+          state = H_VALUE_UNQ;
+        }
+        String name = attrName;
+        if (nameHasTag) {
+          // Part of the name is merged: only its template text is known.
+          name = attrName.startsWith('on') ? 'on*' : '*';
+        }
+        noteValue(n, name);
+      }
+    }
+
+    private void noteValue(Node n, String name) {
+      n.attr = name;
+      n.attrQuote = quote;
+      n.attrPrefix = prefix;
+      n.attrFirst = first;
+      n.attrSeq = seq;
+      first = false;
+      prefix = '';
+    }
+  }
+
   private class Parser {
     private String src;
     private Integer len;
@@ -561,6 +856,7 @@ public with sharing class ODTemplateCompiler {
     private Integer ti;
     // Source offset of the expression text being parsed.
     private Integer exprBase = 0;
+    private HtmlContext html = new HtmlContext();
 
     Parser(String src) {
       this.src = src;
@@ -653,6 +949,7 @@ public with sharing class ODTemplateCompiler {
       n.kind = NODE_TEXT;
       n.text = text;
       current.add(n);
+      html.scan(text);
     }
 
     /** `offset` is the tag's opening braces; `start` is where `innerText` begins in the source. */
@@ -692,6 +989,7 @@ public with sharing class ODTemplateCompiler {
         n.kind = escape ? NODE_VAR : NODE_RAW;
         n.offset = offset;
         n.expr = parseExpr(innerText, start);
+        html.note(n);
         current.add(n);
       } catch (ParseException e) {
         error(e.getMessage(), offset);

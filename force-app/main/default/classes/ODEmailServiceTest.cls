@@ -238,6 +238,43 @@ private class ODEmailServiceTest {
   }
 
   @IsTest
+  static void bodiesLoseScriptHiddenFromASinglePass() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String body = ODEmailService.htmlBody(
+        '<p>Hi</p><scr<script>ipt>alert(1)</scr<script>ipt>' +
+        '<img/onerror=alert(1) src=x><a href="java&#x09;script:alert(1)">l</a>'
+      );
+      Assert.isTrue(body.startsWith('<p>Hi</p>'), body);
+      Assert.isFalse(body.containsIgnoreCase('<script'), body);
+      Assert.isFalse(body.containsIgnoreCase('onerror'), body);
+      Assert.isTrue(body.contains('<a href="#">l</a>'), body);
+
+      // A merged email body: a field value can't make a link run script.
+      Account a = new Account(
+        Name = 'Link Co',
+        Website = 'javascript:alert(document.domain)'
+      );
+      insert a;
+      ODMergeService.Source src = new ODMergeService.Source();
+      src.rootObject = 'Account';
+      src.templateName = 'Body';
+      src.bodyHtml = '<p>{{Name}}</p>';
+      ODMergeService.Shared s = ODMergeService.mergeShared(
+        new List<ODMergeService.Source>{ src },
+        new List<Id>{ a.Id },
+        null,
+        new Map<String, String>{
+          'body' => '<p><a href="{{Website}}">{{Name}}</a></p>'
+        }
+      );
+      Assert.areEqual(
+        '<p><a href="#">Link Co</a></p>',
+        ODEmailService.htmlBody(s.texts.get(a.Id).get('body'))
+      );
+    }
+  }
+
+  @IsTest
   static void transactionEmailLimitIsReported() {
     if (!ODTestFactory.canSendEmail()) {
       // This org has email switched off (common in sandboxes). The switched-off path is

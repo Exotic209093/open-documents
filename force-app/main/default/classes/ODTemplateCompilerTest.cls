@@ -36,6 +36,48 @@ private class ODTemplateCompilerTest {
   }
 
   @IsTest
+  static void recordsTheHtmlContextOfEachTag() {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '<p>{{A}}</p><a href="x{{B}}{{C}}" title=\'{{D}}\' data-x={{E}}>' +
+        '<!-- <a href="{{F}}"> --><style>.a{color:{{G}}}</style>' +
+        '<script>var a = {{H}};</script><td {{I}} on{{J}}="{{K}}">' +
+        '<a href="/1" \n onclick = "{{L}}">x</a> a < {{M}}'
+    );
+    System.assert(t.isValid(), String.valueOf(t.errors));
+    Map<String, ODTemplateCompiler.Node> byPath = new Map<String, ODTemplateCompiler.Node>();
+    for (ODTemplateCompiler.Node n : t.nodes) {
+      if (n.kind == ODTemplateCompiler.NODE_VAR) {
+        byPath.put(n.expr.rawPath, n);
+      }
+    }
+    Assert.isNull(byPath.get('A').attr, 'text');
+    ODTemplateCompiler.Node b = byPath.get('B');
+    Assert.areEqual('href', b.attr);
+    Assert.areEqual('"', b.attrQuote);
+    Assert.areEqual('x', b.attrPrefix);
+    Assert.isTrue(b.attrFirst);
+    ODTemplateCompiler.Node c = byPath.get('C');
+    Assert.areEqual('href', c.attr);
+    Assert.isFalse(c.attrFirst);
+    Assert.areEqual(b.attrSeq, c.attrSeq);
+    Assert.areEqual('title', byPath.get('D').attr);
+    Assert.areEqual('\'', byPath.get('D').attrQuote);
+    Assert.areNotEqual(b.attrSeq, byPath.get('D').attrSeq);
+    Assert.areEqual('data-x', byPath.get('E').attr);
+    Assert.areEqual('', byPath.get('E').attrQuote);
+    Assert.isNull(byPath.get('F').attr, 'comment');
+    Assert.areEqual('style', byPath.get('G').attr);
+    Assert.areEqual('.a{color:', byPath.get('G').attrPrefix);
+    Assert.areEqual('#script', byPath.get('H').attr);
+    Assert.areEqual('#name', byPath.get('I').attr);
+    Assert.areEqual('#name', byPath.get('J').attr);
+    Assert.areEqual('on', byPath.get('J').attrPrefix);
+    Assert.areEqual('on*', byPath.get('K').attr);
+    Assert.areEqual('onclick', byPath.get('L').attr);
+    Assert.isNull(byPath.get('M').attr, 'a "<" before a space is text');
+  }
+
+  @IsTest
   static void parsesLiteralsPathsAndHelpers() {
     ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
       '{{currency (sum OpportunityLineItems "TotalPrice") \'EUR\'}}{{number -1.5 2}}{{eq true null}}{{this}}{{.}}' +

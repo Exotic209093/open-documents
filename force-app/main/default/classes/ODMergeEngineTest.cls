@@ -69,6 +69,278 @@ private class ODMergeEngineTest {
   }
 
   @IsTest
+  static void sanitiserRepeatsUntilNothingIsLeft() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, String> cases = new Map<String, String>{
+        'nested script' => '<p>a</p><scr<script>ipt>alert(1)</scr<script>ipt>',
+        'nested close' => '<scr<script>ipt>alert(1)</scr</script>ipt>',
+        'slash before onerror' => '<img/onerror=alert(1) src=x>',
+        'slash before onload' => '<svg/onload=alert(1)>',
+        'quote before onerror' => '<img src="x"onerror="alert(1)">',
+        'entity href' => '<a href="&#106;avascript&#58;alert(1)">a</a>',
+        'hex entity href' => '<a href="&#X6A;&#x61;vascript:alert(1)">a</a>',
+        'named entity href' => '<a href="javascript&colon;alert(1)">a</a>',
+        'tab entity href' => '<a href="java&Tab;script:alert(1)">a</a>',
+        'srcdoc iframe' => '<iframe srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"></iframe>',
+        'srcdoc elsewhere' => '<p srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;">p</p>',
+        'formaction' => '<button formaction="javascript:alert(1)">b</button>',
+        'unclosed script' => '<p>a</p><script src=https://x.example/a.js',
+        'css escape' => '<p style="background:url(java\\73 cript:alert(1))">p</p>',
+        'css comment' => '<p style="width:expr/**/ession(alert(1))">p</p>',
+        'html data url' => '<a href="data:text/html;base64,PHNjcmlwdD4=">a</a>'
+      };
+      for (String label : cases.keySet()) {
+        String html = ODMergeEngine.sanitizeHtml(cases.get(label));
+        String lower = html.toLowerCase();
+        Assert.isFalse(lower.contains('<script'), label + ': ' + html);
+        Assert.isFalse(lower.contains('<svg'), label + ': ' + html);
+        Assert.isFalse(lower.contains('<iframe'), label + ': ' + html);
+        Assert.isFalse(lower.contains('onerror'), label + ': ' + html);
+        Assert.isFalse(lower.contains('onload'), label + ': ' + html);
+        Assert.isFalse(lower.contains('srcdoc'), label + ': ' + html);
+        Assert.isFalse(lower.contains('formaction'), label + ': ' + html);
+        Assert.isFalse(lower.contains('javascript'), label + ': ' + html);
+        Assert.isFalse(lower.contains('&#106;'), label + ': ' + html);
+        Assert.isFalse(lower.contains('ession('), label + ': ' + html);
+        Assert.isFalse(lower.contains('data:text/html'), label + ': ' + html);
+      }
+      Assert.areEqual(
+        '<p>a</p>',
+        ODMergeEngine.sanitizeHtml(cases.get('nested script'))
+      );
+      Assert.areEqual(
+        '<img/ src=x>',
+        ODMergeEngine.sanitizeHtml(cases.get('slash before onerror'))
+      );
+      Assert.areEqual(
+        '<a href="#">a</a>',
+        ODMergeEngine.sanitizeHtml(cases.get('entity href'))
+      );
+
+      // More nesting than the pass limit: the markup is escaped as text.
+      String deep = '<scr'.repeat(12) + '<script>' + 'ipt>'.repeat(12);
+      String flat = ODMergeEngine.sanitizeHtml(deep + 'alert(1)');
+      Assert.isFalse(flat.containsIgnoreCase('<script'), flat);
+      Assert.isTrue(flat.contains('&lt;'), flat);
+
+      String rich =
+        '<h2 style="color:#336">Title</h2><p><b>Bold</b>, <i>italic</i> and <u>under</u></p>' +
+        '<ul><li>one</li></ul><ol><li>two</li></ol>' +
+        '<table border="1"><tr><th>H</th></tr><tr><td style="background-image:url(https://example.com/bg.png)">1</td></tr></table>' +
+        '<a href="https://example.com/a?b=1&amp;c=2">web</a> <a href="mailto:a@example.com">mail</a> ' +
+        '<a href="tel:+441234567890">tel</a> <a href="/lightning/r/Account/001000000000001AAA/view">rel</a>' +
+        '<img src="/sfc/servlet.shepherd/version/download/068000000000001AAA" alt="f">' +
+        '<img src="data:image/png;base64,AA==" alt="d">';
+      Assert.areEqual(
+        rich,
+        ODMergeEngine.sanitizeHtml(rich),
+        'normal rich text keeps its markup'
+      );
+    }
+  }
+
+  private static ODMergeEngine.Output merged(String source, Object value) {
+    return output(source, new Map<String, Object>{ 'v' => value }, null);
+  }
+
+  @IsTest
+  static void unsafeUrlsMergedIntoAttributesBecomeHash() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String ctrl = String.fromCharArray(new List<Integer>{ 1 });
+      List<String> unsafe = new List<String>{
+        'javascript:alert(1)',
+        ' JaVaScRiPt:alert(1)',
+        'java\tscript:alert(1)',
+        'java\nscript:alert(1)',
+        ctrl + 'javascript:alert(1)',
+        'vbscript:msgbox(1)',
+        'data:text/html;base64,PHNjcmlwdD4=',
+        'DATA:text/html,<script>alert(1)</script>',
+        '&#106;avascript:alert(1)',
+        '&#x6A;avascript&#58;alert(1)',
+        'javascript&colon;alert(1)'
+      };
+      for (String v : unsafe) {
+        ODMergeEngine.Output o = merged(
+          '<a href="{{V}}">a</a><img src="{{V}}"><a href=\'{{{V}}}\'>b</a>',
+          v
+        );
+        Assert.areEqual(
+          '<a href="#">a</a><img src="#"><a href=\'#\'>b</a>',
+          o.html,
+          v
+        );
+        Assert.isTrue(
+          String.join(o.warnings, ' ').contains('not a safe link'),
+          String.valueOf(o.warnings)
+        );
+      }
+      String fileUrl = '/sfc/servlet.shepherd/version/download/068000000000001AAA';
+      Map<String, String> safe = new Map<String, String>{
+        'https://example.com/a?b=1&c=2' => 'https://example.com/a?b=1&amp;c=2',
+        'http://example.com/' => 'http://example.com/',
+        'mailto:a@example.com' => 'mailto:a@example.com',
+        'tel:+441234567890' => 'tel:+441234567890',
+        '/lightning/r/Account/001000000000001AAA/view' => '/lightning/r/Account/001000000000001AAA/view',
+        'page.html#top' => 'page.html#top',
+        fileUrl => fileUrl,
+        'data:image/png;base64,AA==' => 'data:image/png;base64,AA=='
+      };
+      for (String v : safe.keySet()) {
+        ODMergeEngine.Output o = merged('<a href="{{V}}">a</a>', v);
+        Assert.areEqual('<a href="' + safe.get(v) + '">a</a>', o.html, v);
+        Assert.isTrue(o.warnings.isEmpty(), String.valueOf(o.warnings));
+      }
+    }
+  }
+
+  @IsTest
+  static void attributeChecksSeeTheWholeMergedValue() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Object> data = new Map<String, Object>{
+        'a' => 'java',
+        'b' => 'script:alert(1)',
+        'path' => 'docs/a.pdf',
+        'rows' => new List<Object>{
+          new Map<String, Object>{ 'u' => 'java' },
+          new Map<String, Object>{ 'u' => 'script:x' }
+        }
+      };
+      List<String> p = output(
+          '<a href="{{A}}{{B}}">1</a>|<a href="java{{B}}">2</a>|' +
+            '<a href="https://example.com/{{Path}}">3</a>|' +
+            '{{#each Rows}}<a href="{{U}}">r</a>{{/each}}|' +
+            '<a href="{{#if A}}{{A}}{{/if}}{{B}}">4</a>',
+          data,
+          null
+        )
+        .html.split('\\|', -1);
+      Assert.areEqual('<a href="java#">1</a>', p[0]);
+      Assert.areEqual('<a href="java#">2</a>', p[1]);
+      Assert.areEqual('<a href="https://example.com/docs/a.pdf">3</a>', p[2]);
+      Assert.areEqual(
+        '<a href="java">r</a><a href="script:x">r</a>',
+        p[3],
+        'each value starts afresh'
+      );
+      Assert.areEqual('<a href="java#">4</a>', p[4]);
+    }
+  }
+
+  @IsTest
+  static void unsafeStylesMergedIntoAttributesAreLeftOut() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<String> unsafe = new List<String>{
+        'url(javascript:alert(1))',
+        'url("JavaScript:alert(1)")',
+        'expression(alert(1))',
+        'ex\\70ression(alert(1))',
+        'e/**/xpression(alert(1))',
+        '&#101;xpression(alert(1))',
+        'url(java\tscript:alert(1))',
+        'url(vbscript:x)',
+        '-moz-binding:url(https://x.example/a.xml)'
+      };
+      for (String v : unsafe) {
+        ODMergeEngine.Output o = merged(
+          '<div style="color:red;background:{{V}}">d</div><style>.a{background:{{V}}}</style>',
+          v
+        );
+        Assert.areEqual(
+          '<div style="color:red;background:">d</div><style>.a{background:}</style>',
+          o.html,
+          v
+        );
+        Assert.isTrue(
+          String.join(o.warnings, ' ').contains('could run script'),
+          String.valueOf(o.warnings)
+        );
+      }
+      for (
+        String v : new List<String>{
+          '#ffffff',
+          'url(https://example.com/a.png)',
+          'url(/sfc/servlet.shepherd/version/download/068000000000001AAA)'
+        }
+      ) {
+        ODMergeEngine.Output o = merged(
+          '<div style="background:{{V}}">d</div>',
+          v
+        );
+        Assert.areEqual('<div style="background:' + v + '">d</div>', o.html);
+        Assert.isTrue(o.warnings.isEmpty(), String.valueOf(o.warnings));
+      }
+    }
+  }
+
+  @IsTest
+  static void valuesInScriptPositionsAreLeftOut() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Object> data = new Map<String, Object>{
+        'id' => '1',
+        'html' => '<script>alert(1)</script>',
+        'level' => '2',
+        'tag' => 'script',
+        'blank' => '',
+        'attr' => 'nowrap',
+        'event' => 'onclick',
+        'sneaky' => 'a=1 onmouseover=alert(1)',
+        'click' => 'nclick',
+        'url' => 'x onclick=alert(1)',
+        'name' => 'href',
+        'quote' => '" onclick="x',
+        'bad' => 'javascript:alert(1)'
+      };
+      List<String> p = output(
+          '<p onclick="go(\'{{Id}}\')">1</p>|<p onclick="{{Blank}}">2</p>|' +
+            '<iframe srcdoc="{{Html}}"></iframe>|<script>var x = "{{Id}}";</script>|' +
+            '<h{{Level}}>t</h{{Level}}>|<{{Tag}}>|<td {{Attr}}>|<td {{Event}}>|' +
+            '<td {{Sneaky}}>|<td o{{Click}}="{{Id}}">|<a href={{Url}}>u</a>|' +
+            '<a {{Name}}="{{Bad}}">n</a>|<div on{{Blank}}click="{{Id}}">|' +
+            '<a href="{{{Quote}}}">q</a>|a < {{Level}} <{{Level}}|<p title="{{Bad}}">{{Bad}}</p>',
+          data,
+          null
+        )
+        .html.split('\\|', -1);
+      Assert.areEqual('<p onclick="go(\'\')">1</p>', p[0]);
+      Assert.areEqual('<p onclick="">2</p>', p[1]);
+      Assert.areEqual('<iframe srcdoc=""></iframe>', p[2]);
+      Assert.areEqual('<script>var x = "";</script>', p[3]);
+      Assert.areEqual('<h2>t</h2>', p[4], 'digits are allowed in a tag name');
+      Assert.areEqual('<>', p[5]);
+      Assert.areEqual('<td nowrap>', p[6]);
+      Assert.areEqual('<td >', p[7]);
+      Assert.areEqual('<td a&#61;1&#32;onmouseover&#61;alert(1)>', p[8]);
+      Assert.areEqual('<td o="1">', p[9]);
+      Assert.areEqual('<a href=x&#32;onclick&#61;alert(1)>u</a>', p[10]);
+      Assert.areEqual('<a href="#">n</a>', p[11]);
+      Assert.areEqual('<div onclick="">', p[12]);
+      Assert.areEqual('<a href="&quot; onclick=&quot;x">q</a>', p[13]);
+      Assert.areEqual('a < 2 <2', p[14]);
+      Assert.areEqual(
+        '<p title="javascript:alert(1)">javascript:alert(1)</p>',
+        p[15],
+        'text and other attributes are only escaped'
+      );
+    }
+  }
+
+  @IsTest
+  static void plainTextMergesAreNotChecked() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODMergeEngine.Options opts = new ODMergeEngine.Options();
+      opts.escape = false;
+      ODMergeEngine.Output o = ODMergeEngine.render(
+        ODTemplateCompiler.compile('<a href="{{V}}">'),
+        new Map<String, Object>{ 'v' => 'javascript:x' },
+        null,
+        opts
+      );
+      Assert.areEqual('<a href="javascript:x">', o.html);
+    }
+  }
+
+  @IsTest
   static void loopsWithPositionsElseAndParentContext() {
     System.runAs(ODTestFactory.adminUser()) {
       Map<String, Object> data = new Map<String, Object>{

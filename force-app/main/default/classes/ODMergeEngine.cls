@@ -51,18 +51,92 @@ public with sharing class ODMergeEngine {
   private static final Pattern DANGEROUS_BLOCK = Pattern.compile(
     '(?is)<(script|style|iframe|object|embed|noscript|template|svg|math)\\b[^>]*>.*?</\\1\\s*>'
   );
+  // An unclosed dangerous tag at the end is removed too: the template's own markup could close it.
   private static final Pattern DANGEROUS_TAG = Pattern.compile(
-    '(?i)</?(script|style|iframe|object|embed|frame|frameset|applet|base|link|meta|form|noscript|template|svg|math)\\b[^>]*>'
+    '(?i)</?(script|style|iframe|object|embed|frame|frameset|applet|base|link|meta|form|noscript|template|svg|math)\\b[^>]*(?:>|$)'
   );
+  // Browsers start an attribute name after whitespace, "/" or a closing quote.
   private static final Pattern EVENT_ATTR = Pattern.compile(
-    '(?i)\\s+on[a-z0-9_:-]+\\s*=\\s*("[^"]*"|\'[^\']*\'|[^\\s>]+)'
+    '(?i)(?:\\s+|(?<=[/"\']))(?:on[a-z0-9_:-]+|srcdoc|formaction)\\s*=\\s*("[^"]*"|\'[^\']*\'|[^\\s>]+)'
   );
   private static final Pattern URL_ATTR = Pattern.compile(
-    '(?i)(\\s(?:href|src|action|formaction|xlink:href|background|poster|data|style)\\s*=\\s*)("[^"]*"|\'[^\']*\'|[^\\s>]+)'
+    '(?i)((?:\\s+|(?<=[/"\']))(href|src|action|xlink:href|background|poster|data|cite|longdesc|usemap|srcset|style)\\s*=\\s*)("[^"]*"|\'[^\']*\'|[^\\s>]+)'
   );
+  private static final Integer SANITIZE_PASSES = 8;
+  // Attribute names that run script; 'on' covers every event attribute.
+  private static final List<String> SCRIPT_ATTRS = new List<String>{
+    'on',
+    'srcdoc',
+    'formaction'
+  };
+  // Elements that run script or change how the markup after them is read.
+  private static final List<String> SCRIPT_ELEMENTS = new List<String>{
+    'script',
+    'style',
+    'iframe',
+    'frame',
+    'object',
+    'embed',
+    'applet',
+    'base',
+    'link',
+    'meta',
+    'form',
+    'noscript',
+    'noembed',
+    'noframes',
+    'template',
+    'svg',
+    'math',
+    'textarea',
+    'title',
+    'xmp',
+    'plaintext',
+    'portal'
+  };
+  /** Attributes whose merged value is checked as a URL (docs/contracts.md, Rules). */
+  private static final Set<String> URL_ATTRS = new Set<String>{
+    'href',
+    'src',
+    'action',
+    'background',
+    'xlink:href',
+    'poster',
+    'data',
+    'cite',
+    'longdesc',
+    'usemap',
+    'srcset',
+    'codebase',
+    'dynsrc',
+    'lowsrc',
+    'ping'
+  };
+  private static final List<String> UNSAFE_URL_PARTS = new List<String>{
+    'javascript:',
+    'vbscript:',
+    'livescript:',
+    'data:text/html',
+    'data:application/xhtml',
+    'expression('
+  };
+  private static final List<String> UNSAFE_STYLE_PARTS = new List<String>{
+    'expression(',
+    'javascript:',
+    'vbscript:',
+    'data:text/html',
+    '-moz-binding',
+    'behavior:'
+  };
   private static final Pattern NON_ASCII = Pattern.compile('[^\\x00-\\x7F]');
   private static final Pattern ENTITY = Pattern.compile(
-    '&#(x?)([0-9a-fA-F]+);?'
+    '&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?'
+  );
+  private static final Pattern CSS_ESCAPE = Pattern.compile(
+    '\\\\(?:([0-9a-fA-F]{1,6})\\s?|(.))'
+  );
+  private static final Pattern CSS_COMMENT = Pattern.compile(
+    '(?s)/\\*.*?(?:\\*/|$)'
   );
 
   private static String cachedDecimalSep;
@@ -263,8 +337,9 @@ public with sharing class ODMergeEngine {
   }
 
   /**
-   * Sanitises rich text for {{{ }}}: removes script, style, iframe, object (and similar) tags,
-   * on* event attributes and javascript:/vbscript:/data:text/html URLs.
+   * Sanitises rich text for {{{ }}} and email bodies: removes script, style, iframe, object (and
+   * similar) tags, on*, srcdoc and formaction attributes, and unsafe URLs and styles. The passes
+   * repeat until the output stops changing, so removing one piece can't assemble another.
    */
   public static String sanitizeHtml(String s) {
     if (String.isEmpty(s)) {
@@ -273,6 +348,19 @@ public with sharing class ODMergeEngine {
     if (!s.contains('<')) {
       return s;
     }
+    String out = s;
+    for (Integer i = 0; i < SANITIZE_PASSES; i++) {
+      String next = sanitizePass(out);
+      if (next.equals(out)) {
+        return out;
+      }
+      out = next;
+    }
+    // Still changing after every pass: keep the text, drop the markup.
+    return escapeHtml(out);
+  }
+
+  private static String sanitizePass(String s) {
     String out = DANGEROUS_BLOCK.matcher(s).replaceAll('');
     out = DANGEROUS_TAG.matcher(out).replaceAll('');
     out = EVENT_ATTR.matcher(out).replaceAll('');
@@ -281,8 +369,11 @@ public with sharing class ODMergeEngine {
     Integer last = 0;
     Boolean changed = false;
     while (m.find()) {
-      String value = m.group(2);
-      if (isDangerousUrl(value)) {
+      String value = unquote(m.group(3));
+      Boolean unsafe = m.group(2).equalsIgnoreCase('style')
+        ? isUnsafeStyle(value)
+        : isUnsafeUrl(value);
+      if (unsafe) {
         parts.add(out.substring(last, m.start()));
         parts.add(m.group(1) + '"#"');
         last = m.end();
@@ -296,19 +387,75 @@ public with sharing class ODMergeEngine {
     return String.join(parts, '');
   }
 
-  private static Boolean isDangerousUrl(String raw) {
-    String v = raw;
-    if (v.startsWith('"') || v.startsWith('\'')) {
-      v = v.substring(1, v.length() - 1);
+  private static String unquote(String raw) {
+    if (
+      raw.length() >= 2 &&
+      (raw.startsWith('"') || raw.startsWith('\'')) &&
+      raw.endsWith(raw.left(1))
+    ) {
+      return raw.substring(1, raw.length() - 1);
     }
-    if (v.contains('&')) {
-      v = decodeEntities(v);
+    return raw;
+  }
+
+  /**
+   * True when a URL attribute value could run script: javascript:, vbscript: or an HTML data:
+   * URL anywhere, after decoding character references and removing whitespace and controls.
+   */
+  private static Boolean isUnsafeUrl(String raw) {
+    if (String.isEmpty(raw)) {
+      return false;
     }
-    v = v.replaceAll('[\\s\\u0000-\\u001F]', '').toLowerCase();
-    return v.contains('javascript:') ||
-      v.contains('vbscript:') ||
-      v.contains('data:text/html') ||
-      v.contains('expression(');
+    String v = raw.contains('&') ? decodeEntities(raw) : raw;
+    return containsAny(squash(v), UNSAFE_URL_PARTS);
+  }
+
+  /**
+   * True when a style value could run script, after decoding character references and CSS
+   * escapes and removing comments, whitespace and controls.
+   */
+  private static Boolean isUnsafeStyle(String raw) {
+    if (String.isEmpty(raw)) {
+      return false;
+    }
+    String v = raw.contains('&') ? decodeEntities(raw) : raw;
+    if (v.contains('\\')) {
+      v = decodeCssEscapes(v);
+    }
+    if (v.contains('/*')) {
+      v = CSS_COMMENT.matcher(v).replaceAll('');
+    }
+    return containsAny(squash(v), UNSAFE_STYLE_PARTS);
+  }
+
+  private static String squash(String v) {
+    return v.replaceAll('[\\s\\u0000-\\u001F\\u007F]', '').toLowerCase();
+  }
+
+  private static Boolean containsAny(String v, List<String> parts) {
+    for (String p : parts) {
+      if (v.contains(p)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String decodeCssEscapes(String s) {
+    Matcher m = CSS_ESCAPE.matcher(s);
+    List<String> parts = new List<String>();
+    Integer last = 0;
+    while (m.find()) {
+      parts.add(s.substring(last, m.start()));
+      if (m.group(1) != null) {
+        parts.add(fromCode(hexToInt(m.group(1)), ''));
+      } else {
+        parts.add(m.group(2));
+      }
+      last = m.end();
+    }
+    parts.add(s.substring(last));
+    return String.join(parts, '');
   }
 
   private static String decodeEntities(String s) {
@@ -317,14 +464,15 @@ public with sharing class ODMergeEngine {
     Integer last = 0;
     while (m.find()) {
       parts.add(s.substring(last, m.start()));
+      Integer code;
       try {
-        Integer code = m.group(1) == ''
-          ? Integer.valueOf(m.group(2))
-          : hexToInt(m.group(2));
-        parts.add(String.fromCharArray(new List<Integer>{ code }));
+        code = m.group(1) != null
+          ? hexToInt(m.group(1))
+          : Integer.valueOf(m.group(2));
       } catch (Exception e) {
-        parts.add(m.group(0));
+        code = null;
       }
+      parts.add(fromCode(code, m.group(0)));
       last = m.end();
     }
     parts.add(s.substring(last));
@@ -332,6 +480,54 @@ public with sharing class ODMergeEngine {
       .replace('&colon;', ':')
       .replace('&Tab;', '')
       .replace('&NewLine;', '');
+  }
+
+  // The character for a code point, or `fallback` when it isn't one.
+  private static String fromCode(Integer code, String fallback) {
+    if (code == null || code < 0 || code > 1114111) {
+      return fallback;
+    }
+    try {
+      return String.fromCharArray(new List<Integer>{ code });
+    } catch (Exception e) {
+      return fallback;
+    }
+  }
+
+  /**
+   * Escapes a value for an attribute. In an unquoted value (`quote` empty) whitespace, = and `
+   * are escaped too, so the value can't end the attribute or start another.
+   */
+  private static String escapeAttr(String s, String quote) {
+    String e = escapeHtml(s);
+    if (String.isNotEmpty(quote) || String.isEmpty(e)) {
+      return e;
+    }
+    return e.replace(' ', '&#32;')
+      .replace('\t', '&#9;')
+      .replace('\n', '&#10;')
+      .replace('\r', '&#13;')
+      .replace('\f', '&#12;')
+      .replace('=', '&#61;')
+      .replace('`', '&#96;')
+      .replace('/', '&#47;');
+  }
+
+  /**
+   * True when a merged element or attribute name starts with one of `names`, or is the start of
+   * one (template text after the tag could complete it).
+   */
+  private static Boolean isNamePart(String name, List<String> names) {
+    String v = name == null ? '' : name.trim().toLowerCase();
+    if (v == '') {
+      return false;
+    }
+    for (String p : names) {
+      if (v.startsWith(p) || p.startsWith(v)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static Integer hexToInt(String hex) {
@@ -611,6 +807,9 @@ public with sharing class ODMergeEngine {
     Map<String, Map<Object, String>> dateCache = new Map<String, Map<Object, String>>();
     // Requested locale with its own formats; null formats in the running user's locale.
     ODLocale loc;
+    // The attribute value the last tag inside an attribute merged into (see inTag).
+    Integer attrSeq;
+    String attrSoFar = '';
 
     Renderer(Map<String, Object> globals, Options opts) {
       this.globals = globals;
@@ -647,10 +846,18 @@ public with sharing class ODMergeEngine {
           out.add(n.text);
         } else if (k == ODTemplateCompiler.NODE_VAR) {
           String s = display(n.expr, f);
-          out.add(lastSafe || !opts.escape ? s : escapeHtml(s));
+          if (lastSafe || !opts.escape) {
+            out.add(s);
+          } else {
+            out.add(n.attr == null ? escapeHtml(s) : inTag(n, s));
+          }
         } else if (k == ODTemplateCompiler.NODE_RAW) {
           String s = display(n.expr, f);
-          out.add(lastSafe || !opts.escape ? s : sanitizeHtml(s));
+          if (lastSafe || !opts.escape) {
+            out.add(s);
+          } else {
+            out.add(n.attr == null ? sanitizeHtml(s) : inTag(n, s));
+          }
         } else if (k == ODTemplateCompiler.NODE_EACH) {
           renderEach(n, f);
         } else {
@@ -661,6 +868,67 @@ public with sharing class ODMergeEngine {
           run(t ? n.body : n.elseBody, f);
         }
       }
+    }
+
+    /**
+     * A value merged inside a tag (docs/contracts.md, Rules). `n.attr` is the attribute name, or
+     * '#tag' (element name), '#name' (attribute name), '#script' (script element) or '*'
+     * (an attribute whose name is itself merged).
+     */
+    String inTag(ODTemplateCompiler.Node n, String s) {
+      String a = n.attr;
+      Boolean empty = String.isEmpty(s);
+      if (a == '#tag') {
+        if (!empty && isNamePart(n.attrPrefix + s, SCRIPT_ELEMENTS)) {
+          return leftOut('an element name');
+        }
+        return escapeAttr(s, '');
+      }
+      if (a == '#name') {
+        if (!empty && isNamePart(n.attrPrefix + s, SCRIPT_ATTRS)) {
+          return leftOut('an attribute name');
+        }
+        return escapeAttr(s, '');
+      }
+      if (a == '#script') {
+        return empty ? s : leftOut('a script');
+      }
+      if (a.startsWith('on') || SCRIPT_ATTRS.contains(a)) {
+        return empty ? s : leftOut('the ' + a + ' attribute');
+      }
+      // The attribute's value as merged so far: template text and earlier tags in it.
+      String base = n.attrFirst == true ||
+        n.attrSeq != attrSeq
+        ? ''
+        : attrSoFar;
+      String prefix = n.attrPrefix == null ? '' : n.attrPrefix;
+      String value = s;
+      if (
+        (a == '*' || URL_ATTRS.contains(a)) && isUnsafeUrl(base + prefix + s)
+      ) {
+        warnings.add(
+          'A merged value in a ' +
+            (a == '*' ? 'link' : a) +
+            ' attribute is not a safe link, so "#" was used instead.'
+        );
+        value = '#';
+      } else if (
+        (a == '*' || a == 'style') && isUnsafeStyle(base + prefix + s)
+      ) {
+        value = leftOut('a style');
+      }
+      attrSeq = n.attrSeq;
+      attrSoFar = (base + prefix + value).right(256);
+      return escapeAttr(value, n.attrQuote);
+    }
+
+    String leftOut(String place) {
+      warnings.add(
+        'A merged value was left out of ' +
+          place +
+          ' because it could run script.'
+      );
+      return '';
     }
 
     void renderEach(ODTemplateCompiler.Node n, Frame f) {
