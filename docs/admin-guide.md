@@ -217,7 +217,7 @@ If the address is not an Org-Wide Email Address, is not verified yet, or the sen
 
 ### CC, BCC and activity history
 
-The Generate Document and Email Generated Document actions take `emailCc` and `emailBcc` lists (at most 25 addresses each, and 100 To addresses). BCC recipients are logged with the others in `Emailed_To__c`.
+The Generate Document and Email Generated Document actions take `emailCc` and `emailBcc` lists (at most 25 addresses each, and 100 To addresses). BCC addresses are not logged: `Emailed_To__c` and the actions' `recipients` output list only To and CC, and the message gives the number of BCC recipients.
 
 Turn on **Log each email as an activity on the record** in the wizard's Email step to put every document email on the record's activity timeline. Salesforce allows it for Contacts and Leads (the email is logged on the person, who is not added as a recipient) and for records of objects that have activities enabled, such as Accounts, Opportunities and Cases. Emails about Users, or objects without activities, are sent but not logged.
 

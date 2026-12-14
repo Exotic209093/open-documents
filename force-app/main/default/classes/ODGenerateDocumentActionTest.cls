@@ -244,7 +244,7 @@ private class ODGenerateDocumentActionTest {
       Assert.isTrue(o.success && o.emailed, o.message);
       Assert.isTrue(
         o.message.contains(
-          'Emailed to flow@example.com, manager@example.com, archive@example.com from billing@example.com.'
+          'Emailed to flow@example.com, manager@example.com and 1 BCC recipient from billing@example.com.'
         ),
         o.message
       );

@@ -64,7 +64,7 @@ public with sharing class ODEmailDocumentAction {
 
     @InvocableVariable(
       label='Recipients'
-      description='The To, CC and BCC addresses the email was sent to, after removing blanks and duplicates.'
+      description='The To and CC addresses the email was sent to, after removing blanks and duplicates. BCC addresses are not listed.'
     )
     public List<String> recipients;
   }

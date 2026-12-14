@@ -64,8 +64,12 @@ public with sharing class ODEmailService {
     public Boolean success = false;
     @AuraEnabled
     public String message;
+    /** To and CC addresses. BCC addresses are left out so logs and outputs don't reveal them. */
     @AuraEnabled
     public List<String> recipients = new List<String>();
+    /** How many BCC addresses the email went to. */
+    @AuraEnabled
+    public Integer bccCount = 0;
   }
 
   /** Sends built emails. The platform sender calls Messaging.sendEmail. */
@@ -367,7 +371,9 @@ public with sharing class ODEmailService {
     m.toAddresses = to;
     m.ccAddresses = cc;
     m.bccAddresses = bcc;
-    r.recipients.addAll(all);
+    r.recipients.addAll(to);
+    r.recipients.addAll(cc);
+    r.bccCount = bcc.size();
     if (String.isBlank(m.subject)) {
       m.subject = files.get(m.contentVersionId).Title;
     }
@@ -548,7 +554,7 @@ public with sharing class ODEmailService {
         f == null || usable ? null : fallbackNote(f.address, f.problem)
       );
       emails.add(build(m, usable ? f.orgWideId : null, logActivity));
-      recipientCount += results[i].recipients.size();
+      recipientCount += results[i].recipients.size() + results[i].bccCount;
     }
 
     // A replaced sender (tests) sends nothing, so only the platform sender reserves capacity.
@@ -582,6 +588,11 @@ public with sharing class ODEmailService {
         r.message =
           'Emailed to ' +
           String.join(r.recipients, ', ') +
+          (r.bccCount == 0
+            ? ''
+            : ' and ' +
+              r.bccCount +
+              (r.bccCount == 1 ? ' BCC recipient' : ' BCC recipients')) +
           (used[k] == null ? '' : ' from ' + used[k].address) +
           '.' +
           (notes[k] == null ? '' : ' ' + notes[k]);
