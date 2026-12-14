@@ -11,7 +11,8 @@
   Exercises every tag and helper in docs/contracts.md:
     fields, parents (Account.Owner.Name), triple-brace raw output with sanitising, each with else, @index @number @first @last,
     ../ in nested each, if with else, unless, eq ne gt gte lt lte and or not, date number currency percent,
-    sum count (also through subexpressions), default, upper lower, image, qr, $Org $User $Brand $Today $Now,
+    sum count (also through subexpressions), default, upper lower, image, qr, where sortBy limit groupBy concat,
+    $Org $User $Brand $Today $Now,
     od-page od-pages, manual page break, comments.
 
   Expected warnings: exactly one, for Bogus_Field__c in section 11 (a field that does not exist).
@@ -176,5 +177,15 @@
       {{/each}}
     </tbody>
   </table>
+  <h2>13. Child list helpers and concat</h2>
+  <table class="kv">
+    <tr><th>where Quantity gt 1</th><td>{{#each (where OpportunityLineItems "Quantity" "gt" 1)}}{{Product2.Name}}; {{else}}none (expected when every line has quantity 1 or less){{/each}}</td></tr>
+    <tr><th>sum of where</th><td>{{currency (sum (where OpportunityLineItems "Quantity" "gt" 1) "TotalPrice")}}</td></tr>
+    <tr><th>top 3 by amount (limit, sortBy desc)</th><td>{{#each (limit (sortBy OpportunityLineItems "TotalPrice" "desc") 3)}}{{@number}}. {{Product2.Name}} {{currency TotalPrice}}; {{else}}none{{/each}}</td></tr>
+    <tr><th>groupBy Product2.Family</th><td>{{#each (groupBy OpportunityLineItems "Product2.Family")}}{{default Key "No family"}}: {{Count}} lines, {{currency (sum Rows "TotalPrice")}}; {{else}}none{{/each}}</td></tr>
+    <tr><th>where inside each (same name as this contact role)</th><td>{{#each OpportunityContactRoles}}{{Contact.Name}}: {{count (where ../OpportunityContactRoles "Contact.Name" Contact.Name)}}; {{/each}}</td></tr>
+    <tr><th>concat</th><td>{{concat "https://example.com/pay?ref=" Name "-" (count OpportunityLineItems)}}</td></tr>
+  </table>
+
   <p>End of document. Total: {{currency (sum OpportunityLineItems "TotalPrice")}} for {{count OpportunityLineItems}} lines.</p>
 </div>

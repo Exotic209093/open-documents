@@ -53,7 +53,7 @@ const SAMPLES = [
     name: "Account Statement",
     rootObject: "Account",
     description:
-      "Account details with summary figures and tables of open opportunities and open cases.",
+      "Account details with summary figures, open opportunities, the open pipeline by stage and open cases.",
     pageSize: "A4",
     orientation: "Portrait",
     marginMm: 20,
@@ -107,7 +107,12 @@ const HELPERS = new Set([
   "upper",
   "lower",
   "image",
-  "qr"
+  "qr",
+  "where",
+  "sortBy",
+  "limit",
+  "groupBy",
+  "concat"
 ]);
 const BLOCKS = new Set(["each", "if", "unless"]);
 

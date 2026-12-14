@@ -98,6 +98,44 @@ private class ODMergeServiceTest {
   }
 
   @IsTest
+  static void listHelpersRunOnQueriedChildRecords() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Helpers Co', AccountNumber = 'A-9');
+      insert a;
+      insert new List<Contact>{
+        new Contact(LastName = 'Ames', Department = 'Sales', AccountId = a.Id),
+        new Contact(
+          LastName = 'Cole',
+          Department = 'Support',
+          AccountId = a.Id
+        ),
+        new Contact(LastName = 'Bell', Department = 'Sales', AccountId = a.Id),
+        new Contact(LastName = 'Dunn', AccountId = a.Id)
+      };
+      ODMergeService.MergeResult r = ODMergeService.mergeDraft(
+        '<p>{{#each (sortBy (where Contacts "Department" "Sales") "LastName" "desc")}}{{LastName}},{{/each}}</p>' +
+          '<p>{{#each (groupBy (sortBy (sortBy Contacts "LastName") "Department") "Department")}}{{default Key "None"}}={{Count}}:{{#each Rows}}{{LastName}}{{/each}};{{/each}}</p>' +
+          '<p>{{count (limit (where Contacts "Department" "ne" "Sales") 1)}}</p>' +
+          '<p>{{concat "https://example.com/a/" AccountNumber "?n=" (count Contacts)}}</p>',
+        null,
+        'Account',
+        a.Id
+      );
+      Assert.isTrue(r.html.contains('<p>Bell,Ames,</p>'), r.html);
+      Assert.isTrue(
+        r.html.contains('<p>Sales=2:AmesBell;Support=1:Cole;None=1:Dunn;</p>'),
+        r.html
+      );
+      Assert.isTrue(r.html.contains('<p>1</p>'), r.html);
+      Assert.isTrue(
+        r.html.contains('<p>https://example.com/a/A-9?n=4</p>'),
+        r.html
+      );
+      Assert.isTrue(r.warnings.isEmpty(), String.valueOf(r.warnings));
+    }
+  }
+
+  @IsTest
   static void rejectsWrongObjectMissingRecordAndBadTemplates() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'X');

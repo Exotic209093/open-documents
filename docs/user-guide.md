@@ -168,6 +168,31 @@ OpportunityLineItems)) 2}}
 - `{{add a b}}`, `{{sub a b}}`, `{{mul a b}}`, `{{div a b}}` and `{{round x 2}}` work on numbers and can be nested. Dividing by zero prints nothing and adds a warning. `round` with no second value rounds to whole numbers.
 - A missing number counts as nothing: the result is blank rather than an error.
 
+### Filtering, sorting and grouping lists
+
+```html
+{{#each (where OpportunityLineItems "Product2.Family" "Hardware")}}…{{/each}}
+Open pipeline: {{currency (sum (where Opportunities "IsClosed" false)
+"Amount")}} {{#each (where OpportunityLineItems "Quantity" "gt" 10)}}…{{/each}}
+{{#each (sortBy OpportunityLineItems "TotalPrice" "desc")}}…{{/each}} {{#each
+(limit (sortBy OpportunityLineItems "TotalPrice" "desc") 5)}}…{{/each}} {{#each
+(groupBy OpportunityLineItems "Product2.Family")}}
+<h3>{{default Key "Other"}} ({{Count}} lines)</h3>
+{{#each Rows}}{{Product2.Name}}<br />{{/each}} Subtotal: {{currency (sum Rows
+"TotalPrice")}} {{/each}}
+```
+
+- `where` keeps only the rows that match: `(where List "Field" value)` for equal values, or `(where List "Field" "ne" value)` with `ne` (not equal), `gt`, `gte`, `lt` or `lte`. `(where List "Field")` keeps the rows where the field is filled in and not false. With `gt`, `gte`, `lt` and `lte`, rows where the field is blank are left out.
+- `sortBy` sorts by a field, smallest first; add `"desc"` for largest first. Blank values go last.
+- `limit` keeps the first rows: `(limit List 5)`.
+- `groupBy` gives one entry per value of a field. Inside the loop, `{{Key}}` is the value, `{{Count}}` the number of rows and `{{Rows}}` the rows themselves, for `{{#each Rows}}` and `{{sum Rows "Field"}}`. Groups appear in the order their first row appears, so sort first to order them: `(groupBy (sortBy OpportunityLineItems "Product2.Family") "Product2.Family")`.
+- Put the field name in quotes. It can go through a lookup (`"Product2.Family"`) and is loaded automatically.
+- They work anywhere a list does: in `#each`, `sum` and `count`, inside each other and inside a loop (`(where ../OpportunityLineItems "Product2Id" Product2Id)`).
+
+### Joining text
+
+`{{concat "https://example.com/pay?ref=" Name}}` joins values and text into one. Blank parts are left out. It is most useful inside another tag, for example a QR code or an image that combines a web address with a field: `{{qr (concat "https://example.com/pay?ref=" Name)}}`, `{{image (concat "https://cdn.example.com/" ProductCode ".png")}}`. Numbers are joined without thousands separators (`1234.5`); wrap a part in `number`, `currency` or `date` for another format.
+
 ### Information about the organisation, the user and the record
 
 | Tag                                                                                                              | Result                                                                                         |

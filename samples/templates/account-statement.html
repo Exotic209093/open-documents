@@ -1,4 +1,4 @@
-{{!-- Account statement. Root object: Account. Lists open Opportunities and open Cases. --}}
+{{!-- Account statement. Root object: Account. Lists open Opportunities (with the open pipeline by stage) and open Cases, using where, sortBy and groupBy. --}}
 <div class="od-header">
   <table class="chrome">
     <tr>
@@ -77,12 +77,12 @@
         <div class="label">Opportunities on record</div>
       </td>
       <td class="summary-cell">
-        <div class="summary-number" style="color: {{$Brand.PrimaryColor}}">{{currency (sum Opportunities "Amount")}}</div>
-        <div class="label">Total value on record</div>
+        <div class="summary-number" style="color: {{$Brand.PrimaryColor}}">{{currency (sum (where Opportunities "IsClosed" false) "Amount")}}</div>
+        <div class="label">Open pipeline</div>
       </td>
       <td class="summary-cell">
-        <div class="summary-number" style="color: {{$Brand.PrimaryColor}}">{{count Cases}}</div>
-        <div class="label">Cases on record</div>
+        <div class="summary-number" style="color: {{$Brand.PrimaryColor}}">{{count (where Cases "IsClosed" false)}}</div>
+        <div class="label">Open cases</div>
       </td>
     </tr>
   </table>
@@ -98,23 +98,45 @@
       </tr>
     </thead>
     <tbody>
-      {{#each Opportunities}}
-      {{#unless IsClosed}}
+      {{#each (sortBy (where Opportunities "IsClosed" false) "CloseDate")}}
       <tr>
         <td class="strong">{{Name}}</td>
         <td>{{StageName}}</td>
         <td class="nowrap">{{date CloseDate "d MMM yyyy"}}</td>
         <td class="c-num">{{currency Amount}}</td>
       </tr>
-      {{/unless}}
       {{else}}
       <tr>
-        <td colspan="4" class="empty">No opportunities on record for this account.</td>
+        <td colspan="4" class="empty">No open opportunities for this account.</td>
       </tr>
       {{/each}}
     </tbody>
   </table>
-  <div class="note muted">Closed opportunities are not listed. Totals above include every opportunity on record.</div>
+  <div class="note muted">Sorted by close date. Closed opportunities are not listed.</div>
+
+  <h2 style="color: {{$Brand.PrimaryColor}}">Open pipeline by stage</h2>
+  <table class="rows">
+    <thead>
+      <tr>
+        <th>Stage</th>
+        <th class="c-num">Opportunities</th>
+        <th class="c-num">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each (groupBy (sortBy (where Opportunities "IsClosed" false) "Probability") "StageName")}}
+      <tr>
+        <td class="strong">{{Key}}</td>
+        <td class="c-num">{{Count}}</td>
+        <td class="c-num">{{currency (sum Rows "Amount")}}</td>
+      </tr>
+      {{else}}
+      <tr>
+        <td colspan="3" class="empty">No open opportunities for this account.</td>
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
 
   <h2 style="color: {{$Brand.PrimaryColor}}">Open cases</h2>
   <table class="rows">
@@ -128,8 +150,7 @@
       </tr>
     </thead>
     <tbody>
-      {{#each Cases}}
-      {{#unless IsClosed}}
+      {{#each (sortBy (where Cases "IsClosed" false) "CreatedDate" "desc")}}
       <tr>
         <td class="nowrap">{{CaseNumber}}</td>
         <td class="strong">{{Subject}}</td>
@@ -137,13 +158,12 @@
         <td>{{default Priority "Not set"}}</td>
         <td class="nowrap">{{date CreatedDate "d MMM yyyy"}}</td>
       </tr>
-      {{/unless}}
       {{else}}
       <tr>
-        <td colspan="5" class="empty">No cases on record for this account.</td>
+        <td colspan="5" class="empty">No open cases for this account.</td>
       </tr>
       {{/each}}
     </tbody>
   </table>
-  <div class="note muted">Closed cases are not listed.</div>
+  <div class="note muted">Newest first. Closed cases are not listed.</div>
 </div>
