@@ -88,6 +88,23 @@ Each run starts a new browser, logs in, generates with the component and then:
 
 `prepareResponseBytes` is the size of the Lightning response that carried the merged HTML, for the 4 MB response check. The default record is `[OD Demo] Quote 1000 lines`. `--screenshot-dir <dir>` saves a screenshot when a run fails.
 
+## Consolidated bulk output (ZIP and combined PDF)
+
+Install the sample templates (Open Documents home, or `ODSampleInstaller.installSamples()`), seed the 1,000 benchmark Contacts, then start a run of the first 200 with a ZIP and a combined PDF:
+
+```sh
+sf apex run --file scripts/bench/bench-batch-seed.apex --target-org od-bench
+sf apex run --file scripts/bench/bench-batch-consolidated.apex --target-org od-bench
+```
+
+Change `RECORDS` at the top of the script for other sizes (the cap is 500). When the job has finished, and a few seconds more for its `finish` step, print the results:
+
+```sh
+sf apex run --file scripts/bench/bench-batch-consolidated-result.apex --target-org od-bench
+```
+
+`OD_JOB` has the batch job's wall time; each `OD_CONSOLIDATED` line has a file's format, record count, size in bytes, build time and the time from job start to the file being saved. Leave debug logging off for timings: a trace flag makes the `finish` step several times slower.
+
 ## Measuring the other benchmarks
 
 `docs/benchmarks.md` lists the exact method for each metric, including the ones these scripts do not cover (time to first document, bulk throughput, engine download size).

@@ -9,7 +9,15 @@
         <enabled>true</enabled>
     </classAccesses>
     <classAccesses>
+        <apexClass>ODBatchGenerateAction</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
+    <classAccesses>
         <apexClass>ODBranding</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
+    <classAccesses>
+        <apexClass>ODConsolidatedOutput</apexClass>
         <enabled>true</enabled>
     </classAccesses>
     <classAccesses>
@@ -280,6 +288,11 @@
     <fieldPermissions>
         <editable>true</editable>
         <field>Document_Generation__c.Pack__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>true</editable>
+        <field>Document_Generation__c.Record_Count__c</field>
         <readable>true</readable>
     </fieldPermissions>
     <fieldPermissions>

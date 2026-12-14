@@ -1,0 +1,126 @@
+/**
+ * Invocable action for Flow (and the REST Actions API): starts a bulk run of ODBatchGenerate for
+ * one template and many records, optionally with a ZIP and/or one combined PDF of the run.
+ */
+public with sharing class ODBatchGenerateAction {
+  public class Input {
+    @InvocableVariable(
+      label='Template Name'
+      description='Name of the Open Documents template to use, for example "Contact Letter". Use this or Template Id.'
+    )
+    public String templateName;
+
+    @InvocableVariable(
+      label='Template Id'
+      description='Id of the Document_Template__c record to use. Use this or Template Name.'
+    )
+    public Id templateId;
+
+    @InvocableVariable(
+      label='Record Ids'
+      description='Ids of the records to generate a document for, all of the template\'s object. Each record gets its own file. Up to 500 when a ZIP or combined PDF is requested.'
+      required=true
+    )
+    public List<Id> recordIds;
+
+    @InvocableVariable(
+      label='Create ZIP'
+      description='True also saves one ZIP file holding every document generated in the run. Default false.'
+    )
+    public Boolean zip;
+
+    @InvocableVariable(
+      label='Create Combined PDF'
+      description='True also saves one PDF of all records, each record starting on a new page, in the order given. Default false.'
+    )
+    public Boolean combinedPdf;
+
+    @InvocableVariable(
+      label='Link Consolidated Files To'
+      description='Optional Id of the record to attach the ZIP and combined PDF to, for example a Campaign. Leave blank to save them to the running user\'s own files.'
+    )
+    public Id linkToId;
+
+    @InvocableVariable(
+      label='Consolidated File Name'
+      description='Optional name for the ZIP and combined PDF, without extension. Leave blank for "<template name> <date and time>".'
+    )
+    public String fileName;
+
+    @InvocableVariable(
+      label='Batch Size'
+      description='Records per batch transaction, 1 to 20. Default 10. Use smaller sizes for large documents.'
+    )
+    public Integer batchSize;
+  }
+
+  public class Output {
+    @InvocableVariable(
+      label='Success'
+      description='True when the bulk run was started. The documents are generated in the background.'
+    )
+    public Boolean success;
+
+    @InvocableVariable(
+      label='Job Id'
+      description='Id of the batch job (AsyncApexJob) generating the documents. Blank if the run did not start.'
+    )
+    public Id jobId;
+
+    @InvocableVariable(
+      label='Message'
+      description='What happened, in plain language: how many records were queued, or why the run did not start.'
+    )
+    public String message;
+  }
+
+  @InvocableMethod(
+    label='Generate Documents in Bulk'
+    description='Starts a background job that generates a document from an Open Documents template for each record and saves it to the record\'s Files. Can also save one ZIP of all files and one combined PDF of all records. Each generation is logged as a Document Generation record. Pass all records in one call: each call starts its own batch job, so running it once per record (for example in a record-triggered flow) can fill the Apex job queue.'
+    category='Open Documents'
+  )
+  public static List<Output> start(List<Input> inputs) {
+    List<Output> outs = new List<Output>();
+    for (Input i : inputs) {
+      Output o = new Output();
+      o.success = false;
+      try {
+        if (i.recordIds == null || i.recordIds.isEmpty()) {
+          throw new ODException('Provide at least one record Id.');
+        }
+        if (i.templateId == null && String.isBlank(i.templateName)) {
+          throw new ODException('Provide a template name or template Id.');
+        }
+        ODBatchGenerate.Options opts = new ODBatchGenerate.Options();
+        opts.zip = i.zip == true;
+        opts.combinedPdf = i.combinedPdf == true;
+        opts.linkToId = i.linkToId;
+        opts.fileName = i.fileName;
+        ODBatchGenerate job = i.templateId != null
+          ? new ODBatchGenerate(i.templateId, i.recordIds)
+          : new ODBatchGenerate(i.templateName, i.recordIds);
+        o.jobId = Database.executeBatch(
+          job.withOptions(opts),
+          ODBatchGenerate.clampScope(i.batchSize)
+        );
+        o.success = true;
+        o.message =
+          'Started generating ' +
+          i.recordIds.size() +
+          (i.recordIds.size() == 1 ? ' document' : ' documents') +
+          ' in the background' +
+          (opts.consolidates()
+            ? ', with ' +
+              (opts.zip && opts.combinedPdf
+                ? 'a ZIP and a combined PDF'
+                : (opts.zip ? 'a ZIP' : 'a combined PDF')) +
+              ' when they are done.'
+            : '.');
+      } catch (Exception e) {
+        o.message = e.getMessage();
+      }
+      outs.add(o);
+    }
+    return outs;
+  }
+}

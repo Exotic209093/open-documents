@@ -17,7 +17,8 @@ public with sharing class ODNativeRenderer implements ODRenderer {
   private static final Pattern FILE_URL = Pattern.compile(
     '/sfc/servlet\\.shepherd/(version|document)/download/((?:068|069)[A-Za-z0-9]{12,15})'
   );
-  private static final Integer MAX_INLINE_IMAGE_BYTES = 3000000;
+  /** Largest Files image (and total per document) that is inlined. */
+  public static final Integer MAX_INLINE_IMAGE_BYTES = 3000000;
   private static final Map<String, String> IMAGE_TYPES = new Map<String, String>{
     'png' => 'image/png',
     'jpg' => 'image/jpeg',
@@ -46,6 +47,18 @@ public with sharing class ODNativeRenderer implements ODRenderer {
 
   /** Adjusts merged HTML for the native engine. Adds warnings to `warnings`. */
   public static String prepareHtml(String html, List<String> warnings) {
+    return prepareHtml(html, warnings, true);
+  }
+
+  /**
+   * As prepareHtml(html, warnings); with `inlineImages` false, Salesforce Files images are left
+   * as links, so it runs no query (the caller inlines them, for example once per combined PDF).
+   */
+  public static String prepareHtml(
+    String html,
+    List<String> warnings,
+    Boolean inlineImages
+  ) {
     String out = html == null ? '' : html;
     if (out.contains('od-qr')) {
       Matcher m = QR_IMG.matcher(out);
@@ -75,10 +88,57 @@ public with sharing class ODNativeRenderer implements ODRenderer {
     }
     out = moveToBodyStart(out, 'od-footer');
     out = moveToBodyStart(out, 'od-header');
-    if (out.contains('/sfc/servlet.shepherd/')) {
+    if (inlineImages != false && out.contains('/sfc/servlet.shepherd/')) {
       out = inlineFileImages(out, warnings);
     }
     return out;
+  }
+
+  /** The Salesforce Files image links in `html` (…/version/download/068… or …/document/download/069…), in order. */
+  public static List<String> fileLinks(String html) {
+    List<String> links = new List<String>();
+    if (html == null || !html.contains('/sfc/servlet.shepherd/')) {
+      return links;
+    }
+    Matcher m = FILE_URL.matcher(html);
+    while (m.find()) {
+      links.add(m.group(0));
+    }
+    return links;
+  }
+
+  /** Replaces each Files link in `html` that has a data URI in `uris` (keyed by link), in one pass. */
+  public static String replaceFileLinks(String html, Map<String, String> uris) {
+    if (
+      html == null ||
+      uris.isEmpty() ||
+      !html.contains('/sfc/servlet.shepherd/')
+    ) {
+      return html;
+    }
+    List<String> parts = new List<String>();
+    Matcher m = FILE_URL.matcher(html);
+    Integer pos = 0;
+    while (m.find()) {
+      String uri = uris.get(m.group(0));
+      if (uri != null) {
+        parts.add(html.substring(pos, m.start()));
+        parts.add(uri);
+        pos = m.end();
+      }
+    }
+    if (parts.isEmpty()) {
+      return html;
+    }
+    parts.add(html.substring(pos));
+    return String.join(parts, '');
+  }
+
+  /** The MIME type the native engine can draw for a file extension, or null. */
+  public static String imageMimeType(String fileExtension) {
+    return IMAGE_TYPES.get(
+      fileExtension == null ? '' : fileExtension.toLowerCase()
+    );
   }
 
   /** Moves the first <div class="... className ..."> element to just after <body>. */
