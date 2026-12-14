@@ -2,7 +2,8 @@
  * REST API: POST /services/apexrest/opendocs/v1/generate
  * Body: {"templateName": "Quote", "recordId": "006...", "fileName": "optional", "attachToRecord": true}
  *       or {"templateId": "a00...", "recordId": "006..."}. The template may also be given as the
- *       last URL segment: /opendocs/v1/generate/Quote
+ *       last URL segment: /opendocs/v1/generate/Quote. Optional "locale" ("de_DE") formats dates,
+ *       numbers and currency; optional "language" ("de") sets {{$Language}}.
  * Response: the generation result as JSON (200 on success, 400 for bad input, 422 when
  * generation fails).
  */
@@ -60,8 +61,20 @@ global with sharing class ODGenerateRest {
       );
       return;
     }
+    r.locale = text(body.get('locale'));
+    r.language = text(body.get('language'));
+    try {
+      ODLocale.resolve(r.locale, r.language);
+    } catch (ODException e) {
+      respond(res, 400, error(e.getMessage()));
+      return;
+    }
     ODGenerationService.Result result = ODGenerationService.generate(r);
     respond(res, result.success == true ? 200 : 422, result);
+  }
+
+  private static String text(Object v) {
+    return v == null ? null : String.valueOf(v);
   }
 
   private static Id toId(Object v) {

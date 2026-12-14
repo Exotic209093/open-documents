@@ -55,6 +55,8 @@ The search uses SOQL in user mode: the user only finds records they can see. It 
 | `emailTo`        | List<String> | No                         | Email the file as an attachment to these addresses.                                     |
 | `emailSubject`   | String       | No                         | Defaults to the template's Email Subject, then the file name. Used only with `emailTo`. |
 | `emailBody`      | String       | No                         | Defaults to the template's Email Body. Used only with `emailTo`.                        |
+| `locale`         | String       | No                         | Formats dates, numbers and currency, for example `de_DE`. Default: the user's locale.   |
+| `language`       | String       | No                         | Sets `{{$Language}}`, for example `de`. Default: the locale's language.                 |
 
 | Output (API name)   | Type    | Notes                                                         |
 | ------------------- | ------- | ------------------------------------------------------------- |

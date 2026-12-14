@@ -42,6 +42,10 @@ public with sharing class ODGenerationService {
     public String emailBody;
     /** Internal: the Document_Pack__c this request is a part of (set by generatePack). */
     public Id packId;
+    /** Optional locale for dates, numbers and currency (de_DE, de-DE or de). Blank = the running user's. */
+    public String locale;
+    /** Optional language for {{$Language}} (de or de_DE). Blank = the locale's language. */
+    public String language;
   }
 
   public class Result {
@@ -86,6 +90,7 @@ public with sharing class ODGenerationService {
     String emailBody;
     String emailMessage;
     Boolean emailed = false;
+    ODLocale locale;
   }
 
   public static Result generate(Request req) {
@@ -276,6 +281,13 @@ public with sharing class ODGenerationService {
         it.versionId = it.tpl.Active_Version__c;
       }
       if (it.error == null) {
+        try {
+          it.locale = ODLocale.resolve(r.locale, r.language);
+        } catch (ODException e) {
+          it.error = e.getMessage();
+        }
+      }
+      if (it.error == null) {
         it.renderer = chooseRenderer(r.renderer, it.tpl.Preferred_Renderer__c);
         if (
           it.renderer == RENDERER_HOSTED &&
@@ -311,9 +323,11 @@ public with sharing class ODGenerationService {
       if (it.error != null) {
         continue;
       }
-      String key = it.req.packId != null
-        ? 'p' + it.req.packId + it.req.recordId
-        : 'v' + it.versionId;
+      // Requests with different locales merge separately.
+      String key =
+        (it.req.packId != null
+          ? 'p' + it.req.packId + it.req.recordId
+          : 'v' + it.versionId) + (it.locale == null ? '' : it.locale.key());
       if (!groups.containsKey(key)) {
         groups.put(key, new List<Item>());
       }
@@ -377,7 +391,8 @@ public with sharing class ODGenerationService {
       new List<ODMergeService.Source>{ src },
       recordIds,
       plain,
-      html
+      html,
+      grp[0].locale
     );
     for (Item it : grp) {
       List<ODMergeService.MergeResult> parts = shared.parts.get(
@@ -421,7 +436,8 @@ public with sharing class ODGenerationService {
       srcs,
       new List<Id>{ recordId },
       null,
-      null
+      null,
+      grp[0].locale
     );
     List<ODMergeService.MergeResult> parts = shared.parts.get(recordId);
     for (Integer i = 0; i < grp.size(); i++) {
@@ -686,6 +702,8 @@ public with sharing class ODGenerationService {
         r.emailSubject = it.req.emailSubject;
         r.emailBody = it.req.emailBody;
         r.packId = it.req.packId;
+        r.locale = it.req.locale;
+        r.language = it.req.language;
         queued.add(r);
         queuedItems.add(it);
       }

@@ -52,6 +52,18 @@ public with sharing class ODGenerateDocumentAction {
       description='Optional email message, as HTML or plain text. Leave blank to use the template\'s Email Body (merged with the record). Used only when Email To is set.'
     )
     public String emailBody;
+
+    @InvocableVariable(
+      label='Locale'
+      description='Optional locale for dates, numbers, currency and percentages in the document, for example "de_DE" for 14.12.2026 and 1.234,50 €, or "en_US" for 12/14/2026 and $1,234.50. Also accepts "de-DE" or just "de". Leave blank to use the running user\'s locale.'
+    )
+    public String locale;
+
+    @InvocableVariable(
+      label='Language'
+      description='Optional language code, for example "de" or "fr", for templates that choose their text by language with {{$Language}}. Leave blank to use the language of Locale, or the running user\'s language when Locale is blank too. It does not change date or number formats.'
+    )
+    public String language;
   }
 
   public class Output {
@@ -115,6 +127,8 @@ public with sharing class ODGenerateDocumentAction {
       r.emailTo = i.emailTo;
       r.emailSubject = i.emailSubject;
       r.emailBody = i.emailBody;
+      r.locale = i.locale;
+      r.language = i.language;
       reqs.add(r);
     }
     List<Output> outs = new List<Output>();
