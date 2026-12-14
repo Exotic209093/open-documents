@@ -76,6 +76,10 @@ public with sharing class ODGenerationService {
     public Integer attempts;
     /** Optional: email the generated file to these addresses. */
     public List<String> emailTo;
+    /** Optional CC addresses for the email (at most 25). */
+    public List<String> emailCc;
+    /** Optional BCC addresses for the email (at most 25). */
+    public List<String> emailBcc;
     /** Optional email subject. Blank uses the template's Email Subject, merged with the record. */
     public String emailSubject;
     /** Optional email body (HTML or plain text). Blank uses the template's Email Body, merged with the record. */
@@ -917,6 +921,11 @@ public with sharing class ODGenerationService {
       ODEmailService.Message m = new ODEmailService.Message();
       m.contentVersionId = it.cv.Id;
       m.toAddresses = it.req.emailTo;
+      m.ccAddresses = it.req.emailCc;
+      m.bccAddresses = it.req.emailBcc;
+      // Every caller of this service is automation; the Generate card emails through
+      // ODGenerateController.emailDocument instead.
+      m.fromAutomation = true;
       m.subject = String.isBlank(it.emailSubject)
         ? fileTitle(it.fileName)
         : it.emailSubject;
@@ -1004,6 +1013,8 @@ public with sharing class ODGenerationService {
     r.attachToRecord = it.req.attachToRecord;
     r.renderer = it.req.renderer;
     r.emailTo = it.req.emailTo;
+    r.emailCc = it.req.emailCc;
+    r.emailBcc = it.req.emailBcc;
     r.emailSubject = it.req.emailSubject;
     r.emailBody = it.req.emailBody;
     r.packId = it.req.packId;

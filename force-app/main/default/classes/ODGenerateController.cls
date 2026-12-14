@@ -468,8 +468,9 @@ public with sharing class ODGenerateController {
 
   /**
    * Suggested recipients, subject and body for emailing a generation's file:
-   * { to: [ { label, address } ], subject, body }. Subject and body are the template's Email
+   * { to: [ { label, address } ], subject, body, from }. Subject and body are the template's Email
    * Subject and Email Body merged with the record (one query), or defaults from the file name.
+   * `from` is the address the email will come from, or null for the running user.
    */
   @AuraEnabled
   public static Map<String, Object> getEmailDefaults(Id generationId) {
@@ -528,7 +529,8 @@ public with sharing class ODGenerateController {
           ? new List<Recipient>()
           : suggestRecipients(recordId),
         'subject' => subject.replaceAll('[\\r\\n]+', ' ').trim(),
-        'body' => body
+        'body' => body,
+        'from' => ODEmailService.fromAddressFor(g.Id)
       };
     } catch (Exception e) {
       throw auraError(e);

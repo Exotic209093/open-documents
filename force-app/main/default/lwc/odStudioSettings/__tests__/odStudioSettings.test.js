@@ -1,9 +1,15 @@
 import { createElement } from "lwc";
 import OdStudioSettings from "c/odStudioSettings";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
+import sendTestEmail from "@salesforce/apex/ODTemplateController.sendTestEmail";
 
 jest.mock(
   "@salesforce/apex/ODTemplateController.saveSettings",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.sendTestEmail",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -94,6 +100,7 @@ describe("c-od-studio-settings", () => {
         Output_Format__c: "PDF",
         Email_Subject__c: null,
         Email_Body__c: null,
+        Email_From_Address__c: null,
         Locked__c: false,
         Required_Permission__c: null
       }
@@ -158,6 +165,60 @@ describe("c-od-studio-settings", () => {
         Email_Body__c: "<p>Attached.</p>"
       })
     );
+  });
+
+  it("saves the From address and sends a test email from it", async () => {
+    saveSettings.mockResolvedValue(undefined);
+    sendTestEmail.mockResolvedValue(
+      "Emailed to me@example.com from billing@example.com."
+    );
+    const el = mount({ emailFromAddress: "sales@example.com" });
+    await flush();
+    expect(field(el, "emailFromAddress").value).toBe("sales@example.com");
+    field(el, "emailFromAddress").dispatchEvent(
+      new CustomEvent("change", { detail: { value: " billing@example.com " } })
+    );
+    await flush();
+    el.shadowRoot
+      .querySelector(".od-send-test-email")
+      .dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(sendTestEmail).toHaveBeenCalledWith({
+      templateId: TEMPLATE.id,
+      fromAddress: "billing@example.com"
+    });
+    const result = el.shadowRoot.querySelector(".od-test-email-result");
+    expect(result.textContent).toBe(
+      "Emailed to me@example.com from billing@example.com."
+    );
+    expect(result.classList).not.toContain("slds-text-color_error");
+
+    el.shadowRoot
+      .querySelector(".od-save-settings")
+      .dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(saveSettings.mock.calls[0][0].settings).toEqual(
+      expect.objectContaining({ Email_From_Address__c: "billing@example.com" })
+    );
+  });
+
+  it("shows why a test email was not sent", async () => {
+    sendTestEmail.mockRejectedValue({
+      body: { message: "Email is switched off for this org." }
+    });
+    const el = mount();
+    await flush();
+    el.shadowRoot
+      .querySelector(".od-send-test-email")
+      .dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(sendTestEmail).toHaveBeenCalledWith({
+      templateId: TEMPLATE.id,
+      fromAddress: null
+    });
+    const result = el.shadowRoot.querySelector(".od-test-email-result");
+    expect(result.textContent).toContain("switched off");
+    expect(result.classList).toContain("slds-text-color_error");
   });
 
   describe("template access", () => {

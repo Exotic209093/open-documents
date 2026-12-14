@@ -77,7 +77,7 @@ The setup wizard on the same page covers the one-time settings, so you do not ne
 1. **People.** Search users and assign **Open Documents Admin** or **Open Documents User**. You need the Manage Users or Assign Permission Sets permission to do this.
 2. **Branding.** Optional overrides for company name, logo URL and primary colour (see Branding below).
 3. **Hosted renderer.** Turn it on, enter the Named Credential API name, and press **Test connection** (see below). The same step has **Publish an event when a document finishes** (on by default; see Generation events).
-4. **Email.** It tells you whether your org can send email (see Email deliverability).
+4. **Email.** It tells you whether your org can send email, and sets the default From address, the allowed recipient domains, whether automation may send email, and activity logging (see Email deliverability).
 5. **Generation log.** How many days to keep Document Generation records, when to mark unfinished generations failed, and a **Schedule daily** button for the maintenance job (see [Data retention and privacy](#data-retention-and-privacy)).
 
 Settings are saved to the `Document_Settings.Default` custom metadata record through a metadata deployment, so they take a few seconds to apply. The page shows when the save succeeded or failed.
@@ -204,6 +204,31 @@ Documents can be emailed straight from the Generate Document panel, and from Flo
 3. Save.
 
 Open Documents sends one email per request with the file attached, and logs the recipients and time on the generation record (`Emailed_To__c`, `Emailed_At__c`). It follows Salesforce's daily limit on single emails, and tells the user in plain words if the limit or the deliverability setting stops the send.
+
+### From address
+
+Without a From address, an email comes from the user who sends it. For automation that is whoever started the Flow, batch or agent session, which is rarely what customers should see. To send quotes and statements from a shared address such as billing@ or sales@:
+
+1. Setup, **Organization-Wide Addresses**. Add the address, choose which profiles may use it (or allow all profiles), and click the link in the verification email Salesforce sends to it.
+2. Enter the address as the default **From address** in the setup wizard's **Email** step, or per template in Template Studio, **Settings**, **Email from**. A template's address wins over the default.
+3. In Template Studio, press **Send test email**. It sends a short message to you from the address in the form, so you can check it before saving.
+
+If the address is not an Org-Wide Email Address, is not verified yet, or the sender's profile may not use it, the email still goes out, from the sender, and the result message says why (for example `The org-wide address "billing@example.com" is not verified yet, so the email was sent from your own address.`). The email panel shows the From address before a user sends.
+
+### CC, BCC and activity history
+
+The Generate Document and Email Generated Document actions take `emailCc` and `emailBcc` lists (at most 25 addresses each, and 100 To addresses). BCC recipients are logged with the others in `Emailed_To__c`.
+
+Turn on **Log each email as an activity on the record** in the wizard's Email step to put every document email on the record's activity timeline. Salesforce allows it for Contacts and Leads (the email is logged on the person, who is not added as a recipient) and for records of objects that have activities enabled, such as Accounts, Opportunities and Cases. Emails about Users, or objects without activities, are sent but not logged.
+
+### Safeguards: allowed domains and email from automation
+
+Any Open Documents user can email a generated document, and Flow, REST, batch jobs and Agentforce can email it to the addresses they are given. Two settings in the wizard's **Email** step limit that:
+
+- **Allowed recipient domains.** A comma-separated list such as `example.com, .example.org`. Every To, CC and BCC address must be in one of the domains; otherwise the email is not sent and the message names the refused addresses. `example.com` allows only that domain; a leading dot (`.example.org`) allows the domain and all its subdomains (`eu.example.org`). Matching ignores case. Leave the list blank to allow any domain.
+- **Let Flow, REST, batch jobs and Agentforce email documents.** On by default. Turn it off and automation can still generate documents, but not email them: the action returns `emailed` false and says why. Users can still email from the Generate Document panel, within the allowed domains.
+
+Both apply to every way of sending (the panel, the Flow and Agentforce actions, and batch), because all of them go through one Apex service. A refused email never fails the generation: the file is saved and the message explains what happened. If an Agentforce agent reads text that customers or other outsiders can write (emails, cases, chat), set an allowed domain list or turn off email from automation, so that instructions hidden in that text can't make the agent send record data to an outside address.
 
 ## REST API
 

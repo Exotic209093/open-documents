@@ -92,6 +92,9 @@ public with sharing class ODTemplateController {
     public String emailSubject;
     @AuraEnabled
     public String emailBody;
+    /** Org-wide address the template's emails come from; blank uses the default. */
+    @AuraEnabled
+    public String emailFromAddress;
     @AuraEnabled
     public Boolean locked;
     /** Custom permission API names (comma-separated) a user needs to generate from the template. */
@@ -279,6 +282,7 @@ public with sharing class ODTemplateController {
           Output_Format__c,
           Email_Subject__c,
           Email_Body__c,
+          Email_From_Address__c,
           Locked__c,
           Required_Permission__c
         FROM Document_Template__c
@@ -308,6 +312,7 @@ public with sharing class ODTemplateController {
       i.outputFormat = ODMergeService.normaliseFormat(t.Output_Format__c);
       i.emailSubject = t.Email_Subject__c;
       i.emailBody = t.Email_Body__c;
+      i.emailFromAddress = t.Email_From_Address__c;
       i.locked = t.Locked__c == true;
       i.requiredPermission = t.Required_Permission__c;
       i.canEdit = ODTemplateAccess.canEdit(t);
@@ -732,6 +737,14 @@ public with sharing class ODTemplateController {
             }
             t.Email_Body__c = String.isBlank(s) ? null : s;
           }
+          when 'Email_From_Address__c' {
+            if (String.isNotBlank(s) && !ODEmailService.isAddress(s)) {
+              throw new ODException(
+                '"' + s + '" is not a valid email address for Email from.'
+              );
+            }
+            t.Email_From_Address__c = String.isBlank(s) ? null : s;
+          }
           when 'Active__c' {
             t.Active__c = v instanceof Boolean
               ? (Boolean) v
@@ -764,6 +777,51 @@ public with sharing class ODTemplateController {
         }
       }
       Database.update(t, AccessLevel.USER_MODE);
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /**
+   * Sends a short test email, with no attachment, to the running user from `fromAddress` (blank:
+   * the template's saved Email From Address, then the Document Settings default), to check the
+   * From address works. Returns what happened; throws a readable error when nothing was sent.
+   */
+  @AuraEnabled
+  public static String sendTestEmail(Id templateId, String fromAddress) {
+    try {
+      List<Document_Template__c> ts = [
+        SELECT Id, Name, Email_From_Address__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (ts.isEmpty()) {
+        throw new ODException(
+          'Template not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template__c t = ts[0];
+      String sender = String.isNotBlank(fromAddress)
+        ? fromAddress.trim()
+        : t.Email_From_Address__c;
+      if (String.isNotBlank(sender) && !ODEmailService.isAddress(sender)) {
+        throw new ODException(
+          '"' + sender + '" is not a valid email address for Email from.'
+        );
+      }
+      ODEmailService.Result r = ODEmailService.sendTest(
+        sender,
+        'Open Documents test email: ' + t.Name,
+        '<p>This is a test email from the Open Documents template ' +
+          ODMergeEngine.escapeHtml(t.Name) +
+          '. Emails with its documents come from the same address as this one.</p>'
+      );
+      if (r.success != true) {
+        throw new ODException(r.message);
+      }
+      return r.message;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }

@@ -1343,4 +1343,76 @@ private class ODTemplateControllerTest {
     Assert.isNull(ODTemplateController.imageExtension('short'));
     Assert.isNull(ODTemplateController.imageExtension('!!!!!!!!!!!!!!!!!!!!'));
   }
+
+  @IsTest
+  static void emailFromAddressAndTestEmail() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'From settings',
+        'Account',
+        'A4',
+        'Portrait'
+      );
+      ODTemplateController.saveSettings(
+        tid,
+        new Map<String, Object>{
+          'Email_From_Address__c' => ' sales@example.com '
+        }
+      );
+      Assert.areEqual(
+        'sales@example.com',
+        ODTemplateController.getTemplate(tid).template.emailFromAddress
+      );
+      try {
+        ODTemplateController.saveSettings(
+          tid,
+          new Map<String, Object>{ 'Email_From_Address__c' => 'sales' }
+        );
+        Assert.fail('not an address');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('"sales"'), e.getMessage());
+      }
+
+      ODTestFactory.FakeEmailSender f = new ODTestFactory.FakeEmailSender();
+      ODEmailService.sender = f;
+      OrgWideEmailAddress sales = ODTestFactory.orgWide(
+        'sales@example.com',
+        true
+      );
+      ODEmailService.orgWideOverride = new List<OrgWideEmailAddress>{ sales };
+      String message = ODTemplateController.sendTestEmail(tid, null);
+      Assert.isTrue(message.contains('from sales@example.com'), message);
+      Assert.areEqual(sales.Id, f.sent[0].getOrgWideEmailAddressId());
+      Assert.isTrue(f.sent[0].getSubject().contains('From settings'));
+
+      // An unsaved address from the form is tried instead; an unknown one falls back.
+      message = ODTemplateController.sendTestEmail(tid, 'other@example.com');
+      Assert.isTrue(message.contains('your own address'), message);
+      Assert.isNull(f.sent[1].getOrgWideEmailAddressId());
+      for (String bad : new List<String>{ 'nope' }) {
+        try {
+          ODTemplateController.sendTestEmail(tid, bad);
+          Assert.fail('not an address');
+        } catch (AuraHandledException e) {
+          Assert.isTrue(e.getMessage().contains('"nope"'), e.getMessage());
+        }
+      }
+      ODEmailService.deliverabilityOverride = 'Email is switched off.';
+      try {
+        ODTemplateController.sendTestEmail(tid, null);
+        Assert.fail('nothing was sent');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('switched off'), e.getMessage());
+      }
+      try {
+        ODTemplateController.sendTestEmail(
+          ODTestFactory.fakeId(Document_Template__c.SObjectType),
+          null
+        );
+        Assert.fail('no template');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('not found'), e.getMessage());
+      }
+    }
+  }
 }

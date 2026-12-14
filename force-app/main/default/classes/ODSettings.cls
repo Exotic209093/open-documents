@@ -22,7 +22,9 @@ public with sharing class ODSettings {
         Warn_On_Native_Fallback__c = true,
         Max_Child_Rows__c = ODQueryPlanner.CHILD_ROW_CAP,
         Abandoned_After_Minutes__c = DEFAULT_ABANDONED_MINUTES,
-        Publish_Events__c = true
+        Publish_Events__c = true,
+        Email_From_Automation__c = true,
+        Email_Log_Activity__c = false
       );
     }
     return s;

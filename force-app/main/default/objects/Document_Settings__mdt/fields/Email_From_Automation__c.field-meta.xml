@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Email_From_Automation__c</fullName>
+    <description
+  >Allow Flow, REST, batch and Agentforce to email documents. Users can still email from the Generate card.</description>
+    <inlineHelpText
+  >Allow Flow, REST, batch and Agentforce to email documents. Users can still email from the Generate card.</inlineHelpText>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <label>Email From Automation</label>
+    <defaultValue>true</defaultValue>
+    <type>Checkbox</type>
+</CustomField>

@@ -315,6 +315,71 @@ public class ODTestFactory {
     );
   }
 
+  /** Settings for the email tests: defaults plus the given email values. */
+  public static Document_Settings__mdt emailSettings(
+    String fromAddress,
+    String allowedDomains,
+    Boolean fromAutomation,
+    Boolean logActivity
+  ) {
+    return new Document_Settings__mdt(
+      DeveloperName = 'Default',
+      Hosted_Renderer_Enabled__c = false,
+      Warn_On_Native_Fallback__c = true,
+      Max_Child_Rows__c = 5000,
+      Email_From_Address__c = fromAddress,
+      Email_Allowed_Domains__c = allowedDomains,
+      Email_From_Automation__c = fromAutomation,
+      Email_Log_Activity__c = logActivity
+    );
+  }
+
+  /** An OrgWideEmailAddress row for ODEmailService.orgWideOverride (tests can't insert them). */
+  public static OrgWideEmailAddress orgWide(String address, Boolean verified) {
+    return (OrgWideEmailAddress) JSON.deserialize(
+      JSON.serialize(
+        new Map<String, Object>{
+          'attributes' => new Map<String, Object>{
+            'type' => 'OrgWideEmailAddress'
+          },
+          'Id' => fakeId(OrgWideEmailAddress.SObjectType),
+          'Address' => address,
+          'IsVerified' => verified
+        }
+      ),
+      OrgWideEmailAddress.class
+    );
+  }
+
+  /**
+   * Email sender double for ODEmailService.sender: records what would be sent. With
+   * refuseOrgWide, emails that use an org-wide address fail as Salesforce fails them when the
+   * user's profile may not use it.
+   */
+  public class FakeEmailSender implements ODEmailService.Sender {
+    public Integer calls = 0;
+    public Boolean refuseOrgWide = false;
+    public List<Messaging.SingleEmailMessage> sent = new List<Messaging.SingleEmailMessage>();
+    public List<ODEmailService.Outcome> send(
+      List<Messaging.SingleEmailMessage> emails
+    ) {
+      calls++;
+      List<ODEmailService.Outcome> out = new List<ODEmailService.Outcome>();
+      for (Messaging.SingleEmailMessage e : emails) {
+        ODEmailService.Outcome o = new ODEmailService.Outcome();
+        if (refuseOrgWide && e.getOrgWideEmailAddressId() != null) {
+          o.error = 'Not allowed to use this org-wide email address.';
+          o.senderRefused = true;
+        } else {
+          o.success = true;
+          sent.add(e);
+        }
+        out.add(o);
+      }
+      return out;
+    }
+  }
+
   /** True when this org can send single emails (deliverability on). Sandboxes often can't. */
   public static Boolean canSendEmail() {
     try {

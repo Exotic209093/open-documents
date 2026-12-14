@@ -18,6 +18,8 @@ export default class OdEmailComposer extends LightningElement {
   suggestions = [];
   subject = "";
   body = "";
+  /** Org-wide address the email comes from; blank means the user. */
+  fromAddress = "";
   toDraft = "";
   ccDraft = "";
   showCc = false;
@@ -58,6 +60,7 @@ export default class OdEmailComposer extends LightningElement {
       }));
       this.subject = d.subject || "";
       this.body = d.body || "";
+      this.fromAddress = d.from || "";
     } catch (error) {
       // The composer still works without defaults.
       this.loadError = reduceError(error);

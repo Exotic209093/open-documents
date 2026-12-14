@@ -61,6 +61,8 @@ export function normalizeTemplate(t, fallbackId) {
     ),
     emailSubject: pick(src, ["Email_Subject__c", "emailSubject"]) || "",
     emailBody: pick(src, ["Email_Body__c", "emailBody"]) || "",
+    emailFromAddress:
+      pick(src, ["Email_From_Address__c", "emailFromAddress"]) || "",
     activeVersionId: pick(src, ["Active_Version__c", "activeVersionId"]),
     locked: !!pick(src, ["Locked__c", "locked"]),
     requiredPermission:

@@ -122,6 +122,36 @@
       <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
         <lightning-input
           disabled={readOnly}
+          type="email"
+          label="Email from"
+          data-field="emailFromAddress"
+          value={form.emailFromAddress}
+          placeholder="Open Documents default, or the sender"
+          field-level-help="A verified Org-Wide Email Address, such as billing@yourcompany.com. Leave blank for the default in Open Documents setup, or the user who sends it. If the address can't be used, the email comes from the sender."
+          onchange={handleField}
+        ></lightning-input>
+        <lightning-button
+          class="od-send-test-email slds-m-top_xx-small"
+          variant="neutral"
+          label="Send test email"
+          icon-name="utility:email"
+          disabled={testDisabled}
+          onclick={handleSendTest}
+        ></lightning-button>
+        <template lwc:if={testSending}>
+          <p
+            class="slds-text-body_small slds-text-color_weak slds-m-top_xx-small"
+          >
+            Sending…
+          </p>
+        </template>
+        <template lwc:if={testResult}>
+          <p class={testClass} role="status">{testResult.text}</p>
+        </template>
+      </div>
+      <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
+        <lightning-input
+          disabled={readOnly}
           label="Email subject"
           data-field="emailSubject"
           value={form.emailSubject}

@@ -78,6 +78,17 @@ describe("c-od-email-composer", () => {
       DEFAULTS.body
     );
     expect($(el, ".od-attachment").textContent).toContain("Quote-Acme.pdf");
+    expect($(el, ".od-from")).toBeNull();
+  });
+
+  it("shows the org-wide From address", async () => {
+    getEmailDefaults.mockResolvedValue({
+      ...DEFAULTS,
+      from: "sales@example.com"
+    });
+    const el = mount();
+    await settle();
+    expect($(el, ".od-from").textContent).toContain("sales@example.com");
   });
 
   it("adds a suggestion with one click", async () => {

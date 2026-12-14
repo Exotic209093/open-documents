@@ -479,4 +479,79 @@ private class ODSetupControllerTest {
     }
     return out;
   }
+
+  @IsTest
+  static void emailSettingsAreReportedAndSaved() {
+    System.runAs(ODTestFactory.sysAdminUser()) {
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        'billing@example.com',
+        'example.com',
+        false,
+        true
+      );
+      ODSetupController.SettingsInfo s = ODSetupController.getStatus().settings;
+      Assert.areEqual('billing@example.com', s.emailFromAddress);
+      Assert.areEqual('example.com', s.emailAllowedDomains);
+      Assert.isFalse(s.emailFromAutomation);
+      Assert.isTrue(s.emailLogActivity);
+
+      ODSetupController.fakeDeploymentId = deploymentId('002');
+      ODSetupController.saveSettings(
+        new Map<String, Object>{
+          'emailFromAddress' => 'sales@example.com',
+          'emailAllowedDomains' => 'Example.com; .partner.org',
+          'emailFromAutomation' => true,
+          'emailLogActivity' => 'false'
+        }
+      );
+      Map<String, Object> values = new Map<String, Object>();
+      for (
+        Metadata.CustomMetadataValue v : ((Metadata.CustomMetadata) ODSetupController.lastContainer.getMetadata()[0])
+          .values
+      ) {
+        values.put(v.field, v.value);
+      }
+      Assert.areEqual('sales@example.com', values.get('Email_From_Address__c'));
+      Assert.areEqual(
+        'example.com, .partner.org',
+        values.get('Email_Allowed_Domains__c')
+      );
+      Assert.areEqual(true, values.get('Email_From_Automation__c'));
+      Assert.areEqual(false, values.get('Email_Log_Activity__c'));
+
+      // Clearing keeps the other values.
+      ODSetupController.saveSettings(
+        new Map<String, Object>{
+          'emailFromAddress' => ' ',
+          'emailAllowedDomains' => null
+        }
+      );
+      values.clear();
+      for (
+        Metadata.CustomMetadataValue v : ((Metadata.CustomMetadata) ODSetupController.lastContainer.getMetadata()[0])
+          .values
+      ) {
+        values.put(v.field, v.value);
+      }
+      Assert.isNull(values.get('Email_From_Address__c'));
+      Assert.isNull(values.get('Email_Allowed_Domains__c'));
+      Assert.areEqual(false, values.get('Email_From_Automation__c'));
+
+      for (
+        Map<String, Object> bad : new List<Map<String, Object>>{
+          new Map<String, Object>{ 'emailFromAddress' => 'billing' },
+          new Map<String, Object>{
+            'emailAllowedDomains' => 'example.com, nope'
+          }
+        }
+      ) {
+        try {
+          ODSetupController.saveSettings(bad);
+          Assert.fail(bad + ' should be rejected');
+        } catch (AuraHandledException e) {
+          Assert.isTrue(String.isNotBlank(e.getMessage()), String.valueOf(bad));
+        }
+      }
+    }
+  }
 }
