@@ -23,6 +23,8 @@ public with sharing class ODGenerationService {
   private static Decimal cpuBudgetRatio = 0.7;
   @TestVisible
   private static Integer maxSyncDocuments;
+  /** Length of Document_Generation__c.Request_Json__c. */
+  public static final Integer REQUEST_JSON_MAX = 131072;
 
   public class Request {
     public Id templateId;
@@ -91,6 +93,8 @@ public with sharing class ODGenerationService {
     String emailMessage;
     Boolean emailed = false;
     ODLocale locale;
+    /** True when the error is worth retrying with the same request (render, save or queue failures). */
+    Boolean retryable = false;
   }
 
   public static Result generate(Request req) {
@@ -124,7 +128,8 @@ public with sharing class ODGenerationService {
     renderAll(items);
     saveAll(items);
     emailAll(items);
-    queueRemainder(items);
+    Id jobId = queueRemainder(items);
+    storeRequests(items, jobId);
     List<Result> results = new List<Result>();
     for (Item it : items) {
       results.add(toResult(it));
@@ -559,6 +564,7 @@ public with sharing class ODGenerationService {
         }
       } catch (Exception e) {
         it.error = e.getMessage();
+        it.retryable = true;
       }
       it.renderMs = (Integer) (System.currentTimeMillis() - t0);
       lastCpu = Math.max(Limits.getCpuTime() - c0, 10);
@@ -601,6 +607,7 @@ public with sharing class ODGenerationService {
           it.error =
             'The file could not be saved: ' +
             srs[i].getErrors()[0].getMessage();
+          it.retryable = true;
         }
       }
       Map<Id, ContentVersion> saved = new Map<Id, ContentVersion>(
@@ -648,6 +655,10 @@ public with sharing class ODGenerationService {
         g.Output_File_Id__c = it.cv == null ? null : it.cv.ContentDocumentId;
       }
       if (it.req.generationId != null) {
+        if (it.error == null) {
+          // A retried row loses the error of its earlier attempt.
+          g.Error__c = null;
+        }
         g.Id = it.req.generationId;
         updates.add(g);
       } else {
@@ -698,37 +709,28 @@ public with sharing class ODGenerationService {
     }
   }
 
-  private static void queueRemainder(List<Item> items) {
+  /** Enqueues ODGenerationJob for the queued items; returns its job Id, or null. */
+  private static Id queueRemainder(List<Item> items) {
     List<Request> queued = new List<Request>();
     List<Item> queuedItems = new List<Item>();
     for (Item it : items) {
       if (it.queued && it.error == null) {
-        Request r = new Request();
-        r.templateId = it.tpl.Id;
-        r.recordId = it.req.recordId;
-        r.fileName = it.req.fileName;
-        r.attachToRecord = it.req.attachToRecord;
-        r.renderer = it.req.renderer;
+        Request r = storedRequest(it);
         r.generationId = it.gen.Id;
-        r.emailTo = it.req.emailTo;
-        r.emailSubject = it.req.emailSubject;
-        r.emailBody = it.req.emailBody;
-        r.packId = it.req.packId;
-        r.locale = it.req.locale;
-        r.language = it.req.language;
         queued.add(r);
         queuedItems.add(it);
       }
     }
     if (queued.isEmpty()) {
-      return;
+      return null;
     }
     try {
-      System.enqueueJob(new ODGenerationJob(queued));
+      return System.enqueueJob(new ODGenerationJob(queued));
     } catch (Exception e) {
       List<Document_Generation__c> failed = new List<Document_Generation__c>();
       for (Item it : queuedItems) {
         it.queued = false;
+        it.retryable = true;
         it.error =
           'Too many documents for one transaction, and background generation could not start: ' +
           e.getMessage();
@@ -741,6 +743,237 @@ public with sharing class ODGenerationService {
         );
       }
       Database.update(failed, AccessLevel.USER_MODE);
+      return null;
+    }
+  }
+
+  /** The request to store for a later retry: the resolved template, without the generation Id. */
+  private static Request storedRequest(Item it) {
+    Request r = new Request();
+    r.templateId = it.tpl.Id;
+    r.recordId = it.req.recordId;
+    r.fileName = it.req.fileName;
+    r.attachToRecord = it.req.attachToRecord;
+    r.renderer = it.req.renderer;
+    r.emailTo = it.req.emailTo;
+    r.emailSubject = it.req.emailSubject;
+    r.emailBody = it.req.emailBody;
+    r.packId = it.req.packId;
+    r.locale = it.req.locale;
+    r.language = it.req.language;
+    return r;
+  }
+
+  /**
+   * Writes Request_Json__c and Job_Id__c: the request of Queued rows and of Failed rows whose
+   * error is retryable, and nothing for the rest. Rows inserted by this call only need a write
+   * when they keep a request; rows this call updated (Request.generationId) are always written,
+   * so a completed row loses its request.
+   */
+  private static void storeRequests(List<Item> items, Id jobId) {
+    List<Document_Generation__c> rows = new List<Document_Generation__c>();
+    for (Item it : items) {
+      if (it.gen == null || it.gen.Id == null) {
+        continue;
+      }
+      String payload;
+      if (it.tpl != null && (it.queued || (it.error != null && it.retryable))) {
+        payload = System.JSON.serialize(storedRequest(it), true);
+        if (payload.length() > REQUEST_JSON_MAX) {
+          payload = null;
+        }
+      }
+      if (payload == null && it.req.generationId == null) {
+        continue;
+      }
+      rows.add(
+        new Document_Generation__c(
+          Id = it.gen.Id,
+          Request_Json__c = payload,
+          Job_Id__c = it.queued ? jobId : null
+        )
+      );
+    }
+    saveSystemFields(rows);
+  }
+
+  /**
+   * Request_Json__c and Job_Id__c are system-managed (read-only for Open Documents User), so a
+   * user can't change a request that an admin or a scheduled job later runs with its own access.
+   * They are written in system mode, only on rows this transaction has just written or read in
+   * user mode; the class is with sharing, so the user must still be able to edit each row.
+   */
+  private static void saveSystemFields(List<Document_Generation__c> rows) {
+    if (rows.isEmpty()) {
+      return;
+    }
+    if (!Schema.SObjectType.Document_Generation__c.isUpdateable()) {
+      throw new ODException(
+        'You don\'t have permission to update Document Generation records.'
+      );
+    }
+    Database.update(rows, AccessLevel.SYSTEM_MODE);
+  }
+
+  // ------------------------------------------------------------------ retry
+
+  /**
+   * Runs the stored requests of Failed generations, and of Queued ones whose job is no longer
+   * pending, again: same file name, email, renderer, pack and locale. A Queued row is finished in
+   * place. A Failed row is a finished record (Finished_Generation_Read_Only), so its retry inserts
+   * a new row and the Failed row's stored request is cleared, so it is retried only once. One
+   * Result per Id, in order; for a Failed row its generationId is the new row. Rows the user
+   * can't see (user mode) are skipped with success false.
+   */
+  public static List<Result> retry(List<Id> generationIds) {
+    List<Result> results = new List<Result>();
+    if (generationIds == null || generationIds.isEmpty()) {
+      return results;
+    }
+    Map<Id, Document_Generation__c> rows = loadForRetry(generationIds);
+    Set<Id> pending = ODGenerationJob.pendingJobIds(jobIds(rows.values()));
+    List<Request> reqs = new List<Request>();
+    List<Integer> slots = new List<Integer>();
+    List<Document_Generation__c> spent = new List<Document_Generation__c>();
+    Set<Id> seen = new Set<Id>();
+    for (Integer i = 0; i < generationIds.size(); i++) {
+      Id gid = generationIds[i];
+      Result r = new Result();
+      r.success = false;
+      r.generationId = gid;
+      results.add(r);
+      Document_Generation__c g = gid == null ? null : rows.get(gid);
+      Request req;
+      if (g == null) {
+        r.message = 'Generation not found, or you don\'t have access to it.';
+      } else if (!seen.add(g.Id)) {
+        r.message = 'Generation ' + g.Name + ' is already being retried.';
+      } else if (
+        g.Status__c != STATUS_FAILED &&
+        !(g.Status__c == STATUS_QUEUED && !pending.contains(jobId(g)))
+      ) {
+        r.message =
+          'Generation ' +
+          g.Name +
+          ' is ' +
+          g.Status__c +
+          '. Only Failed generations, or Queued ones with no background job, can be retried.';
+      } else {
+        req = parseRequest(g.Request_Json__c);
+        if (req == null) {
+          r.message =
+            'Generation ' +
+            g.Name +
+            ' can\'t be retried: its request was not stored, or it was already retried. Generate the document again.';
+        }
+      }
+      if (req != null) {
+        if (g.Status__c == STATUS_QUEUED) {
+          req.generationId = g.Id;
+        } else {
+          req.generationId = null;
+          spent.add(
+            new Document_Generation__c(Id = g.Id, Request_Json__c = null)
+          );
+        }
+        reqs.add(req);
+        slots.add(i);
+      }
+    }
+    if (!reqs.isEmpty()) {
+      List<Result> done = generateAll(reqs);
+      for (Integer j = 0; j < done.size(); j++) {
+        results.set(slots[j], done[j]);
+      }
+      // The new rows keep their own request when they fail again; the retried ones don't.
+      saveSystemFields(spent);
+    }
+    return results;
+  }
+
+  /**
+   * Enqueues one ODGenerationJob for the Queued generations among `generationIds` that have a
+   * stored request and no pending job, and records the job on them. Returns how many it queued.
+   */
+  public static Integer requeue(List<Id> generationIds) {
+    if (generationIds == null || generationIds.isEmpty()) {
+      return 0;
+    }
+    Map<Id, Document_Generation__c> rows = loadForRetry(generationIds);
+    Set<Id> pending = ODGenerationJob.pendingJobIds(jobIds(rows.values()));
+    List<Request> reqs = new List<Request>();
+    List<Document_Generation__c> marks = new List<Document_Generation__c>();
+    for (Document_Generation__c g : rows.values()) {
+      if (g.Status__c != STATUS_QUEUED || pending.contains(jobId(g))) {
+        continue;
+      }
+      Request req = parseRequest(g.Request_Json__c);
+      if (req == null) {
+        continue;
+      }
+      req.generationId = g.Id;
+      reqs.add(req);
+      marks.add(new Document_Generation__c(Id = g.Id));
+    }
+    if (reqs.isEmpty()) {
+      return 0;
+    }
+    Id job = System.enqueueJob(new ODGenerationJob(reqs));
+    for (Document_Generation__c g : marks) {
+      g.Job_Id__c = job;
+    }
+    saveSystemFields(marks);
+    return reqs.size();
+  }
+
+  private static Map<Id, Document_Generation__c> loadForRetry(
+    List<Id> generationIds
+  ) {
+    return new Map<Id, Document_Generation__c>(
+      [
+        SELECT Id, Name, Status__c, Request_Json__c, Job_Id__c
+        FROM Document_Generation__c
+        WHERE Id IN :generationIds
+        WITH USER_MODE
+      ]
+    );
+  }
+
+  /** The Job_Id__c values of the rows, as Ids. */
+  public static Set<Id> jobIds(List<Document_Generation__c> rows) {
+    Set<Id> out = new Set<Id>();
+    for (Document_Generation__c g : rows) {
+      Id j = jobId(g);
+      if (j != null) {
+        out.add(j);
+      }
+    }
+    return out;
+  }
+
+  /** Job_Id__c as an Id, or null when blank or not an Id. */
+  public static Id jobId(Document_Generation__c g) {
+    if (g == null || String.isBlank(g.Job_Id__c)) {
+      return null;
+    }
+    try {
+      return Id.valueOf(g.Job_Id__c.trim());
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  /** A stored request, or null when blank or not a request. */
+  @TestVisible
+  private static Request parseRequest(String payload) {
+    if (String.isBlank(payload)) {
+      return null;
+    }
+    try {
+      Request r = (Request) System.JSON.deserialize(payload, Request.class);
+      return r.templateId == null && String.isBlank(r.templateName) ? null : r;
+    } catch (Exception e) {
+      return null;
     }
   }
 

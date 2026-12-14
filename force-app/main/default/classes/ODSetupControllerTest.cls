@@ -372,4 +372,104 @@ private class ODSetupControllerTest {
         ODSetupController.namespace() != ''
     );
   }
+
+  @IsTest
+  static void logMaintenanceSettingsAndSchedule() {
+    System.runAs(ODTestFactory.sysAdminUser()) {
+      ODSettings.testOverride = new Document_Settings__mdt(
+        DeveloperName = 'Default',
+        Generation_Retention_Days__c = 365,
+        Abandoned_After_Minutes__c = 45
+      );
+      ODSetupController.Status st = ODSetupController.getStatus();
+      Assert.areEqual(365, st.settings.retentionDays.intValue());
+      Assert.areEqual(45, st.settings.abandonedAfterMinutes.intValue());
+      Assert.isFalse(st.maintenance.scheduled);
+
+      Map<String, Object> values = containerValues(
+        new Map<String, Object>{
+          'retentionDays' => '90',
+          'abandonedAfterMinutes' => 30
+        }
+      );
+      Assert.areEqual(90, values.get('Generation_Retention_Days__c'));
+      Assert.areEqual(30, values.get('Abandoned_After_Minutes__c'));
+      values = containerValues(
+        new Map<String, Object>{
+          'retentionDays' => ' ',
+          'abandonedAfterMinutes' => null
+        }
+      );
+      Assert.isNull(
+        values.get('Generation_Retention_Days__c'),
+        'blank keeps everything'
+      );
+      Assert.areEqual(60, values.get('Abandoned_After_Minutes__c'));
+      Assert.areEqual(
+        365,
+        ((Decimal) containerValues(new Map<String, Object>())
+            .get('Generation_Retention_Days__c'))
+          .intValue(),
+        'kept when not given'
+      );
+      for (
+        Map<String, Object> bad : new List<Map<String, Object>>{
+          new Map<String, Object>{ 'retentionDays' => 0 },
+          new Map<String, Object>{ 'retentionDays' => 5000 },
+          new Map<String, Object>{ 'retentionDays' => 'soon' },
+          new Map<String, Object>{ 'abandonedAfterMinutes' => 2 }
+        }
+      ) {
+        try {
+          ODSetupController.buildContainer(ODSettings.get(), bad);
+          Assert.fail(bad + ' should be rejected');
+        } catch (ODException e) {
+          Assert.isTrue(String.isNotBlank(e.getMessage()));
+        }
+      }
+
+      Test.startTest();
+      ODSetupController.MaintenanceInfo m = ODSetupController.scheduleMaintenance();
+      Assert.isTrue(m.scheduled);
+      Assert.isNotNull(m.nextRun);
+      ODSetupController.scheduleMaintenance();
+      Assert.areEqual(
+        1,
+        [
+          SELECT COUNT()
+          FROM CronTrigger
+          WHERE CronJobDetail.Name = :ODMaintenanceJob.JOB_NAME
+        ],
+        'scheduled once'
+      );
+      Assert.isTrue(ODSetupController.getStatus().maintenance.scheduled);
+      System.abortJob(ODMaintenanceJob.scheduled().Id);
+      Test.stopTest();
+    }
+    System.runAs(ODTestFactory.basicUser()) {
+      try {
+        ODSetupController.scheduleMaintenance();
+        Assert.fail('users cannot delete generations');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('Admin'), e.getMessage());
+      }
+    }
+  }
+
+  private static Map<String, Object> containerValues(
+    Map<String, Object> changes
+  ) {
+    Metadata.DeployContainer c = ODSetupController.buildContainer(
+      ODSettings.get(),
+      changes
+    );
+    Map<String, Object> out = new Map<String, Object>();
+    for (
+      Metadata.CustomMetadataValue v : ((Metadata.CustomMetadata) c.getMetadata()[0])
+        .values
+    ) {
+      out.put(v.field, v.value);
+    }
+    return out;
+  }
 }

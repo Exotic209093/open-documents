@@ -124,6 +124,18 @@
         <apexClass>ODSetupController</apexClass>
         <enabled>true</enabled>
     </classAccesses>
+    <classAccesses>
+        <apexClass>ODRetryGenerationAction</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
+    <classAccesses>
+        <apexClass>ODGenerationSweeper</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
+    <classAccesses>
+        <apexClass>ODMaintenanceJob</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
     <customMetadataTypeAccesses>
         <enabled>true</enabled>
         <name>Document_Settings__mdt</name>
@@ -317,6 +329,16 @@
     <fieldPermissions>
         <editable>true</editable>
         <field>Document_Generation__c.Record_Count__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>true</editable>
+        <field>Document_Generation__c.Request_Json__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>true</editable>
+        <field>Document_Generation__c.Job_Id__c</field>
         <readable>true</readable>
     </fieldPermissions>
     <fieldPermissions>

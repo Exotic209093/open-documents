@@ -11,6 +11,7 @@ import saveSettings from "@salesforce/apex/ODSetupController.saveSettings";
 import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymentStatus";
 import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
+import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
 
 jest.mock(
   "@salesforce/apex/ODSetupController.getStatus",
@@ -47,6 +48,11 @@ jest.mock(
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
+jest.mock(
+  "@salesforce/apex/ODSetupController.scheduleMaintenance",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
 
 const STATUS = {
   adminCount: 1,
@@ -59,7 +65,9 @@ const STATUS = {
     warnOnNativeFallback: true,
     brandPrimaryColor: null,
     brandLogoUrl: null,
-    brandCompanyName: null
+    brandCompanyName: null,
+    retentionDays: null,
+    abandonedAfterMinutes: 60
   },
   branding: {
     primarycolor: "#0176d3",
@@ -67,7 +75,8 @@ const STATUS = {
     logourl: null,
     companyname: "Northwind Traders"
   },
-  emailDeliverability: true
+  emailDeliverability: true,
+  maintenance: { scheduled: false, nextRun: null, state: null }
 };
 
 const DONE_STATUS = {
@@ -76,7 +85,12 @@ const DONE_STATUS = {
   userCount: 5,
   templateCount: 6,
   hasSamples: true,
-  branding: { ...STATUS.branding, primarycolor: "#1b5e20" }
+  branding: { ...STATUS.branding, primarycolor: "#1b5e20" },
+  maintenance: {
+    scheduled: true,
+    nextRun: "2026-12-15T02:00:00.000Z",
+    state: "WAITING"
+  }
 };
 
 async function settle(times = 6) {
@@ -131,10 +145,11 @@ describe("c-od-setup-wizard", () => {
       "todo",
       "done",
       "todo",
-      "manual"
+      "manual",
+      "todo"
     ]);
     expect(items[2].iconName).toBe("utility:success");
-    expect($(el, ".od-setup-progress").textContent).toBe("1 of 4 done");
+    expect($(el, ".od-setup-progress").textContent).toBe("1 of 5 done");
     expect($(el, ".od-setup-step").dataset.step).toBe("permissions");
     expect($(el, ".od-access-summary").textContent).toBe(
       "1 admin and 0 users have Open Documents access."
@@ -144,7 +159,7 @@ describe("c-od-setup-wizard", () => {
   it("collapses when every step is done and expands on request", async () => {
     getStatus.mockResolvedValue(DONE_STATUS);
     const el = await mount();
-    expect($(el, ".od-setup-progress").textContent).toBe("4 of 4 done");
+    expect($(el, ".od-setup-progress").textContent).toBe("5 of 5 done");
     expect($(el, "lightning-vertical-navigation")).toBeNull();
     click(el, "lightning-button-icon.od-setup-toggle");
     await settle(1);
@@ -474,6 +489,116 @@ describe("c-od-setup-wizard", () => {
       );
       expect($(el, ".od-step-state").textContent).toBe("Check by hand");
       expect($(el, ".od-email-note").textContent).toContain("deliverability");
+    });
+  });
+
+  describe("generation log", () => {
+    it("shows the retention fields and that maintenance is not scheduled", async () => {
+      getStatus.mockResolvedValue({
+        ...STATUS,
+        settings: { ...STATUS.settings, retentionDays: 365 }
+      });
+      const el = await mount();
+      await goTo(el, "maintenance");
+      expect($(el, ".od-setup-step").dataset.step).toBe("maintenance");
+      expect($(el, "lightning-input.od-retention-days").value).toBe("365");
+      expect($(el, "lightning-input.od-abandoned-minutes").value).toBe("60");
+      expect($(el, ".od-maintenance-summary").textContent).toBe(
+        "Log maintenance is not scheduled."
+      );
+      expect($(el, ".od-maintenance-next")).toBeNull();
+      const button = $(el, "lightning-button.od-schedule-maintenance");
+      expect(button.label).toBe("Schedule daily");
+      expect(button.disabled).toBe(false);
+      expect($(el, ".od-step-state").textContent).toBe("Not done");
+    });
+
+    it("saves both fields, with blank retention meaning keep everything", async () => {
+      saveSettings.mockResolvedValue("0Af000000000003AAA");
+      getDeploymentStatus.mockResolvedValue("Succeeded");
+      const el = await mount();
+      await goTo(el, "maintenance");
+      setValue(el, "lightning-input.od-retention-days", " 90 ");
+      setValue(el, "lightning-input.od-abandoned-minutes", "30");
+      click(el, "lightning-button.od-save-log");
+      await settle(10);
+      expect(saveSettings).toHaveBeenCalledWith({
+        values: { retentionDays: 90, abandonedAfterMinutes: 30 }
+      });
+      expect($(el, "[data-deploy]").dataset.deploy).toBe("done");
+
+      saveSettings.mockClear();
+      setValue(el, "lightning-input.od-retention-days", "");
+      setValue(el, "lightning-input.od-abandoned-minutes", "");
+      click(el, "lightning-button.od-save-log");
+      await settle(10);
+      expect(saveSettings).toHaveBeenCalledWith({
+        values: { retentionDays: null, abandonedAfterMinutes: null }
+      });
+    });
+
+    it("checks the numbers before saving", async () => {
+      const el = await mount();
+      await goTo(el, "maintenance");
+      setValue(el, "lightning-input.od-retention-days", "0");
+      click(el, "lightning-button.od-save-log");
+      await settle(1);
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect($(el, "[data-deploy]").textContent).toContain("1 to 3,650 days");
+
+      setValue(el, "lightning-input.od-retention-days", "30");
+      setValue(el, "lightning-input.od-abandoned-minutes", "2.5");
+      click(el, "lightning-button.od-save-log");
+      await settle(1);
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect($(el, "[data-deploy]").textContent).toContain("5 to 10,080");
+    });
+
+    it("schedules the maintenance job and shows when it runs next", async () => {
+      scheduleMaintenance.mockResolvedValue({
+        scheduled: true,
+        nextRun: "2026-12-15T02:00:00.000Z",
+        state: "WAITING"
+      });
+      const el = await mount();
+      const toasts = [];
+      el.addEventListener("lightning__showtoast", (e) => toasts.push(e.detail));
+      await goTo(el, "maintenance");
+      click(el, "lightning-button.od-schedule-maintenance");
+      await settle();
+      expect(scheduleMaintenance).toHaveBeenCalled();
+      expect(toasts[0].variant).toBe("success");
+      expect($(el, ".od-maintenance-summary").textContent).toBe(
+        "Log maintenance is scheduled to run every day."
+      );
+      expect($(el, ".od-maintenance-next").value).toBe(
+        "2026-12-15T02:00:00.000Z"
+      );
+      const button = $(el, "lightning-button.od-schedule-maintenance");
+      expect(button.label).toBe("Scheduled");
+      expect(button.disabled).toBe(true);
+      expect($(el, ".od-step-state").textContent).toBe("Done");
+    });
+
+    it("reports a schedule that fails", async () => {
+      scheduleMaintenance.mockRejectedValue({
+        body: { message: "You need the Open Documents Admin permission set." }
+      });
+      const el = await mount();
+      const toasts = [];
+      el.addEventListener("lightning__showtoast", (e) => toasts.push(e.detail));
+      await goTo(el, "maintenance");
+      click(el, "lightning-button.od-schedule-maintenance");
+      await settle();
+      expect(toasts[0]).toEqual(
+        expect.objectContaining({
+          title: "Not scheduled",
+          variant: "error"
+        })
+      );
+      expect($(el, "lightning-button.od-schedule-maintenance").disabled).toBe(
+        false
+      );
     });
   });
 });

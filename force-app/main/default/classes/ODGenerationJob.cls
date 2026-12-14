@@ -10,6 +10,36 @@ public with sharing class ODGenerationJob implements Queueable, Database.AllowsC
     this.requests = requests;
   }
 
+  /** AsyncApexJob statuses of a job that has not finished. */
+  public static final Set<String> PENDING_STATUSES = new Set<String>{
+    'Holding',
+    'Queued',
+    'Preparing',
+    'Processing'
+  };
+
+  /**
+   * The jobs among `jobIds` that have not finished. Reads AsyncApexJob in system mode: only the
+   * status of jobs whose Ids the caller already holds (Document_Generation__c.Job_Id__c). Which
+   * jobs a user can see depends on their setup permissions, and taking a job the user can't see
+   * for finished would generate its documents twice.
+   */
+  public static Set<Id> pendingJobIds(Set<Id> jobIds) {
+    Set<Id> out = new Set<Id>();
+    if (jobIds == null || jobIds.isEmpty()) {
+      return out;
+    }
+    for (AsyncApexJob j : [
+      SELECT Id
+      FROM AsyncApexJob
+      WHERE Id IN :jobIds AND Status IN :PENDING_STATUSES
+      WITH SYSTEM_MODE
+    ]) {
+      out.add(j.Id);
+    }
+    return out;
+  }
+
   public void execute(QueueableContext ctx) {
     Set<Id> generationIds = new Set<Id>();
     for (ODGenerationService.Request r : requests) {

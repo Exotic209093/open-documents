@@ -7,6 +7,10 @@
     <label>Default</label>
     <protected>false</protected>
     <values>
+        <field>Abandoned_After_Minutes__c</field>
+        <value xsi:type="xsd:double">60</value>
+    </values>
+    <values>
         <field>Brand_Company_Name__c</field>
         <value xsi:nil="true" />
     </values>
@@ -16,6 +20,10 @@
     </values>
     <values>
         <field>Brand_Primary_Color__c</field>
+        <value xsi:nil="true" />
+    </values>
+    <values>
+        <field>Generation_Retention_Days__c</field>
         <value xsi:nil="true" />
     </values>
     <values>

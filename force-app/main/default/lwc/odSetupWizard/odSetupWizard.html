@@ -420,6 +420,102 @@
                 </p>
               </template>
             </template>
+
+            <!-- 6. Generation log -->
+            <template lwc:if={isMaintenance}>
+              <p class="slds-m-bottom_small">
+                Each generated document leaves a Document Generation record with
+                its status, timings and the addresses it was e-mailed to. The
+                daily maintenance job deletes records older than the retention
+                period, and marks generations that never finished as Failed.
+                Generated Files are never deleted.
+              </p>
+              <div class="slds-grid slds-wrap slds-gutters_x-small">
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                  <lightning-input
+                    class="od-retention-days"
+                    type="number"
+                    label="Keep generations for (days)"
+                    placeholder="Keep all"
+                    min="1"
+                    max="3650"
+                    step="1"
+                    field-level-help="Leave blank to keep every generation."
+                    data-field="retentionDays"
+                    value={logForm.retentionDays}
+                    onchange={handleLogField}
+                  ></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                  <lightning-input
+                    class="od-abandoned-minutes"
+                    type="number"
+                    label="Mark unfinished generations failed after (minutes)"
+                    placeholder="60"
+                    min="5"
+                    max="10080"
+                    step="1"
+                    field-level-help="Generations still Running, or Queued with no background job, this long after they started."
+                    data-field="abandonedAfterMinutes"
+                    value={logForm.abandonedAfterMinutes}
+                    onchange={handleLogField}
+                  ></lightning-input>
+                </div>
+              </div>
+              <div class="slds-m-top_small">
+                <lightning-button
+                  class="od-save-log"
+                  variant="brand"
+                  label="Save generation log settings"
+                  disabled={isSaving}
+                  onclick={handleSaveLog}
+                ></lightning-button>
+              </div>
+              <template lwc:if={logSaveState}>
+                <p
+                  class={logSaveState.className}
+                  role="status"
+                  data-deploy={logSaveState.state}
+                >
+                  {logSaveState.message}
+                </p>
+              </template>
+              <div
+                class="od-maintenance slds-box slds-box_x-small slds-m-top_small slds-grid slds-wrap slds-grid_vertical-align-center"
+              >
+                <div class="slds-col">
+                  <p class="od-maintenance-summary">{maintenanceSummary}</p>
+                  <template lwc:if={hasNextRun}>
+                    <p class="slds-text-body_small slds-text-color_weak">
+                      Next run:
+                      <lightning-formatted-date-time
+                        class="od-maintenance-next"
+                        value={maintenance.nextRun}
+                        year="numeric"
+                        month="short"
+                        day="numeric"
+                        hour="2-digit"
+                        minute="2-digit"
+                      ></lightning-formatted-date-time>
+                    </p>
+                  </template>
+                </div>
+                <lightning-button
+                  class="od-schedule-maintenance"
+                  label={scheduleLabel}
+                  icon-name="utility:clock"
+                  disabled={scheduleDisabled}
+                  onclick={handleScheduleMaintenance}
+                ></lightning-button>
+              </div>
+              <p
+                class="slds-text-body_small slds-text-color_weak slds-m-top_x-small"
+              >
+                The job runs at 02:00 every day as you, so it can only see and
+                delete what you can. To stop it, delete the scheduled job "Open
+                Documents log maintenance" in Setup, Scheduled Jobs.
+              </p>
+            </template>
           </div>
         </div>
       </template>

@@ -6,6 +6,7 @@ import assignPermissionSet from "@salesforce/apex/ODSetupController.assignPermis
 import saveSettings from "@salesforce/apex/ODSetupController.saveSettings";
 import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymentStatus";
 import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
+import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import { formatMs, now, objectLayoutsUrl, reduceError } from "c/odUtils";
 
@@ -26,8 +27,14 @@ const STEPS = [
   { name: "branding", label: "Branding" },
   { name: "rendering", label: "Rendering" },
   { name: "templates", label: "Templates" },
-  { name: "action", label: "Generate action" }
+  { name: "action", label: "Generate action" },
+  { name: "maintenance", label: "Generation log" }
 ];
+
+/** Limits for the generation log settings (ODSetupController.saveSettings checks them too). */
+export const RETENTION_MAX_DAYS = 3650;
+export const ABANDONED_MIN_MINUTES = 5;
+export const ABANDONED_MAX_MINUTES = 10080;
 
 const HEX = /^#[0-9a-f]{6}$/i;
 /** ODBranding's fallback colour; only compared against, never used for styling. */
@@ -35,7 +42,8 @@ const SLDS_DEFAULT_BRAND = "#0176d3";
 
 /**
  * Setup wizard on the Open Documents home page (docs/contracts.md, "Setup").
- * Five steps: permissions, branding, rendering, templates and the Generate action.
+ * Six steps: permissions, branding, rendering, templates, the Generate action and the
+ * generation log (retention and the scheduled maintenance job).
  * Each step shows done or not done from ODSetupController.getStatus.
  */
 export default class OdSetupWizard extends LightningElement {
@@ -73,6 +81,10 @@ export default class OdSetupWizard extends LightningElement {
 
   // samples
   installing = false;
+
+  // generation log
+  logForm = {};
+  scheduling = false;
 
   _searchTimer;
   _pollTimer;
@@ -123,6 +135,11 @@ export default class OdSetupWizard extends LightningElement {
       hostedEnabled: !!s.hostedEnabled,
       namedCredential: s.namedCredential || "",
       warnOnNativeFallback: !!s.warnOnNativeFallback
+    };
+    this.logForm = {
+      retentionDays: s.retentionDays == null ? "" : String(s.retentionDays),
+      abandonedAfterMinutes:
+        s.abandonedAfterMinutes == null ? "" : String(s.abandonedAfterMinutes)
     };
   }
 
@@ -370,6 +387,63 @@ export default class OdSetupWizard extends LightningElement {
     }
   }
 
+  // ---------- step 6: generation log ----------
+
+  handleLogField(event) {
+    const field = event.target.dataset.field;
+    this.logForm = { ...this.logForm, [field]: event.target.value };
+  }
+
+  handleSaveLog() {
+    const retention = String(this.logForm.retentionDays ?? "").trim();
+    const abandoned = String(this.logForm.abandonedAfterMinutes ?? "").trim();
+    const days = Number(retention);
+    const minutes = Number(abandoned);
+    let problem;
+    if (
+      retention &&
+      !(Number.isInteger(days) && days >= 1 && days <= RETENTION_MAX_DAYS)
+    ) {
+      problem = `Keep generations for 1 to ${RETENTION_MAX_DAYS.toLocaleString("en-US")} days, or leave it blank to keep them all.`;
+    } else if (
+      abandoned &&
+      !(
+        Number.isInteger(minutes) &&
+        minutes >= ABANDONED_MIN_MINUTES &&
+        minutes <= ABANDONED_MAX_MINUTES
+      )
+    ) {
+      problem = `Use ${ABANDONED_MIN_MINUTES} to ${ABANDONED_MAX_MINUTES.toLocaleString("en-US")} minutes, or leave it blank for 60.`;
+    }
+    if (problem) {
+      this.deployState = "error";
+      this.savingSection = "log";
+      this.deployMessage = problem;
+      return;
+    }
+    this.save("log", {
+      retentionDays: retention ? days : null,
+      abandonedAfterMinutes: abandoned ? minutes : null
+    });
+  }
+
+  async handleScheduleMaintenance() {
+    this.scheduling = true;
+    try {
+      const info = (await scheduleMaintenance()) || {};
+      this.status = { ...this.status, maintenance: info };
+      this.toast(
+        "Log maintenance scheduled",
+        "It runs every day as you, and tidies the generation log.",
+        "success"
+      );
+    } catch (error) {
+      this.toast("Not scheduled", reduceError(error), "error");
+    } finally {
+      this.scheduling = false;
+    }
+  }
+
   // ---------- step 4: templates ----------
 
   async handleInstallSamples() {
@@ -450,7 +524,8 @@ export default class OdSetupWizard extends LightningElement {
       permissions: c.admins > 0 && c.admins + c.users > 1,
       branding: !!b.source && b.source !== "default",
       rendering: !s.hostedEnabled || !!s.namedCredential,
-      templates: c.templates > 0 || !!(this.status && this.status.hasSamples)
+      templates: c.templates > 0 || !!(this.status && this.status.hasSamples),
+      maintenance: this.maintenance.scheduled
     };
     return STEPS.map((step) => ({
       ...step,
@@ -532,6 +607,10 @@ export default class OdSetupWizard extends LightningElement {
 
   get isAction() {
     return this.activeStep === "action";
+  }
+
+  get isMaintenance() {
+    return this.activeStep === "maintenance";
   }
 
   get hasStatus() {
@@ -661,6 +740,10 @@ export default class OdSetupWizard extends LightningElement {
     return this.savingSection === "rendering" ? this.deployView : null;
   }
 
+  get logSaveState() {
+    return this.savingSection === "log" ? this.deployView : null;
+  }
+
   get deployView() {
     if (!this.deployState) {
       return null;
@@ -695,5 +778,30 @@ export default class OdSetupWizard extends LightningElement {
     return this.status && this.status.emailDeliverability === false
       ? "E-mail deliverability is off in this org, so users can't e-mail documents yet. An admin can change it in Setup, Deliverability."
       : "";
+  }
+
+  // generation log view
+
+  get maintenance() {
+    const m = (this.status && this.status.maintenance) || {};
+    return { scheduled: !!m.scheduled, nextRun: m.nextRun || null };
+  }
+
+  get maintenanceSummary() {
+    return this.maintenance.scheduled
+      ? "Log maintenance is scheduled to run every day."
+      : "Log maintenance is not scheduled.";
+  }
+
+  get hasNextRun() {
+    return !!this.maintenance.nextRun;
+  }
+
+  get scheduleLabel() {
+    return this.maintenance.scheduled ? "Scheduled" : "Schedule daily";
+  }
+
+  get scheduleDisabled() {
+    return this.scheduling || this.maintenance.scheduled;
   }
 }
