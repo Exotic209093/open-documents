@@ -48,7 +48,7 @@ Supported tags (initial set):
 |                     | Native                                                                | In-browser                              | Hosted                                |
 | ------------------- | --------------------------------------------------------------------- | --------------------------------------- | ------------------------------------- |
 | Engine              | Salesforce PDF rendering (Visualforce `renderAs="pdf"`, `Blob.toPdf`) | WebAssembly module in a static resource | Stateless HTTP service in a container |
-| Triggers            | All                                                                   | Button and quick action only            | All                                   |
+| Triggers            | All                                                                   | Button, quick action and screen flow    | All                                   |
 | CSS support         | CSS 2.1: no flexbox, grid or modern fonts                             | Modern CSS                              | Modern CSS                            |
 | Data leaves the org | Never                                                                 | Never                                   | Merged HTML, over HTTPS, never stored |
 | Role                | Fallback                                                              | Default for user clicks                 | Optional, for automation              |
@@ -64,7 +64,7 @@ Supported tags (initial set):
 
 ### Selection order
 
-1. A user is present (button, quick action): **in-browser**.
+1. A user is present (button, quick action, screen flow): **in-browser**.
 2. No user (Flow, batch, API) and a hosted renderer is connected: **hosted**.
 3. Otherwise: **native**. If the template uses CSS the native renderer can't draw, the admin sees a warning.
 

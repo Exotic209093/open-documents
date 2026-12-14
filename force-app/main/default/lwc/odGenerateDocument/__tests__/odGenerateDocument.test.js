@@ -914,4 +914,152 @@ describe("c-od-generate-document", () => {
       expect($(el, "lightning-button.od-email")).not.toBeNull();
     });
   });
+
+  describe("presets and events (screen flows)", () => {
+    const PACK = { id: "a05000000000001AAA", name: "Onboarding pack" };
+
+    it("preselects a template by 15-character Id and hides the picker", async () => {
+      getTemplates.mockResolvedValue([TEMPLATE, TEMPLATE_2]);
+      const el = mount({ templateId: TEMPLATE_2.id.slice(0, 15) });
+      await settle();
+      expect(prepare).toHaveBeenCalledWith({
+        templateId: TEMPLATE_2.id,
+        recordId: RECORD_ID
+      });
+      expect($(el, "lightning-combobox.od-template-picker")).toBeNull();
+      expect($(el, ".od-preset-name").textContent).toBe("Invoice");
+      // Without autoGenerate the user still presses Generate.
+      expect(renderPdf).not.toHaveBeenCalled();
+      expect($(el, "lightning-button.od-generate").disabled).toBe(false);
+    });
+
+    it("preselects a pack by name, ignoring case", async () => {
+      getPacks.mockResolvedValue([PACK]);
+      preparePack.mockResolvedValue({
+        generationId: "a02000000000005AAA",
+        fileName: "Onboarding.pdf",
+        parts: [PREPARED.merge]
+      });
+      const el = mount({ templateName: "  ONBOARDING pack " });
+      await settle();
+      expect(preparePack).toHaveBeenCalledWith({
+        packId: PACK.id,
+        recordId: RECORD_ID
+      });
+      expect($(el, ".od-preset-name").textContent).toBe(
+        "Pack: Onboarding pack"
+      );
+    });
+
+    it("says so and fires failed when the preset matches nothing", async () => {
+      const failed = jest.fn();
+      getTemplates.mockResolvedValue([]);
+      const el = createElement("c-od-generate-document", {
+        is: OdGenerateDocument
+      });
+      el.addEventListener("failed", failed);
+      Object.assign(el, { recordId: RECORD_ID, templateName: "Contract" });
+      document.body.appendChild(el);
+      await settle();
+      expect(prepare).not.toHaveBeenCalled();
+      expect($(el, ".od-preset-error").textContent).toContain(
+        '"Contract" is not available for this record'
+      );
+      // The preset error replaces the empty state.
+      expect($(el, ".od-empty")).toBeNull();
+      expect(failed).toHaveBeenCalledTimes(1);
+      expect(failed.mock.calls[0][0].detail).toEqual({
+        message: expect.stringContaining("Contract"),
+        generationId: null
+      });
+    });
+
+    it("replaces the template's format with defaultFormat and hides the choice", async () => {
+      renderDocx.mockResolvedValue({
+        bytes: new Uint8Array([80, 75]),
+        ms: 9
+      });
+      const el = mount({ defaultFormat: "docx" });
+      await settle();
+      expect($(el, "lightning-radio-group.od-format")).toBeNull();
+      expect($(el, ".od-root").dataset.format).toBe("DOCX");
+      clickGenerate(el);
+      await settle();
+      expect(renderDocx).toHaveBeenCalled();
+      expect(complete.mock.calls[0][0].fileName).toBe("Quote-Acme.docx");
+    });
+
+    it("auto-generates once and fires generated with the file Ids", async () => {
+      const generated = jest.fn();
+      const el = createElement("c-od-generate-document", {
+        is: OdGenerateDocument
+      });
+      el.addEventListener("generated", generated);
+      Object.assign(el, {
+        recordId: RECORD_ID,
+        templateId: TEMPLATE.id,
+        autoGenerate: true
+      });
+      document.body.appendChild(el);
+      await settle();
+
+      expect(renderPdf).toHaveBeenCalledTimes(1);
+      expect(step(el, "save").dataset.status).toBe("done");
+      expect($(el, ".od-root").dataset.odState).toBe("done");
+      expect(generated).toHaveBeenCalledTimes(1);
+      expect(generated.mock.calls[0][0].detail).toEqual({
+        generationId: COMPLETE.generationId,
+        contentDocumentId: COMPLETE.contentDocumentId,
+        contentVersionId: COMPLETE.contentVersionId,
+        renderer: "In_Browser",
+        format: "PDF"
+      });
+
+      // "Generate again" prepares a fresh run but waits for the user.
+      $(el, "lightning-button.od-again").dispatchEvent(
+        new CustomEvent("click")
+      );
+      await settle();
+      expect(prepare).toHaveBeenCalledTimes(2);
+      expect(renderPdf).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports busy while merging and generating", async () => {
+      let finishPrepare;
+      prepare.mockReturnValue(
+        new Promise((resolve) => {
+          finishPrepare = resolve;
+        })
+      );
+      const el = mount();
+      await settle();
+      expect(el.busy).toBe(true);
+      finishPrepare(PREPARED);
+      await settle();
+      expect(el.busy).toBe(false);
+    });
+
+    it("fires failed when the merge fails", async () => {
+      const failed = jest.fn();
+      prepare.mockRejectedValue({ body: { message: "No access to Amount" } });
+      const el = createElement("c-od-generate-document", {
+        is: OdGenerateDocument
+      });
+      el.addEventListener("failed", failed);
+      el.recordId = RECORD_ID;
+      document.body.appendChild(el);
+      await settle();
+      expect(failed.mock.calls[0][0].detail.message).toBe(
+        "The record data could not be merged: No access to Amount"
+      );
+    });
+
+    it("keeps the record page layout unchanged", async () => {
+      const el = mount({ variant: "card" });
+      await settle();
+      expect($(el, ".slds-card__header")).not.toBeNull();
+      expect($(el, "lightning-combobox.od-template-picker")).not.toBeNull();
+      expect($(el, ".od-preset-name")).toBeNull();
+    });
+  });
 });

@@ -343,13 +343,42 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 
 ## Lightning web components
 
-| Component             | Target                             | Purpose                                                                                                               |
-| --------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `odDocify`            | Service module (no template)       | Loads the Docify WebAssembly engine and renders HTML to PDF / SVG pages. See below.                                   |
-| `odGenerateDocument`  | Record page, quick action (screen) | Pick template, preview first page, generate, save to Files, download; live step timings                               |
-| `odTemplateStudio`    | App page / tab                     | Template list, code + visual editor, field picker, settings, live preview, publish, versions (view, compare, restore) |
-| `odGenerationHistory` | Record page                        | Generated documents for the record with renderer and duration                                                         |
-| `odHome`              | App page (Open Documents home)     | Getting started, health checks, usage metrics, install sample templates                                               |
+| Component                | Target                                | Purpose                                                                                                                     |
+| ------------------------ | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `odDocify`               | Service module (no template)          | Loads the Docify WebAssembly engine and renders HTML to PDF / SVG pages. See below.                                         |
+| `odGenerateDocument`     | Record page, quick action (screen)    | Pick template, preview first page, generate, save to Files, download; live step timings                                     |
+| `odGenerateDocumentFlow` | Screen flow (`lightning__FlowScreen`) | Wraps `odGenerateDocument` for screen flows: preset template and format, auto-generate, file Ids as flow outputs. See below |
+| `odTemplateStudio`       | App page / tab                        | Template list, code + visual editor, field picker, settings, live preview, publish, versions (view, compare, restore)       |
+| `odGenerationHistory`    | Record page                           | Generated documents for the record with renderer and duration                                                               |
+| `odHome`                 | App page (Open Documents home)        | Getting started, health checks, usage metrics, install sample templates                                                     |
+
+### Screen flow component
+
+`odGenerateDocumentFlow` (label **Generate Document** in Flow Builder) renders `odGenerateDocument` with `variant="flow"`, so a screen flow keeps the in-browser engine, the native fallback and the [timing markup](#timing-markup-benchmark-contract) unchanged.
+
+| Property            | Flow role | Type    | Meaning                                                                                                                                         |
+| ------------------- | --------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recordId`          | input     | String  | Required. The record to merge                                                                                                                   |
+| `templateId`        | input     | String  | Optional. A `Document_Template__c` or pack Id. Preselects it and hides the picker. Wins over `templateName`                                     |
+| `templateName`      | input     | String  | Optional. Template or pack name, matched without regard to case among those `getTemplates` / `getPacks` return for the record (templates first) |
+| `format`            | input     | String  | Optional. `PDF` or `DOCX`. Replaces the template's output format and hides the format choice. Packs are always PDF                              |
+| `autoGenerate`      | input     | Boolean | Optional. Generates as soon as the template is ready, once per screen, without the user pressing Generate                                       |
+| `contentDocumentId` | output    | String  | The saved File                                                                                                                                  |
+| `contentVersionId`  | output    | String  | The saved file version                                                                                                                          |
+| `generationId`      | output    | String  | The `Document_Generation__c` row. On failure, the failed row when one exists                                                                    |
+| `success`           | output    | Boolean | `true` once a file is saved; `false` after a failure (templates not loaded, preset template not available, merge, render or save failed)        |
+| `errorMessage`      | output    | String  | Readable reason when `success` is false; blank on success                                                                                       |
+
+Outputs change through `FlowAttributeChangeEvent` (from `lightning/flowSupport`), fired for every output whenever a run ends. A failure clears `contentDocumentId` and `contentVersionId`. "Generate again" and "Try again" overwrite the outputs with the new outcome. `validate()` blocks Next and Finish while a document is being merged or generated, so the flow can't leave mid-save. A blank `recordId` shows an error and sets `success` false.
+
+Public API that `odGenerateDocument` adds for this (unused on record pages and quick actions):
+
+- `@api variant`: `card` (record page), blank (quick action) or `flow` (no heading, no Close button, no card chrome).
+- `@api templateId`, `@api templateName`: preselect as above. When the preset matches nothing, the picker is hidden and `.od-preset-error` says so.
+- `@api defaultFormat`: `PDF` or `DOCX`, as `format` above.
+- `@api autoGenerate`: as above.
+- `@api get busy()`: `true` while merging or generating.
+- Events (not bubbling): `generated` with `detail` `{ generationId, contentDocumentId, contentVersionId, renderer, format }`, and `failed` with `detail` `{ message, generationId }`.
 
 ### Timing markup (benchmark contract)
 

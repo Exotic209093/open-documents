@@ -15,7 +15,7 @@
         Generate Document
       </h2>
     </template>
-    <template lwc:else>
+    <template lwc:elseif={showHeader}>
       <div class="slds-card__header slds-grid">
         <header class="slds-media slds-media_center slds-has-flexi-truncate">
           <div class="slds-media__figure">
@@ -70,17 +70,28 @@
         </div>
       </template>
 
+      <template lwc:if={presetError}>
+        <div class="od-preset-error slds-text-color_error" role="alert">
+          {presetError}
+        </div>
+      </template>
+
       <template lwc:if={hasTemplates}>
-        <lightning-combobox
-          class="od-template-picker"
-          name="template"
-          label={pickerLabel}
-          placeholder={pickerPlaceholder}
-          options={templateOptions}
-          value={selectedTemplateId}
-          onchange={handleTemplateChange}
-          disabled={running}
-        ></lightning-combobox>
+        <template lwc:if={showPicker}>
+          <lightning-combobox
+            class="od-template-picker"
+            name="template"
+            label={pickerLabel}
+            placeholder={pickerPlaceholder}
+            options={templateOptions}
+            value={selectedTemplateId}
+            onchange={handleTemplateChange}
+            disabled={running}
+          ></lightning-combobox>
+        </template>
+        <template lwc:elseif={presetLabel}>
+          <p class="od-preset-name slds-text-heading_small">{presetLabel}</p>
+        </template>
         <template lwc:if={selectedDescription}>
           <p
             class="slds-text-body_small slds-text-color_weak slds-m-top_xx-small"

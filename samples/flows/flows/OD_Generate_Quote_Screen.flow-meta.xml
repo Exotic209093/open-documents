@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Flow xmlns="http://soap.sforce.com/2006/04/metadata">
+    <apiVersion>68.0</apiVersion>
+    <constants>
+        <description
+    >Name of the Open Documents template to generate. Opportunity Quote is one of the sample templates.</description>
+        <name>TemplateName</name>
+        <dataType>String</dataType>
+        <value>
+            <stringValue>Opportunity Quote</stringValue>
+        </value>
+    </constants>
+    <description
+  >Open Documents sample: a screen flow on Opportunity. The first screen generates the quote in the user's browser with the Generate Document screen component; the second shows the saved File Id. See docs/admin-guide.md.</description>
+    <environments>Default</environments>
+    <interviewLabel
+  >OD Generate Quote Screen {!$Flow.CurrentDateTime}</interviewLabel>
+    <label>OD Generate Quote Screen</label>
+    <processMetadataValues>
+        <name>BuilderType</name>
+        <value>
+            <stringValue>LightningFlowBuilder</stringValue>
+        </value>
+    </processMetadataValues>
+    <processMetadataValues>
+        <name>CanvasMode</name>
+        <value>
+            <stringValue>AUTO_LAYOUT_CANVAS</stringValue>
+        </value>
+    </processMetadataValues>
+    <processMetadataValues>
+        <name>OriginBuilderType</name>
+        <value>
+            <stringValue>LightningFlowBuilder</stringValue>
+        </value>
+    </processMetadataValues>
+    <processType>Flow</processType>
+    <screens>
+        <description
+    >Generates the quote in the browser as soon as the screen opens. Next is blocked while the file is being saved.</description>
+        <name>Generate_Screen</name>
+        <label>Generate Quote</label>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <allowBack>false</allowBack>
+        <allowFinish>true</allowFinish>
+        <allowPause>false</allowPause>
+        <connector>
+            <targetReference>Result_Screen</targetReference>
+        </connector>
+        <fields>
+            <name>Generate_Quote</name>
+            <extensionName>c:odGenerateDocumentFlow</extensionName>
+            <fieldType>ComponentInstance</fieldType>
+            <inputParameters>
+                <name>recordId</name>
+                <value>
+                    <elementReference>recordId</elementReference>
+                </value>
+            </inputParameters>
+            <inputParameters>
+                <name>templateName</name>
+                <value>
+                    <elementReference>TemplateName</elementReference>
+                </value>
+            </inputParameters>
+            <inputParameters>
+                <name>autoGenerate</name>
+                <value>
+                    <booleanValue>true</booleanValue>
+                </value>
+            </inputParameters>
+            <inputsOnNextNavToAssocScrn
+      >UseStoredValues</inputsOnNextNavToAssocScrn>
+            <isRequired>true</isRequired>
+            <storeOutputAutomatically>true</storeOutputAutomatically>
+        </fields>
+        <showFooter>true</showFooter>
+        <showHeader>true</showHeader>
+    </screens>
+    <screens>
+        <description
+    >Shows what the Generate Document component returned, for later flow elements to use.</description>
+        <name>Result_Screen</name>
+        <label>Quote Generated</label>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <allowBack>false</allowBack>
+        <allowFinish>true</allowFinish>
+        <allowPause>false</allowPause>
+        <fields>
+            <name>Result_Text</name>
+            <fieldText
+      >&lt;p&gt;Success: {!Generate_Quote.success}&lt;/p&gt;&lt;p&gt;File Id: {!Generate_Quote.contentDocumentId}&lt;/p&gt;&lt;p&gt;File version Id: {!Generate_Quote.contentVersionId}&lt;/p&gt;&lt;p&gt;Generation Id: {!Generate_Quote.generationId}&lt;/p&gt;&lt;p&gt;Error: {!Generate_Quote.errorMessage}&lt;/p&gt;</fieldText>
+            <fieldType>DisplayText</fieldType>
+        </fields>
+        <showFooter>true</showFooter>
+        <showHeader>true</showHeader>
+    </screens>
+    <start>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <connector>
+            <targetReference>Generate_Screen</targetReference>
+        </connector>
+    </start>
+    <status>Draft</status>
+    <variables>
+        <description
+    >The opportunity. Set automatically when the flow runs from a record page, a quick action or a button.</description>
+        <name>recordId</name>
+        <dataType>String</dataType>
+        <isCollection>false</isCollection>
+        <isInput>true</isInput>
+        <isOutput>false</isOutput>
+    </variables>
+</Flow>
