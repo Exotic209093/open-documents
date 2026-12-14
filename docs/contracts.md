@@ -425,3 +425,21 @@ Server-side generation takes an optional `locale` and `language` per request: `O
 ## Permissions
 
 Every new Apex class used by the UI or automation is added to both permission sets. Every new field gets FLS in both permission sets (read for User, edit for Admin unless the field is system-managed).
+
+`npm run check:permissions` (`scripts/check-permissions.mjs`, part of `npm run verify`) enforces this from the source metadata, without an org:
+
+- Every non-test Apex class is in `Open_Documents_Admin`, and in `Open_Documents_User` unless it is admin-only.
+- Every custom field that can take FLS is readable in both sets. Required fields, master-detail fields, and fields of custom metadata types and custom settings cannot take FLS and are skipped.
+- Every custom object (not custom metadata or settings) is readable in both sets, and every custom metadata type is granted in both.
+- Every Visualforce page is in both sets unless it is admin-only. Every custom tab is Visible in Admin, and Visible or Available in User unless it is admin-only (then User must not show it).
+- Neither set names a class, field, object, page, tab, metadata type, custom permission or app that does not exist, a test class, or a field that cannot take FLS. No entry appears twice.
+
+The admin-only allowlists are constants at the top of the script. A class, page or tab on one of them must not be granted to User:
+
+| Allowlist            | Entries                                                                            | Why                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `ADMIN_ONLY_CLASSES` | `ODNativeCompat`, `ODSampleInstaller`, `ODSetupController`, `ODTemplateController` | Template Studio (and its native renderer warnings), the setup wizard and sample install |
+| `ADMIN_ONLY_PAGES`   | none                                                                               | The upload bridge serves every user                                                     |
+| `ADMIN_ONLY_TABS`    | `OD_Template_Studio`                                                               | Template Studio                                                                         |
+
+Add a component to an allowlist only when users never reach it, and say why in the comment beside it.
