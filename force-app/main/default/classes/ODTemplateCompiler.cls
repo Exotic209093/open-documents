@@ -92,7 +92,9 @@ public with sharing class ODTemplateCompiler {
     'brand',
     'today',
     'now',
-    'record'
+    'record',
+    'locale',
+    'language'
   };
   private static final Set<String> LOOP_VARS = new Set<String>{
     'index',
@@ -814,7 +816,7 @@ public with sharing class ODTemplateCompiler {
           throw new ParseException(
             'Unknown variable ' +
               w +
-              '. Use $Org, $User, $Brand, $Record, $Today or $Now.'
+              '. Use $Org, $User, $Brand, $Record, $Today, $Now, $Locale or $Language.'
           );
         }
         e.pathType = PATH_GLOBAL;

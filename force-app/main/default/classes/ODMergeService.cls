@@ -208,6 +208,20 @@ public with sharing class ODMergeService {
     Map<String, String> plainTexts,
     Map<String, String> htmlTexts
   ) {
+    return mergeShared(srcs, recordIds, plainTexts, htmlTexts, null);
+  }
+
+  /**
+   * As above, formatting dates, numbers, currency and percentages for `locale` and setting
+   * {{$Locale}} and {{$Language}} from it. Null means the running user's locale.
+   */
+  public static Shared mergeShared(
+    List<Source> srcs,
+    List<Id> recordIds,
+    Map<String, String> plainTexts,
+    Map<String, String> htmlTexts,
+    ODLocale locale
+  ) {
     Integer cpu0 = Limits.getCpuTime();
     Long t0 = System.currentTimeMillis();
     if (srcs == null || srcs.isEmpty()) {
@@ -282,10 +296,12 @@ public with sharing class ODMergeService {
     Integer setupCpu = Limits.getCpuTime() - cpu0;
     Integer share = n * parts;
 
-    Map<String, Object> globals = ODMergeEngine.defaultGlobals(used);
+    Map<String, Object> globals = ODMergeEngine.defaultGlobals(used, locale);
     ODMergeEngine.Options htmlOpts = new ODMergeEngine.Options();
     ODMergeEngine.Options plainOpts = new ODMergeEngine.Options();
     plainOpts.escape = false;
+    htmlOpts.locale = locale;
+    plainOpts.locale = locale;
     for (Compiled c : compiled) {
       c.head = documentHead(c.src, c.body);
     }

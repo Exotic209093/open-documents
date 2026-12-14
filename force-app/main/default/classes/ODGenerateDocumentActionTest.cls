@@ -110,4 +110,33 @@ private class ODGenerateDocumentActionTest {
       );
     }
   }
+
+  @IsTest
+  static void passesLocaleAndLanguage() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Locale Co', AnnualRevenue = 1234);
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Locale Letter',
+        'Account',
+        '<p>{{number AnnualRevenue 2}}</p>'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerateDocumentAction.Input ok = new ODGenerateDocumentAction.Input();
+      ok.templateId = t.Id;
+      ok.recordId = a.Id;
+      ok.locale = 'de_DE';
+      ok.language = 'de';
+      ODGenerateDocumentAction.Input bad = new ODGenerateDocumentAction.Input();
+      bad.templateId = t.Id;
+      bad.recordId = a.Id;
+      bad.locale = 'not a locale';
+      List<ODGenerateDocumentAction.Output> outs = ODGenerateDocumentAction.generate(
+        new List<ODGenerateDocumentAction.Input>{ ok, bad }
+      );
+      Assert.isTrue(outs[0].success, outs[0].message);
+      Assert.isFalse(outs[1].success);
+      Assert.isTrue(outs[1].message.contains('is not valid'), outs[1].message);
+    }
+  }
 }

@@ -177,6 +177,23 @@ OpportunityLineItems)) 2}}
 | `{{$Brand.PrimaryColor}}`, `{{$Brand.TextColor}}`, `{{$Brand.LogoUrl}}`, `{{$Brand.CompanyName}}`                | Your branding (see the admin guide). Use in styles: `style="color: {{$Brand.PrimaryColor}}"`.  |
 | `{{$Record.Id}}`, `{{$Record.Url}}`                                                                              | The record's Id and its full link in Salesforce.                                               |
 | `{{$Today}}`, `{{$Now}}`                                                                                         | Today's date, and the current date and time. Use with `date`: `{{date $Today "d MMMM yyyy"}}`. |
+| `{{$Locale}}`, `{{$Language}}`                                                                                   | The document's locale (`de_DE`) and language (`de`). See below.                                |
+
+### Language and locale
+
+A Flow, an agent or the REST API can ask for a document in another locale and language than yours (the Generate Document action's **Locale** and **Language** inputs, or `locale` and `language` in the REST body). The locale changes how dates, numbers, currency and percentages print: with `de_DE`, `{{date CloseDate "d MMMM yyyy"}}` gives `9 März 2026`, `{{number Quantity 2}}` gives `1.234,50` and `{{currency Amount "EUR"}}` gives `1.234,50 €`. Without one, everything prints in your locale, as before.
+
+To change the template's own text by language, test `$Language` (always lower case):
+
+```
+<h1>
+  {{#if (eq $Language "de")}}Angebot
+  {{else if (eq $Language "fr")}}Devis
+  {{else}}Quote{{/if}}
+</h1>
+```
+
+`$Language` is the requested language, or the locale's language (`de` for `de_DE`), or yours when neither is given. Keep every language in one template, so it is previewed, versioned and published together.
 
 ### Comments
 

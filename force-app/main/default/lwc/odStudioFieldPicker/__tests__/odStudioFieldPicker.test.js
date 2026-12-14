@@ -247,6 +247,8 @@ describe("c-od-studio-field-picker", () => {
       "$Brand.CompanyName",
       "$Today",
       "$Now",
+      "$Locale",
+      "(eq $Language ",
       'class="od-page"',
       'class="od-pages"',
       'class="od-header"',

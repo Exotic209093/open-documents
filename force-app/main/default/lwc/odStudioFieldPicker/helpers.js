@@ -87,7 +87,12 @@ export const HELPER_GROUPS = [
       { label: "Brand logo URL", text: "{{$Brand.LogoUrl}}" },
       { label: "Brand company name", text: "{{$Brand.CompanyName}}" },
       { label: "Today", text: "{{date $Today}}" },
-      { label: "Now", text: '{{date $Now "d MMM yyyy HH:mm"}}' }
+      { label: "Now", text: '{{date $Now "d MMM yyyy HH:mm"}}' },
+      { label: "Locale", text: "{{$Locale}}" },
+      {
+        label: "Text by language",
+        text: '{{#if (eq $Language "de")}}Angebot{{else}}Quote{{/if}}'
+      }
     ]
   },
   {

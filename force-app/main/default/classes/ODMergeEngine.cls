@@ -80,6 +80,8 @@ public with sharing class ODMergeEngine {
   public class Options {
     public Boolean escape = true;
     public String defaultCurrency;
+    /** Requested locale; null (or one without formats) formats in the running user's locale. */
+    public ODLocale locale;
   }
 
   /** Pre-escaped markup produced by helpers such as image and qr. */
@@ -144,13 +146,30 @@ public with sharing class ODMergeEngine {
   }
 
   /**
-   * Values for the $ variables the template uses: $Org, $User, $Brand, $Today, $Now.
-   * Only the ones in `used` are loaded (each costs at most one query).
+   * Values for the $ variables the template uses: $Org, $User, $Brand, $Today, $Now, $Locale,
+   * $Language. Only the ones in `used` are loaded (each costs at most one query).
    */
   public static Map<String, Object> defaultGlobals(Set<String> used) {
+    return defaultGlobals(used, null);
+  }
+
+  /** As defaultGlobals(used), with $Locale and $Language from the request's locale when given. */
+  public static Map<String, Object> defaultGlobals(
+    Set<String> used,
+    ODLocale locale
+  ) {
     Map<String, Object> g = new Map<String, Object>();
     if (used == null || used.isEmpty()) {
       return g;
+    }
+    if (used.contains('locale')) {
+      g.put('locale', locale == null ? ODLocale.userLocale() : locale.code);
+    }
+    if (used.contains('language')) {
+      g.put(
+        'language',
+        locale == null ? ODLocale.userLanguage() : locale.language
+      );
     }
     if (used.contains('today')) {
       g.put('today', Date.today());
@@ -342,6 +361,23 @@ public with sharing class ODMergeEngine {
     return fixed(d, scale, decimalSeparator());
   }
 
+  /** Fixed decimals in the given locale; null formats in the user's locale. */
+  public static String formatFixed(Decimal d, Integer scale, ODLocale loc) {
+    return hasFormats(loc) ? loc.fixed(d, scale) : formatFixed(d, scale);
+  }
+
+  /** A number like Decimal.format() (at most 3 decimals) in the given locale. */
+  public static String formatNumber(Decimal d, ODLocale loc) {
+    if (hasFormats(loc)) {
+      return loc.number(d);
+    }
+    return d == null ? '' : d.format();
+  }
+
+  private static Boolean hasFormats(ODLocale loc) {
+    return loc != null && loc.formats;
+  }
+
   // Hot path: one Decimal.format() call, then pad the decimals that format() drops.
   private static String fixed(Decimal d, Integer scale, String sep) {
     if (d == null) {
@@ -376,27 +412,40 @@ public with sharing class ODMergeEngine {
   }
 
   public static String formatCurrency(Decimal d, String isoCode) {
+    return formatCurrency(d, isoCode, null);
+  }
+
+  /** Currency in the given locale; null formats in the user's locale. */
+  public static String formatCurrency(Decimal d, String isoCode, ODLocale loc) {
     return currencyText(
       d,
       String.isBlank(isoCode) ? UserInfo.getDefaultCurrency() : isoCode,
-      decimalSeparator()
+      decimalSeparator(),
+      hasFormats(loc) ? loc : null
     );
   }
 
-  private static String currencyText(Decimal d, String isoCode, String sep) {
+  // loc null: the user's locale (separator `sep`); otherwise the locale's layout.
+  private static String currencyText(
+    Decimal d,
+    String isoCode,
+    String sep,
+    ODLocale loc
+  ) {
     if (d == null) {
       return '';
     }
     String iso = isoCode.toUpperCase();
-    String num = fixed(
-      d.abs(),
-      ZERO_DECIMAL_CURRENCIES.contains(iso) ? 0 : 2,
-      sep
-    );
+    Integer places = ZERO_DECIMAL_CURRENCIES.contains(iso) ? 0 : 2;
+    String num = loc == null
+      ? fixed(d.abs(), places, sep)
+      : loc.fixed(d.abs(), places);
     String sym = CURRENCY_SYMBOLS.get(iso);
     String s;
     if (sym == null) {
       s = iso + ' ' + num;
+    } else if (loc != null) {
+      s = loc.placeSymbol(num, sym);
     } else if (sep == ',') {
       s = num + ' ' + sym.trim();
     } else {
@@ -406,17 +455,47 @@ public with sharing class ODMergeEngine {
   }
 
   public static String formatPercent(Decimal d, Integer scale) {
-    return percentText(d, scale, decimalSeparator());
+    return formatPercent(d, scale, null);
   }
 
-  private static String percentText(Decimal d, Integer scale, String sep) {
+  /** Percent in the given locale; null formats in the user's locale. */
+  public static String formatPercent(Decimal d, Integer scale, ODLocale loc) {
+    return percentText(
+      d,
+      scale,
+      decimalSeparator(),
+      hasFormats(loc) ? loc : null
+    );
+  }
+
+  private static String percentText(
+    Decimal d,
+    Integer scale,
+    String sep,
+    ODLocale loc
+  ) {
     if (d == null) {
       return '';
+    }
+    if (loc != null) {
+      return (scale == null ? loc.number(d) : loc.fixed(d, scale)) + '%';
     }
     return (scale == null ? d.format() : fixed(d, scale, sep)) + '%';
   }
 
   public static String formatDate(Object v, String pattern) {
+    return formatDate(v, pattern, null);
+  }
+
+  /** Date or datetime in the given locale; null formats in the user's locale. */
+  public static String formatDate(Object v, String pattern, ODLocale loc) {
+    if (hasFormats(loc)) {
+      if (v instanceof String) {
+        Object parsed = parseDateString((String) v);
+        return parsed == null ? (String) v : loc.formatDate(parsed, pattern);
+      }
+      return loc.formatDate(v, pattern);
+    }
     if (v == null) {
       return '';
     }
@@ -530,10 +609,13 @@ public with sharing class ODMergeEngine {
     String sep;
     String defaultCurrency;
     Map<String, Map<Object, String>> dateCache = new Map<String, Map<Object, String>>();
+    // Requested locale with its own formats; null formats in the running user's locale.
+    ODLocale loc;
 
     Renderer(Map<String, Object> globals, Options opts) {
       this.globals = globals;
       this.opts = opts;
+      this.loc = hasFormats(opts.locale) ? opts.locale : null;
       this.sep = decimalSeparator();
       this.defaultCurrency = String.isBlank(opts.defaultCurrency)
         ? UserInfo.getDefaultCurrency()
@@ -549,7 +631,7 @@ public with sharing class ODMergeEngine {
       }
       String s = byValue.get(v);
       if (s == null) {
-        s = formatDate(v, pattern);
+        s = formatDate(v, pattern, loc);
         byValue.put(v, s);
       }
       return s;
@@ -754,10 +836,15 @@ public with sharing class ODMergeEngine {
           e.cachedKind = ODQueryPlanner.fieldKind(lastType, lastField);
         }
         if (e.cachedKind == 'currency') {
-          return currencyText(toDecimal(v), currencyFor(lastContainer, f), sep);
+          return currencyText(
+            toDecimal(v),
+            currencyFor(lastContainer, f),
+            sep,
+            loc
+          );
         }
         if (e.cachedKind == 'percent') {
-          return percentText(toDecimal(v), null, sep);
+          return percentText(toDecimal(v), null, sep, loc);
         }
       }
       return toText(v);
@@ -791,16 +878,16 @@ public with sharing class ODMergeEngine {
         return (String) v;
       }
       if (v instanceof Decimal) {
-        return ((Decimal) v).format();
+        return loc == null ? ((Decimal) v).format() : loc.number((Decimal) v);
       }
       if (v instanceof Integer || v instanceof Long || v instanceof Double) {
-        return toDecimal(v).format();
+        return loc == null ? toDecimal(v).format() : loc.number(toDecimal(v));
       }
       if (v instanceof Date) {
-        return ((Date) v).format();
+        return loc == null ? ((Date) v).format() : dateText(v, null);
       }
       if (v instanceof Datetime) {
-        return ((Datetime) v).format();
+        return loc == null ? ((Datetime) v).format() : dateText(v, null);
       }
       if (v instanceof SafeHtml) {
         return ((SafeHtml) v).html;
@@ -874,7 +961,7 @@ public with sharing class ODMergeEngine {
             return v == null ? '' : dateText(v, pattern);
           } catch (Exception ex) {
             warnings.add('Date pattern "' + pattern + '" is not valid.');
-            return formatDate(v, null);
+            return formatDate(v, null, loc);
           }
         }
         when 11 {
@@ -883,6 +970,11 @@ public with sharing class ODMergeEngine {
             return '';
           }
           Decimal places = a.size() > 1 ? toDecimal(eval(a[1], f)) : null;
+          if (loc != null) {
+            return places == null
+              ? loc.number(d)
+              : loc.fixed(d, places.intValue());
+          }
           return places == null ? d.format() : fixed(d, places.intValue(), sep);
         }
         when 12 {
@@ -897,13 +989,19 @@ public with sharing class ODMergeEngine {
           return currencyText(
             d,
             String.isBlank(iso) ? defaultCurrency : iso,
-            sep
+            sep,
+            loc
           );
         }
         when 13 {
           Decimal d = toDecimal(eval(a[0], f));
           Decimal places = a.size() > 1 ? toDecimal(eval(a[1], f)) : null;
-          return percentText(d, places == null ? null : places.intValue(), sep);
+          return percentText(
+            d,
+            places == null ? null : places.intValue(),
+            sep,
+            loc
+          );
         }
         when 14 {
           Object listVal = eval(a[0], f);
