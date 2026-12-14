@@ -202,6 +202,8 @@ Most competitors render on a server (Conga, PDF Butler, SmartCOMM, Salesforce's 
 4. Hosted path: with `Hosted_Renderer_Enabled__c` on, record the callout count (1 per document) and the request body size (the merged HTML). Pass: only the configured Named Credential host receives anything, and nothing is written back to the hosted service's disk (a statement we can only back with the renderer's own tests).
 5. Competitor trial: repeat step 1 against a trial of each product, from a record page, and list hosts and bytes sent. Where the merge is server-side, capture it from Salesforce's side with the debug log's callout lines, since the browser will not see it.
 
+Steps 1 to 3 are scripted: `node scripts/bench/bench-network.mjs --org <alias>` (see [scripts/bench/README.md](../scripts/bench/README.md)).
+
 ## Results
 
 The **Open Documents** column holds measured results. Cells say so where something is not measured yet. Competitor figures are the best published number found (see the sections above for sources and tags).
@@ -218,7 +220,7 @@ The **Open Documents** column holds measured results. Cells say so where somethi
 | Max line items               | One document, both renderers | Composer 8: 5,000 per report [V S3 excerpt]                                          | 5,000 or more                            | **5,000 tested**: 359 pages, 2.45 MB PDF, 3.6 s click-to-PDF in the browser (render 664 ms; Apex merge 4.5 s CPU of the 10 s limit)                                      | 13 Dec 2026, scratch org                                     | Cap is a setting (`Max_Child_Rows__c`, default 5,000). This test found and fixed a bug that silently cut child lists at 999 rows           |
 | Max document size            | In-browser                   | Composer 8: 40 MB aggregate output [V S3 excerpt]                                    | 40 MB or more                            | **4.47 MB tested** through the upload bridge (695-page pack, saved in 3.1 s); 2.45 MB through `complete`                                                                 | 13 Dec 2026, scratch org                                     | The REST multipart insert the bridge uses accepts up to 2 GB                                                                               |
 | Engine download size         | Cold cache, on first use     | Only Salesforce's Omnistudio client-side generation renders in the browser; size n/p | 5 MB or less; 0 on warm loads            | **4.77 MB** zipped (engine 4.32 MB + fonts 0.46 MB); warm loads come from the browser cache                                                                              | 13 Dec 2026                                                  | Engine start: 300–750 ms cold, 180–260 ms warm (WebAssembly compile)                                                                       |
-| Data that leaves the org     | In-browser and native        | S-Docs and Salesforce: none. Others: vendor cloud                                    | 0 bytes to non-Salesforce hosts          | **0 bytes by design**                                                                                                                                                    | Code review, 13 Dec 2026                                     | Neither path makes a callout. Not yet confirmed with a network capture                                                                     |
+| Data that leaves the org     | In-browser and native        | S-Docs and Salesforce: none. Others: vendor cloud                                    | 0 bytes to non-Salesforce hosts          | **0 bytes, measured**: no request to a non-Salesforce host, no record data outside the org's own hosts (1, 150 and 1,000-line quotes); native: 0 callouts                | 14 Dec 2026, fresh scratch org, commit 6239c97               | `scripts/bench/bench-network.mjs`, about 200 requests per run. See [detail](#data-that-leaves-the-org-14-december-2026)                    |
 | Data that leaves the org     | Hosted renderer (opt-in)     | PDF Butler: merged data, in memory. Conga, SmartCOMM: vendor cloud                   | Merged HTML only, 1 callout per document | Merged HTML only, 1 callout per document (by design)                                                                                                                     | Code review                                                  | Not deployed                                                                                                                               |
 
 ### Measured detail (13 December 2026)
@@ -244,6 +246,29 @@ Native renderer, server-side end to end (merge, render, save the File, log the g
 | 1,000 lines | 2.34 s    | 1,865 ms | 237,055   | 10      |
 
 The native renderer is CSS 2.1 only, so the same template looks plainer than in the browser; the browser engine is the default whenever a user is present.
+
+### Data that leaves the org (14 December 2026)
+
+`scripts/bench/bench-network.mjs`, fresh Developer edition scratch org (API 68.0) with the package source at commit 6239c97, demo data and the sample templates, headless Chromium 160 on Windows 11 with an empty cache. The browser context recorded every request from opening the record page to 5 s after the document was saved (about 200 per run; requests made while logging in are not recorded because they carry the session token). The script also searched the URL and body of every request for the record's data: its Id (15 and 18 characters), Name, and line item names and descriptions.
+
+| Host (pattern)                          | Class              | What it served                                                                       | Record data found |
+| --------------------------------------- | ------------------ | ------------------------------------------------------------------------------------ | ----------------- |
+| `<org>.scratch.lightning.force.com`     | The org            | Lightning page, Apex calls (`prepare`, `complete`), static resources (engine, fonts) | Yes (expected)    |
+| `<org>.scratch.my.salesforce.com`       | The org            | Session and API                                                                      | No                |
+| `<org>.scratch.file.force.com`          | The org            | File content                                                                         | No                |
+| `<org>.scratch.my.salesforce-setup.com` | The org            | One request, no body                                                                 | No                |
+| `b.static.lightning.force.com`          | Salesforce, shared | Lightning framework code (`auraCmpDef`), the same for every org                      | No                |
+| Any other host                          | Not Salesforce     | Nothing: 0 requests                                                                  | n/a               |
+
+| Quote       | Pages | Requests (page + generate) | Sent to the org while generating | Sent to the shared Salesforce host | Sent elsewhere | Native callouts (`Limits` / log) |
+| ----------- | ----- | -------------------------- | -------------------------------- | ---------------------------------- | -------------- | -------------------------------- |
+| 1 line      | 1     | 203                        | 550 KB                           | 90 KB (framework requests only)    | **0**          | **0 / 0**                        |
+| 150 lines   | 12    | 201                        | 210 KB                           | 88 KB (framework requests only)    | **0**          | **0 / 0**                        |
+| 1,000 lines | 74    | 201                        | 1,292 KB                         | 90 KB (framework requests only)    | **0**          | **0 / 0**                        |
+
+Bytes sent include request headers. The record data the detector found in requests to the org's own host (about 60 requests per run) shows it would have found a leak elsewhere. Lightning loads framework code from the shared host lazily, so whether it falls in the generate window varies between runs. Native path: `ODGenerateController.generateNative` saved the File with `Limits.getCallouts()` at 0 and the log's cumulative limit usage at "Number of callouts: 0 out of 100".
+
+Not covered by these runs: PDFs over 3 MB (the upload bridge, a Visualforce page on the org's own `--c` Visualforce host), Word output, and packs. The hosted renderer row is unchanged.
 
 ## Salesforce limits that bound these numbers
 

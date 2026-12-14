@@ -51,6 +51,22 @@ The output holds `summary.clickToDoneMs` (click on Generate to the finished stat
 
 The selector contract the script relies on is in the header of `bench-browser.mjs` and in [docs/contracts.md](../../docs/contracts.md) ("Timing markup (benchmark contract)"). If the component markup changes, change both.
 
+## Data that leaves the org (network capture)
+
+`bench-network.mjs` checks metric 7: that no record data leaves the org on the default paths. It needs the same Playwright setup as the browser benchmark, an active `Opportunity Quote` template and the demo data.
+
+```sh
+node scripts/bench/bench-network.mjs --org od-bench --record-name "[OD Demo] Quote 25 lines" > network-25.json
+node scripts/bench/bench-network.mjs --org od-bench --path native     # native path only, no browser
+```
+
+- **In-browser:** a fresh browser context (empty cache) records every request from opening the record page to `--settle-ms` (default 5 s) after the document is saved, with its host, bytes sent and received, and whether its URL or body holds the record's data (Id, Name, line item names and descriptions). Requests made while logging in are not recorded, because they carry the session token.
+- **Native:** runs `bench-network-native.apex`, which calls `ODGenerateController.generateNative` and reads `Limits.getCallouts()`; the script also reads "Number of callouts" from the debug log's cumulative limit usage.
+
+Hosts are classed as `org` (its My Domain label is in the host), `salesforce` (shared Salesforce hosts such as `b.static.lightning.force.com`) or `other`, and printed as patterns (`<org>.my.salesforce.com`), so the output names no org. `pass` is true only when there is no request to an `other` host, no record data on any host but the org's own, the in-browser document was saved, and the native transaction made 0 callouts; the exit code is 1 otherwise. `recordDataSeenOnOrgHosts` above 0 shows the detector works (the org's own requests carry the record).
+
+The host rules live in `network-hosts.mjs`; their tests run with `node --test "scripts/bench/test/*.test.mjs"`.
+
 ## Measuring the other benchmarks
 
 `docs/benchmarks.md` lists the exact method for each metric, including the ones these scripts do not cover (time to first document, bulk throughput, engine download size).
