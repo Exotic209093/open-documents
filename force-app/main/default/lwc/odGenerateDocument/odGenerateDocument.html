@@ -9,6 +9,8 @@
     data-bytes={bytesAttr}
     data-save-path={savePathAttr}
     data-content-version={contentVersionAttr}
+    data-engine={engineState}
+    data-engine-ms={engineMsAttr}
   >
     <template lwc:if={isAction}>
       <h2 class="slds-text-heading_medium slds-hyphenate slds-p-bottom_small">
@@ -86,6 +88,8 @@
             options={templateOptions}
             value={selectedTemplateId}
             onchange={handleTemplateChange}
+            onpointerenter={handleIntent}
+            onfocusin={handleIntent}
             disabled={running}
           ></lightning-combobox>
         </template>
@@ -129,8 +133,20 @@
         </div>
       </template>
 
-      <div class={previewSectionClass}>
+      <div class={previewSectionClass} onpointerenter={handleIntent}>
         <p class="slds-text-title slds-m-bottom_xx-small">{previewSummary}</p>
+        <template lwc:if={isPreviewDeferred}>
+          <div class="od-preview-deferred slds-p-around_small slds-box">
+            <lightning-button
+              class="od-show-preview"
+              variant="base"
+              label="Show preview"
+              icon-name="utility:preview"
+              onclick={handleIntent}
+              onfocusin={handleIntent}
+            ></lightning-button>
+          </div>
+        </template>
         <template lwc:if={isPreviewLoading}>
           <div class="od-preview-wait slds-is-relative">
             <lightning-spinner
@@ -305,6 +321,31 @@
               </p>
             </div>
           </div>
+          <template lwc:if={hasLocalFile}>
+            <template lwc:if={isSaving}>
+              <p
+                class="od-saving slds-m-top_x-small slds-text-body_small slds-text-color_weak"
+              >
+                Saving to Salesforce Files…
+              </p>
+            </template>
+            <div class="slds-m-top_small slds-button-group-row">
+              <template lwc:if={canOpenLocal}>
+                <a
+                  class="od-open-local slds-button slds-button_neutral"
+                  href={result.localUrl}
+                  target="_blank"
+                  >Open</a
+                >
+              </template>
+              <a
+                class="od-download-local slds-button slds-button_neutral slds-m-left_x-small"
+                href={result.localUrl}
+                download={result.fileName}
+                >Download</a
+              >
+            </div>
+          </template>
           <template lwc:if={hasFile}>
             <div class="slds-m-top_small slds-button-group-row">
               <lightning-button
@@ -365,6 +406,8 @@
           icon-name="utility:download"
           disabled={generateDisabled}
           onclick={handleGenerate}
+          onpointerenter={handleIntent}
+          onfocusin={handleIntent}
         ></lightning-button>
       </template>
     </div>

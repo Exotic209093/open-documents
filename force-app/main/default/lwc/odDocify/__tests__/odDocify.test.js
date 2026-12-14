@@ -107,6 +107,7 @@ import {
   extractChrome,
   loadEngine,
   engineInfo,
+  engineStarted,
   renderPdf,
   renderPngPages,
   renderSvgPages,
@@ -178,11 +179,39 @@ describe("c-od-docify", () => {
     expect(parts.css).toBe("");
   });
 
-  it("loads the engine once and reports load time", async () => {
-    await Promise.all([loadEngine(), loadEngine()]);
+  it("loads the engine once, fetching fonts alongside it, and reports load time", async () => {
+    expect(engineStarted()).toBe(false);
+    let finishCompile;
+    init.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCompile = resolve;
+        })
+    );
+    const loading = Promise.all([loadEngine(), loadEngine()]);
+    expect(engineStarted()).toBe(true);
+    // Let the engine download finish; compiling is still running.
+    for (let i = 0; i < 5; i++) {
+      // eslint-disable-next-line no-await-in-loop
+      await Promise.resolve();
+    }
+    const urls = global.fetch.mock.calls.map(([url]) => String(url));
+    expect(urls.some((u) => u.endsWith("/docify_wasm_bg.wasm"))).toBe(true);
+    // The fonts are already downloading while the engine compiles.
+    expect(urls.filter((u) => u.endsWith(".ttf"))).toHaveLength(3);
+    expect(engineInfo().loaded).toBe(false);
+    finishCompile();
+    await loading;
     expect(init).toHaveBeenCalledTimes(1);
-    expect(engineInfo().loaded).toBe(true);
-    expect(typeof engineInfo().loadMs).toBe("number");
+    const info = engineInfo();
+    expect(info.loaded).toBe(true);
+    expect(typeof info.loadMs).toBe("number");
+    expect(typeof info.fetchMs).toBe("number");
+    expect(typeof info.compileMs).toBe("number");
+    expect(info.error).toBeNull();
+    // Later callers share the loaded engine.
+    await loadEngine();
+    expect(init).toHaveBeenCalledTimes(1);
   });
 
   it("renders a PDF with page options, CSS, chrome, images and QR assets", async () => {

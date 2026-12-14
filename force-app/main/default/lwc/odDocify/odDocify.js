@@ -29,6 +29,8 @@ let enginePromise;
 const state = {
   loaded: false,
   loadMs: null,
+  fetchMs: null,
+  compileMs: null,
   error: null,
   fonts: null,
   version: "docify"
@@ -46,26 +48,43 @@ async function fetchBytes(url) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-async function loadFonts() {
-  // Fonts are optional: the engine has built-in Outfit, Liberation Serif and Liberation Mono.
-  // These add bold weights and a wide-coverage fallback (accents, Greek, Cyrillic, Arabic, …).
+/**
+ * Downloads the font files. Never rejects: fonts are optional, since the engine has built-in
+ * Outfit, Liberation Serif and Liberation Mono. These add bold weights and a wide-coverage
+ * fallback (accents, Greek, Cyrillic, Arabic, …).
+ * @returns {Promise<Object<string, Uint8Array|null>>}
+ */
+async function fetchFontBytes() {
   const files = {
     // Registering any Outfit face replaces the built-in default family, so register both weights.
     outfitRegular: "Outfit-Regular.ttf",
     outfitBold: "Outfit-Bold.ttf",
     dejaVu: "DejaVuSans.ttf"
   };
-  const fonts = {};
+  const bytes = {};
   await Promise.all(
     Object.entries(files).map(async ([key, file]) => {
       try {
-        fonts[key] = new WasmFont(await fetchBytes(`${FONTS_URL}/${file}`));
+        bytes[key] = await fetchBytes(`${FONTS_URL}/${file}`);
       } catch {
         // A missing font only lowers fidelity; the engine falls back to its built-in faces.
-        fonts[key] = null;
+        bytes[key] = null;
       }
     })
   );
+  return bytes;
+}
+
+/** Turns downloaded font bytes into engine fonts. Needs the engine to be initialised. */
+function toFonts(bytes) {
+  const fonts = {};
+  Object.entries(bytes).forEach(([key, data]) => {
+    try {
+      fonts[key] = data ? new WasmFont(data) : null;
+    } catch {
+      fonts[key] = null;
+    }
+  });
   return fonts;
 }
 
@@ -100,20 +119,33 @@ export function needsCjkFonts(html) {
 }
 
 /**
- * Loads the engine. Idempotent: every caller shares one load per page.
- * @returns {Promise<{loaded: boolean, loadMs: number, version: string}>}
+ * Loads the engine. Idempotent: every caller shares one load per page, and the compiled module is
+ * kept for the rest of the page session. Callers start it on a signal of intent (see
+ * odGenerateDocument), never on page load, so pages that never generate download nothing.
+ * @returns {Promise<{loaded: boolean, loadMs: number, fetchMs: number, compileMs: number, version: string}>}
  */
 export function loadEngine() {
   if (!enginePromise) {
     const started = now();
+    // The fonts download while the engine downloads and compiles; only turning them into engine
+    // fonts has to wait for the engine.
+    const fontBytes = fetchFontBytes();
     // Files inside a zip static resource are not served as application/wasm, so streaming
     // compilation is unavailable: fetch the bytes and compile them directly.
-    enginePromise = fetchBytes(`${ENGINE_URL}/docify_wasm_bg.wasm`)
-      .then((bytes) => init({ module_or_path: bytes }))
-      .then(() => loadFonts())
-      .then((fonts) => {
-        state.fonts = fonts;
+    const engine = fetchBytes(`${ENGINE_URL}/docify_wasm_bg.wasm`).then(
+      (bytes) => {
+        const fetched = now();
+        state.fetchMs = Math.round(fetched - started);
+        return init({ module_or_path: bytes }).then(() => {
+          state.compileMs = Math.round(now() - fetched);
+        });
+      }
+    );
+    enginePromise = Promise.all([engine, fontBytes])
+      .then(([, bytes]) => {
+        state.fonts = toFonts(bytes);
         state.loaded = true;
+        state.error = null;
         state.loadMs = Math.round(now() - started);
         return engineInfo();
       })
@@ -126,14 +158,26 @@ export function loadEngine() {
   return enginePromise;
 }
 
-/** @returns {{loaded: boolean, loadMs: number|null, version: string, error: string|null}} */
+/**
+ * loadMs: start of loadEngine() to ready (engine and fonts). fetchMs: downloading the engine.
+ * compileMs: compiling and instantiating it.
+ * @returns {{loaded: boolean, loadMs: number|null, fetchMs: number|null, compileMs: number|null,
+ *   version: string, error: string|null}}
+ */
 export function engineInfo() {
   return {
     loaded: state.loaded,
     loadMs: state.loadMs,
+    fetchMs: state.fetchMs,
+    compileMs: state.compileMs,
     version: state.version,
     error: state.error
   };
+}
+
+/** True once loadEngine() has been called on this page (whether or not it has finished). */
+export function engineStarted() {
+  return !!enginePromise || state.loaded;
 }
 
 function pageOptions(opts = {}) {
