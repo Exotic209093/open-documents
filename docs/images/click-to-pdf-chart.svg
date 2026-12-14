@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="270" viewBox="0 0 800 270" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">Click to saved PDF, in seconds (lower is better)</title>
+  <desc id="d">Open Documents, measured: 0.98 seconds for a 1-page quote and 1.41 seconds for a 12-page quote (150 lines), median of 5 runs. Conga Composer: 10 to 20 seconds for a proposal, from a reviewer report, not a vendor figure.</desc>
+  <style>
+    .surface { fill: #ffffff; stroke: #d8dde6; }
+    .ink { fill: #191919; }
+    .ink2 { fill: #666666; }
+    .grid { stroke: #e3e3e3; stroke-width: 1; }
+    .axis { stroke: #b0b0b0; stroke-width: 1; }
+    .ours { fill: #257de0; }
+    .theirs { fill: #9c9c9c; }
+    @media (prefers-color-scheme: dark) {
+      .surface { fill: #191919; stroke: #3a3a3a; }
+      .ink { fill: #efefef; }
+      .ink2 { fill: #9c9c9c; }
+      .grid { stroke: #333333; }
+      .axis { stroke: #555555; }
+      .ours { fill: #338ced; }
+      .theirs { fill: #6f6f6f; }
+    }
+  </style>
+  <rect class="surface" x="0.5" y="0.5" width="799" height="269" rx="8"/>
+  <text class="ink" x="24" y="36" font-size="16" font-weight="600">Click to saved PDF, seconds (lower is better)</text>
+
+  <!-- plot: x = 260 + s * 25 (0 to 20 s) -->
+  <g class="grid">
+    <line x1="385" y1="58" x2="385" y2="196"/>
+    <line x1="510" y1="58" x2="510" y2="196"/>
+    <line x1="635" y1="58" x2="635" y2="196"/>
+    <line x1="760" y1="58" x2="760" y2="196"/>
+  </g>
+  <line class="axis" x1="260" y1="58" x2="260" y2="196"/>
+  <g class="ink2" font-size="12" text-anchor="middle">
+    <text x="260" y="214">0</text>
+    <text x="385" y="214">5</text>
+    <text x="510" y="214">10</text>
+    <text x="635" y="214">15</text>
+    <text x="760" y="214">20 s</text>
+  </g>
+
+  <!-- Open Documents, 1-page quote: 0.98 s -->
+  <text class="ink" x="24" y="83" font-size="13">Open Documents, 1-page quote</text>
+  <path class="ours" d="M260 70 h20.5 a4 4 0 0 1 4 4 v12 a4 4 0 0 1 -4 4 h-20.5 z"/>
+  <text class="ink" x="292" y="85" font-size="13" font-weight="600">0.98 s</text>
+
+  <!-- Open Documents, 12-page quote: 1.41 s -->
+  <text class="ink" x="24" y="125" font-size="13">Open Documents, 12-page quote</text>
+  <path class="ours" d="M260 112 h31.25 a4 4 0 0 1 4 4 v12 a4 4 0 0 1 -4 4 h-31.25 z"/>
+  <text class="ink" x="303" y="127" font-size="13" font-weight="600">1.41 s</text>
+
+  <!-- Conga Composer, reviewer report: 10 to 20 s, drawn as a range -->
+  <text class="ink" x="24" y="167" font-size="13">Conga Composer, a proposal</text>
+  <rect class="theirs" x="510" y="152" width="250" height="24" rx="4"/>
+  <text class="ink" x="635" y="169" font-size="13" font-weight="600" text-anchor="middle">10 to 20 s (reviewer report)</text>
+
+  <g class="ink2" font-size="11.5">
+    <text x="24" y="240">Open Documents: measured 13 Dec 2026 in a Developer sandbox, in-browser renderer, median of 5 runs (docs/benchmarks.md).</text>
+    <text x="24" y="256">Conga: community-reported figure [C S12] read 12 Dec 2026, not a vendor figure (docs/competitors.md).</text>
+  </g>
+</svg>
