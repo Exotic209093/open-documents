@@ -124,12 +124,22 @@ public with sharing class ODGenerateController {
 
   @AuraEnabled(cacheable=true)
   public static List<TemplateOption> getTemplates(Id recordId) {
+    return recordId == null
+      ? new List<TemplateOption>()
+      : getTemplatesForObject(String.valueOf(recordId.getSObjectType()));
+  }
+
+  /** The templates getTemplates returns for a record of this object (the list view button). */
+  @AuraEnabled(cacheable=true)
+  public static List<TemplateOption> getTemplatesForObject(
+    String objectApiName
+  ) {
     try {
-      if (recordId == null) {
+      if (String.isBlank(objectApiName)) {
         return new List<TemplateOption>();
       }
       ODTemplateAccess.checkCanGenerate();
-      String objectName = String.valueOf(recordId.getSObjectType());
+      String objectName = objectApiName.trim();
       List<TemplateOption> out = new List<TemplateOption>();
       for (Document_Template__c t : [
         SELECT
@@ -886,6 +896,309 @@ public with sharing class ODGenerateController {
     }
   }
 
+  // ------------------------------------------------------------------ list view (batch)
+
+  /** Most records startBatch takes in one request (the Generate Documents list button). */
+  public static final Integer MAX_BATCH_RECORDS = 2000;
+  private static final Integer MAX_BATCH_FAILURES = 100;
+  private static final Set<String> FINISHED_JOB_STATUSES = new Set<String>{
+    'Completed',
+    'Failed',
+    'Aborted'
+  };
+
+  public class BatchProgress {
+    /** AsyncApexJob.Status, or null when the job is not the running user's. */
+    @AuraEnabled
+    public String jobStatus;
+    /** AsyncApexJob.ExtendedStatus (the first error of a failed chunk). */
+    @AuraEnabled
+    public String jobError;
+    @AuraEnabled
+    public Integer total = 0;
+    @AuraEnabled
+    public Integer succeeded = 0;
+    @AuraEnabled
+    public Integer failed = 0;
+    /** Queued or Running generations, and records with no generation yet. */
+    @AuraEnabled
+    public Integer queued = 0;
+    @AuraEnabled
+    public Boolean finished = false;
+    @AuraEnabled
+    public List<BatchFailure> failures = new List<BatchFailure>();
+  }
+
+  public class BatchFailure {
+    /** Null when the record has no generation (the batch chunk failed before logging one). */
+    @AuraEnabled
+    public Id generationId;
+    @AuraEnabled
+    public String generationName;
+    @AuraEnabled
+    public Id recordId;
+    @AuraEnabled
+    public String recordName;
+    @AuraEnabled
+    public String error;
+  }
+
+  /**
+   * Starts ODBatchGenerate for the records selected in a list view and returns the AsyncApexJob Id.
+   * Applies the template checks of prepare, plus object access; sharing is checked per record
+   * during the run (user mode), where a record the user can't read becomes a Failed generation.
+   */
+  @AuraEnabled
+  public static Id startBatch(Id templateId, List<Id> recordIds) {
+    try {
+      List<Id> ids = distinctIds(recordIds);
+      if (ids.isEmpty()) {
+        throw new ODException('Select at least one record.');
+      }
+      checkBatchSize(ids.size());
+      Document_Template__c t = activeTemplate(templateId);
+      if (t.Active__c != true) {
+        throw new ODException('Template "' + t.Name + '" is not active.');
+      }
+      Schema.SObjectType type = ids[0].getSObjectType();
+      for (Id rid : ids) {
+        String recordType = String.valueOf(rid.getSObjectType());
+        if (!recordType.equalsIgnoreCase(t.Root_Object__c)) {
+          throw new ODException(
+            'Template "' +
+              t.Name +
+              '" is for ' +
+              t.Root_Object__c +
+              ' records, not ' +
+              recordType +
+              '.'
+          );
+        }
+      }
+      Schema.DescribeSObjectResult d = type.getDescribe(
+        SObjectDescribeOptions.DEFERRED
+      );
+      if (!d.isAccessible()) {
+        throw new ODException(
+          'You don\'t have access to ' + d.getLabelPlural() + '.'
+        );
+      }
+      if (!Schema.SObjectType.Document_Generation__c.isCreateable()) {
+        throw new ODException(
+          'You don\'t have permission to generate documents. Ask your admin for the Open Documents User permission set.'
+        );
+      }
+      try {
+        return ODBatchGenerate.run(t.Id, ids, ODBatchGenerate.DEFAULT_SCOPE);
+      } catch (AsyncException e) {
+        throw new ODException(
+          'Salesforce could not start the background job: ' + e.getMessage()
+        );
+      }
+    } catch (Exception e) {
+      throw auraError(e);
+    }
+  }
+
+  /**
+   * Progress of a startBatch job: the latest generation per record among those the running user
+   * created for the template since the job started (all read in user mode).
+   */
+  @AuraEnabled
+  public static BatchProgress getBatchProgress(
+    Id jobId,
+    Id templateId,
+    List<Id> recordIds
+  ) {
+    try {
+      List<Id> ids = distinctIds(recordIds);
+      checkBatchSize(ids.size());
+      BatchProgress p = new BatchProgress();
+      p.total = ids.size();
+      AsyncApexJob job = ownJob(jobId);
+      Datetime since = Datetime.newInstanceGmt(1970, 1, 1);
+      if (job != null) {
+        p.jobStatus = job.Status;
+        p.jobError = job.ExtendedStatus;
+        since = job.CreatedDate;
+      }
+      Set<String> wanted = new Set<String>();
+      for (Id rid : ids) {
+        wanted.add(String.valueOf(rid));
+      }
+      Map<String, Document_Generation__c> latest = new Map<String, Document_Generation__c>();
+      if (!wanted.isEmpty() && templateId != null) {
+        Id me = UserInfo.getUserId();
+        for (Document_Generation__c g : [
+          SELECT Id, Name, Record_Id__c, Status__c, Error__c
+          FROM Document_Generation__c
+          WHERE
+            Record_Id__c IN :wanted
+            AND Template_Version__r.Template__c = :templateId
+            AND Pack__c = NULL
+            AND CreatedById = :me
+            AND CreatedDate >= :since
+          WITH USER_MODE
+          ORDER BY CreatedDate ASC, Name ASC
+          LIMIT 10000
+        ]) {
+          latest.put(g.Record_Id__c, g);
+        }
+      }
+      Integer pending = 0;
+      List<Id> missing = new List<Id>();
+      for (Id rid : ids) {
+        Document_Generation__c g = latest.get(String.valueOf(rid));
+        if (g == null) {
+          missing.add(rid);
+        } else if (g.Status__c == ODGenerationService.STATUS_SUCCEEDED) {
+          p.succeeded++;
+        } else if (
+          g.Status__c == ODGenerationService.STATUS_FAILED ||
+          g.Status__c == ODGenerationService.STATUS_CANCELLED
+        ) {
+          p.failed++;
+          addFailure(p, g.Id, g.Name, rid, g.Error__c);
+        } else {
+          pending++;
+        }
+      }
+      Boolean jobDone = job == null
+        ? missing.isEmpty()
+        : FINISHED_JOB_STATUSES.contains(job.Status);
+      p.finished = jobDone && pending == 0;
+      if (p.finished) {
+        String reason = String.isBlank(p.jobError)
+          ? 'No document was generated.'
+          : p.jobError;
+        for (Id rid : missing) {
+          p.failed++;
+          addFailure(p, null, null, rid, reason);
+        }
+      } else {
+        p.queued = pending + missing.size();
+      }
+      nameFailures(p.failures);
+      return p;
+    } catch (Exception e) {
+      throw auraError(e);
+    }
+  }
+
+  private static void checkBatchSize(Integer size) {
+    if (size > MAX_BATCH_RECORDS) {
+      throw new ODException(
+        'Select at most ' +
+          MAX_BATCH_RECORDS.format() +
+          ' records at a time. You selected ' +
+          size.format() +
+          '.'
+      );
+    }
+  }
+
+  /** The Ids without blanks and repeats, in their first order. */
+  private static List<Id> distinctIds(List<Id> ids) {
+    List<Id> out = new List<Id>();
+    Set<Id> seen = new Set<Id>();
+    if (ids != null) {
+      for (Id i : ids) {
+        if (i != null && seen.add(i)) {
+          out.add(i);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** The running user's own job, or null (someone else's job, or AsyncApexJob is not readable). */
+  private static AsyncApexJob ownJob(Id jobId) {
+    if (jobId == null) {
+      return null;
+    }
+    Id me = UserInfo.getUserId();
+    try {
+      List<AsyncApexJob> jobs = [
+        SELECT Id, Status, ExtendedStatus, CreatedDate
+        FROM AsyncApexJob
+        WHERE Id = :jobId AND CreatedById = :me
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      return jobs.isEmpty() ? null : jobs[0];
+    } catch (QueryException e) {
+      return null;
+    }
+  }
+
+  private static void addFailure(
+    BatchProgress p,
+    Id generationId,
+    String generationName,
+    Id recordId,
+    String error
+  ) {
+    if (p.failures.size() >= MAX_BATCH_FAILURES) {
+      return;
+    }
+    BatchFailure f = new BatchFailure();
+    f.generationId = generationId;
+    f.generationName = generationName;
+    f.recordId = recordId;
+    f.error = String.isBlank(error) ? 'Unknown error' : error.left(1000);
+    p.failures.add(f);
+  }
+
+  /** Fills recordName from the object's name field, where the user can read it. */
+  private static void nameFailures(List<BatchFailure> failures) {
+    if (failures.isEmpty()) {
+      return;
+    }
+    Schema.SObjectType type = failures[0].recordId.getSObjectType();
+    Set<Id> ids = new Set<Id>();
+    for (BatchFailure f : failures) {
+      if (f.recordId.getSObjectType() == type) {
+        ids.add(f.recordId);
+      }
+    }
+    String nameField;
+    for (
+      Schema.SObjectField sf : type.getDescribe(SObjectDescribeOptions.DEFERRED)
+        .fields.getMap()
+        .values()
+    ) {
+      Schema.DescribeFieldResult fd = sf.getDescribe();
+      if (fd.isNameField()) {
+        nameField = fd.isAccessible() ? fd.getName() : null;
+        break;
+      }
+    }
+    if (nameField == null) {
+      return;
+    }
+    Map<Id, String> names = new Map<Id, String>();
+    try {
+      for (
+        SObject row : Database.queryWithBinds(
+          'SELECT Id, ' +
+            nameField +
+            ' FROM ' +
+            String.valueOf(type) +
+            ' WHERE Id IN :ids',
+          new Map<String, Object>{ 'ids' => ids },
+          AccessLevel.USER_MODE
+        )
+      ) {
+        names.put(row.Id, String.valueOf(row.get(nameField)));
+      }
+    } catch (Exception e) {
+      return;
+    }
+    for (BatchFailure f : failures) {
+      f.recordName = names.get(f.recordId);
+    }
+  }
+
   // ------------------------------------------------------------------ helpers
 
   /** Nearest-rank percentile of a sorted list. */
@@ -899,7 +1212,13 @@ public with sharing class ODGenerateController {
   private static Document_Template__c activeTemplate(Id templateId) {
     ODTemplateAccess.checkCanGenerate();
     List<Document_Template__c> ts = [
-      SELECT Id, Name, Active__c, Active_Version__c, Required_Permission__c
+      SELECT
+        Id,
+        Name,
+        Active__c,
+        Active_Version__c,
+        Required_Permission__c,
+        Root_Object__c
       FROM Document_Template__c
       WHERE Id = :templateId
       WITH USER_MODE

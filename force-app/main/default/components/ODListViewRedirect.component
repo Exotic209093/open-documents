@@ -1,0 +1,54 @@
+<apex:component>
+  <apex:attribute
+    name="targetUrl"
+    type="String"
+    description="Where to send the user (odBulkGenerate), or blank."
+  />
+  <apex:attribute
+    name="message"
+    type="String"
+    description="Why there is nothing to open."
+  />
+  <apex:attribute
+    name="listUrl"
+    type="String"
+    description="The list view to go back to."
+  />
+  <apex:attribute
+    name="recordCount"
+    type="Integer"
+    description="Number of selected records."
+  />
+  <apex:slds />
+  <div class="slds-scope">
+    <div class="slds-p-around_medium">
+      <apex:outputPanel layout="block" rendered="{!NOT(ISBLANK(message))}">
+        <div
+          class="slds-notify slds-notify_alert slds-alert_warning"
+          role="alert"
+        >
+          <h2>{!message}</h2>
+        </div>
+        <p class="slds-m-top_medium">
+          <a href="{!listUrl}" target="_top">Back to the list</a>
+        </p>
+      </apex:outputPanel>
+      <apex:outputPanel layout="block" rendered="{!NOT(ISBLANK(targetUrl))}">
+        <p>Opening Generate Documents for {!recordCount} records.</p>
+        <p class="slds-m-top_small">
+          <a href="{!targetUrl}" target="_top">Continue</a>
+        </p>
+        <script>
+          (function () {
+            var url = "{!JSENCODE(targetUrl)}";
+            if (window.sforce && window.sforce.one) {
+              window.sforce.one.navigateToURL(url, true);
+            } else {
+              window.top.location.href = url;
+            }
+          })();
+        </script>
+      </apex:outputPanel>
+    </div>
+  </div>
+</apex:component>

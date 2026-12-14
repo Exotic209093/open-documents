@@ -28,9 +28,9 @@ sf package install --package 04t… --wait 30 --target-org <your-org> --no-promp
 Installation takes about a minute. The package is about 5.5 MB of metadata (most of it the render engine). It adds these things:
 
 - Three custom objects (`Document_Template__c`, `Document_Template_Version__c`, `Document_Generation__c`), plus packs (`Document_Pack__c`, `Document_Pack_Item__c`) where your version includes them, and a custom metadata type (`Document_Settings__mdt`).
-- Apex classes starting with `OD`, Lightning web components starting with `od`, static resources starting with `od`, and one Visualforce page (`ODUploadBridge`).
+- Apex classes starting with `OD`, Lightning web components starting with `od`, static resources starting with `od`, Visualforce pages starting with `OD` (`ODUploadBridge` and the `ODListViewGenerate<Object>` pages behind the list button) and one Visualforce component (`ODListViewRedirect`).
 - A Lightning app, **Open Documents**, with tabs for Home, Template Studio, Document Templates and Document Generations.
-- Record pages and a **Generate Document** quick action for Account, Contact, Opportunity and Case.
+- Record pages, a **Generate Document** quick action and a **Generate Documents** list button for Account, Contact, Opportunity and Case.
 - Two permission sets.
 
 ## Permission sets
@@ -103,6 +103,17 @@ For any other object (including custom objects), create the action yourself:
 3. **Label**: Generate Document. Save, then add it to the layout as above.
 
 Templates are tied to one root object. A template made for Opportunity only appears on Opportunity records.
+
+### The list view button (many records at once)
+
+The package also includes a **Generate Documents** list button for Account, Contact, Opportunity and Case. Users select records in a list view, pick a template and generate one document per record in the background (see the [user guide](user-guide.md#generate-documents-for-many-records)). Add it to the object's list views:
+
+1. Setup, **Object Manager**, pick the object, **Search Layouts for Salesforce Classic**.
+2. Edit the **List View** layout. Under **Custom Buttons**, move **Generate Documents** to **Selected Buttons**. Save.
+
+The button appears on every list view of that object (Lightning uses this layout too). Users need the **Open Documents User** permission set, which grants the four Visualforce pages behind the button (`ODListViewGenerate<Object>`). A run takes at most 2,000 records and uses one batch Apex job (10 records per transaction). Server-side generation uses the hosted renderer when it is on, otherwise the native renderer, so check that the template looks right in the native renderer first.
+
+For another object, copy one of the pages, for example `ODListViewGenerateAccount`, change `standardController` to your object, and create a list button on that object: **Display Type** List Button, **Display Checkboxes** on, **Content Source** Visualforce Page, your page.
 
 ### The record page component (a panel)
 
