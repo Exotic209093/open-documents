@@ -99,7 +99,7 @@ export default class OdStudioSettings extends LightningElement {
   }
 
   async handleSave() {
-    if (!this._template || !this._template.id) {
+    if (!this._template || !this._template.id || this.readOnly) {
       return;
     }
     if (!this.validate() || !String(this.form.name || "").trim()) {
@@ -121,7 +121,9 @@ export default class OdStudioSettings extends LightningElement {
       Active__c: !!f.active,
       Output_Format__c: f.outputFormat === "DOCX" ? "DOCX" : "PDF",
       Email_Subject__c: f.emailSubject || null,
-      Email_Body__c: f.emailBody || null
+      Email_Body__c: f.emailBody || null,
+      Locked__c: !!f.locked,
+      Required_Permission__c: String(f.requiredPermission || "").trim() || null
     };
     try {
       await saveSettings({ templateId: this._template.id, settings });
@@ -144,7 +146,17 @@ export default class OdStudioSettings extends LightningElement {
   }
 
   get saveDisabled() {
-    return this.saving || !this.dirty;
+    return this.saving || !this.dirty || this.readOnly;
+  }
+
+  /** A locked template the user can't change (TemplateInfo.canEdit false). */
+  get readOnly() {
+    return !!this._template && this._template.canEdit === false;
+  }
+
+  /** Only users with the Manage Locked Templates permission can lock or unlock. */
+  get lockDisabled() {
+    return this.readOnly || !(this._template && this._template.canManageLocked);
   }
 
   get fileNameHelp() {

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<ValidationRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Locked_Template</fullName>
+    <active>true</active>
+    <description
+  >Only users with the Manage Locked Templates custom permission can change a locked template, or lock or unlock one.</description>
+    <errorConditionFormula>AND(
+  NOT($Permission.Open_Documents_Manage_Locked_Templates),
+  OR(
+    Locked__c,
+    AND(NOT(ISNEW()), PRIORVALUE(Locked__c))
+  )
+)</errorConditionFormula>
+    <errorMessage
+  >This template is locked. Only users with the Manage Locked Templates permission can change it.</errorMessage>
+</ValidationRule>

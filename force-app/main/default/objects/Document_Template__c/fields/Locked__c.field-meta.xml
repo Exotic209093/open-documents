@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Locked__c</fullName>
+    <description
+  >A locked template, its settings and its versions can be changed only by users with the Manage Locked Templates custom permission.</description>
+    <inlineHelpText
+  >Locked templates can be edited and published only by users with the Manage Locked Templates permission.</inlineHelpText>
+    <label>Locked</label>
+    <defaultValue>false</defaultValue>
+    <type>Checkbox</type>
+</CustomField>

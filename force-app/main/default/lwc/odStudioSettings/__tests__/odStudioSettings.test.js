@@ -23,9 +23,9 @@ const TEMPLATE = {
   active: true
 };
 
-function mount() {
+function mount(overrides = {}) {
   const el = createElement("c-od-studio-settings", { is: OdStudioSettings });
-  el.templateInfo = TEMPLATE;
+  el.templateInfo = { ...TEMPLATE, ...overrides };
   document.body.appendChild(el);
   return el;
 }
@@ -93,7 +93,9 @@ describe("c-od-studio-settings", () => {
         Active__c: true,
         Output_Format__c: "PDF",
         Email_Subject__c: null,
-        Email_Body__c: null
+        Email_Body__c: null,
+        Locked__c: false,
+        Required_Permission__c: null
       }
     });
     expect(savedHandler.mock.calls[0][0].detail.settings.pageSize).toBe(
@@ -156,5 +158,65 @@ describe("c-od-studio-settings", () => {
         Email_Body__c: "<p>Attached.</p>"
       })
     );
+  });
+
+  describe("template access", () => {
+    it("lets a template manager lock the template and restrict it", async () => {
+      saveSettings.mockResolvedValue(undefined);
+      const el = mount({ canEdit: true, canManageLocked: true });
+      await flush();
+      expect(field(el, "locked").disabled).toBe(false);
+      const lock = field(el, "locked");
+      lock.checked = true;
+      lock.dispatchEvent(new CustomEvent("change"));
+      field(el, "requiredPermission").dispatchEvent(
+        new CustomEvent("change", {
+          detail: { value: " Generate_HR_Documents " }
+        })
+      );
+      await flush();
+      el.shadowRoot
+        .querySelector(".od-save-settings")
+        .dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(saveSettings.mock.calls[0][0].settings).toEqual(
+        expect.objectContaining({
+          Locked__c: true,
+          Required_Permission__c: "Generate_HR_Documents"
+        })
+      );
+    });
+
+    it("keeps the lock toggle disabled without Manage Locked Templates", async () => {
+      const el = mount({ canEdit: true, canManageLocked: false });
+      await flush();
+      expect(field(el, "locked").disabled).toBe(true);
+      expect(field(el, "name").disabled).toBe(false);
+      expect(el.shadowRoot.querySelector(".od-settings-locked")).toBeNull();
+    });
+
+    it("shows a locked template read-only to users who can't change it", async () => {
+      const el = mount({
+        locked: true,
+        canEdit: false,
+        canManageLocked: false
+      });
+      await flush();
+      expect(field(el, "locked").checked).toBe(true);
+      expect(field(el, "name").disabled).toBe(true);
+      expect(field(el, "requiredPermission").disabled).toBe(true);
+      expect(
+        el.shadowRoot.querySelector(".od-settings-locked").textContent
+      ).toContain("locked");
+      field(el, "description").dispatchEvent(
+        new CustomEvent("change", { detail: { value: "x" } })
+      );
+      await flush();
+      const save = el.shadowRoot.querySelector(".od-save-settings");
+      expect(save.disabled).toBe(true);
+      save.dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(saveSettings).not.toHaveBeenCalled();
+    });
   });
 });

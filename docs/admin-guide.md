@@ -48,6 +48,26 @@ To assign: Setup, **Permission Sets**, pick the set, **Manage Assignments**, **A
 sf org assign permset --name Open_Documents_Admin --target-org <your-org>
 ```
 
+**Open Documents Admin** also grants the **Manage Locked Templates** custom permission (`Open_Documents_Manage_Locked_Templates`). See the next section.
+
+## Locked and restricted templates
+
+Two settings on each template, in Template Studio's **Settings** tab (or on the Document Template record), control who can change it and who can use it.
+
+**Locked.** Lock a template to protect its layout and branding. Only users with the **Manage Locked Templates** custom permission can then edit its drafts, publish versions, change its settings, import a Word file into it, or unlock it. Only they can lock a template in the first place. Everyone else sees a **Locked** badge, and Template Studio opens the template read-only. The rule is enforced in Apex and by validation rules on `Document_Template__c` and `Document_Template_Version__c`, so it also applies to record pages, data loads and the API. Locking does not stop users from generating documents from the template, and it does not stop deletion: control that with the object's Delete permission.
+
+To let template authors edit templates but not locked ones, give them a permission set with the same object and field access as Open Documents Admin but without the custom permission. To let someone else manage locked templates, add **Manage Locked Templates** to a permission set they have (Setup, **Permission Sets**, the set, **Custom Permissions**).
+
+**Required permission.** Limit a template to certain users. Enter the API names of one or more custom permissions, separated by commas (for example `Generate_HR_Documents, HR_Managers`). Only users who have at least one of them:
+
+- see the template in the **Generate Document** picker and in the Find Document Templates action (Agentforce);
+- see packs that contain the template;
+- can generate from it with the button, a pack, Flow, Agentforce, batch or the REST API. Everyone else gets "You don't have permission to use template …", and server-side requests are logged as Failed generations.
+
+Leave it blank to let everyone with access to Open Documents use the template. To set it up: Setup, **Custom Permissions**, **New** (for example `Generate_HR_Documents`), then add it to the permission sets of the users who need the template. Template Studio checks that the names exist when you save. Use the namespace prefix for a custom permission from another package (`ns__Name`).
+
+Template Studio is not filtered: authors still see and edit restricted templates. The restriction is about using a template, not record sharing: users with read access to Document Templates can still open the template record. If a template's content is confidential, make the object Private in sharing settings and share it as needed.
+
 ## Setup wizard
 
 Open the **Open Documents** app and look at the **Home** page. The **Getting started** panel shows four checks: permission set assigned, render engine loads, templates exist, a document generated. It also shows usage numbers for the last 30 days (documents, average, median, p95 time).
@@ -193,7 +213,7 @@ Queued rows are finished by the `ODGenerationJob` background job. Check Setup, *
 
 ### A template does not appear in the picker
 
-The template must be **Active**, have a published version, and its **Root Object** must match the record's object. Open it in Template Studio and check.
+The template must be **Active**, have a published version, and its **Root Object** must match the record's object. If it has a **Required permission**, the user needs one of the custom permissions it names. Open it in Template Studio and check.
 
 ## Uninstall
 

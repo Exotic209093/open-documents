@@ -55,6 +55,10 @@ public with sharing class ODTemplateController {
     public Integer activeVersionNumber;
     @AuraEnabled
     public Datetime lastModified;
+    @AuraEnabled
+    public Boolean locked;
+    @AuraEnabled
+    public String requiredPermission;
   }
 
   public class TemplateInfo {
@@ -86,6 +90,17 @@ public with sharing class ODTemplateController {
     public String emailSubject;
     @AuraEnabled
     public String emailBody;
+    @AuraEnabled
+    public Boolean locked;
+    /** Custom permission API names (comma-separated) a user needs to generate from the template. */
+    @AuraEnabled
+    public String requiredPermission;
+    /** False when the template is locked and the user lacks the Manage Locked Templates permission. */
+    @AuraEnabled
+    public Boolean canEdit;
+    /** True when the user can lock and unlock templates and edit locked ones. */
+    @AuraEnabled
+    public Boolean canManageLocked;
   }
 
   public class DraftInfo {
@@ -173,7 +188,9 @@ public with sharing class ODTemplateController {
           Description__c,
           Active__c,
           Active_Version__r.Version_Number__c,
-          LastModifiedDate
+          LastModifiedDate,
+          Locked__c,
+          Required_Permission__c
         FROM Document_Template__c
         WITH USER_MODE
         ORDER BY Name
@@ -189,6 +206,8 @@ public with sharing class ODTemplateController {
           ?.Version_Number__c
           ?.intValue();
         r.lastModified = t.LastModifiedDate;
+        r.locked = t.Locked__c == true;
+        r.requiredPermission = t.Required_Permission__c;
         out.add(r);
       }
       return out;
@@ -215,7 +234,9 @@ public with sharing class ODTemplateController {
           Active_Version__c,
           Output_Format__c,
           Email_Subject__c,
-          Email_Body__c
+          Email_Body__c,
+          Locked__c,
+          Required_Permission__c
         FROM Document_Template__c
         WHERE Id = :templateId
         WITH USER_MODE
@@ -243,6 +264,10 @@ public with sharing class ODTemplateController {
       i.outputFormat = ODMergeService.normaliseFormat(t.Output_Format__c);
       i.emailSubject = t.Email_Subject__c;
       i.emailBody = t.Email_Body__c;
+      i.locked = t.Locked__c == true;
+      i.requiredPermission = t.Required_Permission__c;
+      i.canEdit = ODTemplateAccess.canEdit(t);
+      i.canManageLocked = ODTemplateAccess.canManageLocked();
       d.template = i;
       // List versions without their bodies (up to 128 KB each), then load one body.
       Id draftId;
@@ -326,6 +351,7 @@ public with sharing class ODTemplateController {
       if (css != null && css.length() > MAX_BODY) {
         throw new ODException('The CSS is longer than 131,072 characters.');
       }
+      ODTemplateAccess.checkEditable(editableTemplate(templateId));
       List<Document_Template_Version__c> versions = [
         SELECT Id, Version_Number__c, Status__c
         FROM Document_Template_Version__c
@@ -372,6 +398,8 @@ public with sharing class ODTemplateController {
           Template__c,
           Body_Html__c,
           Status__c,
+          Template__r.Name,
+          Template__r.Locked__c,
           Template__r.Root_Object__c,
           Template__r.File_Name_Pattern__c
         FROM Document_Template_Version__c
@@ -385,6 +413,7 @@ public with sharing class ODTemplateController {
         );
       }
       Document_Template_Version__c v = vs[0];
+      ODTemplateAccess.checkEditable(v.Template__r);
       ODTemplateCompiler.Template body = ODTemplateCompiler.compile(
         v.Body_Html__c
       );
@@ -451,6 +480,8 @@ public with sharing class ODTemplateController {
       if (settings == null || settings.isEmpty()) {
         return;
       }
+      Document_Template__c current = editableTemplate(templateId);
+      ODTemplateAccess.checkEditable(current);
       Document_Template__c t = new Document_Template__c(Id = templateId);
       for (String key : settings.keySet()) {
         Object v = settings.get(key);
@@ -515,6 +546,23 @@ public with sharing class ODTemplateController {
               ? (Boolean) v
               : 'true'.equalsIgnoreCase(s);
           }
+          when 'Locked__c' {
+            Boolean locked = v instanceof Boolean
+              ? (Boolean) v
+              : 'true'.equalsIgnoreCase(s);
+            if (
+              locked != (current.Locked__c == true) &&
+              !ODTemplateAccess.canManageLocked()
+            ) {
+              throw new ODException(
+                'Only users with the Manage Locked Templates permission can lock or unlock templates.'
+              );
+            }
+            t.Locked__c = locked;
+          }
+          when 'Required_Permission__c' {
+            t.Required_Permission__c = ODTemplateAccess.normalise(s);
+          }
           when else {
             throw new ODException(
               '"' +
@@ -542,7 +590,7 @@ public with sharing class ODTemplateController {
   ) {
     try {
       List<Document_Template_Version__c> vs = [
-        SELECT Id, Source_Docx_Id__c, Template__r.Name
+        SELECT Id, Source_Docx_Id__c, Template__r.Name, Template__r.Locked__c
         FROM Document_Template_Version__c
         WHERE Id = :versionId
         WITH USER_MODE
@@ -553,6 +601,7 @@ public with sharing class ODTemplateController {
           'Version not found, or you don\'t have access to it.'
         );
       }
+      ODTemplateAccess.checkEditable(vs[0].Template__r);
       if (String.isBlank(base64Docx)) {
         throw new ODException('The Word file is empty.');
       }
@@ -861,6 +910,23 @@ public with sharing class ODTemplateController {
   }
 
   // ------------------------------------------------------------------ helpers
+
+  /** The template's name and lock state (user mode). Throws when it is missing or not visible. */
+  private static Document_Template__c editableTemplate(Id templateId) {
+    List<Document_Template__c> ts = [
+      SELECT Id, Name, Locked__c
+      FROM Document_Template__c
+      WHERE Id = :templateId
+      WITH USER_MODE
+      LIMIT 1
+    ];
+    if (ts.isEmpty()) {
+      throw new ODException(
+        'Template not found, or you don\'t have access to it.'
+      );
+    }
+    return ts[0];
+  }
 
   /**
    * The editor's starting content: the Draft version, or (isDraft false) the latest version's

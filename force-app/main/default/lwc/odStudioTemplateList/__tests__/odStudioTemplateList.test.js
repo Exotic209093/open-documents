@@ -40,6 +40,7 @@ const ROWS = [
     name: "Welcome letter",
     rootObject: "Contact",
     active: false,
+    locked: true,
     activeVersionNumber: null
   }
 ];
@@ -72,7 +73,8 @@ describe("c-od-studio-template-list", () => {
     expect(items).toHaveLength(2);
     expect(items[0].classList.contains("slds-is-active")).toBe(true);
     expect(items[0].textContent).toContain("Opportunity · v3 live · Active");
-    expect(items[1].textContent).toContain("Not published · Inactive");
+    expect(items[1].textContent).toContain("Not published · Inactive · Locked");
+    expect(items[0].textContent).not.toContain("Locked");
   });
 
   it("filters by search", async () => {

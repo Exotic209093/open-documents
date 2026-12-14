@@ -118,7 +118,8 @@ public with sharing class ODMergeService {
 
 ```apex
 @AuraEnabled(cacheable=true) public static List<TemplateOption> getTemplates(Id recordId);
-// templates where Active__c and Root_Object__c = record's sObject type and an Active_Version__c exists
+// templates where Active__c and Root_Object__c = record's sObject type and an Active_Version__c exists,
+// leaving out templates the user may not use (Required_Permission__c, see Template access control)
 // TemplateOption: id, name, description, preferredRenderer, pageSize, orientation, outputFormat
 
 @AuraEnabled public static Map<String, Object> prepare(Id templateId, Id recordId);
@@ -187,7 +188,7 @@ Server-side generation uses the hosted renderer when `Document_Settings__mdt.Hos
 ### Automation entry points
 
 - `ODGenerateDocumentAction` — `@InvocableMethod(label='Generate Document' category='Open Documents')`, with descriptions on every variable written for Agentforce (an agent action can call it directly). Inputs: `templateName` or `templateId`, `recordId`, optional `fileName`. Outputs: `success`, `contentDocumentId`, `downloadUrl`, `generationId`, `message`.
-- `ODFindTemplatesAction` — `@InvocableMethod(label='Find Document Templates')` for Agentforce: returns active templates for an object.
+- `ODFindTemplatesAction` — `@InvocableMethod(label='Find Document Templates')` for Agentforce: returns active templates for an object that the running user may use.
 - `ODFindRecordsAction` — `@InvocableMethod(label='Find Records by Name' category='Open Documents')` for Agentforce and Flow. Inputs: `objectApiName`, `searchText`, optional `limitSize` (default 5, max 20). Outputs: `matches` (`[ { recordId, name, objectApiName } ]`, sorted by name), `recordIds`, `message`. Searches the object's name field (plus `Subject` when the name is an auto-number, as on Case) with `LIKE` in user mode; wildcards in the search text match literally. Requests for one object share queries (20 search texts per query).
 - `ODBatchGenerate` — `Database.Batchable<Id>` + `Database.AllowsCallouts`, scope 1–20, one template, many records.
 - `ODGenerateRest` — `@RestResource(urlMapping='/opendocs/v1/generate/*')` POST `{templateName|templateId, recordId}` → `Result`.
@@ -207,14 +208,14 @@ Server-side generation uses the hosted renderer when `Document_Settings__mdt.Hos
 // Polymorphic lookups (Case.Owner) have referenceTo 'Name'.
 @AuraEnabled(cacheable=true) public static List<RecordOption> searchRecords(String objectApiName, String term); // for the preview record picker
 @AuraEnabled public static ODMergeService.MergeResult previewDraft(String bodyHtml, String css, String rootObject, Id recordId);
-@AuraEnabled public static void saveSettings(Id templateId, Map<String, Object> settings);  // Name, Description__c, Page_Size__c, Orientation__c, Margin_mm__c, File_Name_Pattern__c, Preferred_Renderer__c, Active__c
+@AuraEnabled public static void saveSettings(Id templateId, Map<String, Object> settings);  // Name, Description__c, Page_Size__c, Orientation__c, Margin_mm__c, File_Name_Pattern__c, Preferred_Renderer__c, Active__c, Locked__c, Required_Permission__c
 @AuraEnabled(cacheable=true) public static List<ObjectOption> listObjects();      // queryable, non-setup objects the user can read: { apiName, label }, sorted by label
 ```
 
 Shapes (all `@AuraEnabled` fields):
 
-- `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified`
-- `TemplateDetail`: `template` (all `Document_Template__c` fields above, as a map or inner class), `draft` (`id, versionNumber, bodyHtml, css`; when there is no Draft version, the latest version's `bodyHtml` and `css` with `id` null, so the editor always opens on the current content; null only for a template with no versions), `versions` (list of `id, versionNumber, status, publishedDate`)
+- `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, requiredPermission`
+- `TemplateDetail`: `template` (all `Document_Template__c` fields above, as a map or inner class, plus `locked`, `requiredPermission`, `canEdit` and `canManageLocked`; see Template access control), `draft` (`id, versionNumber, bodyHtml, css`; when there is no Draft version, the latest version's `bodyHtml` and `css` with `id` null, so the editor always opens on the current content; null only for a template with no versions), `versions` (list of `id, versionNumber, status, publishedDate`)
 - `FieldNode`: `apiName, label, type` (`string`, `currency`, `date`, `reference`, `child`, …), `path` (full merge path), `referenceTo` (object for lookups), `relationshipName` (lookups and children), `isChild`
 - `ValidationResult`: `valid`, `errors` (`message, line, column`), `warnings` (strings)
 - `RecordOption`: `id, name`
@@ -310,6 +311,20 @@ Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they 
 
 - `odDocify.importDocx(bytes)` → `{ html, css, warnings: [string], tags: [ { text, field } ] }`. Docify's importer converts the document to HTML and reports the merge fields it detected (Word `MERGEFIELD`s and `«Field»`/`{{Field}}` text). Template Studio rewrites detected fields as `{{Field}}` and lets the author map any it can't match.
 - `@AuraEnabled ODTemplateController.saveSourceDocx(Id versionId, String fileName, String base64Docx)` → `Id` (ContentVersion). It stores the original Word file and sets `Document_Template_Version__c.Source_Docx_Id__c` to its ContentDocument Id. When the version already has a source file the user can see, the upload becomes a new version of that file instead of a second file. Files over 3 MB are refused.
+
+### Template access control
+
+Two fields on `Document_Template__c` and one custom permission. `ODTemplateAccess` holds the checks; every entry point calls it, so the rules hold in Apex and not only in the UI.
+
+- `Locked__c` (Checkbox, default false). A locked template, its settings and its versions can be changed only by users with the custom permission `Open_Documents_Manage_Locked_Templates` (label Manage Locked Templates; granted by **Open Documents Admin**). Only those users can lock or unlock a template. `ODTemplateController.saveDraft`, `publish`, `saveSettings` and `saveSourceDocx` refuse otherwise with `Template "<name>" is locked. Only users with the Manage Locked Templates permission can change it.` Two validation rules apply the same rule to every other path (record pages, the API, other Apex): `Document_Template__c.Locked_Template` and `Document_Template_Version__c.Locked_Template`. Locking does not stop deletion; control that with object delete access.
+- `Required_Permission__c` (Text 255). Blank: everyone with access to the template may use it. Otherwise the API names of one or more custom permissions, separated by commas (namespace prefix included for a permission from another package, `ns__Name`). Only users with at least one of them (`FeatureManagement.checkPermission`) see the template and can generate from it:
+  - `ODGenerateController.getTemplates` and `ODFindTemplatesAction` leave it out; `getPacks` leaves out packs that contain it.
+  - `ODGenerateController.prepare`, `generateNative` and `preparePack` throw `You don't have permission to use template "<name>".`
+  - `ODGenerationService.generateAll` and `generatePack` (so REST, the Flow and Agentforce action, `ODBatchGenerate` and `ODGenerationJob`) return `success` false with the same message and log a Failed generation.
+  - Template Studio (`ODTemplateController`) is not filtered: authors manage restricted templates. `saveSettings` normalises the value to `Name1, Name2`, refuses names that are not valid API names, and, when the user can read `CustomPermission`, names that don't exist.
+  - The restriction is not record sharing. A user with read access to `Document_Template__c` can still open the record itself; make the object Private and share it if a template's content is confidential.
+- `ODTemplateAccess` (public, `with sharing`): `MANAGE_LOCKED`, `canManageLocked()`, `canEdit(Document_Template__c)`, `checkEditable(Document_Template__c)`, `canUse(Document_Template__c)`, `canUse(String requiredPermission)`, `checkCanUse(Document_Template__c)`, `noAccessMessage(String templateName)`, `permissionNames(String)`. Permission checks are cached per user and name for the transaction.
+- `ODTemplateController.TemplateDetail.template` gains `locked`, `requiredPermission`, `canEdit` (false when locked and the user lacks the custom permission) and `canManageLocked`; `TemplateRow` gains `locked` and `requiredPermission`. Template Studio shows a Locked badge, opens a locked template read-only for users who can't edit it, and has Locked and Required permission settings.
 
 ### Setup
 

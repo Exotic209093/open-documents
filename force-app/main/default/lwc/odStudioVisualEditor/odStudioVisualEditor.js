@@ -37,6 +37,8 @@ const FOOTER_HTML =
  */
 export default class OdStudioVisualEditor extends LightningElement {
   @api label = "Visual editor";
+  /** Shows the document without letting it be changed (a locked template). */
+  @api readOnly = false;
 
   showImageForm = false;
   imageUrl = "";
@@ -66,7 +68,7 @@ export default class OdStudioVisualEditor extends LightningElement {
    */
   @api
   insertSnippet(snippet) {
-    if (!snippet || !snippet.text) {
+    if (!snippet || !snippet.text || this.readOnly) {
       return;
     }
     const html = snippet.isHtml ? snippet.text : escapeHtml(snippet.text);
@@ -78,6 +80,14 @@ export default class OdStudioVisualEditor extends LightningElement {
     if (this._renderedValue !== this._value) {
       this.load();
     }
+  }
+
+  get surfaceEditable() {
+    return this.readOnly ? "false" : "true";
+  }
+
+  get toolbarClass() {
+    return `od-toolbar slds-grid slds-wrap slds-gutters_xx-small slds-p-around_xx-small${this.readOnly ? " slds-hide" : ""}`;
   }
 
   get surface() {
