@@ -780,4 +780,220 @@ private class ODGenerationServiceTest {
       }
     }
   }
+
+  private static Document_Generation__c generation(Id generationId) {
+    return [
+      SELECT Status__c, Error__c, Attempts__c, Renderer__c, Output_File_Id__c
+      FROM Document_Generation__c
+      WHERE Id = :generationId
+    ];
+  }
+
+  @IsTest
+  static void hostedAfterDmlIsQueuedThenSucceedsInBackground() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.template(
+        'After DML',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODHostedSequenceMock mock = new ODHostedSequenceMock().add(200, null);
+      Test.setMock(HttpCalloutMock.class, mock);
+      Test.startTest();
+      // A record change in the same transaction, as in an after-save Flow or a trigger.
+      Account a = new Account(Name = 'Changed first');
+      insert a;
+      ODGenerationService.Result res = ODGenerationService.generate(
+        req(t.Id, null, a.Id)
+      );
+      Assert.isTrue(res.success, res.message);
+      Assert.areEqual(
+        ODGenerationService.QUEUED_PENDING_WORK_MESSAGE,
+        res.message
+      );
+      Assert.isNull(res.contentDocumentId);
+      Assert.areEqual(0, mock.requests.size(), 'no callout after DML');
+      Assert.areEqual('Queued', generation(res.generationId).Status__c);
+      Test.stopTest();
+      Document_Generation__c g = generation(res.generationId);
+      Assert.areEqual('Succeeded', g.Status__c, 'error: ' + g.Error__c);
+      Assert.areEqual('Hosted', g.Renderer__c);
+      Assert.isNotNull(g.Output_File_Id__c);
+      Assert.isNull(g.Attempts__c, 'pending work is not a busy answer');
+      Assert.areEqual(1, mock.requests.size());
+    }
+  }
+
+  @IsTest
+  static void calloutRefusedForUncommittedWorkIsQueued() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'Refused',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODHostedSequenceMock mock = new ODHostedSequenceMock()
+        .fail(
+          'You have uncommitted work pending. Please commit or rollback before calling out'
+        )
+        .add(200, null);
+      Test.setMock(HttpCalloutMock.class, mock);
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, accs[0].Id),
+          req(t.Id, null, accs[1].Id)
+        }
+      );
+      Assert.areEqual(1, mock.requests.size(), 'no second hosted callout');
+      for (ODGenerationService.Result r : rs) {
+        Assert.isTrue(r.success, r.message);
+        Assert.areEqual(
+          ODGenerationService.QUEUED_PENDING_WORK_MESSAGE,
+          r.message
+        );
+      }
+      Test.stopTest();
+      for (ODGenerationService.Result r : rs) {
+        Document_Generation__c g = generation(r.generationId);
+        Assert.areEqual('Succeeded', g.Status__c, 'error: ' + g.Error__c);
+        Assert.isNull(g.Error__c, 'never "could not be reached"');
+      }
+    }
+  }
+
+  @IsTest
+  static void busyHostedRendererIsRetriedInBackground() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(3);
+      Document_Template__c t = ODTestFactory.template(
+        'Busy',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODHostedSequenceMock mock = new ODHostedSequenceMock()
+        .add(429, '30')
+        .add(200, null);
+      Test.setMock(HttpCalloutMock.class, mock);
+      ODGenerationService.Request nativeReq = req(t.Id, null, accs[2].Id);
+      nativeReq.renderer = 'Native';
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, accs[0].Id),
+          req(t.Id, null, accs[1].Id),
+          nativeReq
+        }
+      );
+      Assert.areEqual(1, mock.requests.size(), 'hosted callouts stop at 429');
+      Assert.areEqual(
+        'Queued: the hosted renderer is busy (429), so the document will be generated in the background in about 1 minute.',
+        rs[0].message
+      );
+      Assert.isTrue(rs[1].message.contains('busy (429)'), rs[1].message);
+      Assert.isNotNull(rs[2].contentDocumentId, 'native still renders');
+      Assert.areEqual(1, generation(rs[0].generationId).Attempts__c);
+      Assert.isNull(
+        generation(rs[1].generationId).Attempts__c,
+        'only the request that was turned away counts'
+      );
+      Assert.areEqual('Queued', generation(rs[1].generationId).Status__c);
+      Test.stopTest();
+      for (Integer i = 0; i < 2; i++) {
+        Document_Generation__c g = generation(rs[i].generationId);
+        Assert.areEqual('Succeeded', g.Status__c, 'error: ' + g.Error__c);
+        Assert.isNotNull(g.Output_File_Id__c);
+      }
+      Assert.areEqual(1, generation(rs[0].generationId).Attempts__c);
+      Assert.areEqual(3, mock.requests.size());
+    }
+  }
+
+  @IsTest
+  static void clientAndServerErrorsFailAtOnce() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'Errors',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      Test.setMock(
+        HttpCalloutMock.class,
+        new ODHostedSequenceMock().add(400, null).add(500, null)
+      );
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, accs[0].Id),
+          req(t.Id, null, accs[1].Id)
+        }
+      );
+      Test.stopTest();
+      Assert.isTrue(rs[0].message.contains('returned 400'), rs[0].message);
+      Assert.isTrue(rs[1].message.contains('returned 500'), rs[1].message);
+      for (ODGenerationService.Result r : rs) {
+        Assert.isFalse(r.success);
+        Document_Generation__c g = generation(r.generationId);
+        Assert.areEqual('Failed', g.Status__c);
+        Assert.isNull(g.Attempts__c);
+      }
+      Assert.areEqual(
+        0,
+        [
+          SELECT COUNT()
+          FROM AsyncApexJob
+          WHERE ApexClass.Name = 'ODGenerationJob'
+        ]
+      );
+    }
+  }
+
+  @IsTest
+  static void lastBusyAttemptFailsTheGeneration() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Always busy');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Cap',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      Test.setMock(
+        HttpCalloutMock.class,
+        new ODHostedSequenceMock().add(503, null)
+      );
+      ODGenerationService.Request r = req(t.Id, null, a.Id);
+      r.attempts = ODGenerationService.MAX_HOSTED_ATTEMPTS - 1;
+      Test.startTest();
+      ODGenerationService.Result res = ODGenerationService.generate(r);
+      Test.stopTest();
+      Assert.isFalse(res.success);
+      Assert.isTrue(
+        res.message.startsWith(
+          'The hosted renderer was busy (503) on 5 attempts'
+        ),
+        res.message
+      );
+      Document_Generation__c g = generation(res.generationId);
+      Assert.areEqual('Failed', g.Status__c);
+      Assert.areEqual(5, g.Attempts__c);
+    }
+  }
+
+  @IsTest
+  static void retryDelayFollowsRetryAfterWithinLimits() {
+    Assert.areEqual(1, ODGenerationService.retryDelayMinutes(null));
+    Assert.areEqual(1, ODGenerationService.retryDelayMinutes(0));
+    Assert.areEqual(1, ODGenerationService.retryDelayMinutes(30));
+    Assert.areEqual(1, ODGenerationService.retryDelayMinutes(60));
+    Assert.areEqual(2, ODGenerationService.retryDelayMinutes(61));
+    Assert.areEqual(10, ODGenerationService.retryDelayMinutes(3600));
+  }
 }

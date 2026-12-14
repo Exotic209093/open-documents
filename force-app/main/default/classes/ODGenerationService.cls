@@ -7,6 +7,11 @@
  *
  * Renderer: the hosted renderer when Document_Settings__mdt enables it and names a Named
  * Credential, otherwise the native renderer (Blob.toPdf).
+ *
+ * Hosted items are also Queued, and no further hosted callouts are made in the transaction,
+ * when the transaction has uncommitted work (callouts aren't allowed after DML) or the service
+ * is busy (429, 503 or 504). Busy answers are retried after Retry-After, up to
+ * MAX_HOSTED_ATTEMPTS times, counted in Document_Generation__c.Attempts__c.
  */
 public with sharing class ODGenerationService {
   public static final String RENDERER_NATIVE = 'Native';
@@ -16,6 +21,12 @@ public with sharing class ODGenerationService {
   public static final String STATUS_QUEUED = 'Queued';
   public static final String STATUS_RUNNING = 'Running';
   public static final String STATUS_CANCELLED = 'Cancelled';
+  /** Busy answers (429, 503, 504) from the hosted renderer before a generation fails. */
+  public static final Integer MAX_HOSTED_ATTEMPTS = 5;
+  /** Longest delay before a queued retry (AsyncOptions allows up to 10 minutes). */
+  public static final Integer MAX_RETRY_DELAY_MINUTES = 10;
+  public static final String QUEUED_MESSAGE = 'Queued. The document will be generated in the background.';
+  public static final String QUEUED_PENDING_WORK_MESSAGE = 'Queued: the hosted renderer can\'t be called after a record change in the same transaction, so the document will be generated in the background.';
 
   // Result.errorCode values (docs/contracts.md lists when each is set).
   public static final String ERR_INVALID_REQUEST = 'INVALID_REQUEST';
@@ -51,6 +62,8 @@ public with sharing class ODGenerationService {
     public String renderer;
     /** Set by ODGenerationJob: the Queued Document_Generation__c this request completes. */
     public Id generationId;
+    /** Internal: busy answers (429, 503, 504) the hosted renderer already gave this request. */
+    public Integer attempts;
     /** Optional: email the generated file to these addresses. */
     public List<String> emailTo;
     /** Optional email subject. Blank uses the template's Email Subject, merged with the record. */
@@ -111,6 +124,12 @@ public with sharing class ODGenerationService {
     String error;
     String errorCode;
     Boolean queued = false;
+    /** Result message for a queued item; null uses QUEUED_MESSAGE. */
+    String queuedMessage;
+    /** Minutes the background job should wait before this item is tried again. */
+    Integer delayMinutes = 0;
+    /** Busy answers from the hosted renderer, including earlier jobs. */
+    Integer attempts = 0;
     ContentVersion cv;
     Document_Generation__c gen;
     String format = ODMergeService.FORMAT_PDF;
@@ -149,6 +168,7 @@ public with sharing class ODGenerationService {
       Item it = new Item();
       it.idx = i;
       it.req = reqs[i] == null ? new Request() : reqs[i];
+      it.attempts = it.req.attempts == null ? 0 : Math.max(0, it.req.attempts);
       items.add(it);
     }
     resolveTemplates(items);
@@ -590,6 +610,8 @@ public with sharing class ODGenerationService {
     ODRenderer hostedRenderer = rendererOverride != null
       ? rendererOverride
       : new ODHostedRenderer();
+    // Set once the hosted renderer can't be called again in this transaction.
+    ODHostedRenderer.RetryableException hostedPause;
     for (Item it : items) {
       if (it.error != null) {
         continue;
@@ -601,6 +623,16 @@ public with sharing class ODGenerationService {
         rendered >= maxSyncDocuments;
       if (overCount) {
         it.queued = true;
+        continue;
+      }
+      if (hosted && hostedPause == null && hasPendingWork()) {
+        hostedPause = new ODHostedRenderer.RetryableException(
+          QUEUED_PENDING_WORK_MESSAGE
+        );
+        hostedPause.pendingWork = true;
+      }
+      if (hosted && hostedPause != null) {
+        queueForRetry(it, hostedPause, false);
         continue;
       }
       if (rendered > 0) {
@@ -635,6 +667,14 @@ public with sharing class ODGenerationService {
         if (r instanceof ODHostedRenderer) {
           it.pageCount = ((ODHostedRenderer) r).lastPageCount;
         }
+      } catch (ODHostedRenderer.RetryableException e) {
+        if (hosted) {
+          hostedPause = e;
+          queueForRetry(it, e, true);
+        } else {
+          fail(it, ERR_RENDER_FAILED, e.getMessage());
+          it.retryable = true;
+        }
       } catch (Exception e) {
         fail(it, ERR_RENDER_FAILED, e.getMessage());
         it.retryable = true;
@@ -647,6 +687,65 @@ public with sharing class ODGenerationService {
       lastCpu = Math.max(Limits.getCpuTime() - c0, 10);
       rendered++;
     }
+  }
+
+  /** True when a callout now would fail: pending DML in this transaction, or a trigger. */
+  private static Boolean hasPendingWork() {
+    return Limits.getDmlStatements() > 0 || Trigger.isExecuting;
+  }
+
+  /**
+   * Queues a hosted item that could not be rendered now. A busy answer counts as an attempt
+   * when this item made the call (`counts`); the last allowed attempt fails the item instead.
+   */
+  private static void queueForRetry(
+    Item it,
+    ODHostedRenderer.RetryableException e,
+    Boolean counts
+  ) {
+    if (e.pendingWork) {
+      it.queued = true;
+      it.queuedMessage = QUEUED_PENDING_WORK_MESSAGE;
+      return;
+    }
+    String status = e.statusCode == null
+      ? 'busy'
+      : String.valueOf(e.statusCode);
+    if (counts) {
+      it.attempts++;
+    }
+    if (it.attempts >= MAX_HOSTED_ATTEMPTS) {
+      fail(
+        it,
+        ERR_RENDER_FAILED,
+        'The hosted renderer was busy (' +
+          status +
+          ') on ' +
+          it.attempts +
+          ' attempts, so the document was not generated. Try again later, or raise the service\'s OD_RATE_PER_MINUTE or OD_MAX_QUEUE. Last answer: ' +
+          e.getMessage()
+      );
+      it.retryable = true;
+      return;
+    }
+    it.queued = true;
+    it.delayMinutes = retryDelayMinutes(e.retryAfterSeconds);
+    it.queuedMessage =
+      'Queued: the hosted renderer is busy (' +
+      status +
+      '), so the document will be generated in the background in about ' +
+      it.delayMinutes +
+      (it.delayMinutes == 1 ? ' minute.' : ' minutes.');
+  }
+
+  /** Retry-After rounded up to whole minutes: at least 1, at most MAX_RETRY_DELAY_MINUTES. */
+  @TestVisible
+  private static Integer retryDelayMinutes(Integer retryAfterSeconds) {
+    if (retryAfterSeconds == null || retryAfterSeconds <= 0) {
+      return 1;
+    }
+    Integer minutes = (Integer) Math.ceil(retryAfterSeconds / 60.0);
+    return Math.max(1, Math.min(MAX_RETRY_DELAY_MINUTES, minutes));
   }
 
   private static void saveAll(List<Item> items) {
@@ -723,6 +822,9 @@ public with sharing class ODGenerationService {
         Output_Format__c = it.format,
         Pack__c = it.req.packId
       );
+      if (it.attempts > 0) {
+        g.Attempts__c = it.attempts;
+      }
       if (it.error != null) {
         g.Status__c = STATUS_FAILED;
         g.Error__c = it.error.left(32000);
@@ -792,12 +894,15 @@ public with sharing class ODGenerationService {
   private static Id queueRemainder(List<Item> items) {
     List<Request> queued = new List<Request>();
     List<Item> queuedItems = new List<Item>();
+    Integer delay = 0;
     for (Item it : items) {
       if (it.queued && it.error == null) {
         Request r = storedRequest(it);
         r.generationId = it.gen.Id;
+        r.attempts = it.attempts;
         queued.add(r);
         queuedItems.add(it);
+        delay = Math.max(delay, it.delayMinutes);
       }
     }
     if (queued.isEmpty()) {
@@ -809,6 +914,12 @@ public with sharing class ODGenerationService {
       reason = 'this transaction cannot start another background job.';
     } else {
       try {
+        // One job per transaction (async contexts may enqueue only one); it waits for the longest delay.
+        if (delay > 0) {
+          AsyncOptions opts = new AsyncOptions();
+          opts.MinimumQueueableDelayInMinutes = delay;
+          return System.enqueueJob(new ODGenerationJob(queued), opts);
+        }
         return System.enqueueJob(new ODGenerationJob(queued));
       } catch (Exception e) {
         reason = e.getMessage();
@@ -1099,7 +1210,7 @@ public with sharing class ODGenerationService {
     if (it.queued) {
       r.success = true;
       r.status = STATUS_QUEUED;
-      r.message = 'Queued. The document will be generated in the background.';
+      r.message = it.queuedMessage == null ? QUEUED_MESSAGE : it.queuedMessage;
       return r;
     }
     r.success = true;

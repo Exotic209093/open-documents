@@ -132,6 +132,179 @@ private class ODHostedRendererTest {
   }
 
   @IsTest
+  static void busyStatusesAreRetryableWithRetryAfter() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODHostedSequenceMock mock = new ODHostedSequenceMock()
+        .add(429, '30')
+        .add(503, null)
+        .add(504, 'Wed, 21 Oct 2026 07:28:00 GMT');
+      Test.setMock(HttpCalloutMock.class, mock);
+      Test.startTest();
+      ODHostedRenderer.RetryableException e429 = retryable();
+      ODHostedRenderer.RetryableException e503 = retryable();
+      ODHostedRenderer.RetryableException e504 = retryable();
+      Test.stopTest();
+      Assert.areEqual(429, e429.statusCode);
+      Assert.areEqual(30, e429.retryAfterSeconds);
+      Assert.isFalse(e429.pendingWork);
+      Assert.isTrue(
+        e429.getMessage().contains('returned 429: Status 429'),
+        e429.getMessage()
+      );
+      Assert.areEqual(503, e503.statusCode);
+      Assert.isNull(e503.retryAfterSeconds);
+      Assert.areEqual(504, e504.statusCode);
+      Assert.isNull(e504.retryAfterSeconds, 'HTTP dates are not used');
+    }
+  }
+
+  @IsTest
+  static void otherStatusesAreNotRetryable() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      Test.setMock(
+        HttpCalloutMock.class,
+        new ODHostedSequenceMock().add(400, null).add(500, '5')
+      );
+      Test.startTest();
+      for (Integer status : new List<Integer>{ 400, 500 }) {
+        try {
+          new ODHostedRenderer().render(merged());
+          Assert.fail('expected ODException');
+        } catch (ODHostedRenderer.RetryableException e) {
+          Assert.fail(status + ' must not be retryable');
+        } catch (ODException e) {
+          Assert.isTrue(
+            e.getMessage().contains('returned ' + status),
+            e.getMessage()
+          );
+        }
+      }
+      Test.stopTest();
+    }
+  }
+
+  @IsTest
+  static void calloutRefusedForUncommittedWorkIsRetryable() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      Test.setMock(
+        HttpCalloutMock.class,
+        new ODHostedSequenceMock()
+          .fail(
+            'You have uncommitted work pending. Please commit or rollback before calling out'
+          )
+      );
+      Test.startTest();
+      ODHostedRenderer.RetryableException e = retryable();
+      Test.stopTest();
+      Assert.isTrue(e.pendingWork);
+      Assert.isNull(e.statusCode);
+      Assert.isTrue(
+        e.getMessage().contains('after a record change'),
+        e.getMessage()
+      );
+      Assert.isTrue(
+        ODHostedRenderer.isPendingWork(
+          'Callout from triggers are currently not supported.'
+        )
+      );
+      Assert.isFalse(ODHostedRenderer.isPendingWork('Read timed out'));
+      Assert.isFalse(ODHostedRenderer.isPendingWork(null));
+    }
+  }
+
+  @IsTest
+  static void parsesRetryAfterSeconds() {
+    Assert.isNull(ODHostedRenderer.retryAfterSeconds(null));
+    Assert.isNull(ODHostedRenderer.retryAfterSeconds(' '));
+    Assert.isNull(ODHostedRenderer.retryAfterSeconds('-5'));
+    Assert.areEqual(12, ODHostedRenderer.retryAfterSeconds(' 12 '));
+    Assert.areEqual(999999, ODHostedRenderer.retryAfterSeconds('99999999999'));
+  }
+
+  @IsTest
+  static void inlinesFilesImagesBeforeTheCallout() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ContentVersion logo = ODFileImagesTest.png('logo');
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
+      Test.setMock(HttpCalloutMock.class, mock);
+      ODMergeService.MergeResult m = merged();
+      m.html =
+        '<body>' +
+        ODFileImagesTest.img(ODFileImagesTest.VERSION_PATH, logo.Id) +
+        ODFileImagesTest.img(
+          ODFileImagesTest.DOCUMENT_PATH,
+          logo.ContentDocumentId
+        ) +
+        '</body>';
+      Test.startTest();
+      new ODHostedRenderer().render(m);
+      Test.stopTest();
+      String body = mock.lastRequest.getBody();
+      String html = (String) ((Map<String, Object>) JSON.deserializeUntyped(
+          body
+        ))
+        .get('html');
+      Assert.areEqual(2, html.countMatches('data:image/png;base64,'), html);
+      Assert.isFalse(body.contains('/sfc/servlet.shepherd/'), body);
+      Assert.isTrue(m.warnings.isEmpty(), String.valueOf(m.warnings));
+      Assert.isTrue(
+        m.html.contains('/sfc/servlet.shepherd/'),
+        'the merge result keeps its links; only the request is inlined'
+      );
+    }
+  }
+
+  @IsTest
+  static void warnsAboutEveryFilesImageLeftOut() {
+    Id hidden = ODFileImagesTest.hiddenPng();
+    System.runAs(ODTestFactory.adminUser()) {
+      ContentVersion big = ODFileImagesTest.png('big');
+      ContentVersion notes = ODFileImagesTest.textFile('notes');
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
+      Test.setMock(HttpCalloutMock.class, mock);
+      ODHostedRenderer.maxImageBytesOverride = 10;
+      ODMergeService.MergeResult m = merged();
+      m.warnings = null;
+      m.html =
+        '<body>' +
+        ODFileImagesTest.img(ODFileImagesTest.VERSION_PATH, big.Id) +
+        ODFileImagesTest.img(ODFileImagesTest.VERSION_PATH, notes.Id) +
+        ODFileImagesTest.img(ODFileImagesTest.VERSION_PATH, hidden) +
+        '</body>';
+      Test.startTest();
+      new ODHostedRenderer().render(m);
+      Test.stopTest();
+      Assert.isFalse(mock.lastRequest.getBody().contains('data:image'));
+      String all = String.join(m.warnings, ' ');
+      Assert.areEqual(3, m.warnings.size(), all);
+      Assert.isTrue(all.contains('"big.png" (0.1 MB) is too large'), all);
+      Assert.isTrue(
+        all.contains('"notes.txt" is not a PNG, JPEG, GIF or BMP image'),
+        all
+      );
+      Assert.isTrue(
+        all.contains(hidden + ') was not found, or you don\'t have access'),
+        all
+      );
+    }
+  }
+
+  private static ODHostedRenderer.RetryableException retryable() {
+    try {
+      new ODHostedRenderer().render(merged());
+    } catch (ODHostedRenderer.RetryableException e) {
+      return e;
+    }
+    Assert.fail('expected RetryableException');
+    return null;
+  }
+
+  @IsTest
   static void headerLookupWithoutMatchIsNull() {
     HttpResponse res = new HttpResponse();
     res.setHeader('Other', 'x');
