@@ -18,13 +18,21 @@ public with sharing class ODConsolidatedOutput {
   /** Records merged per query set for the combined PDF. */
   @TestVisible
   private static Integer mergeChunk = 50;
+  /** Share of the transaction's CPU time after which the ZIP stops adding files. */
+  @TestVisible
+  private static Decimal zipCpuRatio = 0.7;
   @TestVisible
   private static ODRenderer rendererOverride;
+  /** The joined HTML of the last combined PDF (tests only). */
+  @TestVisible
+  private static String lastCombinedHtml;
 
   /** Files fetched per query for the ZIP, and the size at which a fetch stops early. */
   private static final Integer FILE_CHUNK = 25;
   private static final Integer FILE_CHUNK_BYTES = 1000000;
+  @TestVisible
   private static final String RECORD_BREAK = '<div class="od-record" style="page-break-before: always; -fs-page-sequence: start">';
+  @TestVisible
   private static final String FIRST_RECORD = '<div class="od-record" style="-fs-page-sequence: start">';
 
   /** What to build and where to save it. */
@@ -257,6 +265,9 @@ public with sharing class ODConsolidatedOutput {
       Integer cpuBudget = (Integer) (Limits.getLimitCpuTime() * 0.5);
       List<String> bodies = new List<String>();
       List<String> warnings = new List<String>();
+      // Files images (native renderer): looked up once per chunk by link, inlined once at the end.
+      Map<String, ContentVersion> images = new Map<String, ContentVersion>();
+      Set<Id> usedImages = new Set<Id>();
       String head;
       Long size = 0;
       String stopReason;
@@ -276,42 +287,87 @@ public with sharing class ODConsolidatedOutput {
           ids.isEmpty()
           ? new Map<Id, ODMergeService.MergeResult>()
           : ODMergeService.mergeMany(src, new List<Id>(ids));
+        // First pass, no queries: each record's body, or why it is left out.
+        List<String> prepared = new List<String>();
+        List<String> reasons = new List<String>();
+        List<List<String>> links = new List<List<String>>();
+        Set<String> newLinks = new Set<String>();
         for (Entry e : chunk) {
+          String body;
+          String reason;
+          List<String> bodyLinks = new List<String>();
           if (e.error != null || e.contentVersionId == null) {
-            o.leftOut.add(describe(e.recordId, e.error));
+            reason = e.error;
+          } else {
+            if (stopReason == null && Limits.getCpuTime() > cpuBudget) {
+              stopReason = 'The combined PDF reached the time limit of one transaction.';
+            }
+            ODMergeService.MergeResult m = merged.get(e.recordId);
+            if (stopReason != null) {
+              reason = stopReason;
+            } else if (m == null) {
+              reason = 'Record not found, or you don\'t have access to it.';
+            } else {
+              Integer bodyAt = m.html.indexOf('</head><body>');
+              if (head == null) {
+                head = bodyAt < 0
+                  ? '<!doctype html><html><head><meta charset="utf-8">'
+                  : m.html.left(bodyAt);
+              }
+              body = innerBody(
+                prepareNative
+                  ? ODNativeRenderer.prepareHtml(m.html, warnings, false)
+                  : m.html
+              );
+              if (prepareNative) {
+                bodyLinks = ODNativeRenderer.fileLinks(body);
+                for (String link : bodyLinks) {
+                  if (!images.containsKey(link)) {
+                    newLinks.add(link);
+                  }
+                }
+              }
+            }
+          }
+          prepared.add(body);
+          reasons.add(reason);
+          links.add(bodyLinks);
+        }
+        merged = null;
+        if (!newLinks.isEmpty()) {
+          images.putAll(lookUpImages(newLinks, warnings));
+        }
+        // Second pass: keep the bodies that fit the heap budget, counting inlined images.
+        for (Integer c = 0; c < chunk.size(); c++) {
+          String body = prepared[c];
+          prepared[c] = null;
+          if (body != null && stopReason != null) {
+            body = null;
+            reasons[c] = stopReason;
+          }
+          if (body == null) {
+            o.leftOut.add(describe(chunk[c].recordId, reasons[c]));
             continue;
           }
-          if (stopReason == null && Limits.getCpuTime() > cpuBudget) {
-            stopReason = 'The combined PDF reached the time limit of one transaction.';
+          Long cost = body.length();
+          Set<Id> firstUse = new Set<Id>();
+          for (String link : links[c]) {
+            ContentVersion img = images.get(link);
+            if (img != null) {
+              Integer uriLength = dataUriLength(img);
+              cost += uriLength - link.length();
+              if (!usedImages.contains(img.Id) && firstUse.add(img.Id)) {
+                cost += uriLength;
+              }
+            }
           }
-          ODMergeService.MergeResult m = merged.get(e.recordId);
-          if (stopReason != null || m == null) {
-            o.leftOut.add(
-              describe(
-                e.recordId,
-                stopReason != null
-                  ? stopReason
-                  : 'Record not found, or you don\'t have access to it.'
-              )
-            );
-            continue;
-          }
-          Integer bodyAt = m.html.indexOf('</head><body>');
-          if (head == null) {
-            head = bodyAt < 0
-              ? '<!doctype html><html><head><meta charset="utf-8">'
-              : m.html.left(bodyAt);
-          }
-          String html = prepareNative
-            ? ODNativeRenderer.prepareHtml(m.html, warnings)
-            : m.html;
-          String body = innerBody(html);
-          if (size + body.length() > budget) {
+          if (size + cost > budget) {
             stopReason = 'The combined PDF reached its size limit (heap).';
-            o.leftOut.add(describe(e.recordId, stopReason));
+            o.leftOut.add(describe(chunk[c].recordId, stopReason));
             continue;
           }
-          size += body.length();
+          size += cost;
+          usedImages.addAll(firstUse);
           bodies.add(body);
         }
       }
@@ -319,6 +375,9 @@ public with sharing class ODConsolidatedOutput {
       if (bodies.isEmpty()) {
         o.error = 'No record could be added to the combined PDF.';
         return;
+      }
+      if (!usedImages.isEmpty()) {
+        inlineImages(bodies, images, usedImages);
       }
       List<String> parts = new List<String>{
         head,
@@ -342,6 +401,9 @@ public with sharing class ODConsolidatedOutput {
       combined.orientation = src.orientation;
       combined.marginMm = src.marginMm;
       combined.warnings = warnings;
+      if (Test.isRunningTest()) {
+        lastCombinedHtml = combined.html;
+      }
       Long r0 = System.currentTimeMillis();
       o.data = render(renderer, combined, prepareNative);
       o.renderMs = (Integer) (System.currentTimeMillis() - r0);
@@ -354,6 +416,127 @@ public with sharing class ODConsolidatedOutput {
       o.data = null;
     } finally {
       o.durationMs = (Integer) (System.currentTimeMillis() - t0);
+    }
+  }
+
+  /**
+   * The Files images behind `links` that the native engine can draw, keyed by link (one query).
+   * Links to anything else map to null, so they are not looked up again.
+   */
+  private static Map<String, ContentVersion> lookUpImages(
+    Set<String> links,
+    List<String> warnings
+  ) {
+    Set<Id> versionIds = new Set<Id>();
+    Set<Id> documentIds = new Set<Id>();
+    for (String link : links) {
+      Id fileId = toId(link);
+      if (fileId == null) {
+        continue;
+      }
+      if (link.contains('/version/')) {
+        versionIds.add(fileId);
+      } else {
+        documentIds.add(fileId);
+      }
+    }
+    Map<Id, ContentVersion> byVersion = new Map<Id, ContentVersion>();
+    Map<Id, ContentVersion> byDocument = new Map<Id, ContentVersion>();
+    for (ContentVersion cv : [
+      SELECT Id, ContentDocumentId, FileExtension, ContentSize, IsLatest
+      FROM ContentVersion
+      WHERE
+        Id IN :versionIds
+        OR (ContentDocumentId IN :documentIds
+        AND IsLatest = TRUE)
+      WITH USER_MODE
+    ]) {
+      byVersion.put(cv.Id, cv);
+      if (cv.IsLatest) {
+        byDocument.put(cv.ContentDocumentId, cv);
+      }
+    }
+    Map<String, ContentVersion> out = new Map<String, ContentVersion>();
+    Boolean warned = false;
+    for (String link : links) {
+      Id fileId = toId(link);
+      ContentVersion cv = fileId == null
+        ? null
+        : link.contains('/version/')
+            ? byVersion.get(fileId)
+            : byDocument.get(fileId);
+      if (
+        cv != null &&
+        (ODNativeRenderer.imageMimeType(cv.FileExtension) == null ||
+        cv.ContentSize == null ||
+        cv.ContentSize > ODNativeRenderer.MAX_INLINE_IMAGE_BYTES)
+      ) {
+        cv = null;
+        if (!warned) {
+          warned = true;
+          warnings.add(
+            'An image from Files could not be included in the PDF (unsupported type or too large).'
+          );
+        }
+      }
+      out.put(link, cv);
+    }
+    return out;
+  }
+
+  /** The file Id at the end of a Files link, or null when it is not a valid Id. */
+  private static Id toId(String link) {
+    String value = link.substringAfterLast('/');
+    if (value.length() != 15 && value.length() != 18) {
+      return null;
+    }
+    try {
+      return Id.valueOf(value);
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  /** Length of the data URI an image becomes: "data:<mime>;base64," plus the base64 text. */
+  private static Integer dataUriLength(ContentVersion cv) {
+    return 13 +
+      ODNativeRenderer.imageMimeType(cv.FileExtension).length() +
+      4 * ((cv.ContentSize + 2) / 3);
+  }
+
+  /** Loads each used image once (one query) and puts its data URI in place of its links. */
+  private static void inlineImages(
+    List<String> bodies,
+    Map<String, ContentVersion> images,
+    Set<Id> usedImages
+  ) {
+    Map<Id, String> uriById = new Map<Id, String>();
+    for (ContentVersion cv : [
+      SELECT Id, FileExtension, VersionData
+      FROM ContentVersion
+      WHERE Id IN :usedImages
+      WITH USER_MODE
+    ]) {
+      if (cv.VersionData != null) {
+        uriById.put(
+          cv.Id,
+          'data:' +
+            ODNativeRenderer.imageMimeType(cv.FileExtension) +
+            ';base64,' +
+            EncodingUtil.base64Encode(cv.VersionData)
+        );
+      }
+    }
+    Map<String, String> uris = new Map<String, String>();
+    for (String link : images.keySet()) {
+      ContentVersion img = images.get(link);
+      String uri = img == null ? null : uriById.get(img.Id);
+      if (uri != null) {
+        uris.put(link, uri);
+      }
+    }
+    for (Integer b = 0; b < bodies.size(); b++) {
+      bodies[b] = ODNativeRenderer.replaceFileLinks(bodies[b], uris);
     }
   }
 
@@ -379,8 +562,8 @@ public with sharing class ODConsolidatedOutput {
     if (!prepared) {
       return renderer.render(combined);
     }
-    // Each record was prepared on its own (running headers, images), so render the joined HTML
-    // directly instead of scanning the whole document again.
+    // Each record was prepared on its own (running headers, QR codes) and the Files images were
+    // inlined once for the whole document, so render the joined HTML without scanning it again.
     try {
       return Blob.toPdf(combined.html);
     } catch (Exception e) {
@@ -428,57 +611,58 @@ public with sharing class ODConsolidatedOutput {
       }
       Long budget = (Long) ((Limits.getLimitHeapSize() - Limits.getHeapSize()) *
       zipHeapRatio);
+      Integer cpuBudget = (Integer) (Limits.getLimitCpuTime() * zipCpuRatio);
       Long size = 0;
       Boolean full = false;
-      List<ContentVersion> included = new List<ContentVersion>();
-      Set<Id> includedIds = new Set<Id>();
-      for (Entry e : entries) {
+      // Why each record is not in the ZIP, keyed by its position in `entries`.
+      Map<Integer, String> skipped = new Map<Integer, String>();
+      List<ContentVersion> unique = new List<ContentVersion>();
+      Set<String> names = new Set<String>();
+      Map<Id, String> entryNames = new Map<Id, String>();
+      for (Integer n = 0; n < entries.size(); n++) {
+        Entry e = entries[n];
         ContentVersion cv = e.error == null &&
           e.contentVersionId != null
           ? files.get(e.contentVersionId)
           : null;
         if (cv == null) {
-          o.leftOut.add(
-            describe(
-              e.recordId,
-              e.error != null
-                ? e.error
-                : 'The file was not found, or you don\'t have access to it.'
-            )
+          skipped.put(
+            n,
+            e.error != null
+              ? e.error
+              : 'The file was not found, or you don\'t have access to it.'
           );
+          continue;
+        }
+        if (entryNames.containsKey(cv.Id)) {
           continue;
         }
         Integer bytes = cv.ContentSize == null ? 0 : cv.ContentSize;
         if (full || size + bytes > budget) {
           full = true;
-          o.leftOut.add(
-            describe(e.recordId, 'The ZIP reached its size limit (heap).')
-          );
+          skipped.put(n, 'The ZIP reached its size limit (heap).');
           continue;
         }
         size += bytes;
-        included.add(cv);
-        includedIds.add(cv.Id);
-      }
-      o.recordCount = included.size();
-      if (included.isEmpty()) {
-        o.error = 'No file could be added to the ZIP.';
-        return;
+        entryNames.put(cv.Id, uniqueName(entryName(cv), names));
+        unique.add(cv);
       }
       Compression.ZipWriter writer = new Compression.ZipWriter();
-      Set<String> names = new Set<String>();
-      Map<Id, String> entryNames = new Map<Id, String>();
-      List<ContentVersion> unique = new List<ContentVersion>();
-      for (ContentVersion cv : included) {
-        if (!entryNames.containsKey(cv.Id)) {
-          entryNames.put(cv.Id, uniqueName(entryName(cv), names));
-          unique.add(cv);
-        }
-      }
+      Set<Id> written = new Set<Id>();
+      Map<Id, String> notWritten = new Map<Id, String>();
       // Load the bytes a few files at a time (by count and size), so mainly the archive stays on
       // the heap. Fetching file bytes costs about 60 ms of wall time per file, not CPU.
       Integer i = 0;
       while (i < unique.size()) {
+        if (Limits.getCpuTime() > cpuBudget) {
+          for (; i < unique.size(); i++) {
+            notWritten.put(
+              unique[i].Id,
+              'The ZIP reached the time limit of one transaction.'
+            );
+          }
+          break;
+        }
         List<Id> chunk = new List<Id>();
         Long chunkBytes = 0;
         while (
@@ -502,14 +686,38 @@ public with sharing class ODConsolidatedOutput {
           ContentVersion d = data.get(cvId);
           if (d != null && d.VersionData != null) {
             writer.addEntry(entryNames.get(cvId), d.VersionData);
+            written.add(cvId);
+          } else {
+            notWritten.put(
+              cvId,
+              'The file\'s content could not be read, or you don\'t have access to it.'
+            );
           }
         }
         data = null;
       }
-      if (!o.leftOut.isEmpty()) {
+      // Count and report per record, in record order.
+      for (Integer n = 0; n < entries.size(); n++) {
+        Entry e = entries[n];
+        String reason = skipped.get(n);
+        if (reason == null && e.contentVersionId != null) {
+          reason = notWritten.get(e.contentVersionId);
+        }
+        if (reason == null && written.contains(e.contentVersionId)) {
+          o.recordCount++;
+        } else {
+          skipped.put(n, reason == null ? 'Failed.' : reason);
+          o.leftOut.add(describe(e.recordId, skipped.get(n)));
+        }
+      }
+      if (written.isEmpty()) {
+        o.error = 'No file could be added to the ZIP.';
+        return;
+      }
+      if (!skipped.isEmpty()) {
         writer.addEntry(
           uniqueName('failures.csv', names),
-          Blob.valueOf(failuresCsv(entries, includedIds))
+          Blob.valueOf(failuresCsv(entries, skipped))
         );
       }
       o.data = writer.getArchive();
@@ -549,17 +757,19 @@ public with sharing class ODConsolidatedOutput {
     return candidate;
   }
 
-  private static String failuresCsv(List<Entry> entries, Set<Id> included) {
+  private static String failuresCsv(
+    List<Entry> entries,
+    Map<Integer, String> reasons
+  ) {
     List<String> lines = new List<String>{ 'Record Id,Reason' };
-    for (Entry e : entries) {
-      if (e.contentVersionId != null && included.contains(e.contentVersionId)) {
+    for (Integer n = 0; n < entries.size(); n++) {
+      String reason = reasons.get(n);
+      if (reason == null) {
         continue;
       }
-      String reason = e.error != null
-        ? e.error
-        : 'Not in the ZIP (size limit, or the file was not found).';
+      Id recordId = entries[n].recordId;
       lines.add(
-        (e.recordId == null ? '' : String.valueOf(e.recordId)) +
+        (recordId == null ? '' : String.valueOf(recordId)) +
           ',"' +
           reason.replace('"', '""') +
           '"'

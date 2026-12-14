@@ -76,7 +76,7 @@ public with sharing class ODBatchGenerateAction {
 
   @InvocableMethod(
     label='Generate Documents in Bulk'
-    description='Starts a background job that generates a document from an Open Documents template for each record and saves it to the record\'s Files. Can also save one ZIP of all files and one combined PDF of all records. Each generation is logged as a Document Generation record.'
+    description='Starts a background job that generates a document from an Open Documents template for each record and saves it to the record\'s Files. Can also save one ZIP of all files and one combined PDF of all records. Each generation is logged as a Document Generation record. Pass all records in one call: each call starts its own batch job, so running it once per record (for example in a record-triggered flow) can fill the Apex job queue.'
     category='Open Documents'
   )
   public static List<Output> start(List<Input> inputs) {

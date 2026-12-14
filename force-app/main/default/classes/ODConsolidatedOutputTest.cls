@@ -366,6 +366,156 @@ private class ODConsolidatedOutputTest {
     }
   }
 
+  private static final String PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  /** A tracker in which every record succeeded with the file `cvId`. */
+  private static ODConsolidatedOutput.Tracker succeeded(
+    List<Account> accs,
+    Id cvId
+  ) {
+    ODConsolidatedOutput.Tracker tracker = new ODConsolidatedOutput.Tracker();
+    for (Account a : accs) {
+      ODGenerationService.Result r = new ODGenerationService.Result();
+      r.success = true;
+      r.contentVersionId = cvId;
+      tracker.add(a.Id, r);
+    }
+    return tracker;
+  }
+
+  /** Renderer double that keeps the HTML it was given. */
+  private class CaptureRenderer implements ODRenderer {
+    String html;
+    public Blob render(ODMergeService.MergeResult merged) {
+      html = merged.html;
+      return Blob.valueOf('%PDF-1.4 captured');
+    }
+    public String name() {
+      return 'Native';
+    }
+  }
+
+  @IsTest
+  static void nativeCombinedPdfInlinesFilesImagesOnce() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ContentVersion logo = new ContentVersion(
+        Title = 'logo',
+        PathOnClient = 'logo.png',
+        VersionData = EncodingUtil.base64Decode(PNG)
+      );
+      insert logo;
+      ODTestFactory.template(
+        'Logo letter',
+        'Account',
+        '<p>{{image "' + logo.Id + '"}}</p><p>{{Name}}</p>'
+      );
+      List<Account> accs = ODTestFactory.accounts(150);
+      ODConsolidatedOutput.Request req = new ODConsolidatedOutput.Request();
+      req.templateName = 'Logo letter';
+      req.combinedPdf = true;
+      req.tracker = succeeded(accs, logo.Id);
+      Test.startTest();
+      Integer before = Limits.getQueries();
+      ODConsolidatedOutput.build(req);
+      Integer used = Limits.getQueries() - before;
+      Test.stopTest();
+
+      // One query per record would be 150 and past the limit; the image is looked up once.
+      Assert.isTrue(used < 20, 'Queries used: ' + used);
+      Document_Generation__c pdfRow = consolidated('PDF');
+      Assert.areEqual(
+        'Succeeded',
+        pdfRow.Status__c,
+        'Error: ' + pdfRow.Error__c
+      );
+      Assert.areEqual(150, pdfRow.Record_Count__c);
+      Assert.areEqual('Native', pdfRow.Renderer__c);
+      Assert.isTrue(isPdf(fileOf(pdfRow).VersionData));
+      String html = ODConsolidatedOutput.lastCombinedHtml;
+      Assert.areEqual(150, html.countMatches('data:image/png;base64,'));
+      Assert.isFalse(html.contains('/sfc/servlet.shepherd/'));
+    }
+  }
+
+  @IsTest
+  static void combinedPdfJoinsRecordsInInputOrder() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(4);
+      ODTestFactory.template('Ordered', 'Account', '<p>Name: {{Name}}</p>');
+      // Given order: Bulk 3, Bulk 1, (failed), Bulk 0, Bulk 2.
+      List<Account> order = new List<Account>{ accs[3], accs[1] };
+      ODConsolidatedOutput.Tracker tracker = succeeded(order, accs[0].Id);
+      ODGenerationService.Result bad = new ODGenerationService.Result();
+      bad.success = false;
+      bad.message = 'Broken';
+      tracker.add(accs[2].Id, bad);
+      tracker.entries.addAll(
+        succeeded(new List<Account>{ accs[0], accs[2] }, accs[0].Id).entries
+      );
+      CaptureRenderer capture = new CaptureRenderer();
+      ODConsolidatedOutput.rendererOverride = capture;
+      ODConsolidatedOutput.mergeChunk = 2;
+      ODConsolidatedOutput.Request req = new ODConsolidatedOutput.Request();
+      req.templateName = 'Ordered';
+      req.combinedPdf = true;
+      req.tracker = tracker;
+      ODConsolidatedOutput.build(req);
+
+      Document_Generation__c pdfRow = consolidated('PDF');
+      Assert.areEqual(4, pdfRow.Record_Count__c);
+      Assert.isTrue(pdfRow.Error__c.contains('Broken'), pdfRow.Error__c);
+      String html = capture.html;
+      Assert.areEqual(1, html.countMatches(ODConsolidatedOutput.FIRST_RECORD));
+      Assert.areEqual(3, html.countMatches(ODConsolidatedOutput.RECORD_BREAK));
+      List<String> records = html.substringAfter(
+          ODConsolidatedOutput.FIRST_RECORD
+        )
+        .split(Pattern.quote(ODConsolidatedOutput.RECORD_BREAK));
+      List<String> expected = new List<String>{
+        'Bulk 3',
+        'Bulk 1',
+        'Bulk 0',
+        'Bulk 2'
+      };
+      Assert.areEqual(4, records.size(), html);
+      for (Integer r = 0; r < 4; r++) {
+        Assert.isTrue(
+          records[r].contains('Name: ' + expected[r] + '</p>'),
+          records[r]
+        );
+        Assert.areEqual(1, records[r].countMatches('Name: '), records[r]);
+      }
+      Assert.isTrue(html.endsWith('</div></body></html>'), html.right(40));
+    }
+  }
+
+  @IsTest
+  static void zipStopsAtTheTimeLimitAndCountsOnlyWrittenFiles() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      ContentVersion file = new ContentVersion(
+        Title = 'One',
+        PathOnClient = 'One.pdf',
+        VersionData = Blob.valueOf('%PDF-1.4 one')
+      );
+      insert file;
+      ODConsolidatedOutput.zipCpuRatio = 0;
+      ODConsolidatedOutput.Request req = new ODConsolidatedOutput.Request();
+      req.zip = true;
+      req.tracker = succeeded(accs, file.Id);
+      ODConsolidatedOutput.build(req);
+
+      Document_Generation__c zipRow = consolidated('ZIP');
+      Assert.areEqual('Failed', zipRow.Status__c);
+      Assert.areEqual(0, zipRow.Record_Count__c);
+      Assert.isTrue(
+        zipRow.Error__c.contains('Left out 2 of 2') &&
+        zipRow.Error__c.contains('time limit'),
+        zipRow.Error__c
+      );
+    }
+  }
+
   @IsTest
   static void helpers() {
     System.runAs(ODTestFactory.adminUser()) {
