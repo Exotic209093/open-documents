@@ -98,6 +98,84 @@ private class ODTemplateCompilerTest {
     Assert.areEqual(29, checks, 'every check ran');
   }
 
+  @IsTest
+  static void dateTextAndPicklistHelpersCheckArgumentCounts() {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '{{date (addDays CloseDate 30) "d MMMM yyyy"}}{{addMonths CloseDate -1}}{{daysBetween CreatedDate $Today}}' +
+        '{{truncate Name 80}}{{truncate Name 80 "..."}}{{replace Name "a" "b"}}{{trim Name}}{{capitalize Name}}' +
+        '{{lines Description}}{{value StageName}}{{yesno IsPrivate}}{{yesno IsPrivate "Y"}}{{yesno IsPrivate "Y" "N"}}' +
+        '{{#if (lt (ADDDAYS CloseDate 30) $Today)}}x{{/if}}'
+    );
+    System.assert(t.isValid(), String.valueOf(t.errors));
+    Assert.areEqual('daysbetween', t.nodes[2].expr.helper);
+    Assert.areEqual(
+      ODTemplateCompiler.HELPER_CODES.get('adddays'),
+      t.nodes[0].expr.args[0].helperCode
+    );
+    Assert.areEqual(
+      'adddays',
+      t.nodes[13].expr.args[0].helper,
+      'helper names ignore case'
+    );
+    assertError(
+      'line1\n {{addDays CloseDate}}',
+      'Helper "addDays" takes 2 arguments, not 1',
+      2,
+      2
+    );
+    assertError(
+      '{{date (addMonths CloseDate) "d"}}',
+      'Helper "addMonths" takes 2 arguments',
+      1,
+      1
+    );
+    assertError(
+      'a\nb\n  {{daysBetween A B C}}',
+      'Helper "daysBetween" takes 2 arguments, not 3',
+      3,
+      3
+    );
+    assertError(
+      '{{truncate Name}}',
+      'Helper "truncate" takes 2 to 3 arguments',
+      1,
+      1
+    );
+    assertError(
+      'x {{truncate Name 1 "." 2}}',
+      'takes 2 to 3 arguments, not 4',
+      1,
+      3
+    );
+    assertError(
+      '{{replace Name "a"}}',
+      'Helper "replace" takes 3 arguments',
+      1,
+      1
+    );
+    assertError('{{trim A B}}', 'Helper "trim" takes 1 argument', 1, 1);
+    assertError(
+      '{{capitalize A B}}',
+      'Helper "capitalize" takes 1 argument',
+      1,
+      1
+    );
+    assertError(
+      '{{#if (lines A B)}}{{/if}}',
+      'Helper "lines" takes 1 argument',
+      1,
+      1
+    );
+    assertError('{{value A B}}', 'Helper "value" takes 1 argument', 1, 1);
+    assertError(
+      '{{yesno A "y" "n" "x"}}',
+      'Helper "yesno" takes 1 to 3 arguments',
+      1,
+      1
+    );
+    Assert.areEqual(11, checks, 'every check ran');
+  }
+
   private static void assertError(
     String source,
     String fragment,

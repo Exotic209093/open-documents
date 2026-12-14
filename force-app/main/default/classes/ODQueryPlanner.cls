@@ -42,6 +42,7 @@ public with sharing class ODQueryPlanner {
 
   private static Map<String, ObjectInfo> infoCache = new Map<String, ObjectInfo>();
   private static Map<String, String> kindCache = new Map<String, String>();
+  private static Map<String, Map<String, String>> labelCache = new Map<String, Map<String, String>>();
 
   /** A query plan for one root object. */
   public class Plan {
@@ -176,7 +177,10 @@ public with sharing class ODQueryPlanner {
     return oi;
   }
 
-  /** Display kind of a field for default formatting: currency, percent or other. */
+  /**
+   * Display kind of a field for default formatting: currency, percent, picklist, multipicklist,
+   * boolean or other.
+   */
   public static String fieldKind(String objectName, String fieldName) {
     if (objectName == null || fieldName == null) {
       return 'other';
@@ -195,10 +199,48 @@ public with sharing class ODQueryPlanner {
         kind = 'currency';
       } else if (t == Schema.DisplayType.PERCENT) {
         kind = 'percent';
+      } else if (t == Schema.DisplayType.PICKLIST) {
+        kind = 'picklist';
+      } else if (t == Schema.DisplayType.MULTIPICKLIST) {
+        kind = 'multipicklist';
+      } else if (t == Schema.DisplayType.BOOLEAN) {
+        kind = 'boolean';
       }
     }
     kindCache.put(k, kind);
     return kind;
+  }
+
+  /**
+   * API value => label of a picklist or multi-select picklist field, in the running user's
+   * language (inactive values included). Empty for any other field. Cached per field.
+   */
+  public static Map<String, String> picklistLabels(
+    String objectName,
+    String fieldName
+  ) {
+    if (objectName == null || fieldName == null) {
+      return new Map<String, String>();
+    }
+    String k = (objectName + '.' + fieldName).toLowerCase();
+    Map<String, String> labels = labelCache.get(k);
+    if (labels != null) {
+      return labels;
+    }
+    labels = new Map<String, String>();
+    ObjectInfo oi = info(objectName);
+    Schema.DescribeFieldResult d = oi == null ? null : oi.field(fieldName);
+    if (
+      d != null &&
+      (d.getType() == Schema.DisplayType.PICKLIST ||
+      d.getType() == Schema.DisplayType.MULTIPICKLIST)
+    ) {
+      for (Schema.PicklistEntry pe : d.getPicklistValues()) {
+        labels.put(pe.getValue(), pe.getLabel());
+      }
+    }
+    labelCache.put(k, labels);
+    return labels;
   }
 
   // ------------------------------------------------------------------ planning

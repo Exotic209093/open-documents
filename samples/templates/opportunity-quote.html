@@ -1,4 +1,4 @@
-{{!-- Opportunity quote. Root object: Opportunity. Table layout and plain block CSS only, so it renders the same in both engines. --}}
+{{!-- Opportunity quote. Root object: Opportunity. Table layout and plain block CSS only, so it renders the same in both engines. The quote is valid for 30 days (addDays), and Status prints the stage's picklist label, not its API value. --}}
 <div class="od-header">
   <table class="chrome">
     <tr>
@@ -33,7 +33,7 @@
           </tr>
           <tr>
             <th>Valid until</th>
-            <td>{{date CloseDate "d MMMM yyyy"}}</td>
+            <td>{{date (addDays $Today 30) "d MMMM yyyy"}}</td>
           </tr>
           <tr>
             <th>Status</th>

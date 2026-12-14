@@ -883,4 +883,316 @@ private class ODMergeEngineTest {
       Assert.areEqual('INV-7', p[12]);
     }
   }
+
+  private static Map<String, Object> dateData() {
+    return new Map<String, Object>{
+      'name' => 'Acme',
+      'closedate' => Date.newInstance(2026, 1, 31),
+      'leap' => Date.newInstance(2024, 1, 31),
+      'feb29' => Date.newInstance(2024, 2, 29),
+      'created' => Datetime.newInstance(2026, 6, 9, 14, 5, 0),
+      'iso' => '2026-03-09',
+      'nothing' => null,
+      'blank' => ''
+    };
+  }
+
+  @IsTest
+  static void dateArithmeticAddsDaysAndMonths() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODMergeEngine.Output o = output(
+        '{{date (addMonths CloseDate 1) "yyyy-MM-dd"}}|' +
+          '{{date (addMonths Leap 1) "yyyy-MM-dd"}}|' +
+          '{{date (addMonths Feb29 12) "yyyy-MM-dd"}}|' +
+          '{{date (addDays Feb29 1) "yyyy-MM-dd"}}|' +
+          '{{date (addDays Leap 29) "yyyy-MM-dd"}}|' +
+          '{{date (addDays CloseDate -31) "yyyy-MM-dd"}}|' +
+          '{{date (addMonths CloseDate -2) "yyyy-MM-dd"}}|' +
+          '{{date (addDays Created 1) "yyyy-MM-dd HH:mm"}}|' +
+          '{{date (addMonths Created 1) "yyyy-MM-dd HH:mm"}}|' +
+          '{{date (addDays Iso 1) "yyyy-MM-dd"}}|' +
+          '{{addDays CloseDate 1}}|' +
+          '{{addDays Nothing 1}}|{{addDays CloseDate Nothing}}|{{date (addDays Nothing 30) "yyyy"}}|' +
+          '{{addMonths Blank 1}}|{{daysBetween Nothing CloseDate}}|' +
+          '{{daysBetween Leap Feb29}}|{{daysBetween Feb29 Leap}}|{{daysBetween CloseDate Created}}|' +
+          '{{number (daysBetween Iso "2026-03-19") 0}}|{{add (daysBetween Leap Feb29) 1}}|' +
+          '{{date (addDays CloseDate 1.9) "yyyy-MM-dd"}}|{{addDays Name 1}}',
+        dateData(),
+        null
+      );
+      List<String> p = o.html.split('\\|', -1);
+      Assert.areEqual('2026-02-28', p[0], 'month end');
+      Assert.areEqual('2024-02-29', p[1], 'leap year month end');
+      Assert.areEqual('2025-02-28', p[2], '29 February plus a year');
+      Assert.areEqual('2024-03-01', p[3]);
+      Assert.areEqual('2024-02-29', p[4]);
+      Assert.areEqual('2025-12-31', p[5], 'negative days');
+      Assert.areEqual('2025-11-30', p[6], 'negative months');
+      Assert.areEqual('2026-06-10 14:05', p[7], 'a Datetime keeps its time');
+      Assert.areEqual('2026-07-09 14:05', p[8]);
+      Assert.areEqual('2026-03-10', p[9], 'ISO text');
+      Assert.areEqual(
+        Date.newInstance(2026, 2, 1).format(),
+        p[10],
+        'a Date stays a Date'
+      );
+      for (Integer i = 11; i <= 15; i++) {
+        Assert.areEqual('', p[i], 'blank in, blank out: ' + i);
+      }
+      Assert.areEqual('29', p[16]);
+      Assert.areEqual('-29', p[17]);
+      Assert.areEqual('129', p[18], 'Date to Datetime');
+      Assert.areEqual(ODMergeEngine.formatFixed(10, 0), p[19]);
+      Assert.areEqual('30', p[20]);
+      Assert.areEqual('2026-02-01', p[21], 'decimals are dropped');
+      Assert.areEqual('', p[22]);
+      Assert.isTrue(
+        String.join(o.warnings, ' ').contains('{{addDays}} needs a date'),
+        String.valueOf(o.warnings)
+      );
+    }
+  }
+
+  @IsTest
+  static void dateArithmeticInConditionsAgainstToday() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String src =
+        '{{#if (lt (addDays CloseDate 30) $Today)}}overdue{{else}}open{{/if}}|' +
+        '{{#if (eq Created $Today)}}today{{else}}other{{/if}}|' +
+        '{{#if (gt Created $Today)}}later{{else}}not later{{/if}}|' +
+        '{{#if (lt $Today Created)}}before{{else}}not before{{/if}}|' +
+        '{{#if (gte (addMonths CloseDate 1) "2026-02-28")}}text{{/if}}';
+      Map<String, Object> march = new Map<String, Object>{
+        'today' => Date.newInstance(2026, 3, 9)
+      };
+      Map<String, Object> june = new Map<String, Object>{
+        'today' => Date.newInstance(2026, 6, 9)
+      };
+      Assert.areEqual(
+        'overdue|other|later|before|text',
+        output(src, dateData(), march).html
+      );
+      Map<String, Object> early = dateData();
+      early.put('closedate', Date.newInstance(2026, 6, 1));
+      Assert.areEqual(
+        'open|today|not later|not before|text',
+        output(src, early, june).html
+      );
+      Date day = Date.newInstance(2026, 6, 9);
+      Assert.areEqual(
+        0,
+        ODMergeEngine.compareValues(
+          day,
+          Datetime.newInstance(2026, 6, 9, 23, 59, 0)
+        )
+      );
+      Assert.areEqual(
+        -1,
+        ODMergeEngine.compareValues(
+          day,
+          Datetime.newInstance(2026, 6, 10, 0, 1, 0)
+        )
+      );
+      Assert.areEqual(
+        1,
+        ODMergeEngine.compareValues(
+          Datetime.newInstance(2026, 6, 10, 0, 1, 0),
+          day
+        )
+      );
+      Assert.areEqual(
+        -1,
+        ODMergeEngine.compareValues(
+          Datetime.newInstance(2026, 6, 9, 10, 0, 0),
+          Datetime.newInstance(2026, 6, 9, 11, 0, 0)
+        ),
+        'two Datetimes compare by instant'
+      );
+    }
+  }
+
+  @IsTest
+  static void textHelpers() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Object> data = new Map<String, Object>{
+        'name' => 'Acme Ltd',
+        'desc' => 'Line <1>\r\nLine & 2\nLine 3\rEnd',
+        'emoji' => 'ab😀cd',
+        'blank' => '  ',
+        'padded' => '  Acme  ',
+        'lowername' => 'mary ann  smith',
+        'nothing' => null,
+        'amount' => 1234.5
+      };
+      String html = run(
+        '{{truncate Name 4}}|{{truncate Name 5}}|{{truncate Name 50}}|{{truncate Name 4 "..."}}|' +
+          '{{truncate Name 4 ""}}|{{truncate Emoji 3}}|{{truncate Emoji 2}}|{{truncate Emoji 4 ""}}|' +
+          '{{truncate Nothing 3}}|{{truncate Name Nothing}}|{{truncate Name -1}}|{{truncate "<b>bold</b>" 3}}|' +
+          '{{replace Name "Ltd" "Limited"}}|{{replace "a.b.c" "." "-"}}|{{replace Name "" "x"}}|' +
+          '{{replace Name " Ltd" Nothing}}|{{replace Nothing "a" "b"}}|[{{trim Padded}}]|' +
+          '{{capitalize LowerName}}|{{capitalize (lower "JOHN SMITH")}}|[{{capitalize Nothing}}]|' +
+          '{{lines Desc}}|[{{lines Nothing}}]|{{{lines Desc}}}|' +
+          '{{#if (trim Blank)}}x{{else}}empty{{/if}}|{{default (trim Blank) "n/a"}}|' +
+          '{{default (truncate Name 4) "n/a"}}|{{#if (lines Desc)}}has{{/if}}|' +
+          '{{#if (eq (replace Name " Ltd" "") "Acme")}}match{{/if}}|{{trim Amount}}|' +
+          '{{upper (truncate Name 4 "")}}',
+        data
+      );
+      List<String> p = html.split('\\|', -1);
+      Assert.areEqual('Acme…', p[0]);
+      Assert.areEqual(
+        'Acme…',
+        p[1],
+        'trailing space removed before the ellipsis'
+      );
+      Assert.areEqual('Acme Ltd', p[2]);
+      Assert.areEqual('Acme...', p[3]);
+      Assert.areEqual('Acme', p[4]);
+      Assert.areEqual('ab😀…', p[5], 'a surrogate pair counts as one');
+      Assert.areEqual('ab…', p[6], 'a surrogate pair is never split');
+      Assert.areEqual('ab😀c', p[7]);
+      Assert.areEqual('', p[8]);
+      Assert.areEqual('Acme Ltd', p[9]);
+      Assert.areEqual('…', p[10]);
+      Assert.areEqual('&lt;b&gt;…', p[11], 'escaped on output');
+      Assert.areEqual('Acme Limited', p[12]);
+      Assert.areEqual('a-b-c', p[13], 'literal, not a regular expression');
+      Assert.areEqual('Acme Ltd', p[14]);
+      Assert.areEqual('Acme', p[15]);
+      Assert.areEqual('', p[16]);
+      Assert.areEqual('[Acme]', p[17]);
+      Assert.areEqual('Mary Ann  Smith', p[18]);
+      Assert.areEqual('John Smith', p[19]);
+      Assert.areEqual('[]', p[20]);
+      Assert.areEqual(
+        'Line &lt;1&gt;<br>Line &amp; 2<br>Line 3<br>End',
+        p[21],
+        'escaped, then line breaks'
+      );
+      Assert.areEqual('[]', p[22]);
+      Assert.areEqual(p[21], p[23]);
+      Assert.areEqual('empty', p[24]);
+      Assert.areEqual('n/a', p[25]);
+      Assert.areEqual('Acme…', p[26]);
+      Assert.areEqual('has', p[27]);
+      Assert.areEqual('match', p[28]);
+      Assert.areEqual((1234.5).format(), p[29]);
+      Assert.areEqual('ACME', p[30]);
+    }
+  }
+
+  @IsTest
+  static void picklistsPrintLabelsAndCompareApiValues() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Schema.DescribeFieldResult renderer = Document_Template__c.Preferred_Renderer__c.getDescribe();
+      String label;
+      for (Schema.PicklistEntry pe : renderer.getPicklistValues()) {
+        if (pe.getValue() == 'In_Browser') {
+          label = pe.getLabel();
+        }
+      }
+      Assert.isNotNull(label);
+      String active = Document_Template__c.Active__c.getDescribe().getName();
+      String locked = Document_Template__c.Locked__c.getDescribe().getName();
+      Map<String, Object> data = new Map<String, Object>{
+        '@type' => Document_Template__c.SObjectType.getDescribe().getName(),
+        renderer.getName().toLowerCase() => 'In_Browser',
+        active.toLowerCase() => true,
+        locked.toLowerCase() => false,
+        'name' => 'T'
+      };
+      String f = renderer.getName();
+      String src =
+        '{{' +
+        f +
+        '}}|{{value ' +
+        f +
+        '}}|{{#if (eq ' +
+        f +
+        ' "In_Browser")}}api{{/if}}|' +
+        '{{#if (eq ' +
+        f +
+        ' "' +
+        label +
+        '")}}label{{else}}no{{/if}}|{{upper ' +
+        f +
+        '}}|' +
+        '{{default ' +
+        f +
+        ' "x"}}|{{concat "r=" ' +
+        f +
+        '}}|{{{' +
+        f +
+        '}}}|{{lines ' +
+        f +
+        '}}|' +
+        '{{yesno ' +
+        active +
+        '}}|{{yesno ' +
+        locked +
+        '}}|{{yesno ' +
+        active +
+        ' "On" "Off"}}|' +
+        '{{yesno ' +
+        locked +
+        ' "On" "Off"}}|{{yesno Nothing "On"}}|{{' +
+        active +
+        '}}|' +
+        '{{value Nothing}}|{{value Name}}|{{Name}}';
+      String html = run(src, data);
+      List<String> p = html.split('\\|', -1);
+      Assert.areEqual(label, p[0], 'PicklistEntry.getLabel()');
+      Assert.areNotEqual('In_Browser', p[0]);
+      Assert.areEqual('In_Browser', p[1]);
+      Assert.areEqual('api', p[2], 'eq compares the API value');
+      Assert.areEqual('no', p[3]);
+      Assert.areEqual(label.toUpperCase(), p[4]);
+      Assert.areEqual(label, p[5]);
+      Assert.areEqual('r=' + label, p[6]);
+      Assert.areEqual(label, p[7]);
+      Assert.areEqual(ODMergeEngine.escapeHtml(label), p[8]);
+      Assert.areEqual('Yes', p[9]);
+      Assert.areEqual('No', p[10]);
+      Assert.areEqual('On', p[11]);
+      Assert.areEqual('Off', p[12]);
+      Assert.areEqual('No', p[13], 'blank is no; the second word defaults');
+      Assert.areEqual('true', p[14], 'a checkbox alone still prints true');
+      Assert.areEqual('', p[15]);
+      Assert.areEqual('T', p[16]);
+      Assert.areEqual('T', p[17]);
+    }
+  }
+
+  @IsTest
+  static void multiSelectLabelsAreJoined() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, String> labels = new Map<String, String>{
+        'A' => 'Alpha',
+        'B_2' => 'Beta two',
+        'In_Progress' => 'In Progress'
+      };
+      Assert.areEqual(
+        'Alpha, Beta two, Z',
+        ODMergeEngine.pickLabel('multipicklist', labels, 'A;B_2;Z')
+      );
+      Assert.areEqual(
+        'Alpha',
+        ODMergeEngine.pickLabel('multipicklist', labels, 'A')
+      );
+      Assert.areEqual(
+        'In Progress',
+        ODMergeEngine.pickLabel('picklist', labels, 'In_Progress')
+      );
+      Assert.areEqual(
+        'Retired',
+        ODMergeEngine.pickLabel('picklist', labels, 'Retired'),
+        'a value without an entry prints as stored'
+      );
+      Assert.areEqual(
+        'A;B',
+        ODMergeEngine.pickLabel('picklist', labels, 'A;B')
+      );
+      Assert.isNull(ODMergeEngine.truncateText(null, 3, '…'));
+    }
+  }
 }

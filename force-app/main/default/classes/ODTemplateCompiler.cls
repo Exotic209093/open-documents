@@ -58,7 +58,17 @@ public with sharing class ODTemplateCompiler {
     'sortby' => new List<Integer>{ 2, 3 },
     'limit' => new List<Integer>{ 2, 2 },
     'groupby' => new List<Integer>{ 2, 2 },
-    'concat' => new List<Integer>{ 1, -1 }
+    'concat' => new List<Integer>{ 1, -1 },
+    'adddays' => new List<Integer>{ 2, 2 },
+    'addmonths' => new List<Integer>{ 2, 2 },
+    'daysbetween' => new List<Integer>{ 2, 2 },
+    'truncate' => new List<Integer>{ 2, 3 },
+    'replace' => new List<Integer>{ 3, 3 },
+    'trim' => new List<Integer>{ 1, 1 },
+    'capitalize' => new List<Integer>{ 1, 1 },
+    'lines' => new List<Integer>{ 1, 1 },
+    'value' => new List<Integer>{ 1, 1 },
+    'yesno' => new List<Integer>{ 1, 3 }
   };
 
   /** Helper name => integer code used by ODMergeEngine's dispatch (cheaper than string switches). */
@@ -93,7 +103,26 @@ public with sharing class ODTemplateCompiler {
     'sortby' => 28,
     'limit' => 29,
     'groupby' => 30,
-    'concat' => 31
+    'concat' => 31,
+    'adddays' => 32,
+    'addmonths' => 33,
+    'daysbetween' => 34,
+    'truncate' => 35,
+    'replace' => 36,
+    'trim' => 37,
+    'capitalize' => 38,
+    'lines' => 39,
+    'value' => 40,
+    'yesno' => 41
+  };
+
+  // Correctly cased names of the camel-case helpers, for argument count errors.
+  private static final Map<String, String> CASED_NAMES = new Map<String, String>{
+    'sortby' => 'sortBy',
+    'groupby' => 'groupBy',
+    'adddays' => 'addDays',
+    'addmonths' => 'addMonths',
+    'daysbetween' => 'daysBetween'
   };
 
   /** Helpers that take a child list and return a list (docs/contracts.md, Child list helpers). */
@@ -832,7 +861,7 @@ public with sharing class ODTemplateCompiler {
               : arity[0] + ' to ' + arity[1]);
         throw new ParseException(
           'Helper "' +
-            name +
+            (CASED_NAMES.containsKey(name) ? CASED_NAMES.get(name) : name) +
             '" takes ' +
             expected +
             ' argument' +
