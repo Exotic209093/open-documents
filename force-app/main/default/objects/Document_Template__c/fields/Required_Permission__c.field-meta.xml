@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Required_Permission__c</fullName>
+    <description
+  >API names of custom permissions, separated by commas. When set, only users with at least one of them see the template and can generate from it. Blank: everyone who can read the template.</description>
+    <inlineHelpText
+  >Custom permission API names, separated by commas. Only users with one of them can use this template. Leave blank for everyone.</inlineHelpText>
+    <label>Required Permission</label>
+    <length>255</length>
+    <required>false</required>
+    <type>Text</type>
+    <unique>false</unique>
+</CustomField>

@@ -37,6 +37,8 @@ export function offsetOf(text, line, column) {
 export default class OdStudioCodeEditor extends LightningElement {
   @api label = "Code";
   @api language = "html";
+  /** Shows the text without letting it be changed (a locked template). */
+  @api readOnly = false;
 
   line = 1;
   column = 1;
@@ -71,7 +73,7 @@ export default class OdStudioCodeEditor extends LightningElement {
   @api
   insertText(text) {
     const area = this.area;
-    if (!area || !text) {
+    if (!area || !text || this.readOnly) {
       return;
     }
     const { start, end } = this._lastSelection;

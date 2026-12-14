@@ -51,7 +51,7 @@ public with sharing class ODFindTemplatesAction {
 
   @InvocableMethod(
     label='Find Document Templates'
-    description='Lists the active Open Documents templates for an object or record, with their names, Ids and descriptions. Use a returned name or Id with Generate Document.'
+    description='Lists the active Open Documents templates the running user may use for an object or record, with their names, Ids and descriptions. Use a returned name or Id with Generate Document.'
     category='Open Documents'
   )
   public static List<Output> find(List<Input> inputs) {
@@ -65,7 +65,7 @@ public with sharing class ODFindTemplatesAction {
     Map<String, List<Document_Template__c>> byObject = new Map<String, List<Document_Template__c>>();
     if (!objects.isEmpty()) {
       for (Document_Template__c t : [
-        SELECT Id, Name, Description__c, Root_Object__c
+        SELECT Id, Name, Description__c, Root_Object__c, Required_Permission__c
         FROM Document_Template__c
         WHERE
           Active__c = TRUE
@@ -75,6 +75,9 @@ public with sharing class ODFindTemplatesAction {
         ORDER BY Name
         LIMIT 2000
       ]) {
+        if (!ODTemplateAccess.canUse(t)) {
+          continue;
+        }
         String k = t.Root_Object__c.toLowerCase();
         if (!byObject.containsKey(k)) {
           byObject.put(k, new List<Document_Template__c>());

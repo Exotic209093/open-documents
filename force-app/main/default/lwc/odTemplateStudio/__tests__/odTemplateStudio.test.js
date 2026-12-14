@@ -524,4 +524,71 @@ describe("c-od-template-studio", () => {
     );
     expect(normalizeTemplate({}).outputFormat).toBe("PDF");
   });
+
+  it("reads the lock, the required permission and edit rights", () => {
+    expect(normalizeTemplate({})).toEqual(
+      expect.objectContaining({
+        locked: false,
+        requiredPermission: "",
+        canEdit: true,
+        canManageLocked: false
+      })
+    );
+    expect(
+      normalizeTemplate({
+        locked: true,
+        requiredPermission: "HR",
+        canEdit: false,
+        canManageLocked: false
+      })
+    ).toEqual(
+      expect.objectContaining({
+        locked: true,
+        requiredPermission: "HR",
+        canEdit: false
+      })
+    );
+  });
+
+  describe("locked templates", () => {
+    const lockedDetail = (canEdit) => ({
+      ...DETAIL,
+      template: {
+        ...DETAIL.template,
+        locked: true,
+        canEdit,
+        canManageLocked: canEdit
+      }
+    });
+
+    it("opens a locked template read-only for users who can't change it", async () => {
+      getTemplate.mockResolvedValue(lockedDetail(false));
+      const el = await mountOpen();
+      expect($(el, ".od-lock-badge").textContent).toContain("Locked");
+      expect($(el, ".od-locked-note")).not.toBeNull();
+      expect($(el, ".od-publish").disabled).toBe(true);
+      expect($(el, "c-od-studio-word-import").disabled).toBe(true);
+      expect($(el, "c-od-studio-visual-editor").readOnly).toBe(true);
+      expect($(el, "c-od-studio-code-editor").readOnly).toBe(true);
+      expect($(el, ".od-css-editor").readOnly).toBe(true);
+
+      jest.useFakeTimers();
+      $(el, "c-od-studio-code-editor").dispatchEvent(editEvent("<p>X</p>"));
+      jest.advanceTimersByTime(2000);
+      await drain();
+      expect(saveDraft).not.toHaveBeenCalled();
+      expect($(el, ".od-save-state").textContent).not.toContain(
+        "Unsaved changes"
+      );
+    });
+
+    it("lets a template manager edit a locked template", async () => {
+      getTemplate.mockResolvedValue(lockedDetail(true));
+      const el = await mountOpen();
+      expect($(el, ".od-lock-badge")).not.toBeNull();
+      expect($(el, ".od-locked-note")).toBeNull();
+      expect($(el, "c-od-studio-code-editor").readOnly).toBe(false);
+      expect($(el, ".od-publish").disabled).toBe(false);
+    });
+  });
 });

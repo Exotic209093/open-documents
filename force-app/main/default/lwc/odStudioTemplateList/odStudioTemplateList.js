@@ -83,7 +83,7 @@ export default class OdStudioTemplateList extends LightningElement {
         versionLabel: t.activeVersionNumber
           ? `v${t.activeVersionNumber} live`
           : "Not published",
-        statusLabel: t.active ? "Active" : "Inactive"
+        statusLabel: `${t.active ? "Active" : "Inactive"}${t.locked ? " · Locked" : ""}`
       }));
   }
 

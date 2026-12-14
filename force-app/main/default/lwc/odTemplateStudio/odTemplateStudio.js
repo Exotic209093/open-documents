@@ -43,7 +43,13 @@ export function normalizeTemplate(t, fallbackId) {
     ),
     emailSubject: pick(src, ["Email_Subject__c", "emailSubject"]) || "",
     emailBody: pick(src, ["Email_Body__c", "emailBody"]) || "",
-    activeVersionId: pick(src, ["Active_Version__c", "activeVersionId"])
+    activeVersionId: pick(src, ["Active_Version__c", "activeVersionId"]),
+    locked: !!pick(src, ["Locked__c", "locked"]),
+    requiredPermission:
+      pick(src, ["Required_Permission__c", "requiredPermission"]) || "",
+    // Older servers don't send canEdit: treat the template as editable.
+    canEdit: pick(src, ["canEdit"]) !== false,
+    canManageLocked: !!pick(src, ["canManageLocked"])
   };
 }
 
@@ -205,18 +211,24 @@ export default class OdTemplateStudio extends LightningElement {
   // ---------- editing ----------
 
   handleBodyChange(event) {
+    if (this.readOnly) {
+      return;
+    }
     this.bodyHtml = event.detail.value;
     this.markDirty();
     this.scheduleValidate();
   }
 
   handleCssChange(event) {
+    if (this.readOnly) {
+      return;
+    }
     this.css = event.detail.value;
     this.markDirty();
   }
 
   markDirty() {
-    if (!this.templateId) {
+    if (!this.templateId || this.readOnly) {
       return;
     }
     this.saveState = "dirty";
@@ -309,6 +321,9 @@ export default class OdTemplateStudio extends LightningElement {
   // ---------- inserting from the field picker ----------
 
   handleInsert(event) {
+    if (this.readOnly) {
+      return;
+    }
     const snippet = event.detail;
     if (EDITOR_TABS.has(this.activeTab)) {
       this.insertInto(this.activeTab, snippet);
@@ -380,7 +395,7 @@ export default class OdTemplateStudio extends LightningElement {
    */
   async handleWordImport(event) {
     const d = event.detail || {};
-    if (!this.templateId || this.importing) {
+    if (!this.templateId || this.importing || this.readOnly) {
       return;
     }
     this.importing = true;
@@ -467,7 +482,7 @@ export default class OdTemplateStudio extends LightningElement {
   // ---------- publish ----------
 
   async handlePublish() {
-    if (!this.templateId || this.publishing) {
+    if (!this.templateId || this.publishing || this.readOnly) {
       return;
     }
     this.publishing = true;
@@ -523,6 +538,9 @@ export default class OdTemplateStudio extends LightningElement {
     }
     if (event.key === "s" || event.key === "S") {
       event.preventDefault();
+      if (this.readOnly) {
+        return;
+      }
       if (this.saveState === "idle" || this.saveState === "saved") {
         this.saveState = "dirty";
       }
@@ -612,8 +630,22 @@ export default class OdTemplateStudio extends LightningElement {
     return this.saveState === "error";
   }
 
+  /** True when the template is locked and the user lacks Manage Locked Templates. */
+  get readOnly() {
+    return !!this.template && this.template.canEdit === false;
+  }
+
+  get isLocked() {
+    return !!this.template && this.template.locked;
+  }
+
+  get importDisabled() {
+    return this.importing || this.readOnly;
+  }
+
   get publishDisabled() {
     return (
+      this.readOnly ||
       this.publishing ||
       !this.templateId ||
       (!this.draftId && this.saveState !== "dirty")

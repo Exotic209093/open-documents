@@ -5,6 +5,7 @@
         class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small"
       >
         <lightning-input
+          disabled={readOnly}
           label="Name"
           data-field="name"
           value={form.name}
@@ -17,6 +18,7 @@
         class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small"
       >
         <lightning-combobox
+          disabled={readOnly}
           label="Preferred renderer"
           data-field="preferredRenderer"
           value={form.preferredRenderer}
@@ -26,6 +28,7 @@
       </div>
       <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
         <lightning-textarea
+          disabled={readOnly}
           label="Description"
           data-field="description"
           value={form.description}
@@ -37,6 +40,7 @@
         class="slds-col slds-size_1-of-2 slds-medium-size_1-of-3 slds-m-bottom_small"
       >
         <lightning-combobox
+          disabled={readOnly}
           label="Page size"
           data-field="pageSize"
           value={form.pageSize}
@@ -48,6 +52,7 @@
         class="slds-col slds-size_1-of-2 slds-medium-size_1-of-3 slds-m-bottom_small"
       >
         <lightning-input
+          disabled={readOnly}
           type="number"
           label="Margin (mm)"
           data-field="marginMm"
@@ -62,6 +67,7 @@
         class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-m-bottom_small"
       >
         <lightning-radio-group
+          disabled={readOnly}
           label="Orientation"
           data-field="orientation"
           type="button"
@@ -80,6 +86,7 @@
       </template>
       <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
         <lightning-input
+          disabled={readOnly}
           label="File name pattern"
           data-field="fileNamePattern"
           value={form.fileNamePattern}
@@ -90,6 +97,7 @@
       </div>
       <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
         <lightning-radio-group
+          disabled={readOnly}
           label="Output format"
           data-field="outputFormat"
           type="button"
@@ -113,6 +121,7 @@
       </div>
       <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
         <lightning-input
+          disabled={readOnly}
           label="Email subject"
           data-field="emailSubject"
           value={form.emailSubject}
@@ -124,6 +133,7 @@
       </div>
       <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
         <lightning-textarea
+          disabled={readOnly}
           label="Email body"
           data-field="emailBody"
           value={form.emailBody}
@@ -134,6 +144,7 @@
       </div>
       <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
         <lightning-input
+          disabled={readOnly}
           type="toggle"
           label="Active"
           data-field="active"
@@ -143,7 +154,40 @@
           onchange={handleField}
         ></lightning-input>
       </div>
+      <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
+        <lightning-input
+          type="toggle"
+          label="Locked"
+          data-field="locked"
+          checked={form.locked}
+          disabled={lockDisabled}
+          message-toggle-active="Only template managers can change it"
+          message-toggle-inactive="Authors can change it"
+          field-level-help="Only users with the Manage Locked Templates permission can change a locked template, or lock or unlock one."
+          onchange={handleField}
+        ></lightning-input>
+      </div>
+      <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
+        <lightning-input
+          disabled={readOnly}
+          label="Required permission"
+          data-field="requiredPermission"
+          value={form.requiredPermission}
+          max-length="255"
+          placeholder="Everyone with access"
+          field-level-help="Custom permission API names, separated by commas. Only users with one of them see this template and can generate from it. Leave blank for everyone."
+          onchange={handleField}
+        ></lightning-input>
+      </div>
     </div>
+    <template lwc:if={readOnly}>
+      <p
+        class="od-settings-locked slds-text-body_small slds-text-color_weak slds-m-bottom_small"
+      >
+        This template is locked. Only users with the Manage Locked Templates
+        permission can change its settings.
+      </p>
+    </template>
     <template lwc:if={error}>
       <p
         class="od-settings-error slds-text-color_error slds-m-bottom_small"

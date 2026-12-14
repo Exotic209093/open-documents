@@ -216,7 +216,8 @@ public with sharing class ODGenerationService {
           Active_Version__c,
           Root_Object__c,
           Preferred_Renderer__c,
-          Output_Format__c
+          Output_Format__c,
+          Required_Permission__c
         FROM Document_Template__c
         WHERE Id IN :ids OR Name IN :names
         WITH USER_MODE
@@ -225,7 +226,12 @@ public with sharing class ODGenerationService {
       ]) {
         byId.put(t.Id, t);
         String k = t.Name.toLowerCase();
-        if (!byName.containsKey(k)) {
+        // By name, prefer a template the user may use over a restricted one.
+        if (
+          !byName.containsKey(k) ||
+          (!ODTemplateAccess.canUse(byName.get(k)) &&
+          ODTemplateAccess.canUse(t))
+        ) {
           byName.put(k, t);
         }
       }
@@ -245,6 +251,8 @@ public with sharing class ODGenerationService {
               ? String.valueOf(r.templateId)
               : r.templateName) +
             '" was not found.';
+      } else if (!ODTemplateAccess.canUse(it.tpl)) {
+        it.error = ODTemplateAccess.noAccessMessage(it.tpl.Name);
       } else if (it.tpl.Active__c != true) {
         it.error = 'Template "' + it.tpl.Name + '" is not active.';
       } else if (it.tpl.Active_Version__c == null) {

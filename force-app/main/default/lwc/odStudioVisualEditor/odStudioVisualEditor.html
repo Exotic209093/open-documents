@@ -1,7 +1,7 @@
 <template>
   <div class="od-visual">
     <div
-      class="od-toolbar slds-grid slds-wrap slds-gutters_xx-small slds-p-around_xx-small"
+      class={toolbarClass}
       role="toolbar"
       aria-label="Formatting"
       onmousedown={handleToolbarMousedown}
@@ -177,7 +177,7 @@
 
     <div
       class="od-surface slds-rich-text-editor__output slds-p-around_small"
-      contenteditable="true"
+      contenteditable={surfaceEditable}
       role="textbox"
       aria-multiline="true"
       aria-label={label}

@@ -138,7 +138,8 @@ public with sharing class ODGenerateController {
           Preferred_Renderer__c,
           Page_Size__c,
           Orientation__c,
-          Output_Format__c
+          Output_Format__c,
+          Required_Permission__c
         FROM Document_Template__c
         WHERE
           Active__c = TRUE
@@ -148,6 +149,9 @@ public with sharing class ODGenerateController {
         ORDER BY Name
         LIMIT 500
       ]) {
+        if (!ODTemplateAccess.canUse(t)) {
+          continue;
+        }
         TemplateOption o = new TemplateOption();
         o.id = t.Id;
         o.name = t.Name;
@@ -720,7 +724,10 @@ public with sharing class ODGenerateController {
 
   // ------------------------------------------------------------------ packs
 
-  /** Active packs for the record's object that contain at least one template. */
+  /**
+   * Active packs for the record's object that contain at least one template, leaving out packs
+   * with a template the user may not use (Required_Permission__c).
+   */
   @AuraEnabled(cacheable=true)
   public static List<PackOption> getPacks(Id recordId) {
     try {
@@ -735,7 +742,7 @@ public with sharing class ODGenerateController {
           Name,
           Description__c,
           (
-            SELECT Template__r.Name
+            SELECT Template__r.Name, Template__r.Required_Permission__c
             FROM Items__r
             WHERE Template__c != NULL
             ORDER BY Order__c ASC NULLS LAST, Name ASC
@@ -746,7 +753,7 @@ public with sharing class ODGenerateController {
         ORDER BY Name
         LIMIT 200
       ]) {
-        if (p.Items__r.isEmpty()) {
+        if (p.Items__r.isEmpty() || !canUseAll(p.Items__r)) {
           continue;
         }
         PackOption o = new PackOption();
@@ -781,7 +788,7 @@ public with sharing class ODGenerateController {
       }
       Map<Id, Document_Template__c> templates = new Map<Id, Document_Template__c>(
         [
-          SELECT Id, Name, Active__c, Active_Version__c
+          SELECT Id, Name, Active__c, Active_Version__c, Required_Permission__c
           FROM Document_Template__c
           WHERE Id IN :templateIds
           WITH USER_MODE
@@ -798,6 +805,7 @@ public with sharing class ODGenerateController {
               (t == null ? '.' : ': ' + t.Name + '.')
           );
         }
+        ODTemplateAccess.checkCanUse(t);
         versionIds.add(t.Active_Version__c);
       }
       Map<Id, ODMergeService.Source> sources = ODMergeService.loadVersions(
@@ -888,7 +896,7 @@ public with sharing class ODGenerateController {
 
   private static Document_Template__c activeTemplate(Id templateId) {
     List<Document_Template__c> ts = [
-      SELECT Id, Name, Active__c, Active_Version__c
+      SELECT Id, Name, Active__c, Active_Version__c, Required_Permission__c
       FROM Document_Template__c
       WHERE Id = :templateId
       WITH USER_MODE
@@ -899,12 +907,23 @@ public with sharing class ODGenerateController {
         'Template not found, or you don\'t have access to it.'
       );
     }
+    ODTemplateAccess.checkCanUse(ts[0]);
     if (ts[0].Active_Version__c == null) {
       throw new ODException(
         'Template "' + ts[0].Name + '" has no published version.'
       );
     }
     return ts[0];
+  }
+
+  /** False when any item's template needs a permission the user doesn't have. */
+  private static Boolean canUseAll(List<Document_Pack_Item__c> items) {
+    for (Document_Pack_Item__c item : items) {
+      if (!ODTemplateAccess.canUse(item.Template__r)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static Document_Generation__c loadGeneration(Id generationId) {

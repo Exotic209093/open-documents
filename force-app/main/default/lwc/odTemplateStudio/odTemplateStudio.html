@@ -13,8 +13,28 @@
             {title}
           </h2>
           <p class="od-subtitle slds-text-body_small slds-text-color_weak">
+            <template lwc:if={isLocked}>
+              <span
+                class="od-lock-badge slds-badge slds-m-right_x-small"
+                title="Only users with the Manage Locked Templates permission can change this template"
+              >
+                <lightning-icon
+                  class="slds-m-right_xx-small"
+                  icon-name="utility:lock"
+                  size="xx-small"
+                  alternative-text=""
+                ></lightning-icon>
+                Locked
+              </span>
+            </template>
             {subtitle}
           </p>
+          <template lwc:if={readOnly}>
+            <p class="od-locked-note slds-text-body_small" role="status">
+              This template is locked. You can view it, but only users with the
+              Manage Locked Templates permission can change or publish it.
+            </p>
+          </template>
           <template lwc:if={baseNote}>
             <p class="od-base-note slds-text-body_small">{baseNote}</p>
           </template>
@@ -48,7 +68,7 @@
           <c-od-studio-word-import
             class="slds-m-right_x-small"
             root-object={rootObject}
-            disabled={importing}
+            disabled={importDisabled}
             onimport={handleWordImport}
           ></c-od-studio-word-import>
           <lightning-button-group>
@@ -143,6 +163,7 @@
               >
                 <c-od-studio-visual-editor
                   lwc:ref="visual"
+                  read-only={readOnly}
                   value={bodyHtml}
                   onedit={handleBodyChange}
                 ></c-od-studio-visual-editor>
@@ -155,6 +176,7 @@
                 <c-od-studio-code-editor
                   lwc:ref="code"
                   label="Template HTML"
+                  read-only={readOnly}
                   value={bodyHtml}
                   errors={errors}
                   onedit={handleBodyChange}
@@ -165,6 +187,7 @@
                   class="od-css-editor"
                   label="Template CSS"
                   language="css"
+                  read-only={readOnly}
                   value={css}
                   onedit={handleCssChange}
                 ></c-od-studio-code-editor>
