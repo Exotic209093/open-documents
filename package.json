@@ -16,7 +16,10 @@
     "prettier": "prettier --write \"**/*.{cls,cmp,component,css,html,js,json,md,page,trigger,xml,yaml,yml}\"",
     "prettier:verify": "prettier --check \"**/*.{cls,cmp,component,css,html,js,json,md,page,trigger,xml,yaml,yml}\"",
     "prepare": "husky",
-    "verify": "npm run prettier:verify && npm run lint && npm test"
+    "check:permissions": "node scripts/check-permissions.mjs",
+    "test:scripts": "node --test \"scripts/test/*.test.mjs\" \"scripts/security/test/*.test.mjs\"",
+    "scan": "node scripts/security/code-analyzer.mjs",
+    "verify": "npm run prettier:verify && npm run lint && npm run check:permissions && npm run test:scripts && npm test"
   },
   "lint-staged": {
     "**/*.{cls,cmp,component,css,html,js,json,md,page,trigger,xml,yaml,yml}": "prettier --write",

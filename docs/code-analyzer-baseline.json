@@ -1,0 +1,41 @@
+{
+  "description": "Code Analyzer findings accepted for the AppExchange security review. `npm run scan` (scripts/security/code-analyzer.mjs) fails on any Security- or AppExchange-tagged finding, or any finding of severity 1 or 2, whose rule and file are not listed here. Add an entry only for a false positive or an accepted design decision, with the reason and the section of docs/security-review.md that explains it.",
+  "accepted": [
+    {
+      "rule": "ApexFlsViolation",
+      "file": "force-app/main/default/classes/ODGenerateController.cls",
+      "reason": "Graph Engine false positive: every insert and update here is Database.insert/update with AccessLevel.USER_MODE, which enforces CRUD and FLS. sfge (developer preview) does not recognise USER_MODE.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "ApexFlsViolation",
+      "file": "force-app/main/default/classes/ODTemplateController.cls",
+      "reason": "Graph Engine false positive: every insert and update here is Database.insert/update with AccessLevel.USER_MODE, which enforces CRUD and FLS. sfge (developer preview) does not recognise USER_MODE.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "ApexFlsViolation",
+      "file": "force-app/main/default/classes/ODSetupController.cls",
+      "reason": "Graph Engine false positive: the PermissionSetAssignment insert is Database.insert with AccessLevel.USER_MODE, which enforces CRUD and FLS. sfge (developer preview) does not recognise USER_MODE.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "AvoidUnauthorizedApiSessionIdInVisualforce",
+      "file": "force-app/main/default/pages/ODUploadBridge.page",
+      "reason": "Accepted design: same-origin REST upload on the org's Visualforce domain for PDFs over 3 MB. It accepts messages only from its own Lightning origin.",
+      "see": "docs/security-review.md#the-upload-bridge-oduploadbridge-visualforce-page"
+    },
+    {
+      "rule": "ProtectSensitiveData",
+      "file": "force-app/main/default/objects/Document_Settings__mdt/fields/Named_Credential__c.field-meta.xml",
+      "reason": "False positive: the field holds the API name of a Named Credential, not a token or secret. Keys live in an External Credential that Salesforce encrypts.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "AvoidLwcBubblesComposedTrue",
+      "file": "force-app/main/default/lwc/odGenerateDocument/__tests__/odGenerateDocument.test.js",
+      "reason": "False positive: a Jest test file under __tests__, which .forceignore keeps out of the package.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    }
+  ]
+}

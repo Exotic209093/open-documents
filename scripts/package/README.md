@@ -58,6 +58,7 @@ Check first that:
 
 - The coverage shown by `sf package version report --package <04t id> --target-dev-hub <alias>` is at least 75%.
 - `npm run verify` passes on the commit the version was built from.
+- `npm run scan` (Code Analyzer against `docs/code-analyzer-baseline.json`, see [CONTRIBUTING.md](../../CONTRIBUTING.md#code-analyzer)) passes on that commit.
 - You installed the version in a clean scratch org and generated a document.
 
 ## Switch to managed (namespace `opendocs`)

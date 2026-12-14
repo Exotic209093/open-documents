@@ -1,0 +1,22 @@
+{
+  "accepted": [
+    {
+      "rule": "ApexFlsViolation",
+      "file": "force-app/main/default/classes/ODGenerateController.cls",
+      "reason": "User-mode DML.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "AvoidUnauthorizedApiSessionIdInVisualforce",
+      "file": "force-app\\main\\default\\pages\\ODUploadBridge.page",
+      "reason": "Upload bridge.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "ProtectSensitiveData",
+      "file": "force-app/main/default/objects/Gone__mdt/fields/Key__c.field-meta.xml",
+      "reason": "A field that has since been deleted.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    }
+  ]
+}
