@@ -34,6 +34,11 @@ public with sharing class ODFileImages {
     ContentVersion cv;
   }
 
+  /** SOQL queries `inline` can run for this HTML: 2 when it references Files, otherwise 0. */
+  public static Integer queriesFor(String html) {
+    return html != null && html.contains('/sfc/servlet.shepherd/') ? 2 : 0;
+  }
+
   /**
    * Returns `html` with Files images replaced by data URIs. Inlines at most MAX_FILES images and
    * `maxBytes` bytes in total (less when the remaining Apex heap can't hold them). Adds a
@@ -60,6 +65,13 @@ public with sharing class ODFileImages {
     Integer total = 0;
     Integer count = 0;
     Map<Id, String> mimeByVersion = new Map<Id, String>();
+    // Versions a ContentDocument reference resolved to: only these replace document links.
+    Set<Id> documentVersions = new Set<Id>();
+    for (Ref r : refs) {
+      if (!r.isVersion && r.cv != null) {
+        documentVersions.add(r.cv.Id);
+      }
+    }
     Set<Id> seen = new Set<Id>();
     for (Ref r : refs) {
       if (r.cv == null) {
@@ -131,7 +143,9 @@ public with sharing class ODFileImages {
         EncodingUtil.base64Encode(cv.VersionData);
       cv.VersionData = null;
       out = replaceIds(out, VERSION_PATH, cv.Id, dataUri);
-      out = replaceIds(out, DOCUMENT_PATH, cv.ContentDocumentId, dataUri);
+      if (documentVersions.contains(cv.Id)) {
+        out = replaceIds(out, DOCUMENT_PATH, cv.ContentDocumentId, dataUri);
+      }
     }
     return out;
   }

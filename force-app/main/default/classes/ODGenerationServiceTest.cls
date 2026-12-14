@@ -1063,6 +1063,116 @@ private class ODGenerationServiceTest {
     }
   }
 
+  /** Runs `queries` SOQL queries per render, like a renderer that inlines Files images. */
+  private class QueryingRenderer implements ODRenderer {
+    Integer queries = 0;
+    Integer calls = 0;
+    public Blob render(ODMergeService.MergeResult merged) {
+      calls++;
+      for (Integer i = 0; i < queries; i++) {
+        Integer n = [SELECT COUNT() FROM Organization];
+      }
+      return Blob.valueOf('%PDF-1.4 fake ' + merged.fileName);
+    }
+    public String name() {
+      return 'Native';
+    }
+  }
+
+  @IsTest
+  static void soqlHeadroomQueuesTheRest() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(5);
+      Document_Template__c t = ODTestFactory.template(
+        'Queries',
+        'Account',
+        '{{Name}}'
+      );
+      QueryingRenderer renderer = new QueryingRenderer();
+      renderer.queries = 30;
+      ODGenerationService.rendererOverride = renderer;
+      List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
+      for (Account a : accs) {
+        reqs.add(req(t.Id, null, a.Id));
+      }
+      Test.startTest();
+      // Five renders at 30 queries each would pass the 100-query limit.
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        reqs
+      );
+      Integer done = 0;
+      Integer queued = 0;
+      for (ODGenerationService.Result r : rs) {
+        Assert.isTrue(r.success, r.message);
+        if (r.contentDocumentId != null) {
+          done++;
+        } else {
+          Assert.areEqual(ODGenerationService.QUEUED_MESSAGE, r.message);
+          queued++;
+        }
+      }
+      Assert.isTrue(done >= 1, 'the first always renders');
+      Assert.isTrue(queued >= 1, 'the rest wait for the background job');
+      Assert.areEqual(done, renderer.calls);
+      Assert.isTrue(
+        Limits.getQueries() <= Limits.getLimitQueries() - 5,
+        'queries: ' + Limits.getQueries()
+      );
+      Assert.areEqual(
+        0,
+        [SELECT COUNT() FROM Document_Generation__c WHERE Status__c = 'Failed']
+      );
+      renderer.queries = 0;
+      Test.stopTest();
+      Assert.areEqual(
+        5,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Status__c = 'Succeeded'
+        ]
+      );
+    }
+  }
+
+  @IsTest
+  static void firstCalloutUsingAllCalloutTimeCountsAsBusy() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'Slow',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      // The first callout alone runs out the transaction's callout time.
+      ODHostedSequenceMock mock = new ODHostedSequenceMock()
+        .fail('Exceeded maximum time allotted for callout (120000 ms)')
+        .add(200, null);
+      Test.setMock(HttpCalloutMock.class, mock);
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, accs[0].Id),
+          req(t.Id, null, accs[1].Id)
+        }
+      );
+      Assert.areEqual(1, mock.requests.size());
+      Assert.areEqual(
+        'Queued: the hosted renderer is busy (timed out), so the document will be generated in the background in about 1 minute.',
+        rs[0].message
+      );
+      Assert.isTrue(rs[1].message.contains('busy (timed out)'), rs[1].message);
+      Assert.areEqual(1, generation(rs[0].generationId).Attempts__c);
+      Assert.isNull(generation(rs[1].generationId).Attempts__c);
+      Test.stopTest();
+      for (ODGenerationService.Result r : rs) {
+        Document_Generation__c g = generation(r.generationId);
+        Assert.areEqual('Succeeded', g.Status__c, 'error: ' + g.Error__c);
+      }
+    }
+  }
+
   @IsTest
   static void retryDelayFollowsRetryAfterWithinLimits() {
     Assert.areEqual(1, ODGenerationService.retryDelayMinutes(null));

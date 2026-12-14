@@ -10,8 +10,11 @@
  *
  * Hosted items are also Queued, and no further hosted callouts are made in the transaction,
  * when the transaction has uncommitted work (callouts aren't allowed after DML), has used half of
- * its 120 seconds of callout time, or the service is busy (429, 503 or 504). Busy answers are retried after Retry-After, up to
+ * its 120 seconds of callout time, or the service is busy (429, 503 or 504, or the first callout
+ * alone used up the callout time). Busy answers are retried after Retry-After, up to
  * MAX_HOSTED_ATTEMPTS times, counted in Document_Generation__c.Attempts__c.
+ *
+ * Every item past the first is also Queued when the next render could pass the SOQL limit.
  */
 public with sharing class ODGenerationService {
   public static final String RENDERER_NATIVE = 'Native';
@@ -55,6 +58,9 @@ public with sharing class ODGenerationService {
   /** Hosted callout time after which no more hosted callouts start (Salesforce allows 120 s). */
   @TestVisible
   private static Integer hostedCalloutBudgetMs = 60000;
+  /** SOQL queries kept after the renders for saving, emailing and the caller. */
+  @TestVisible
+  private static Integer reservedQueries = 10;
 
   public class Request {
     public Id templateId;
@@ -618,6 +624,8 @@ public with sharing class ODGenerationService {
     ODHostedRenderer.RetryableException hostedPause;
     Integer hostedCalls = 0;
     Integer hostedMs = 0;
+    // Most SOQL queries one render has used (Files images cost up to 2).
+    Integer renderQueries = 0;
     for (Item it : items) {
       if (it.error != null) {
         continue;
@@ -659,7 +667,14 @@ public with sharing class ODGenerationService {
         Boolean overHeap = Limits.getHeapSize() > heapLimit * 0.6;
         Boolean overCallouts =
           hosted && Limits.getCallouts() >= Limits.getLimitCallouts();
-        if (overCpu || overHeap || overCallouts) {
+        Integer nextQueries = Math.max(
+          renderQueries,
+          ODFileImages.queriesFor(it.merged.html)
+        );
+        Boolean overQueries =
+          Limits.getQueries() + nextQueries + reservedQueries >
+          Limits.getLimitQueries();
+        if (overCpu || overHeap || overCallouts || overQueries) {
           it.queued = true;
           continue;
         }
@@ -678,6 +693,7 @@ public with sharing class ODGenerationService {
       it.merged.outputFormat = it.format;
       it.merged.fileName = it.fileName;
       Integer c0 = Limits.getCpuTime();
+      Integer q0 = Limits.getQueries();
       Long t0 = System.currentTimeMillis();
       try {
         it.pdf = r.render(it.merged);
@@ -687,6 +703,11 @@ public with sharing class ODGenerationService {
         }
       } catch (ODHostedRenderer.RetryableException e) {
         if (hosted) {
+          if (e.calloutTimeUsed && hostedCalls == 0) {
+            // This item's own callout used up the transaction's callout time: the service
+            // didn't answer in time. Count it as a busy answer so the delay and cap apply.
+            e.calloutTimeUsed = false;
+          }
           hostedPause = e;
           queueForRetry(it, e, true);
         } else {
@@ -707,6 +728,7 @@ public with sharing class ODGenerationService {
         hostedMs += it.renderMs;
       }
       lastCpu = Math.max(Limits.getCpuTime() - c0, 10);
+      renderQueries = Math.max(renderQueries, Limits.getQueries() - q0);
       rendered++;
     }
   }
@@ -733,7 +755,7 @@ public with sharing class ODGenerationService {
       return;
     }
     String status = e.statusCode == null
-      ? 'busy'
+      ? 'timed out'
       : String.valueOf(e.statusCode);
     if (counts) {
       it.attempts++;
@@ -938,7 +960,7 @@ public with sharing class ODGenerationService {
       reason = 'this transaction cannot start another background job.';
     } else {
       try {
-        // One job per transaction (async contexts may enqueue only one); it waits for the longest delay.
+        // One job per generateAll call; it waits for the longest delay.
         if (delay > 0) {
           AsyncOptions opts = new AsyncOptions();
           opts.MinimumQueueableDelayInMinutes = delay;

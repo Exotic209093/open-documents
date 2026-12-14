@@ -88,6 +88,35 @@ public class ODFileImagesTest {
   }
 
   @IsTest
+  static void olderVersionDoesNotReplaceTheDocumentLink() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ContentVersion first = png('logo');
+      // The document's latest version is not an image, so the document link is left out.
+      insert new ContentVersion(
+        ContentDocumentId = first.ContentDocumentId,
+        Title = 'logo',
+        PathOnClient = 'logo.txt',
+        VersionData = Blob.valueOf('not an image')
+      );
+      String html =
+        img(VERSION_PATH, first.Id) +
+        img(DOCUMENT_PATH, first.ContentDocumentId);
+      List<String> warnings = new List<String>();
+      String out = ODFileImages.inline(html, warnings, 1000000);
+      Assert.areEqual(1, out.countMatches('data:image/png;base64,'), out);
+      Assert.isTrue(
+        out.contains(DOCUMENT_PATH + first.ContentDocumentId),
+        'the document link keeps its latest version: ' + out
+      );
+      Assert.areEqual(1, warnings.size(), String.valueOf(warnings));
+      Assert.isTrue(
+        warnings[0].contains('"logo.txt" is not a PNG'),
+        warnings[0]
+      );
+    }
+  }
+
+  @IsTest
   static void warnsAboutImagesOverTheByteBudget() {
     System.runAs(ODTestFactory.adminUser()) {
       ContentVersion logo = png('big logo');
@@ -152,5 +181,7 @@ public class ODFileImagesTest {
       'a 16-character Id is not a Files reference'
     );
     Assert.isTrue(warnings.isEmpty(), String.valueOf(warnings));
+    Assert.areEqual(0, ODFileImages.queriesFor('<p>x</p>'));
+    Assert.areEqual(2, ODFileImages.queriesFor(odd));
   }
 }
