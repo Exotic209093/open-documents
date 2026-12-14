@@ -816,7 +816,18 @@ private class ODGenerateControllerTest {
       Map<String, Object> d = ODGenerateController.getEmailDefaults(
         done.generationId
       );
+      Assert.isNull(d.get('from'), 'not an org-wide address here');
+      Assert.areEqual(
+        '"sales@example.com" is not an Org-Wide Email Address in this org',
+        d.get('fromProblem')
+      );
+      ODEmailService.orgWideOverride = new List<OrgWideEmailAddress>{
+        ODTestFactory.orgWide('sales@example.com', true)
+      };
+      d = ODGenerateController.getEmailDefaults(done.generationId);
       Assert.areEqual('sales@example.com', d.get('from'));
+      Assert.isNull(d.get('fromProblem'));
+      ODEmailService.orgWideOverride = null;
 
       ODTestFactory.FakeEmailSender f = new ODTestFactory.FakeEmailSender();
       ODEmailService.sender = f;

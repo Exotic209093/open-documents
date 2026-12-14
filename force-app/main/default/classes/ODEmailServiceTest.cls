@@ -396,10 +396,13 @@ private class ODEmailServiceTest {
       Assert.areEqual(billing.Id, f.sent[0].getOrgWideEmailAddressId());
       Assert.areEqual(sales.Id, f.sent[1].getOrgWideEmailAddressId());
       Assert.isTrue(rs[1].message.contains('from sales@example.com'));
-      Assert.areEqual('sales@example.com', ODEmailService.fromAddressFor(g.Id));
+      ODEmailService.FromLine own = ODEmailService.fromLineFor(g.Id);
+      Assert.areEqual('sales@example.com', own.address);
+      Assert.isNull(own.problem);
       Assert.areEqual(
-        'billing@example.com',
-        ODEmailService.fromAddressFor(null)
+        'Billing@Example.com',
+        ODEmailService.fromLineFor(null).address,
+        'the org-wide row\'s own spelling'
       );
       Assert.areEqual(
         'joe@example.com',
@@ -445,6 +448,39 @@ private class ODEmailServiceTest {
       );
       Assert.isTrue(rs[1].message.contains('is not verified yet'));
       Assert.areEqual('Emailed to c@example.com.', rs[2].message);
+
+      // The composer's From line reports the same problem before sending.
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        'pending@example.com',
+        null,
+        true,
+        false
+      );
+      ODEmailService.FromLine pending = ODEmailService.fromLineFor(null);
+      Assert.isNull(pending.address);
+      Assert.areEqual(
+        '"pending@example.com" is not verified yet',
+        pending.problem
+      );
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        'nobody@example.com',
+        null,
+        true,
+        false
+      );
+      Assert.areEqual(
+        '"nobody@example.com" is not an Org-Wide Email Address in this org',
+        ODEmailService.fromLineFor(null).problem
+      );
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        null,
+        null,
+        true,
+        false
+      );
+      ODEmailService.FromLine user = ODEmailService.fromLineFor(null);
+      Assert.isNull(user.address);
+      Assert.isNull(user.problem);
     }
   }
 

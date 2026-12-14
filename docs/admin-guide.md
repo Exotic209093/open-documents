@@ -213,7 +213,7 @@ Without a From address, an email comes from the user who sends it. For automatio
 2. Enter the address as the default **From address** in the setup wizard's **Email** step, or per template in Template Studio, **Settings**, **Email from**. A template's address wins over the default.
 3. In Template Studio, press **Send test email**. It sends a short message to you from the address in the form, so you can check it before saving.
 
-If the address is not an Org-Wide Email Address, is not verified yet, or the sender's profile may not use it, the email still goes out, from the sender, and the result message says why (for example `The org-wide address "billing@example.com" is not verified yet, so the email was sent from your own address.`). The email panel shows the From address before a user sends.
+If the address is not an Org-Wide Email Address, is not verified yet, or the sender's profile may not use it, the email still goes out, from the sender, and the result message says why (for example `The org-wide address "billing@example.com" is not verified yet, so the email was sent from your own address.`). The email panel shows the From address before a user sends, or `From: you (...)` with the reason when the configured address can't be used.
 
 ### CC, BCC and activity history
 

@@ -20,6 +20,8 @@ export default class OdEmailComposer extends LightningElement {
   body = "";
   /** Org-wide address the email comes from; blank means the user. */
   fromAddress = "";
+  /** Why the configured org-wide address can't be used, so the email comes from the user. */
+  fromProblem = "";
   toDraft = "";
   ccDraft = "";
   showCc = false;
@@ -61,6 +63,7 @@ export default class OdEmailComposer extends LightningElement {
       this.subject = d.subject || "";
       this.body = d.body || "";
       this.fromAddress = d.from || "";
+      this.fromProblem = d.fromProblem || "";
     } catch (error) {
       // The composer still works without defaults.
       this.loadError = reduceError(error);
@@ -250,6 +253,14 @@ export default class OdEmailComposer extends LightningElement {
             alternativeText: `${r.address} is not a valid address`
           };
     });
+  }
+
+  /** "From:" line: the org-wide address, or the user when the configured one can't be used. */
+  get fromLine() {
+    if (this.fromAddress) {
+      return `From: ${this.fromAddress}`;
+    }
+    return this.fromProblem ? `From: you (${this.fromProblem})` : "";
   }
 
   get hasTo() {

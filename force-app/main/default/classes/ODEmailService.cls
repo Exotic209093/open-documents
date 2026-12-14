@@ -206,15 +206,36 @@ public with sharing class ODEmailService {
     return r;
   }
 
+  /** Who a generation's emails will come from, as the email composer shows it. */
+  public class FromLine {
+    /** The verified org-wide address the email will come from; null means the running user. */
+    public String address;
+    /** Set when an org-wide address is configured but can't be used, e.g. `"x" is not verified yet`. */
+    public String problem;
+  }
+
   /**
-   * The address a generation's emails come from: its template's Email From Address, then the
-   * Document Settings default. Null means the running user. Doesn't check the address is verified.
+   * The From address for a generation's emails: its template's Email From Address, then the
+   * Document Settings default, checked against OrgWideEmailAddress as sendAll checks it. An address
+   * that isn't a verified org-wide address comes back as `problem`, since the email would go from
+   * the user. Salesforce can still refuse a verified address for the user's profile at send time.
    */
-  public static String fromAddressFor(Id generationId) {
+  public static FromLine fromLineFor(Id generationId) {
+    FromLine out = new FromLine();
     Message m = new Message();
     m.generationId = generationId;
     resolveFromAddresses(new List<Message>{ m }, ODSettings.get());
-    return String.isBlank(m.fromAddress) ? null : m.fromAddress;
+    if (String.isBlank(m.fromAddress)) {
+      return out;
+    }
+    String key = m.fromAddress.trim().toLowerCase();
+    FromInfo f = resolveOrgWide(new Set<String>{ key }).get(key);
+    if (f.orgWideId != null) {
+      out.address = f.address;
+    } else {
+      out.problem = '"' + f.address + '" ' + f.problem;
+    }
+    return out;
   }
 
   /** True when the text is one well-formed email address. */

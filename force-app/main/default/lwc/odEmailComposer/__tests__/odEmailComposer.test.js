@@ -91,6 +91,19 @@ describe("c-od-email-composer", () => {
     expect($(el, ".od-from").textContent).toContain("sales@example.com");
   });
 
+  it("says the email comes from the user when the org-wide address can't be used", async () => {
+    getEmailDefaults.mockResolvedValue({
+      ...DEFAULTS,
+      from: null,
+      fromProblem: '"billing@example.com" is not verified yet'
+    });
+    const el = mount();
+    await settle();
+    expect($(el, ".od-from").textContent).toBe(
+      'From: you ("billing@example.com" is not verified yet)'
+    );
+  });
+
   it("adds a suggestion with one click", async () => {
     const el = mount();
     await settle();

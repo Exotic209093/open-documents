@@ -524,13 +524,15 @@ public with sharing class ODGenerateController {
           ODMergeEngine.escapeHtml(title) +
           ' attached.</p>';
       }
+      ODEmailService.FromLine sender = ODEmailService.fromLineFor(g.Id);
       return new Map<String, Object>{
         'to' => recordId == null
           ? new List<Recipient>()
           : suggestRecipients(recordId),
         'subject' => subject.replaceAll('[\\r\\n]+', ' ').trim(),
         'body' => body,
-        'from' => ODEmailService.fromAddressFor(g.Id)
+        'from' => sender.address,
+        'fromProblem' => sender.problem
       };
     } catch (Exception e) {
       throw auraError(e);
