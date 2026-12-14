@@ -92,7 +92,7 @@ private class ODNativeRendererTest {
   }
 
   @IsTest
-  static void inlinesFilesImagesAsDataUris() {
+  static void leavesFilesImagesForTheEngineAndWarnsAboutUnusableOnes() {
     System.runAs(ODTestFactory.adminUser()) {
       ContentVersion img = new ContentVersion(
         Title = 'logo',
@@ -113,24 +113,41 @@ private class ODNativeRendererTest {
         WHERE Id = :img.Id
       ];
       txt = [SELECT Id FROM ContentVersion WHERE Id = :txt.Id];
+      String images =
+        '<img src="/sfc/servlet.shepherd/version/download/' +
+        img.Id +
+        '">' +
+        '<img src="/sfc/servlet.shepherd/document/download/' +
+        img.ContentDocumentId +
+        '">';
+      // Blob.toPdf loads Files URLs itself and ignores data URIs, so the URLs stay.
       List<String> warnings = new List<String>();
       String html = ODNativeRenderer.prepareHtml(
-        '<body><img src="/sfc/servlet.shepherd/version/download/' +
-          img.Id +
-          '">' +
-          '<img src="/sfc/servlet.shepherd/document/download/' +
-          img.ContentDocumentId +
-          '">' +
-          '<img src="/sfc/servlet.shepherd/version/download/' +
-          txt.Id +
-          '"></body>',
+        '<body>' + images + '</body>',
         warnings
       );
-      Assert.areEqual(2, html.countMatches('data:image/png;base64,'), html);
-      Assert.isTrue(
-        String.join(warnings, ' ').contains('could not be included'),
-        String.valueOf(warnings)
-      );
+      Assert.areEqual('<body>' + images + '</body>', html);
+      Assert.isTrue(warnings.isEmpty(), String.valueOf(warnings));
+
+      // A File that is not an image, or that doesn't exist, gets one warning.
+      for (
+        String src : new List<String>{
+          '/sfc/servlet.shepherd/version/download/' + txt.Id,
+          '/sfc/servlet.shepherd/version/download/' +
+          ODTestFactory.fakeId(ContentVersion.SObjectType)
+        }
+      ) {
+        warnings = new List<String>();
+        ODNativeRenderer.prepareHtml(
+          '<body>' + images + '<img src="' + src + '"></body>',
+          warnings
+        );
+        Assert.areEqual(1, warnings.size(), src);
+        Assert.isTrue(
+          warnings[0].contains('could not be included'),
+          warnings[0]
+        );
+      }
     }
   }
 

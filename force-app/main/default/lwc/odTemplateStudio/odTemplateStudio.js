@@ -12,6 +12,8 @@ import publishVersion from "@salesforce/apex/ODTemplateController.publishVersion
 import validate from "@salesforce/apex/ODTemplateController.validate";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
+import saveTemplateImage from "@salesforce/apex/ODTemplateController.saveTemplateImage";
+import { storeImages } from "c/odStudioWordImport";
 import {
   diffLines,
   formatMs,
@@ -724,9 +726,10 @@ export default class OdTemplateStudio extends LightningElement {
   // ---------- Word import ----------
 
   /**
-   * Replaces the draft with an imported Word document (odStudioWordImport `import` event),
-   * saves it, applies the document's page settings if asked, then stores the original
-   * .docx on the draft version.
+   * Replaces the draft with an imported Word document (odStudioWordImport `import` event):
+   * stores each picture once as a File on the template and points the HTML at it, saves the
+   * draft, applies the document's page settings if asked, then stores the original .docx on
+   * the draft version.
    */
   async handleWordImport(event) {
     const d = event.detail || {};
@@ -737,7 +740,8 @@ export default class OdTemplateStudio extends LightningElement {
     const started = now();
     const notes = [];
     try {
-      this.bodyHtml = d.html || "";
+      const html = await this.storeImportedImages(d, notes);
+      this.bodyHtml = html;
       this.css = d.css || "";
       this.baseLoaded = false;
       this.saveState = "dirty";
@@ -790,6 +794,31 @@ export default class OdTemplateStudio extends LightningElement {
     } finally {
       this.importing = false;
     }
+  }
+
+  /** Uploads the import's pictures as Files; returns the HTML pointing at them. */
+  async storeImportedImages(d, notes) {
+    const images = d.images || [];
+    if (!images.length) {
+      return d.html || "";
+    }
+    const baseName =
+      String(d.fileName || "Word import").replace(/\.docx$/i, "") || "image";
+    const result = await storeImages(d.html || "", images, (img) =>
+      saveTemplateImage({
+        templateId: this.templateId,
+        fileName: `${baseName} image ${img.sha8}`,
+        base64: img.base64
+      })
+    );
+    const n = result.failed.length;
+    if (n) {
+      const reasons = result.failed.map((f) => f.reason).join("; ");
+      notes.push(
+        `${n} picture${n === 1 ? " was" : "s were"} not stored as ${n === 1 ? "a File" : "Files"} and ${n === 1 ? "stays" : "stay"} inline in the HTML (${reasons}).`
+      );
+    }
+    return result.html;
   }
 
   async applyImportedPageSettings(page, notes) {

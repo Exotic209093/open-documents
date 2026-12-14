@@ -851,6 +851,136 @@ public with sharing class ODTemplateController {
     }
   }
 
+  /**
+   * Saves one image from a Word import as a File linked to the template (FirstPublishLocationId),
+   * so users who can read the template can read the image. Returns the ContentVersion Id; the
+   * template HTML refers to it as /sfc/servlet.shepherd/version/download/<Id>. The type comes
+   * from the bytes (PNG, JPEG, GIF, BMP, WebP). Images over 3 MB are refused.
+   */
+  @AuraEnabled
+  public static Id saveTemplateImage(
+    Id templateId,
+    String fileName,
+    String base64
+  ) {
+    try {
+      List<Document_Template__c> ts = [
+        SELECT Id, Name, Locked__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (ts.isEmpty()) {
+        throw new ODException(
+          'Template not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template__c t = ts[0];
+      if (!canEditRecord(t.Id)) {
+        throw new ODException(
+          'You don\'t have permission to change template "' + t.Name + '".'
+        );
+      }
+      ODTemplateAccess.checkEditable(t);
+      if (String.isBlank(base64)) {
+        throw new ODException('The image is empty.');
+      }
+      // Refuse oversized images before decoding them, to keep heap use down.
+      String data = base64.deleteWhitespace();
+      Integer padding = data.endsWith('==') ? 2 : (data.endsWith('=') ? 1 : 0);
+      Long approxBytes = ((Long) data.length() * 3) / 4 - padding;
+      if (approxBytes > maxImageBytes) {
+        throw new ODException('The image is larger than 3 MB.');
+      }
+      String ext = imageExtension(data);
+      if (ext == null) {
+        throw new ODException(
+          'The image type is not supported. Use PNG, JPEG, GIF, BMP or WebP.'
+        );
+      }
+      Blob bytes = EncodingUtil.base64Decode(data);
+      if (bytes.size() == 0) {
+        throw new ODException('The image is empty.');
+      }
+      if (bytes.size() > maxImageBytes) {
+        throw new ODException('The image is larger than 3 MB.');
+      }
+      String name = String.isBlank(fileName) ? 'image' : fileName.trim();
+      name = name.replaceAll('[\\\\/:*?"<>|\\u0000-\\u001F]', '-')
+        .replaceAll('(?i)\\.(png|jpe?g|gif|bmp|webp|emf|wmf|tiff?|svg)$', '')
+        .left(200);
+      if (String.isBlank(name)) {
+        name = 'image';
+      }
+      ContentVersion cv = new ContentVersion(
+        Title = name,
+        PathOnClient = name + '.' + ext,
+        VersionData = bytes,
+        FirstPublishLocationId = t.Id
+      );
+      Database.insert(cv, AccessLevel.USER_MODE);
+      return cv.Id;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** Images above this size are refused by saveTemplateImage (the native renderer's limit). */
+  @TestVisible
+  private static Integer maxImageBytes = 3 * 1024 * 1024;
+
+  /** True when the running user can edit the record (object permission and sharing). */
+  private static Boolean canEditRecord(Id recordId) {
+    if (!Schema.SObjectType.Document_Template__c.isUpdateable()) {
+      return false;
+    }
+    List<UserRecordAccess> access = [
+      SELECT RecordId, HasEditAccess
+      FROM UserRecordAccess
+      WHERE UserId = :UserInfo.getUserId() AND RecordId = :recordId
+      WITH USER_MODE
+      LIMIT 1
+    ];
+    return !access.isEmpty() && access[0].HasEditAccess;
+  }
+
+  /**
+   * The file extension for base64 image data, from its first bytes, or null when the data is
+   * not a PNG, JPEG, GIF, BMP or WebP image.
+   */
+  @TestVisible
+  private static String imageExtension(String base64) {
+    if (String.isBlank(base64) || base64.length() < 16) {
+      return null;
+    }
+    String hex;
+    try {
+      hex = EncodingUtil.convertToHex(
+          EncodingUtil.base64Decode(base64.left(16))
+        )
+        .toLowerCase();
+    } catch (Exception e) {
+      return null;
+    }
+    if (hex.startsWith('89504e470d0a1a0a')) {
+      return 'png';
+    }
+    if (hex.startsWith('ffd8ff')) {
+      return 'jpg';
+    }
+    if (hex.startsWith('474946383761') || hex.startsWith('474946383961')) {
+      return 'gif';
+    }
+    if (hex.startsWith('424d')) {
+      return 'bmp';
+    }
+    if (hex.startsWith('52494646') && hex.substring(16, 24) == '57454250') {
+      return 'webp';
+    }
+    return null;
+  }
+
   /** The ContentDocument Id when it is valid and visible to the user, else null. */
   private static Id existingDocument(String docId) {
     Id did;

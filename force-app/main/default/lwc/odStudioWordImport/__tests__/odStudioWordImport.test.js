@@ -1,9 +1,13 @@
 import { createElement } from "lwc";
 import OdStudioWordImport, {
   MAX_DOCX_BYTES,
+  MAX_TEMPLATE_HTML,
   bodyOf,
+  canStoreImage,
   matchField,
-  renameTag
+  projectedLength,
+  renameTag,
+  storeImages
 } from "c/odStudioWordImport";
 import describeFields from "@salesforce/apex/ODTemplateController.describeFields";
 import { importDocx, toBase64 } from "c/odDocify";
@@ -167,6 +171,96 @@ describe("odStudioWordImport helpers", () => {
   });
 });
 
+function picture(sha8, mime, base64Length) {
+  const base64 = "A".repeat(base64Length);
+  return {
+    sha8,
+    mime,
+    base64,
+    src: `data:${mime};base64,${base64}`,
+    sizeBytes: (base64Length * 3) / 4
+  };
+}
+
+describe("imported pictures", () => {
+  const LOGO = picture("0123abcd", "image/png", 400);
+  const PHOTO = picture("89abcdef", "image/jpeg", 800);
+  const HTML = `<p><img src="${LOGO.src}" width="120" alt="Logo"></p><p><img src="${PHOTO.src}" height="80"></p><div class="od-footer"><img src="${LOGO.src}" width="60" alt="Logo"></div>`;
+
+  it("stores each picture once and points every use at its File", async () => {
+    const upload = jest
+      .fn()
+      .mockResolvedValueOnce("068000000000001AAA")
+      .mockResolvedValueOnce("068000000000002AAA");
+    const result = await storeImages(HTML, [LOGO, PHOTO], upload);
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload.mock.calls.map((c) => c[0].sha8)).toEqual([
+      "0123abcd",
+      "89abcdef"
+    ]);
+    expect(result.stored).toBe(2);
+    expect(result.failed).toEqual([]);
+    expect(result.html).not.toContain("data:");
+    expect(result.html).toBe(
+      '<p><img src="/sfc/servlet.shepherd/version/download/068000000000001AAA" width="120" alt="Logo"></p>' +
+        '<p><img src="/sfc/servlet.shepherd/version/download/068000000000002AAA" height="80"></p>' +
+        '<div class="od-footer"><img src="/sfc/servlet.shepherd/version/download/068000000000001AAA" width="60" alt="Logo"></div>'
+    );
+  });
+
+  it("keeps a picture inline when it can't be stored", async () => {
+    const huge = { ...PHOTO, sizeBytes: 3 * 1024 * 1024 + 1 };
+    const emf = picture("deadbeef", "image/x-emf", 40);
+    const upload = jest.fn().mockRejectedValue({
+      body: { message: "Insufficient access" }
+    });
+    const result = await storeImages(
+      `${HTML}<img src="${emf.src}">`,
+      [LOGO, huge, emf],
+      upload
+    );
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(result.stored).toBe(0);
+    expect(result.html).toBe(`${HTML}<img src="${emf.src}">`);
+    expect(result.failed).toEqual([
+      { sha8: "0123abcd", reason: "Insufficient access" },
+      { sha8: "89abcdef", reason: expect.stringContaining("over 3 MB") },
+      {
+        sha8: "deadbeef",
+        reason: "image/x-emf can't be stored as a File"
+      }
+    ]);
+  });
+
+  it("skips pictures the HTML does not use and uploads with no Id as a failure", async () => {
+    const upload = jest.fn().mockResolvedValue(undefined);
+    const result = await storeImages(
+      `<img src="${LOGO.src}">`,
+      [LOGO, PHOTO],
+      upload
+    );
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(result.failed[0].reason).toBe("no File was returned");
+    expect(result.html).toContain(LOGO.src);
+  });
+
+  it("estimates the HTML length with pictures stored as Files", () => {
+    const fileUrl = "/sfc/servlet.shepherd/version/download/068000000000001AAA";
+    expect(projectedLength(HTML, [LOGO, PHOTO])).toBe(
+      HTML.length -
+        2 * (LOGO.src.length - fileUrl.length) -
+        (PHOTO.src.length - fileUrl.length)
+    );
+    const emf = picture("deadbeef", "image/x-emf", 400);
+    expect(projectedLength(`<img src="${emf.src}">`, [emf])).toBe(
+      `<img src="${emf.src}">`.length
+    );
+    expect(canStoreImage(LOGO)).toBe(true);
+    expect(canStoreImage({ ...LOGO, sizeBytes: 0 })).toBe(false);
+    expect(canStoreImage(null)).toBe(false);
+  });
+});
+
 describe("c-od-studio-word-import", () => {
   beforeEach(() => {
     describeFields.mockResolvedValue(FIELDS);
@@ -322,6 +416,58 @@ describe("c-od-studio-word-import", () => {
     );
     expect(toBase64).not.toHaveBeenCalled();
     expect(handler.mock.calls[0][0].detail.base64Docx).toBeNull();
+  });
+
+  it("passes the pictures on and says they are stored as Files", async () => {
+    const logo = picture("0123abcd", "image/png", 400);
+    const unused = picture("ffffffff", "image/png", 40);
+    importDocx.mockResolvedValue({
+      html: `<p><img src="${logo.src}"></p><p><img src="${logo.src}"></p>`,
+      css: "",
+      images: [logo, unused]
+    });
+    const el = mount();
+    const handler = jest.fn();
+    el.addEventListener("import", handler);
+    await el.importFile(fakeFile("logo.docx", 10));
+    await settle();
+    const content = $(el, ".slds-modal__content").textContent;
+    expect(content).toContain("2 pictures are stored as Files");
+    expect($(el, ".od-import-too-long")).toBeNull();
+    $(el, "lightning-button.od-import-confirm").dispatchEvent(
+      new CustomEvent("click")
+    );
+    expect(handler.mock.calls[0][0].detail.images).toEqual([logo]);
+  });
+
+  it("warns before Confirm when the HTML would still be too long", async () => {
+    const logo = picture("0123abcd", "image/png", 400);
+    importDocx.mockResolvedValue({
+      html: `<p><img src="${logo.src}"></p><p>${"x".repeat(MAX_TEMPLATE_HTML)}</p>`,
+      css: "",
+      images: [logo]
+    });
+    const el = mount();
+    await el.importFile(fakeFile("long.docx", 10));
+    await settle();
+    const warning = $(el, ".od-import-too-long");
+    expect(warning).not.toBeNull();
+    expect(warning.textContent).toContain("over the 131,072-character limit");
+    expect(warning.textContent).toContain("even with pictures stored as Files");
+  });
+
+  it("does not warn when storing pictures as Files brings the HTML under the limit", async () => {
+    const logo = picture("0123abcd", "image/png", MAX_TEMPLATE_HTML);
+    importDocx.mockResolvedValue({
+      html: `<p><img src="${logo.src}"></p>`,
+      css: "",
+      images: [logo]
+    });
+    const el = mount();
+    await el.importFile(fakeFile("logo.docx", 10));
+    await settle();
+    expect($(el, ".od-import-too-long")).toBeNull();
+    expect($(el, "lightning-button.od-import-confirm").disabled).toBe(false);
   });
 
   it("shows a readable error when the importer fails", async () => {

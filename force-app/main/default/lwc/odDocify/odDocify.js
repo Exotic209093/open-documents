@@ -11,6 +11,7 @@ import CJK_FONTS_URL from "@salesforce/resourceUrl/odDocifyFontsCjk";
 import PDF_LIB_URL from "@salesforce/resourceUrl/odPdfLib";
 import { loadScript } from "lightning/platformResourceLoader";
 import TEMPLATE_OBJECT from "@salesforce/schema/Document_Template__c";
+import getFileImage from "@salesforce/apex/ODFileImageController.getImage";
 import init, {
   importDocx as importDocxJson,
   WasmDocument,
@@ -240,7 +241,60 @@ export function extractChrome(html) {
   };
 }
 
+/** A Salesforce Files download URL: version (068) or document (069) Id. */
+const FILE_IMAGE_URL =
+  /^(?:https:\/\/[^/]+)?\/sfc\/servlet\.shepherd\/(version|document)\/download\/((?:068|069)[A-Za-z0-9]{12,15})(?:[?#].*)?$/;
+const fileImages = new Map();
+let fileImageQueue = Promise.resolve();
+
+function fromBase64(base64) {
+  const binary = atob(base64 || "");
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Loads a Salesforce Files image through Apex. On the Lightning domain the download URL redirects
+ * to the org's file domain, which CORS blocks for fetch(). Calls run one at a time, so several
+ * large images are not sent back in one response; versions (068) are cached for the page.
+ */
+function loadFileImage(fileId, cache) {
+  if (cache && fileImages.has(fileId)) {
+    return fileImages.get(fileId);
+  }
+  const result = fileImageQueue
+    .catch(() => undefined)
+    .then(() => getFileImage({ fileId }))
+    .then((image) => {
+      if (!image || !image.base64) {
+        throw new Error("the File has no image data");
+      }
+      return fromBase64(image.base64);
+    })
+    .catch((e) => {
+      fileImages.delete(fileId);
+      const message =
+        (e && e.body && e.body.message) || (e && e.message) || String(e);
+      const error = new Error(message);
+      // ODFileImageController returns images up to 3 MB; the upload bridge reads larger ones.
+      error.tooLarge = /larger than 3 MB/i.test(message);
+      throw error;
+    });
+  fileImageQueue = result;
+  if (cache) {
+    fileImages.set(fileId, result);
+  }
+  return result;
+}
+
 async function fetchImage(src) {
+  const file = FILE_IMAGE_URL.exec(String(src || "").trim());
+  if (file) {
+    return loadFileImage(file[2], file[1] === "version");
+  }
   const controller =
     typeof AbortController !== "undefined" ? new AbortController() : null;
   let timer = null;
@@ -285,11 +339,12 @@ function cacheFile(contentVersionId, bytes) {
 export function clearFileCache() {
   fileCache.clear();
   fileCacheBytes = 0;
+  fileImages.clear();
 }
 
 /**
- * Fetches every image of a document. Salesforce Files are read from the page first and, when the
- * file servlet's redirect to the file domain blocks that, through the upload bridge.
+ * Fetches every image of a document. Salesforce Files are read through Apex (loadFileImage) and,
+ * when they are over its 3 MB limit, through the upload bridge.
  * @returns {Promise<Map<string, Uint8Array>>} src to bytes; failures are added to warnings
  */
 async function loadImages(srcs, warnings) {
@@ -309,9 +364,9 @@ async function loadImages(srcs, warnings) {
           cacheFile(file[1], bytes);
         }
       } catch (e) {
-        // A TypeError is a network or CORS failure (the redirect to the file domain); an HTTP
-        // error status means the servlet answered, so the bridge would not do better.
-        if (file && e instanceof TypeError) {
+        // A ContentVersion over the Apex limit, or a network or CORS failure (TypeError), is read
+        // through the bridge; a File that is missing, not visible or not an image is not.
+        if (file && (e.tooLarge || e instanceof TypeError)) {
           viaBridge.set(src, file[1]);
         } else {
           warnings.push(`Image not loaded (${src}): ${e.message}`);
@@ -460,16 +515,37 @@ export async function renderDocx(html, opts = {}) {
 const SEVERITY_ORDER = { loss: 0, changed: 1, info: 2 };
 
 /**
+ * The distinct pictures in an import result, once each (keyed by the importer's sha8), with the
+ * data URI used for them in the template HTML and their decoded size.
+ * @returns {{sha8: string, mime: string, base64: string, src: string, sizeBytes: number}[]}
+ */
+export function importedImages(result) {
+  const seen = new Map();
+  ((result && result.images) || []).forEach((img) => {
+    if (!img || !img.sha8 || seen.has(img.sha8)) {
+      return;
+    }
+    const base64 = String(img.base64 || "");
+    const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+    seen.set(img.sha8, {
+      sha8: img.sha8,
+      mime: img.mime,
+      base64,
+      src: `data:${img.mime};base64,${base64}`,
+      sizeBytes: Math.max(0, Math.floor((base64.length * 3) / 4) - padding)
+    });
+  });
+  return Array.from(seen.values());
+}
+
+/**
  * Turns the importer's template-mode body into Open Documents template HTML: inline images,
  * Word headers and footers as .od-header / .od-footer, page number fields as .od-page / .od-pages.
  * Merge fields are already {{Path}} tokens.
  */
 export function docxBodyToTemplate(result) {
   const images = new Map(
-    (result.images || []).map((img) => [
-      img.sha8,
-      `data:${img.mime};base64,${img.base64}`
-    ])
+    importedImages(result).map((img) => [img.sha8, img.src])
   );
   let html = String(result.body || "");
   html = html.replace(
@@ -490,7 +566,8 @@ export function docxBodyToTemplate(result) {
  * @param {File|Blob|ArrayBuffer|Uint8Array} file
  * @returns {Promise<{html: string, css: string, pageSize: string, orientation: string, marginMm: number,
  *   warnings: {severity: string, message: string, count: number}[],
- *   tags: {path: string, syntax: string, original: string, occurrences: number, renamed: boolean}[], ms: number}>}
+ *   tags: {path: string, syntax: string, original: string, occurrences: number, renamed: boolean}[],
+ *   images: {sha8: string, mime: string, base64: string, src: string, sizeBytes: number}[], ms: number}>}
  */
 export async function importDocx(file) {
   const started = now();
@@ -514,9 +591,12 @@ export async function importDocx(file) {
   const marginMm = marginsCm.length
     ? Math.round((Math.min(...marginsCm) * 10 + Number.EPSILON) * 10) / 10
     : 20;
+  const html = docxBodyToTemplate(result);
   return {
-    html: docxBodyToTemplate(result),
+    html,
     css: "",
+    // Only pictures the HTML uses; Template Studio stores each one as a File.
+    images: importedImages(result).filter((img) => html.includes(img.src)),
     pageSize: setup.pageSize || "A4",
     orientation: setup.orientation || "Portrait",
     marginMm,

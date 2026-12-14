@@ -1,6 +1,8 @@
 @IsTest
 private class ODTemplateAccessTest {
   private static final String BODY = '<p>{{Name}}</p>';
+  /** A 1 x 1 PNG. */
+  private static final String PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
   /**
    * A user with every object and field permission of Open_Documents_Admin, but not the
@@ -129,6 +131,14 @@ private class ODTemplateAccessTest {
           'q.docx',
           EncodingUtil.base64Encode(Blob.valueOf('PK'))
         );
+      } catch (Exception e) {
+        err = e;
+      }
+      assertRefused(err, lockedMsg);
+
+      err = null;
+      try {
+        ODTemplateController.saveTemplateImage(locked.Id, 'logo', PNG_BASE64);
       } catch (Exception e) {
         err = e;
       }

@@ -334,6 +334,8 @@ You can start from a Word document. In Template Studio, create a template and ch
 
 Check the result in the preview. Complicated Word features (text boxes, floating shapes, columns) may need adjusting in Code mode. The original Word file is kept on the template version.
 
+Pictures in the Word file (a logo, a signature) are saved once each as Salesforce Files on the template, and the template points at them, so the HTML stays small and easy to edit. Anyone who can read the template can see them. A picture over 3 MB, or in a format other than PNG, JPEG, GIF, BMP or WebP, stays inside the HTML, and the import message says so. The native renderer cannot draw a picture kept inside the HTML, so upload it to Files instead. If the converted document would still be too long for a template (131,072 characters), the import dialog warns you before you confirm.
+
 Word is an **import** route only. Templates are stored as HTML. To produce a Word file from a template, set **Output format** to Word **(next release)**.
 
 ## Tips for documents that look the same in both renderers

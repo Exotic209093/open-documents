@@ -1,8 +1,10 @@
 /**
  * Native renderer: Salesforce's built-in PDF engine through Blob.toPdf (CSS 2.1 only).
  * Before rendering it moves running headers and footers to the top of the body (the engine
- * needs running elements before the content), drops QR codes and barcodes (with a warning) and inlines
- * Salesforce Files images as data URIs.
+ * needs running elements before the content), drops QR codes and barcodes (with a warning) and checks
+ * Salesforce Files images. Blob.toPdf loads /sfc/servlet.shepherd URLs itself, as the running user,
+ * in synchronous and asynchronous Apex; it ignores data URI images (measured, API 68.0), so Files
+ * images are left as URLs.
  */
 public with sharing class ODNativeRenderer implements ODRenderer {
   private static final Pattern QR_IMG = Pattern.compile(
@@ -19,6 +21,7 @@ public with sharing class ODNativeRenderer implements ODRenderer {
   );
   /** Largest Files image (and total per document) that is inlined. */
   public static final Integer MAX_INLINE_IMAGE_BYTES = 3000000;
+  /** File types Blob.toPdf draws, with their MIME types. */
   private static final Map<String, String> IMAGE_TYPES = new Map<String, String>{
     'png' => 'image/png',
     'jpg' => 'image/jpeg',
@@ -51,8 +54,8 @@ public with sharing class ODNativeRenderer implements ODRenderer {
   }
 
   /**
-   * As prepareHtml(html, warnings); with `inlineImages` false, Salesforce Files images are left
-   * as links, so it runs no query (the caller inlines them, for example once per combined PDF).
+   * As prepareHtml(html, warnings); with `inlineImages` false, Salesforce Files images are not
+   * checked, so it runs no query (the caller handles them, for example once per combined PDF).
    */
   public static String prepareHtml(
     String html,
@@ -89,7 +92,7 @@ public with sharing class ODNativeRenderer implements ODRenderer {
     out = moveToBodyStart(out, 'od-footer');
     out = moveToBodyStart(out, 'od-header');
     if (inlineImages != false && out.contains('/sfc/servlet.shepherd/')) {
-      out = inlineFileImages(out, warnings);
+      checkFileImages(out, warnings);
     }
     return out;
   }
@@ -188,11 +191,15 @@ public with sharing class ODNativeRenderer implements ODRenderer {
     return rest.substring(0, bodyEnd) + element + rest.substring(bodyEnd);
   }
 
-  private static String inlineFileImages(String html, List<String> warnings) {
+  /**
+   * Warns about Files images the PDF will not show: Files the user can't read, and types
+   * Blob.toPdf can't draw. The URLs stay as they are.
+   */
+  private static void checkFileImages(String html, List<String> warnings) {
     Matcher m = FILE_URL.matcher(html);
     Set<Id> versionIds = new Set<Id>();
     Set<Id> documentIds = new Set<Id>();
-    while (m.find()) {
+    while (m.find() && versionIds.size() + documentIds.size() < 50) {
       Id fileId = (Id) m.group(2);
       if (m.group(1) == 'version') {
         versionIds.add(fileId);
@@ -201,57 +208,51 @@ public with sharing class ODNativeRenderer implements ODRenderer {
       }
     }
     if (versionIds.isEmpty() && documentIds.isEmpty()) {
-      return html;
+      return;
     }
-    List<ContentVersion> files = [
-      SELECT Id, ContentDocumentId, FileExtension, ContentSize, VersionData
-      FROM ContentVersion
-      WHERE
-        (Id IN :versionIds
-        OR (ContentDocumentId IN :documentIds
-        AND IsLatest = TRUE))
-        AND ContentSize <= :MAX_INLINE_IMAGE_BYTES
-      WITH USER_MODE
-      LIMIT 20
-    ];
-    String out = html;
-    Integer total = 0;
+    // Two queries: an OR across Id and ContentDocumentId returns only Files the user owns,
+    // hiding Files they can read through a record (such as images stored on a template).
+    List<ContentVersion> files = new List<ContentVersion>();
+    if (!versionIds.isEmpty()) {
+      files.addAll(
+        [
+          SELECT Id, ContentDocumentId, FileExtension
+          FROM ContentVersion
+          WHERE Id IN :versionIds
+          WITH USER_MODE
+        ]
+      );
+    }
+    if (!documentIds.isEmpty()) {
+      files.addAll(
+        [
+          SELECT Id, ContentDocumentId, FileExtension
+          FROM ContentVersion
+          WHERE ContentDocumentId IN :documentIds AND IsLatest = TRUE
+          WITH USER_MODE
+        ]
+      );
+    }
+    Integer missing = versionIds.size() + documentIds.size();
+    Integer unsupported = 0;
     for (ContentVersion cv : files) {
-      String mime = IMAGE_TYPES.get(
-        cv.FileExtension == null ? '' : cv.FileExtension.toLowerCase()
-      );
-      if (mime == null || total + cv.ContentSize > MAX_INLINE_IMAGE_BYTES) {
-        warnings.add(
-          'An image from Files could not be included in the PDF (unsupported type or too large).'
-        );
-        continue;
+      if (
+        versionIds.contains(cv.Id) || documentIds.contains(cv.ContentDocumentId)
+      ) {
+        missing--;
+        if (
+          !IMAGE_TYPES.containsKey(
+            cv.FileExtension == null ? '' : cv.FileExtension.toLowerCase()
+          )
+        ) {
+          unsupported++;
+        }
       }
-      total += cv.ContentSize;
-      String dataUri =
-        'data:' +
-        mime +
-        ';base64,' +
-        EncodingUtil.base64Encode(cv.VersionData);
-      out = out.replace(
-        '/sfc/servlet.shepherd/version/download/' + String.valueOf(cv.Id),
-        dataUri
-      );
-      out = out.replace(
-        '/sfc/servlet.shepherd/version/download/' +
-        String.valueOf(cv.Id).left(15),
-        dataUri
-      );
-      out = out.replace(
-        '/sfc/servlet.shepherd/document/download/' +
-        String.valueOf(cv.ContentDocumentId),
-        dataUri
-      );
-      out = out.replace(
-        '/sfc/servlet.shepherd/document/download/' +
-        String.valueOf(cv.ContentDocumentId).left(15),
-        dataUri
+    }
+    if (missing > 0 || unsupported > 0) {
+      warnings.add(
+        'An image from Files could not be included in the PDF (not found, no access, or not a PNG, JPEG, GIF or BMP image).'
       );
     }
-    return out;
   }
 }

@@ -94,7 +94,7 @@ Costs and limits:
 - CPU time counts against the transaction. `ODGenerationService` renders while CPU stays under 70% of the limit and heap under 60%, then saves the rest as Queued generations for `ODGenerationJob`.
 - The engine supports running headers and footers (`position: running()`, `@page` margin boxes) and `counter(page)` / `counter(pages)`. Running elements must come before the content, so `ODNativeRenderer` moves `.od-header` and `.od-footer` to the start of the body.
 - No flexbox, grid or web fonts. The default fonts have no glyphs for CJK and some other scripts; those characters are dropped. QR codes are left out with a warning.
-- Images from Salesforce Files are inlined as data URIs (PNG, JPEG, GIF, BMP; up to 3 MB in total). External image URLs need a Remote Site Setting.
+- Images from Salesforce Files (PNG, JPEG, GIF, BMP) are left as `/sfc/servlet.shepherd/…/download/<id>` URLs: `Blob.toPdf` loads them itself, as the running user, in synchronous Apex and in a Queueable alike. It ignores `data:` URI images (measured December 2026: a 200 KB PNG drew from a Files URL and not from a data URI). External image URLs need a Remote Site Setting.
 
 ## Package objects
 

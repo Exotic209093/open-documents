@@ -1,4 +1,13 @@
 jest.mock(
+  "@salesforce/apex/ODFileImageController.getImage",
+  () => ({
+    default: jest.fn(() =>
+      Promise.resolve({ mimeType: "image/png", base64: "iVBORw==" })
+    )
+  }),
+  { virtual: true }
+);
+jest.mock(
   "../docifyGlue",
   () => {
     const laid = {
@@ -103,6 +112,7 @@ import {
   renderSvgPages,
   renderDocx,
   importDocx,
+  importedImages,
   docxBodyToTemplate,
   mergePdfs,
   needsCjkFonts,
@@ -112,6 +122,7 @@ import {
   clearFileCache
 } from "c/odDocify";
 import init, { WasmDocument } from "../docifyGlue";
+import getFileImage from "@salesforce/apex/ODFileImageController.getImage";
 
 const { __mocks } = jest.requireMock("../docifyGlue");
 
@@ -229,7 +240,7 @@ describe("c-od-docify", () => {
 
   it("reports images it could not load as warnings and still renders", async () => {
     global.fetch = jest.fn((url) => {
-      if (String(url).includes("shepherd")) {
+      if (String(url).includes("missing")) {
         return Promise.resolve({ ok: false, status: 404 });
       }
       return Promise.resolve({
@@ -238,32 +249,30 @@ describe("c-od-docify", () => {
         arrayBuffer: () => Promise.resolve(new ArrayBuffer(4))
       });
     });
-    const result = await renderPdf(MERGED, {});
+    const result = await renderPdf(
+      MERGED.replace("<h1>", '<img src="/resource/missing"><h1>'),
+      {}
+    );
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toContain("HTTP 404");
   });
 
   it("reads each Salesforce File once per page", async () => {
+    getFileImage.mockClear();
     await renderPdf(MERGED, {});
     await renderPngPages(MERGED, {}, { maxPages: 1 });
+    expect(getFileImage).toHaveBeenCalledTimes(1);
     const fileCalls = global.fetch.mock.calls.filter(([url]) =>
       String(url).includes("shepherd")
     );
-    expect(fileCalls).toHaveLength(1);
+    expect(fileCalls).toHaveLength(0);
   });
 
-  it("asks the upload bridge for a File the page can't fetch itself", async () => {
+  it("asks the upload bridge for a File over the Apex size limit", async () => {
     jest.useFakeTimers();
     try {
-      global.fetch = jest.fn((url) => {
-        if (String(url).includes("shepherd")) {
-          return Promise.reject(new TypeError("Failed to fetch"));
-        }
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          arrayBuffer: () => Promise.resolve(new ArrayBuffer(4))
-        });
+      getFileImage.mockRejectedValueOnce({
+        body: { message: "The image is larger than 3 MB." }
       });
       const pending = renderPdf(MERGED, {});
       let frame = null;
@@ -358,6 +367,80 @@ describe("c-od-docify", () => {
     expect(result.warnings[0].count).toBe(2);
     expect(result.tags).toHaveLength(1);
     expect(result.tags[0].original).toBe("[[!Contact.FirstName!]]");
+    expect(result.images).toEqual([
+      {
+        sha8: "0123abcd",
+        mime: "image/png",
+        base64: "AAAA",
+        src: "data:image/png;base64,AAAA",
+        sizeBytes: 3
+      }
+    ]);
+  });
+
+  it("lists each imported picture once, with its decoded size", () => {
+    const images = importedImages({
+      images: [
+        { sha8: "aaaaaaaa", mime: "image/png", base64: "AAA=" },
+        { sha8: "aaaaaaaa", mime: "image/png", base64: "AAA=" },
+        { sha8: "bbbbbbbb", mime: "image/jpeg", base64: "AA==" },
+        null
+      ]
+    });
+    expect(images.map((i) => [i.sha8, i.sizeBytes])).toEqual([
+      ["aaaaaaaa", 2],
+      ["bbbbbbbb", 1]
+    ]);
+    expect(importedImages({})).toEqual([]);
+  });
+
+  it("loads Salesforce Files images through Apex, not fetch", async () => {
+    global.fetch.mockClear();
+    getFileImage.mockClear();
+    const html =
+      '<html><body><img src="/sfc/servlet.shepherd/version/download/068000000000077AAA">' +
+      '<img src="/sfc/servlet.shepherd/version/download/068000000000077AAA" width="20">' +
+      '<img src="/sfc/servlet.shepherd/document/download/069000000000077AAA">' +
+      '<img src="/resource/logo"></body></html>';
+    const result = await renderPdf(html, {});
+    expect(result.warnings).toEqual([]);
+    expect(getFileImage.mock.calls.map((c) => c[0])).toEqual([
+      { fileId: "068000000000077AAA" },
+      { fileId: "069000000000077AAA" }
+    ]);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(global.fetch.mock.calls[0][0]).toBe("/resource/logo");
+    expect(__mocks.doc.withAsset).toHaveBeenCalledWith(
+      "/sfc/servlet.shepherd/version/download/068000000000077AAA",
+      new Uint8Array([137, 80, 78, 71])
+    );
+    // A version never changes, so it is loaded once per page; the latest document is not cached.
+    getFileImage.mockClear();
+    await renderPdf(html, {});
+    expect(getFileImage.mock.calls.map((c) => c[0])).toEqual([
+      { fileId: "069000000000077AAA" }
+    ]);
+  });
+
+  it("reports a Files image Apex could not load", async () => {
+    getFileImage.mockRejectedValueOnce({
+      body: { message: "File not found, or you don't have access to it." }
+    });
+    const result = await renderPdf(
+      '<html><body><img src="/sfc/servlet.shepherd/version/download/068000000000078AAA"></body></html>',
+      {}
+    );
+    expect(result.warnings).toEqual([
+      "Image not loaded (/sfc/servlet.shepherd/version/download/068000000000078AAA): File not found, or you don't have access to it."
+    ]);
+    // The failure is not cached.
+    getFileImage.mockClear();
+    const again = await renderPdf(
+      '<html><body><img src="/sfc/servlet.shepherd/version/download/068000000000078AAA"></body></html>',
+      {}
+    );
+    expect(getFileImage).toHaveBeenCalledTimes(1);
+    expect(again.warnings).toEqual([]);
   });
 
   it("leaves unknown image tokens empty when converting the Word body", () => {
