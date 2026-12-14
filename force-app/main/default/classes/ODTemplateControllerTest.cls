@@ -613,12 +613,45 @@ private class ODTemplateControllerTest {
   }
 
   @IsTest
+  static void searchRecordsOnEncryptedNamesUsesSosl() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODRecordSearch.treatAsEncrypted = true;
+      List<Account> accs = new List<Account>{
+        new Account(Name = 'Older Match'),
+        new Account(Name = 'Newer Match')
+      };
+      insert accs;
+      Test.setFixedSearchResults(new List<Id>{ accs[0].Id, accs[1].Id });
+      Integer soql0 = Limits.getQueries();
+      List<ODTemplateController.RecordOption> hits = ODTemplateController.searchRecords(
+        'Account',
+        ' match '
+      );
+      Assert.areEqual(0, Limits.getQueries() - soql0, 'no SOQL on the name');
+      Assert.areEqual(1, Limits.getSoslQueries());
+      Assert.areEqual(2, hits.size());
+      Set<String> names = new Set<String>{ hits[0].name, hits[1].name };
+      Assert.isTrue(
+        names.contains('Older Match') && names.contains('Newer Match')
+      );
+      // A blank term lists recent records with SOQL (no filter or sort on the name).
+      Assert.areEqual(
+        2,
+        ODTemplateController.searchRecords('Account', '').size()
+      );
+    }
+  }
+
+  @IsTest
   static void searchRecordsAndObjects() {
     System.runAs(ODTestFactory.adminUser()) {
-      insert new List<Account>{
+      List<Account> accs = new List<Account>{
         new Account(Name = 'Alpha One'),
         new Account(Name = 'Beta Two')
       };
+      insert accs;
+      // Encrypted names are searched with SOSL, which needs fixed results in tests.
+      Test.setFixedSearchResults(new List<Id>{ accs[0].Id });
       insert new Case(Subject = 'Case one');
       List<ODTemplateController.RecordOption> hits = ODTemplateController.searchRecords(
         'Account',

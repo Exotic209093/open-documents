@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
+  <description>Scratch org only: lets the admin create a tenant secret and encrypt fields for the Shield Platform Encryption check.</description>
+  <hasActivationRequired>false</hasActivationRequired>
+  <label>OD Shield Test Keys</label>
+  <userPermissions>
+    <enabled>true</enabled>
+    <name>ManageEncryptionKeys</name>
+  </userPermissions>
+</PermissionSet>

@@ -75,6 +75,7 @@ All Apex that the UI or automation calls is declared `with sharing` and enforces
   - as a Standard User with no Open Documents permission set: `getTemplates`, `prepare`, `preparePack`, `generateNative` and `ODGenerateDocumentAction` return the readable refusal above and log nothing;
   - as **Open Documents User**: `ODTemplateController.saveDraft` and `publish` fail and the template is unchanged;
   - the permission sets themselves (through `SetupEntityAccess`, because `System.runAs` does not enforce Apex class access): every entry point class is granted to **Open Documents User**, and `ODTemplateController`, `ODSetupController` and `ODSampleInstaller` only to **Open Documents Admin**.
+- **Shield Platform Encryption.** Name searches on encrypted fields (Find Records by Name, the Studio record picker) use SOSL with `AccessLevel.USER_MODE` through `ODRecordSearch`; the search text is escaped before it goes into the FIND clause. Merge, generation and email were checked in an org with encrypted Account Name, Contact name and Email, Opportunity Description and Case Subject (see the [admin guide](admin-guide.md#shield-platform-encryption)).
 
 ## 3. Sharing model
 

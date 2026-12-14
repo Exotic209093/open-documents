@@ -2,14 +2,17 @@
  * Invocable action for Agentforce and Flow: finds records of an object by name, so an agent can
  * turn "the Acme opportunity" into a record Id before generating a document. Searches the
  * object's name field (and Subject where the name field is an auto-number, as on Case) with
- * SOQL in user mode, so sharing and field-level security apply. Bulk-safe: requests for the same
- * object share queries (up to 20 search texts per query).
+ * SOQL in user mode, so sharing and field-level security apply. When Shield Platform Encryption
+ * covers the name field or Subject, it searches with SOSL instead (LIKE and ORDER BY don't work on
+ * encrypted fields) and sorts in Apex. Bulk-safe: requests for the same object share queries (up
+ * to 20 search texts per query).
  */
 public with sharing class ODFindRecordsAction {
   public static final Integer DEFAULT_LIMIT = 5;
   public static final Integer MAX_LIMIT = 20;
   private static final Integer TERMS_PER_QUERY = 20;
   private static final Integer ROWS_PER_QUERY = 2000;
+  private static final Integer ROWS_PER_SOSL_TEXT = 200;
 
   public class Input {
     @InvocableVariable(
@@ -82,6 +85,8 @@ public with sharing class ODFindRecordsAction {
     String label;
     String nameField;
     String subjectField;
+    /** True when the name field or Subject is encrypted: search with SOSL. */
+    Boolean sosl = false;
   }
 
   @InvocableMethod(
@@ -182,28 +187,48 @@ public with sharing class ODFindRecordsAction {
         distinct.add(terms[i]);
       }
     }
-    for (Integer start = 0; start < distinct.size(); start += TERMS_PER_QUERY) {
+    Integer perQuery = TERMS_PER_QUERY;
+    if (t.sosl) {
+      // Only 20 SOSL queries per transaction: put more texts in each when there are many.
+      Integer left = Math.max(
+        1,
+        Limits.getLimitSoslQueries() - Limits.getSoslQueries()
+      );
+      perQuery = Math.max(
+        perQuery,
+        (Integer) Math.ceil(distinct.size() / (Decimal) left)
+      );
+    }
+    for (Integer start = 0; start < distinct.size(); start += perQuery) {
       List<String> chunk = new List<String>();
       for (
-        Integer j = start;
-        j < Math.min(distinct.size(), start + TERMS_PER_QUERY);
-        j++
+        Integer j = start; j < Math.min(distinct.size(), start + perQuery); j++
       ) {
         chunk.add(distinct[j]);
       }
-      Integer lim = chunk.size() == 1 ? MAX_LIMIT : ROWS_PER_QUERY;
+      Integer lim = chunk.size() == 1
+        ? (t.sosl ? ROWS_PER_SOSL_TEXT : MAX_LIMIT)
+        : ROWS_PER_QUERY;
       List<SObject> rows = query(t, chunk, lim);
+      Integer used = t.sosl ? Limits.getSoslQueries() : Limits.getQueries();
+      Integer maxQueries = t.sosl
+        ? Limits.getLimitSoslQueries()
+        : Limits.getLimitQueries();
       if (
         chunk.size() > 1 &&
         rows.size() >= lim &&
-        Limits.getQueries() + chunk.size() < Limits.getLimitQueries()
+        used + chunk.size() < maxQueries
       ) {
         // A very common search text filled the shared query: search each text on its own.
         for (String term : chunk) {
           assign(
             t,
             new List<String>{ term },
-            query(t, new List<String>{ term }, MAX_LIMIT),
+            query(
+              t,
+              new List<String>{ term },
+              t.sosl ? ROWS_PER_SOSL_TEXT : MAX_LIMIT
+            ),
             hits
           );
         }
@@ -219,6 +244,9 @@ public with sharing class ODFindRecordsAction {
     List<String> chunk,
     Integer lim
   ) {
+    if (t.sosl) {
+      return searchEncrypted(t, chunk, lim);
+    }
     Map<String, Object> binds = new Map<String, Object>{ 'lim' => lim };
     List<String> clauses = new List<String>();
     for (Integer j = 0; j < chunk.size(); j++) {
@@ -241,6 +269,30 @@ public with sharing class ODFindRecordsAction {
       t.nameField +
       ' LIMIT :lim';
     return Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE);
+  }
+
+  /** SOSL search for encrypted name or subject fields, sorted by name in Apex. */
+  private static List<SObject> searchEncrypted(
+    Target t,
+    List<String> chunk,
+    Integer lim
+  ) {
+    List<String> fields = new List<String>{ 'Id', t.nameField };
+    if (t.subjectField != null) {
+      fields.add(t.subjectField);
+    }
+    List<SObject> rows = ODRecordSearch.search(
+      t.objectName,
+      fields,
+      chunk,
+      // Case's name field is the case number: search Subject too.
+      t.subjectField == null
+        ? ODRecordSearch.SCOPE_NAME
+        : ODRecordSearch.SCOPE_ALL,
+      lim
+    );
+    ODRecordSearch.sortBy(rows, t.nameField, false);
+    return rows;
   }
 
   private static void assign(
@@ -293,23 +345,32 @@ public with sharing class ODFindRecordsAction {
         }
       }
     }
-    if (name == null || !name.isAccessible() || !name.isFilterable()) {
+    if (
+      name == null ||
+      !name.isAccessible() ||
+      !(name.isFilterable() || ODRecordSearch.isEncrypted(name))
+    ) {
       return null;
     }
     Target t = new Target();
     t.objectName = info.name;
     t.label = info.describe.getLabel();
     t.nameField = name.getName();
+    t.sosl = ODRecordSearch.isEncrypted(name);
     if (name.isAutoNumber()) {
       Schema.DescribeFieldResult subject = info.field('Subject');
       if (
         subject != null &&
         subject.isAccessible() &&
-        subject.isFilterable() &&
+        (subject.isFilterable() || ODRecordSearch.isEncrypted(subject)) &&
         subject.getType() == Schema.DisplayType.STRING
       ) {
         t.subjectField = subject.getName();
+        t.sosl = t.sosl || ODRecordSearch.isEncrypted(subject);
       }
+    }
+    if (t.sosl && !info.describe.isSearchable()) {
+      return null;
     }
     return t;
   }
