@@ -1,14 +1,13 @@
 /**
  * Inlines Salesforce Files images (/sfc/servlet.shepherd/version|document/download/<id>) as data
- * URIs, for renderers that can't load them with a Salesforce session: the native renderer
- * (Blob.toPdf) and the hosted renderer (a service outside the org).
+ * URIs, for a renderer that can't load them with a Salesforce session: the hosted renderer (a
+ * service outside the org). The native renderer keeps the URLs, because Blob.toPdf loads them
+ * itself and ignores data URIs (ODNativeRenderer).
  *
  * Files are read in user mode. A ContentDocument Id uses its latest version. Every Files image
  * that is left out adds a warning naming the file and the reason.
  */
 public with sharing class ODFileImages {
-  /** Total image bytes the native renderer inlines into one document. */
-  public static final Integer NATIVE_MAX_BYTES = 3000000;
   /** Most Files images inlined into one document. */
   public static final Integer MAX_FILES = 20;
   /** Heap needed per inlined image byte: the file, its base64 text and the HTML copies. */
@@ -34,9 +33,9 @@ public with sharing class ODFileImages {
     ContentVersion cv;
   }
 
-  /** SOQL queries `inline` can run for this HTML: 2 when it references Files, otherwise 0. */
+  /** SOQL queries `inline` can run for this HTML: 3 when it references Files, otherwise 0. */
   public static Integer queriesFor(String html) {
-    return html != null && html.contains('/sfc/servlet.shepherd/') ? 2 : 0;
+    return html != null && html.contains('/sfc/servlet.shepherd/') ? 3 : 0;
   }
 
   /**
@@ -191,18 +190,39 @@ public with sharing class ODFileImages {
     }
     Map<Id, ContentVersion> byVersion = new Map<Id, ContentVersion>();
     Map<Id, ContentVersion> byDocument = new Map<Id, ContentVersion>();
-    for (ContentVersion cv : [
-      SELECT Id, ContentDocumentId, Title, FileExtension, ContentSize, IsLatest
-      FROM ContentVersion
-      WHERE
-        Id IN :versionIds
-        OR (ContentDocumentId IN :documentIds
-        AND IsLatest = TRUE)
-      WITH USER_MODE
-      LIMIT :MAX_REFERENCES
-    ]) {
-      byVersion.put(cv.Id, cv);
-      if (cv.IsLatest == true) {
+    // Two queries: an OR across Id and ContentDocumentId returns only Files the user owns,
+    // hiding Files they can read through a record (such as images stored on a template).
+    if (!versionIds.isEmpty()) {
+      for (ContentVersion cv : [
+        SELECT
+          Id,
+          ContentDocumentId,
+          Title,
+          FileExtension,
+          ContentSize,
+          IsLatest
+        FROM ContentVersion
+        WHERE Id IN :versionIds
+        WITH USER_MODE
+        LIMIT :MAX_REFERENCES
+      ]) {
+        byVersion.put(cv.Id, cv);
+      }
+    }
+    if (!documentIds.isEmpty()) {
+      for (ContentVersion cv : [
+        SELECT
+          Id,
+          ContentDocumentId,
+          Title,
+          FileExtension,
+          ContentSize,
+          IsLatest
+        FROM ContentVersion
+        WHERE ContentDocumentId IN :documentIds AND IsLatest = TRUE
+        WITH USER_MODE
+        LIMIT :MAX_REFERENCES
+      ]) {
         byDocument.put(cv.ContentDocumentId, cv);
       }
     }

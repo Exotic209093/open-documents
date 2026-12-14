@@ -624,7 +624,7 @@ public with sharing class ODGenerationService {
     ODHostedRenderer.RetryableException hostedPause;
     Integer hostedCalls = 0;
     Integer hostedMs = 0;
-    // Most SOQL queries one render has used (Files images cost up to 2).
+    // Most SOQL queries one render has used (Files images cost up to 3).
     Integer renderQueries = 0;
     for (Item it : items) {
       if (it.error != null) {

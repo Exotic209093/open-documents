@@ -182,6 +182,45 @@ public class ODFileImagesTest {
     );
     Assert.isTrue(warnings.isEmpty(), String.valueOf(warnings));
     Assert.areEqual(0, ODFileImages.queriesFor('<p>x</p>'));
-    Assert.areEqual(2, ODFileImages.queriesFor(odd));
+    Assert.areEqual(3, ODFileImages.queriesFor(odd));
+  }
+
+  @IsTest
+  static void inlinesFilesReadableThroughARecord() {
+    // Another user's image on a record the running user can read: not owned, but visible.
+    Account a;
+    ContentVersion shared;
+    System.runAs(ODTestFactory.basicUser()) {
+      a = new Account(Name = 'Shared logo');
+      insert a;
+      shared = new ContentVersion(
+        Title = 'shared',
+        PathOnClient = 'shared.png',
+        VersionData = EncodingUtil.base64Decode(PNG_BASE64),
+        FirstPublishLocationId = a.Id
+      );
+      insert shared;
+      shared = [
+        SELECT Id, ContentDocumentId
+        FROM ContentVersion
+        WHERE Id = :shared.Id
+      ];
+    }
+    System.runAs(ODTestFactory.adminUser()) {
+      Assert.areEqual(
+        1,
+        [SELECT COUNT() FROM ContentVersion WHERE Id = :shared.Id],
+        'the File is visible through the Account'
+      );
+      List<String> warnings = new List<String>();
+      String out = ODFileImages.inline(
+        img(VERSION_PATH, shared.Id) +
+        img(DOCUMENT_PATH, shared.ContentDocumentId),
+        warnings,
+        1000000
+      );
+      Assert.areEqual(2, out.countMatches('data:image/png;base64,'), out);
+      Assert.isTrue(warnings.isEmpty(), String.valueOf(warnings));
+    }
   }
 }
