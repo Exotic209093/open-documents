@@ -260,6 +260,27 @@ describe("c-od-home", () => {
     );
   });
 
+  it("tells an Open Documents User that setup is for admins and shows an engine failure", async () => {
+    getStatus.mockRejectedValue({
+      body: {
+        message:
+          "You do not have access to the Apex class named 'ODSetupController'."
+      }
+    });
+    loadEngine.mockRejectedValue(new Error("WebAssembly is blocked"));
+    const el = mount();
+    await flush();
+
+    const message = inWizard(el, ".od-setup-error").textContent;
+    expect(message).toContain("Setup is for Open Documents admins.");
+    expect(message).toContain("You can generate documents");
+    expect(message).not.toContain("permission set");
+    expect(inWizard(el, ".od-engine-error").textContent).toContain(
+      "The in-browser engine did not load: WebAssembly is blocked."
+    );
+    expect(el.shadowRoot.querySelector(".od-stats")).not.toBeNull();
+  });
+
   it("shows an empty usage card when nothing has been generated", async () => {
     getMetrics.mockResolvedValue({
       ...METRICS,

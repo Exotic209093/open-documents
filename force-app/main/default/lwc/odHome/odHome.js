@@ -65,6 +65,14 @@ export default class OdHome extends NavigationMixin(LightningElement) {
     return !!this.metrics;
   }
 
+  /** Tells the setup card whether the user can generate: true, false, or undefined while loading. */
+  get canGenerate() {
+    if (this.metrics) {
+      return true;
+    }
+    return this.metricsError ? false : undefined;
+  }
+
   get hasGenerations() {
     return !!this.metrics && this.metrics.total > 0;
   }
