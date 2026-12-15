@@ -30,11 +30,35 @@ public with sharing class ODDocxNormalizer {
     '(?i)#\\s*(if|unless|each)\\s.*|/\\s*(if|unless|each)|else(?:\\s+if\\s.*)?'
   );
   // A paragraph holding one of these carries more than text and is never replaced by its tag.
+  // '<w:br ' is a page or column break; a plain line break '<w:br/>' goes with the paragraph.
   private static final List<String> KEEP_PARAGRAPH = new List<String>{
     '<w:sectPr',
+    '<w:pageBreakBefore',
+    '<w:br ',
     '<w:drawing',
     '<w:pict',
-    '<w:object'
+    '<w:object',
+    '<w:fldChar',
+    '<w:fldSimple',
+    '<w:sym ',
+    '<w:footnoteReference',
+    '<w:endnoteReference',
+    '<w:commentReference'
+  };
+  // Range starts and their ends: a paragraph holding one without its partner is also kept.
+  private static final Map<String, String> RANGES = new Map<String, String>{
+    '<w:bookmarkStart' => '<w:bookmarkEnd',
+    '<w:commentRangeStart' => '<w:commentRangeEnd'
+  };
+  // Self-closing markers Word may write between a cell's edge and its first or last paragraph.
+  private static final List<String> RANGE_MARKS = new List<String>{
+    '<w:bookmarkStart',
+    '<w:bookmarkEnd',
+    '<w:commentRangeStart',
+    '<w:commentRangeEnd',
+    '<w:permStart',
+    '<w:permEnd',
+    '<w:proofErr'
   };
 
   private final String xml;
@@ -107,14 +131,18 @@ public with sharing class ODDocxNormalizer {
    * Moves block tags ({{#if}}, {{#unless}}, {{#each}}, {{else}}, {{/if}}, {{/unless}}, {{/each}})
    * out of the paragraphs and table rows they stand for. Run it on the output of joinTags.
    * - A paragraph whose whole text is one block tag becomes the bare tag, so it leaves no empty
-   *   line. It stays when it is the only paragraph of a table cell, or holds a picture, object
-   *   or section break. When it is the last of several paragraphs in a cell, an empty paragraph
-   *   with its properties follows the tag, so the cell still ends with a paragraph whatever the
-   *   block does.
+   *   line. It stays when it is the only paragraph of a table cell, or holds more than text: a
+   *   page or column break, picture, object, field, note or comment reference, section break,
+   *   page break before, or a bookmark or comment range without its partner. When it is the last
+   *   of several paragraphs in a cell, an empty paragraph with its properties (without list
+   *   numbering) follows the tag, so the cell still ends with a paragraph whatever the block does. White
+   *   space and bookmark, comment, permission and proofing markers between a paragraph and its
+   *   cell's edge are skipped when telling first and last paragraphs.
    * - A table row whose first tag opens a block and whose last tag closes that same block, with
-   *   no text before the first or after the last, gets both tags moved outside <w:tr>…</w:tr>,
-   *   so the whole row shows, hides or repeats. Only innermost rows are moved: a row that holds
-   *   a nested table is copied as it is, and the rows of the nested table are checked.
+   *   no text before the first or after the last and no {{else}} of that block between them, gets
+   *   both tags moved outside <w:tr>…</w:tr>, so the whole row shows, hides or repeats. Tags in
+   *   attribute values (a picture's alt text) are skipped. Only innermost rows are moved: a row
+   *   that holds a nested table is copied as it is, and the rows of the nested table are checked.
    * Everything else is copied unchanged.
    */
   public static String hoistBlocks(String partXml) {
@@ -281,8 +309,7 @@ public with sharing class ODDocxNormalizer {
     if (tag == null) {
       return para;
     }
-    Integer after = Math.min(e + TC_CLOSE.length(), xml.length());
-    if (!xml.substring(e, after).equals(TC_CLOSE)) {
+    if (!closesCell(e)) {
       return tag;
     }
     if (opensCell(s)) {
@@ -291,18 +318,72 @@ public with sharing class ODDocxNormalizer {
     return tag + emptyParagraph(para);
   }
 
+  // True when the paragraph ending at e is the last thing in its table cell.
+  private Boolean closesCell(Integer e) {
+    Integer p = e;
+    while (p < xml.length()) {
+      Integer c = xml.charAt(p);
+      if (isSpace(c)) {
+        p++;
+      } else if (isRangeMark(p)) {
+        p = xml.indexOf('>', p) + 1;
+      } else {
+        break;
+      }
+    }
+    return xml.substring(p, Math.min(p + TC_CLOSE.length(), xml.length()))
+      .equals(TC_CLOSE);
+  }
+
   // True when the paragraph at s is the first thing in its table cell.
   private Boolean opensCell(Integer s) {
-    String before = xml.substring(Math.max(0, s - 10), s);
+    Integer p = s;
+    while (p > 0) {
+      Integer c = xml.charAt(p - 1);
+      if (isSpace(c)) {
+        p--;
+        continue;
+      }
+      Integer lt = c == 62 ? xml.lastIndexOf('<', p - 1) : -1;
+      if (lt < 0 || !isRangeMark(lt) || xml.indexOf('>', lt) != p - 1) {
+        break;
+      }
+      p = lt;
+    }
+    String before = xml.substring(Math.max(0, p - 10), p);
     return before.endsWith('<w:tc>') ||
       before.endsWith('</w:tcPr>') ||
       before.endsWith('<w:tcPr/>');
+  }
+
+  // True when a self-closing bookmark, comment range, permission or proofing marker starts at p.
+  private Boolean isRangeMark(Integer p) {
+    for (String mark : RANGE_MARKS) {
+      if (
+        xml.substring(p, Math.min(p + mark.length(), xml.length())).equals(mark)
+      ) {
+        return selfClosing(p);
+      }
+    }
+    return false;
+  }
+
+  private static Boolean isSpace(Integer c) {
+    return c == 32 || c == 9 || c == 10 || c == 13;
   }
 
   // The paragraph's text when that text is one block tag, otherwise null.
   private static String blockTagOnly(String para) {
     for (String marker : KEEP_PARAGRAPH) {
       if (para.contains(marker)) {
+        return null;
+      }
+    }
+    for (String rangeStart : RANGES.keySet()) {
+      if (
+        para.countMatches(rangeStart) !=
+        para.countMatches(RANGES.get(rangeStart))
+      ) {
         return null;
       }
     }
@@ -315,13 +396,25 @@ public with sharing class ODDocxNormalizer {
     return blockKind(text) == null ? null : text;
   }
 
-  // The paragraph's start tag and properties with no runs.
+  // The paragraph's start tag and properties, without list numbering, and no runs.
   private static String emptyParagraph(String para) {
     Integer at = para.indexOf('>') + 1;
+    String props = '';
     if (para.indexOf(PPR_OPEN, at) == at) {
-      at = para.indexOf(PPR_CLOSE, at) + PPR_CLOSE.length();
+      props = para.substring(
+        at,
+        para.indexOf(PPR_CLOSE, at) + PPR_CLOSE.length()
+      );
+      Integer num = props.indexOf('<w:numPr');
+      if (num >= 0) {
+        Integer numEnd = props.indexOf('</w:numPr>', num);
+        numEnd = numEnd < 0
+          ? props.indexOf('>', num) + 1
+          : numEnd + '</w:numPr>'.length();
+        props = props.substring(0, num) + props.substring(numEnd);
+      }
     }
-    return para.substring(0, at) + P_CLOSE;
+    return para.substring(0, at) + props + P_CLOSE;
   }
 
   /**
@@ -387,7 +480,7 @@ public with sharing class ODDocxNormalizer {
 
   // The row with its opening and closing block tags moved outside it, when they enclose it.
   private static String hoistRow(String row) {
-    Integer first = row.indexOf('{{');
+    Integer first = nextTag(row, 0);
     if (first < 0 || hasText(row.substring(0, first))) {
       return row;
     }
@@ -398,13 +491,14 @@ public with sharing class ODDocxNormalizer {
     if (kind == null || !kind.startsWith('#')) {
       return row;
     }
-    // Walk the later tags: the block the first tag opens must close at the row's last tag.
+    // Walk the later tags: the block the first tag opens must close at the row's last tag, with
+    // no {{else}} of its own, since the row's start would then sit in one branch, its end in another.
     Integer depth = 1;
     Integer last = -1;
     Integer lastEnd = -1;
     Integer p = firstEnd;
     while (true) {
-      Integer t = row.indexOf('{{', p);
+      Integer t = nextTag(row, p);
       if (t < 0) {
         break;
       }
@@ -419,6 +513,9 @@ public with sharing class ODDocxNormalizer {
       }
       te += closer.length();
       String k = triple ? null : blockKind(row.substring(t, te));
+      if (k == 'else' && depth == 1) {
+        return row;
+      }
       if (k != null && k.startsWith('#')) {
         depth++;
       } else if (k != null && k.startsWith('/')) {
@@ -441,6 +538,16 @@ public with sharing class ODDocxNormalizer {
       row.substring(firstEnd, last) +
       row.substring(lastEnd) +
       row.substring(last, lastEnd);
+  }
+
+  // Index of the next "{{" at or after fromIndex in the row's text, skipping any inside markup.
+  private static Integer nextTag(String row, Integer fromIndex) {
+    Integer t = row.indexOf('{{', fromIndex);
+    while (t >= 0 && row.lastIndexOf('<', t) > row.lastIndexOf('>', t)) {
+      Integer gt = row.indexOf('>', t);
+      t = gt < 0 ? -1 : row.indexOf('{{', gt);
+    }
+    return t;
   }
 
   /**
