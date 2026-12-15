@@ -29,12 +29,10 @@ global with sharing class ODGenerationStatusRest {
     RestRequest req = RestContext.request;
     RestResponse res = RestContext.response;
     res.addHeader('Content-Type', 'application/json');
-    String tail = req.requestURI == null
-      ? ''
-      : EncodingUtil.urlDecode(req.requestURI.substringAfterLast('/'), 'UTF-8');
+    String tail = ODRest.lastSegment(req);
     Id generationId = toGenerationId(tail);
     if (generationId == null) {
-      respondError(
+      ODRest.respondError(
         res,
         400,
         ODGenerationService.ERR_INVALID_REQUEST,
@@ -58,7 +56,7 @@ global with sharing class ODGenerationStatusRest {
       LIMIT 1
     ];
     if (rows.isEmpty()) {
-      respondError(
+      ODRest.respondError(
         res,
         404,
         ERR_GENERATION_NOT_FOUND,
@@ -68,8 +66,7 @@ global with sharing class ODGenerationStatusRest {
       );
       return;
     }
-    res.statusCode = 200;
-    res.responseBody = Blob.valueOf(JSON.serialize(toGeneration(rows[0])));
+    ODRest.respond(res, 200, toGeneration(rows[0]), false);
   }
 
   private static Generation toGeneration(Document_Generation__c g) {
@@ -83,7 +80,7 @@ global with sharing class ODGenerationStatusRest {
     out.error = g.Error__c;
     out.emailedTo = g.Emailed_To__c;
     out.emailedAt = g.Emailed_At__c;
-    Id docId = toId(g.Output_File_Id__c);
+    Id docId = ODRest.toId(g.Output_File_Id__c);
     if (docId != null) {
       List<ContentVersion> versions = [
         SELECT Id, ContentDocumentId
@@ -103,35 +100,10 @@ global with sharing class ODGenerationStatusRest {
   }
 
   private static Id toGenerationId(String value) {
-    Id id = toId(value);
+    Id id = ODRest.toId(value);
     return id != null &&
       id.getSObjectType() == Document_Generation__c.SObjectType
       ? id
       : null;
-  }
-
-  private static Id toId(String value) {
-    if (String.isBlank(value)) {
-      return null;
-    }
-    try {
-      return Id.valueOf(value.trim());
-    } catch (Exception e) {
-      return null;
-    }
-  }
-
-  private static void respondError(
-    RestResponse res,
-    Integer status,
-    String code,
-    String message
-  ) {
-    res.statusCode = status;
-    res.responseBody = Blob.valueOf(
-      JSON.serialize(
-        new Map<String, Object>{ 'errorCode' => code, 'message' => message }
-      )
-    );
   }
 }

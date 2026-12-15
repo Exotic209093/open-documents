@@ -12,49 +12,31 @@
  */
 @RestResource(urlMapping='/opendocs/v1/generate/*')
 global with sharing class ODGenerateRest {
-  /** A field of the request body with the wrong type. */
-  private class FieldException extends Exception {
-  }
-
   @HttpPost
   global static void generate() {
     RestRequest req = RestContext.request;
     RestResponse res = RestContext.response;
     res.addHeader('Content-Type', 'application/json');
-    Map<String, Object> body;
-    try {
-      String raw = req.requestBody == null ? '' : req.requestBody.toString();
-      body = String.isBlank(raw)
-        ? new Map<String, Object>()
-        : (Map<String, Object>) JSON.deserializeUntyped(raw);
-    } catch (Exception e) {
-      respond(res, 400, error('The request body must be a JSON object.'));
-      return;
-    }
     ODGenerationService.Request r = new ODGenerationService.Request();
     try {
-      r.templateId = idField(body, 'templateId');
-      r.templateName = textField(body, 'templateName');
-      r.recordId = idField(body, 'recordId');
-      r.fileName = textField(body, 'fileName');
-      r.attachToRecord = booleanField(body, 'attachToRecord') != false;
+      Map<String, Object> body = ODRest.parseBody(req);
+      r.templateId = ODRest.idField(body, 'templateId');
+      r.templateName = ODRest.textField(body, 'templateName');
+      r.recordId = ODRest.idField(body, 'recordId');
+      r.fileName = ODRest.textField(body, 'fileName');
+      r.attachToRecord = ODRest.booleanField(body, 'attachToRecord') != false;
       r.renderer = rendererField(body, 'renderer');
       r.emailTo = addressesField(body, 'emailTo');
-      r.emailSubject = textField(body, 'emailSubject');
-      r.emailBody = textField(body, 'emailBody');
-      r.locale = textField(body, 'locale');
-      r.language = textField(body, 'language');
-    } catch (FieldException e) {
+      r.emailSubject = ODRest.textField(body, 'emailSubject');
+      r.emailBody = ODRest.textField(body, 'emailBody');
+      r.locale = ODRest.textField(body, 'locale');
+      r.language = ODRest.textField(body, 'language');
+    } catch (ODRest.FieldException e) {
       respond(res, 400, error(e.getMessage()));
       return;
     }
     if (r.templateId == null && String.isBlank(r.templateName)) {
-      String tail = req.requestURI == null
-        ? ''
-        : EncodingUtil.urlDecode(
-            req.requestURI.substringAfterLast('/'),
-            'UTF-8'
-          );
+      String tail = ODRest.lastSegment(req);
       if (String.isNotBlank(tail) && tail != 'generate') {
         r.templateName = tail;
       }
@@ -104,44 +86,8 @@ global with sharing class ODGenerateRest {
     }
   }
 
-  private static String textField(Map<String, Object> body, String key) {
-    Object v = body.get(key);
-    if (v == null) {
-      return null;
-    }
-    if (!(v instanceof String)) {
-      throw new FieldException('"' + key + '" must be a string.');
-    }
-    return (String) v;
-  }
-
-  private static Id idField(Map<String, Object> body, String key) {
-    Object v = body.get(key);
-    String message = '"' + key + '" must be a Salesforce Id, as a string.';
-    if (v != null && !(v instanceof String)) {
-      throw new FieldException(message);
-    }
-    String s = (String) v;
-    if (String.isBlank(s)) {
-      return null;
-    }
-    try {
-      return Id.valueOf(s.trim());
-    } catch (Exception e) {
-      throw new FieldException(message);
-    }
-  }
-
-  private static Boolean booleanField(Map<String, Object> body, String key) {
-    Object v = body.get(key);
-    if (v != null && !(v instanceof Boolean)) {
-      throw new FieldException('"' + key + '" must be true or false.');
-    }
-    return (Boolean) v;
-  }
-
   private static String rendererField(Map<String, Object> body, String key) {
-    String v = textField(body, key);
+    String v = ODRest.textField(body, key);
     if (String.isBlank(v)) {
       return null;
     }
@@ -155,7 +101,9 @@ global with sharing class ODGenerateRest {
         return allowed;
       }
     }
-    throw new FieldException('"' + key + '" must be "Native" or "Hosted".');
+    throw new ODRest.FieldException(
+      '"' + key + '" must be "Native" or "Hosted".'
+    );
   }
 
   /** An array of strings, or one string of addresses separated by commas or semicolons. */
@@ -181,11 +129,11 @@ global with sharing class ODGenerateRest {
       return out;
     }
     if (!(v instanceof List<Object>)) {
-      throw new FieldException(message);
+      throw new ODRest.FieldException(message);
     }
     for (Object item : (List<Object>) v) {
       if (!(item instanceof String)) {
-        throw new FieldException(message);
+        throw new ODRest.FieldException(message);
       }
       if (String.isNotBlank((String) item)) {
         out.add(((String) item).trim());
@@ -208,7 +156,6 @@ global with sharing class ODGenerateRest {
     Integer status,
     ODGenerationService.Result result
   ) {
-    res.statusCode = status;
-    res.responseBody = Blob.valueOf(JSON.serialize(result, true));
+    ODRest.respond(res, status, result, true);
   }
 }
