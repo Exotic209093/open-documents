@@ -1197,6 +1197,16 @@ export default class OdTemplateStudio extends NavigationMixin(
   /** Opens the editor that holds the warning and moves the caret to it. */
   handleWarningJump(event) {
     const { source, line, column } = event.currentTarget.dataset;
+    this.jumpToSource(source, line, column);
+  }
+
+  /** The preview's merge error names a line and column in the template HTML. */
+  handlePreviewJump(event) {
+    const { line, column } = event.detail || {};
+    this.jumpToSource("html", line, column);
+  }
+
+  jumpToSource(source, line, column) {
     const tab = source === "css" ? "css" : "code";
     const target = { tab, line: Number(line), column: Number(column) };
     const editor = tab === "css" ? this.refs.css : this.refs.code;

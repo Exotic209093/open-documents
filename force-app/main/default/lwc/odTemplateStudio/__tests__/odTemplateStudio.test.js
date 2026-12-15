@@ -432,6 +432,21 @@ describe("c-od-template-studio", () => {
       expect(area.selectionStart).toBe(14);
     });
 
+    it("jumps to the line of a preview merge error", async () => {
+      const el = await mountOpen();
+      $(el, "c-od-studio-preview").dispatchEvent(
+        new CustomEvent("jump", { detail: { line: 1, column: 15 } })
+      );
+      await drain();
+      expect(
+        el.shadowRoot.querySelectorAll("lightning-tabset")[1].activeTabValue
+      ).toBe("code");
+      const area = $(el, "c-od-studio-code-editor").shadowRoot.querySelector(
+        "textarea"
+      );
+      expect(area.selectionStart).toBe(14);
+    });
+
     it("jumps again when the editor tab is already open, and not on later edits", async () => {
       const SECOND = { ...FLEX, column: 4, feature: "grid" };
       validate.mockResolvedValue({
