@@ -237,9 +237,9 @@ Both apply to every way of sending (the panel, the Flow and Agentforce actions, 
 
 ## REST API
 
-External systems can generate documents, check on them, read templates and list the fields a template can use with Apex REST endpoints. They run as the calling user, with that user's sharing and field access, so the integration user needs the **Open Documents User** permission set (and **API Enabled**). Use any OAuth flow that gives you an access token for that user.
+External systems can generate documents, check on them, preview a merge, read templates and list the fields a template can use with Apex REST endpoints. They run as the calling user, with that user's sharing and field access, so the integration user needs the **Open Documents User** permission set (and **API Enabled**). Use any OAuth flow that gives you an access token for that user.
 
-**Namespace.** The paths below are for the unlocked package, which has no namespace. Apex REST puts a managed package's namespace in front of the mapping, so in the managed `opendocs` version they become `/services/apexrest/opendocs/opendocs/v1/generate` and `/services/apexrest/opendocs/opendocs/v1/generations/{id}` until the mapping is changed (see the namespace checklist in `scripts/package/README.md`).
+**Namespace.** The paths below are for the unlocked package, which has no namespace. Apex REST puts a managed package's namespace in front of the mapping, so in the managed `opendocs` version they become `/services/apexrest/opendocs/opendocs/v1/generate` (and the same for the others) until the mapping is changed (see the namespace checklist in `scripts/package/README.md`).
 
 ### Generate: `POST /services/apexrest/opendocs/v1/generate`
 
@@ -333,6 +333,35 @@ curl "$INSTANCE/services/apexrest/opendocs/v1/describe/Opportunity?q=amount" -H 
 ```
 
 `f` lists the fields as `name:type`, `r` the lookups (relationship name to object, so `{{Account.Name}}`), and `c` the child relationships a template can loop over (`{{#each OpportunityLineItems}}`). Fields and objects the user can't read are left out. Add `q` to filter by name, `children=false` to leave out child relationships, and `labels=true` to add labels. An unknown object or relationship is a 404 with `errorCode` `OBJECT_NOT_FOUND`.
+
+### Preview: `POST /services/apexrest/opendocs/v1/preview`
+
+A dry run: merges a template with a record and returns the result as text (or HTML) without saving a file or a generation. Useful for checking a template, for example from a script or an AI agent.
+
+```sh
+curl -X POST "$INSTANCE/services/apexrest/opendocs/v1/preview" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"templateId":"a01...","recordId":"006..."}'
+```
+
+```json
+{
+  "out": "Quote\nAcme renewal\nDate\t14 December 2026\n...",
+  "w": [],
+  "queryMs": 12,
+  "mergeMs": 9
+}
+```
+
+| Field                       | Type   | Notes                                                                                                |
+| --------------------------- | ------ | ---------------------------------------------------------------------------------------------------- |
+| `templateId`                | string | Merges the template's published version. Or send `html` instead.                                     |
+| `html`, `css`, `rootObject` | string | An unsaved template. `rootObject` defaults to the record's object.                                   |
+| `recordId`                  | string | Required.                                                                                            |
+| `as`                        | string | `text` (default: no markup, table rows as tab-separated cells) or `html` (the full merged document). |
+| `maxChars`                  | number | Cuts `out`, with a warning in `w`. Text defaults to 4,000 characters.                                |
+
+`w` lists warnings, such as a field the user can't read (it merges blank), or that only the first 100,000 characters of a very long document were converted to text. Errors are `{ "errorCode", "message" }`: 400 bad input, 404 `TEMPLATE_NOT_FOUND` or `RECORD_NOT_FOUND`, 422 for the rest (for example `TEMPLATE_INACTIVE`, or `MERGE_FAILED` when the template has errors).
 
 ## Generation events
 
