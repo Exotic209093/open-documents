@@ -23,8 +23,8 @@ _Generate Document on an `[OD Demo]` opportunity: pick a template, see the first
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/images/home-setup-and-metrics.png"><img src="docs/images/home-setup-and-metrics.png" width="100%" alt="The Open Documents home page: a getting-started checklist with all four steps done, usage for the last 30 days (11 documents, median 553 ms, p95 1.5 seconds) split by renderer and status, the five slowest generations, and the setup wizard open at the branding step."></a>
-      <br><sub><b>Home:</b> getting-started checks, generation metrics and the setup wizard.</sub>
+      <a href="docs/images/home-setup-and-metrics.png"><img src="docs/images/home-setup-and-metrics.png" width="100%" alt="The Open Documents home page: the Set up Open Documents card open at the branding step, with the render engine load time and setup progress in its header, then usage for the last 30 days (11 documents, median 553 ms, p95 1.5 seconds) split by renderer and status, and the five slowest generations."></a>
+      <br><sub><b>Home:</b> the setup card and generation metrics.</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/images/word-import-mapping.png"><img src="docs/images/word-import-mapping.png" width="100%" alt="The Import Word dialog for order-confirmation.docx: 8 merge fields found, written as Word MERGEFIELDs, chevrons, PDF Butler [[!Amount!]] and Salesforce {!Opportunity.Name} styles, each mapped to a Salesforce field. One field with no match is kept as typed."></a>
