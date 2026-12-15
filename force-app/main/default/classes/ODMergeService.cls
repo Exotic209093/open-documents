@@ -9,6 +9,9 @@ public with sharing class ODMergeService {
   public static final String DEFAULT_FILE_NAME_PATTERN = '{{Name}}';
   public static final String FORMAT_PDF = 'PDF';
   public static final String FORMAT_DOCX = 'DOCX';
+  /** Document_Template__c.Template_Type__c values. */
+  public static final String TEMPLATE_TYPE_HTML = 'HTML';
+  public static final String TEMPLATE_TYPE_WORD = 'Word';
   private static final Pattern TAGS = Pattern.compile('<[^>]*>');
   private static final Pattern UNSAFE_FILE_CHARS = Pattern.compile(
     '[\\\\/:*?"<>|\\u0000-\\u001F]'
@@ -680,6 +683,13 @@ public with sharing class ODMergeService {
   /** PDF or DOCX; blank and unknown values are PDF. */
   public static String normaliseFormat(String format) {
     return FORMAT_DOCX.equalsIgnoreCase(format) ? FORMAT_DOCX : FORMAT_PDF;
+  }
+
+  /** HTML or Word; blank and unknown values are HTML (templates created before the field existed). */
+  public static String normaliseTemplateType(String templateType) {
+    return TEMPLATE_TYPE_WORD.equalsIgnoreCase(templateType)
+      ? TEMPLATE_TYPE_WORD
+      : TEMPLATE_TYPE_HTML;
   }
 
   /** Makes a merged file name safe for file systems and appends the format's extension (.pdf or .docx). */

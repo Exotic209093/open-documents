@@ -199,7 +199,7 @@ public with sharing class ODMergeService {
 @AuraEnabled(cacheable=true) public static List<TemplateOption> getTemplates(Id recordId);
 // templates where Active__c and Root_Object__c = record's sObject type and an Active_Version__c exists,
 // leaving out templates the user may not use (Required_Permission__c, see Template access control)
-// TemplateOption: id, name, description, preferredRenderer, pageSize, orientation, outputFormat
+// TemplateOption: id, name, description, preferredRenderer, pageSize, orientation, outputFormat, templateType
 
 @AuraEnabled public static Map<String, Object> prepare(Id templateId, Id recordId);
 // inserts Document_Generation__c (Status Running, Renderer In_Browser), merges, returns { generationId, merge }.
@@ -363,14 +363,14 @@ Shapes (all `@AuraEnabled` fields):
   - `hasDraft` is true when the latest version (highest `Version_Number__c`) is a Draft, as in `saveDraft`; `draftVersionNumber` is its number, otherwise null.
   - `outputFormat` is `PDF` or `DOCX`; `pageSize` and `orientation` are the stored values.
   - One query in user mode (the latest version comes from a subquery). Fields the user can't read are left out of it: the matching properties are null, and without read access to the version `Status__c` and `Version_Number__c`, `hasDraft` is false and `lastEdited` is the template's own.
-- `TemplateDetail`: `template` (all `Document_Template__c` fields above, as a map or inner class, plus `locked`, `requiredPermission`, `canEdit` and `canManageLocked`; see Template access control), `draft` (`id, versionNumber, bodyHtml, css, stamp, lastModifiedByName`; when there is no Draft version, the latest version's `bodyHtml`, `css`, `stamp` and `lastModifiedByName` with `id` null, so the editor always opens on the current content; null only for a template with no versions), `versions` (list of `id, versionNumber, status, publishedDate`)
+- `TemplateDetail`: `template` (all `Document_Template__c` fields above, as a map or inner class, plus `locked`, `requiredPermission`, `canEdit` and `canManageLocked`; see Template access control, and `templateType`, `HTML` or `Word`; see [Word templates](#word-templates)), `draft` (`id, versionNumber, bodyHtml, css, stamp, lastModifiedByName`; when there is no Draft version, the latest version's `bodyHtml`, `css`, `stamp` and `lastModifiedByName` with `id` null, so the editor always opens on the current content; null only for a template with no versions), `versions` (list of `id, versionNumber, status, publishedDate`)
 - `DraftSaveResult`: `id, versionNumber, stamp` (the saved Draft version and its new `SystemModstamp`, to send as the next `expectedStamp`)
 - `VersionDetail`: `id, versionNumber, status, bodyHtml, css, publishedDate, lastModifiedByName`
 - `FieldNode`: `apiName, label, type` (`string`, `currency`, `date`, `reference`, `child`, …), `path` (full merge path), `referenceTo` (object for lookups), `relationshipName` (lookups and children), `isChild`
 - `ValidationResult`: `valid`, `errors` (`message, line, column`: template errors, then [helper argument](#helper-arguments) errors), `warnings` (list of `ODNativeCompat.Warning`: `message, line, column, source, feature, severity, count`; [field warnings](#field-warnings) first, then [native renderer warnings](#native-renderer-warnings))
 - `PublishResult`: `versionId`, `warnings` (list of `ODNativeCompat.Warning`, the [field warnings](#field-warnings) of the published body and file name pattern)
 - `RecordOption`: `id, name`
-- `TemplateOption`: `id, name, description, preferredRenderer, pageSize, orientation, outputFormat` (`PDF` or `DOCX`; the Generate card's default format)
+- `TemplateOption`: `id, name, description, preferredRenderer, pageSize, orientation, outputFormat` (`PDF` or `DOCX`; the Generate card's default format), `templateType` (`HTML` or `Word`; see [Word templates](#word-templates))
 - `PrepareResult`: `generationId`, `merge` (`MergeResult`)
 - `CompleteResult`: `generationId, contentVersionId, contentDocumentId, durationMs`
 - `GenerationRow`: `id, name, templateName, renderer, status, durationMs, createdDate, createdByName, contentDocumentId, error`
@@ -631,9 +631,9 @@ Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 
 ### Word templates
 
-Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. Only `ODDocxPackage` exists so far; the rest is planned.
+Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. Only `ODDocxPackage` and `Template_Type__c` exist so far; the rest is planned.
 
-- `Document_Template__c.Template_Type__c`: picklist `HTML` (default) or `Word`, set when the template is created and never changed. Existing templates are `HTML`. A Word template's source of truth is the `.docx` file on its version (`Document_Template_Version__c.Source_Docx_Id__c`); its `Query_Tree__c` is filled from the file's tags at publish, as for HTML.
+- `Document_Template__c.Template_Type__c` (shipped): restricted picklist `HTML` (default) or `Word`, set when the template is created and never changed (`ODTemplateController.saveSettings` refuses it). Existing templates are `HTML`: a blank value reads as `HTML` (`ODMergeService.normaliseTemplateType`; constants `TEMPLATE_TYPE_HTML`, `TEMPLATE_TYPE_WORD`). `ODGenerateController.TemplateOption.templateType` and `ODTemplateController.TemplateDetail.template.templateType` carry it. Open Documents Admin can edit it; Open Documents User can read it. Nothing yet behaves differently for a Word template. A Word template's source of truth is the `.docx` file on its version (`Document_Template_Version__c.Source_Docx_Id__c`); its `Query_Tree__c` is filled from the file's tags at publish, as for HTML.
 - Apex classes:
 
 | Class              | Job                                                                                                                                                                                                                                                                 |

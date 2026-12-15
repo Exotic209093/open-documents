@@ -711,6 +711,44 @@ private class ODTemplateControllerTest {
   }
 
   @IsTest
+  static void templateDetailCarriesTheTemplateType() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Typed',
+        'Account',
+        'A4',
+        'Portrait'
+      );
+      Assert.areEqual(
+        'HTML',
+        ODTemplateController.getTemplate(tid).template.templateType
+      );
+      update new Document_Template__c(Id = tid, Template_Type__c = null);
+      Assert.areEqual(
+        'HTML',
+        ODTemplateController.getTemplate(tid).template.templateType
+      );
+      update new Document_Template__c(Id = tid, Template_Type__c = 'Word');
+      Assert.areEqual(
+        'Word',
+        ODTemplateController.getTemplate(tid).template.templateType
+      );
+      try {
+        ODTemplateController.saveSettings(
+          tid,
+          new Map<String, Object>{ 'Template_Type__c' => 'HTML' }
+        );
+        Assert.fail('the template type is not a setting');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('not a template setting'),
+          e.getMessage()
+        );
+      }
+    }
+  }
+
+  @IsTest
   static void settingsCoverFormatAndEmail() {
     System.runAs(ODTestFactory.adminUser()) {
       Id tid = ODTemplateController.createTemplate(
