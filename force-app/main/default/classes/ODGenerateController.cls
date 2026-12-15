@@ -90,6 +90,12 @@ public with sharing class ODGenerateController {
     public String emailedTo;
     @AuraEnabled
     public Datetime emailedAt;
+    /** The record the document was generated for (getMetrics `recent` only). */
+    @AuraEnabled
+    public Id recordId;
+    /** That record's name, blank when the user can't read it (getMetrics `recent` only). */
+    @AuraEnabled
+    public String recordName;
   }
 
   public class CountRow {
@@ -121,6 +127,12 @@ public with sharing class ODGenerateController {
     public Boolean sampled = false;
     @AuraEnabled
     public List<GenerationRow> slowest = new List<GenerationRow>();
+    /** Failed generations in the window. */
+    @AuraEnabled
+    public Integer failedCount = 0;
+    /** The 10 latest generations (any date, Cancelled left out), with recordId and recordName. */
+    @AuraEnabled
+    public List<GenerationRow> recent = new List<GenerationRow>();
   }
 
   // ------------------------------------------------------------------ templates and merge
@@ -387,7 +399,10 @@ public with sharing class ODGenerateController {
     }
   }
 
-  /** Last 30 days: counts by renderer and status, average, p50 and p95 duration, 5 slowest. */
+  /**
+   * Last 30 days: counts by renderer and status, failed count, average, p50 and p95 duration,
+   * 5 slowest. Plus the 10 latest generations with their record's name.
+   */
   @AuraEnabled
   public static Metrics getMetrics() {
     try {
@@ -408,6 +423,9 @@ public with sharing class ODGenerateController {
         c.count = (Integer) ar.get('cnt');
         m.counts.add(c);
         m.total += c.count;
+        if (c.status == ODGenerationService.STATUS_FAILED) {
+          m.failedCount += c.count;
+        }
       }
       List<Decimal> durations = new List<Decimal>();
       for (Document_Generation__c g : [
@@ -465,9 +483,102 @@ public with sharing class ODGenerateController {
       ]) {
         m.slowest.add(toRow(g));
       }
+      m.recent = recentGenerations();
       return m;
     } catch (Exception e) {
       throw auraError(e);
+    }
+  }
+
+  /** The 10 latest generations the user can see, with record names resolved per object. */
+  private static List<GenerationRow> recentGenerations() {
+    List<GenerationRow> rows = new List<GenerationRow>();
+    Map<Schema.SObjectType, Set<Id>> idsByType = new Map<Schema.SObjectType, Set<Id>>();
+    for (Document_Generation__c g : [
+      SELECT
+        Id,
+        Name,
+        Template_Version__r.Template__r.Name,
+        Pack__r.Name,
+        Output_Format__c,
+        Emailed_To__c,
+        Emailed_At__c,
+        Renderer__c,
+        Status__c,
+        Duration_ms__c,
+        CreatedDate,
+        CreatedBy.Name,
+        Output_File_Id__c,
+        Error__c,
+        Record_Id__c
+      FROM Document_Generation__c
+      WHERE Status__c != :ODGenerationService.STATUS_CANCELLED
+      WITH USER_MODE
+      ORDER BY CreatedDate DESC, Id DESC
+      LIMIT 10
+    ]) {
+      GenerationRow r = toRow(g);
+      r.recordId = toId(g.Record_Id__c);
+      Schema.SObjectType t = r.recordId?.getSObjectType();
+      if (t != null) {
+        if (!idsByType.containsKey(t)) {
+          idsByType.put(t, new Set<Id>());
+        }
+        idsByType.get(t).add(r.recordId);
+      }
+      rows.add(r);
+    }
+    Map<Id, String> names = new Map<Id, String>();
+    for (Schema.SObjectType t : idsByType.keySet()) {
+      names.putAll(recordNames(t, idsByType.get(t)));
+    }
+    for (GenerationRow r : rows) {
+      r.recordName = r.recordId == null ? null : names.get(r.recordId);
+    }
+    return rows;
+  }
+
+  /**
+   * Names of the records the user can read, in user mode. Empty when the user can't query the
+   * object or read its name field.
+   */
+  private static Map<Id, String> recordNames(
+    Schema.SObjectType t,
+    Set<Id> ids
+  ) {
+    Map<Id, String> out = new Map<Id, String>();
+    Schema.DescribeSObjectResult d = t.getDescribe();
+    Schema.DescribeFieldResult nameField;
+    for (Schema.SObjectField f : d.fields.getMap().values()) {
+      if (f.getDescribe().isNameField()) {
+        nameField = f.getDescribe();
+        break;
+      }
+    }
+    if (nameField == null || !d.isQueryable() || !nameField.isAccessible()) {
+      return out;
+    }
+    String field = nameField.getName();
+    for (
+      SObject rec : Database.queryWithBinds(
+        'SELECT Id, ' + field + ' FROM ' + d.getName() + ' WHERE Id IN :ids',
+        new Map<String, Object>{ 'ids' => ids },
+        AccessLevel.USER_MODE
+      )
+    ) {
+      out.put(rec.Id, String.valueOf(rec.get(field)));
+    }
+    return out;
+  }
+
+  private static Id toId(String value) {
+    if (String.isBlank(value)) {
+      return null;
+    }
+    try {
+      return Id.valueOf(value);
+    } catch (Exception e) {
+      return null;
     }
   }
 

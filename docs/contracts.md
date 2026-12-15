@@ -222,6 +222,7 @@ public with sharing class ODMergeService {
 @AuraEnabled public static Metrics getMetrics();
 // For the odHome dashboard. Generations the running user can see (sharing applies), created in the last
 // 30 days, at most 2,000 rows. Durations (avg/p50/p95/slowest) use Succeeded rows with Duration_ms__c.
+// Also the 10 latest generations at any date (`recent`) and the window's Failed count (`failedCount`).
 // Not cacheable: the home page should show fresh numbers.
 ```
 
@@ -384,8 +385,8 @@ Shapes (all `@AuraEnabled` fields):
 - `TemplateOption`: `id, name, description, preferredRenderer, pageSize, orientation, outputFormat` (`PDF` or `DOCX`; the Generate card's default format), `templateType` (`HTML` or `Word`; see [Word templates](#word-templates))
 - `PrepareResult`: `generationId`, `merge` (`MergeResult`)
 - `CompleteResult`: `generationId, contentVersionId, contentDocumentId, durationMs`
-- `GenerationRow`: `id, name, templateName, renderer, status, durationMs, createdDate, createdByName, contentDocumentId, error`
-- `Metrics`: `orgName` (`UserInfo.getOrganizationName()`, for the odHome heading), `days` (30), `total`, `counts` (list of `CountRow`), `averageMs`, `p50Ms`, `p95Ms`, `sampled` (percentiles from the latest 10,000 rows only), `slowest` (top 5 `GenerationRow` by `durationMs`)
+- `GenerationRow`: `id, name, templateName, renderer, status, durationMs, createdDate, createdByName, contentDocumentId, error`, plus `recordId, recordName` (filled in `Metrics.recent` only)
+- `Metrics`: `orgName` (`UserInfo.getOrganizationName()`, for the odHome heading), `days` (30), `total`, `counts` (list of `CountRow`), `averageMs`, `p50Ms`, `p95Ms`, `sampled` (percentiles from the latest 10,000 rows only), `slowest` (top 5 `GenerationRow` by `durationMs`), `failedCount` (Failed generations in the window), `recent` (the 10 latest `GenerationRow` the user can see, at any date, Cancelled left out, newest first; `recordId` is blank when `Record_Id__c` isn't an Id, and `recordName` comes from the record's name field, one user-mode query per object, blank when the user can't read the object, the field or the record)
 - `CountRow`: `renderer`, `status` (picklist API values), `count`; one row per renderer and status pair
 - `InstallResult`: `created`, `createdNames`, `skipped`
 - `SampleInfo`: `name`, `rootObject`, `description`, `pageSize` (default `A4`), `orientation` (default `Portrait`), `available` (false when the root object does not exist in the org)
