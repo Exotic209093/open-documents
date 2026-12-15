@@ -188,6 +188,57 @@ public class ODTestFactory {
     return standardUser('Open_Documents_User', 'user');
   }
 
+  /**
+   * A user with every object and field permission of Open_Documents_Admin, but not the
+   * Manage Locked Templates custom permission: a template author who can't change locked templates.
+   */
+  public static User authorWithoutLockPermission() {
+    System.runAs(new User(Id = UserInfo.getUserId())) {
+      Id src = [
+        SELECT Id
+        FROM PermissionSet
+        WHERE Name = 'Open_Documents_Admin'
+        LIMIT 1
+      ]
+      .Id;
+      PermissionSet ps = new PermissionSet(
+        Name = 'OD_Test_Author',
+        Label = 'OD Test Author'
+      );
+      insert ps;
+      List<ObjectPermissions> ops = new List<ObjectPermissions>();
+      for (ObjectPermissions op : [
+        SELECT
+          SobjectType,
+          PermissionsRead,
+          PermissionsCreate,
+          PermissionsEdit,
+          PermissionsDelete,
+          PermissionsViewAllRecords,
+          PermissionsModifyAllRecords
+        FROM ObjectPermissions
+        WHERE ParentId = :src
+      ]) {
+        ObjectPermissions c = op.clone(false, true);
+        c.ParentId = ps.Id;
+        ops.add(c);
+      }
+      insert ops;
+      List<FieldPermissions> fps = new List<FieldPermissions>();
+      for (FieldPermissions fp : [
+        SELECT SobjectType, Field, PermissionsRead, PermissionsEdit
+        FROM FieldPermissions
+        WHERE ParentId = :src
+      ]) {
+        FieldPermissions c = fp.clone(false, true);
+        c.ParentId = ps.Id;
+        fps.add(c);
+      }
+      insert fps;
+    }
+    return user(new List<String>{ 'OD_Test_Author' }, null, null);
+  }
+
   private static User cachedNoAccess;
 
   /** A Standard User with no Open Documents permission set, created once per test. */

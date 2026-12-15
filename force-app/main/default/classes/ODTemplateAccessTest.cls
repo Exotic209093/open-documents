@@ -4,57 +4,6 @@ private class ODTemplateAccessTest {
   /** A 1 x 1 PNG. */
   private static final String PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
-  /**
-   * A user with every object and field permission of Open_Documents_Admin, but not the
-   * Manage Locked Templates custom permission: a template author who can't change locked templates.
-   */
-  private static User authorWithoutLockPermission() {
-    System.runAs(new User(Id = UserInfo.getUserId())) {
-      Id src = [
-        SELECT Id
-        FROM PermissionSet
-        WHERE Name = 'Open_Documents_Admin'
-        LIMIT 1
-      ]
-      .Id;
-      PermissionSet ps = new PermissionSet(
-        Name = 'OD_Test_Author',
-        Label = 'OD Test Author'
-      );
-      insert ps;
-      List<ObjectPermissions> ops = new List<ObjectPermissions>();
-      for (ObjectPermissions op : [
-        SELECT
-          SobjectType,
-          PermissionsRead,
-          PermissionsCreate,
-          PermissionsEdit,
-          PermissionsDelete,
-          PermissionsViewAllRecords,
-          PermissionsModifyAllRecords
-        FROM ObjectPermissions
-        WHERE ParentId = :src
-      ]) {
-        ObjectPermissions c = op.clone(false, true);
-        c.ParentId = ps.Id;
-        ops.add(c);
-      }
-      insert ops;
-      List<FieldPermissions> fps = new List<FieldPermissions>();
-      for (FieldPermissions fp : [
-        SELECT SobjectType, Field, PermissionsRead, PermissionsEdit
-        FROM FieldPermissions
-        WHERE ParentId = :src
-      ]) {
-        FieldPermissions c = fp.clone(false, true);
-        c.ParentId = ps.Id;
-        fps.add(c);
-      }
-      insert fps;
-    }
-    return ODTestFactory.user(new List<String>{ 'OD_Test_Author' }, null, null);
-  }
-
   private static Document_Template__c lockedTemplate(String name) {
     Document_Template__c t = ODTestFactory.template(name, 'Account', BODY);
     t.Locked__c = true;
@@ -71,7 +20,7 @@ private class ODTemplateAccessTest {
 
   @IsTest
   static void lockedTemplateRefusedWithoutPermission() {
-    User author = authorWithoutLockPermission();
+    User author = ODTestFactory.authorWithoutLockPermission();
     Document_Template__c locked;
     Document_Template__c open;
     Id draftId;
