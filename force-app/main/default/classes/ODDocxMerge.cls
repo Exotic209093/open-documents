@@ -45,7 +45,8 @@ public with sharing class ODDocxMerge {
     for (String name : names) {
       sources.add(ODDocxNormalizer.normalise(pkg.readText(name)));
     }
-    // Every tag in a normalised part sits in element text, so HTML tracking is skipped.
+    // Tags in a normalised part sit in element text or quoted attributes, where escaping is enough,
+    // so HTML tracking is skipped ({{{ }}} is escaped too).
     ODTemplateCompiler.Template tpl = ODTemplateCompiler.compile(
       String.join(sources, SEPARATOR),
       false

@@ -340,7 +340,7 @@ private class ODDocxMergeTest {
       cell('{{#each Contacts}}{{LastName}}') +
       cell('{{Title}}{{/each}}') +
       '</w:tr></w:tbl>' +
-      para('Notes: {{{Description}}}');
+      para('Notes: {{Description}}');
     String source = ODDocxNormalizer.normalise(document(body));
     Map<String, Object> data = new Map<String, Object>{
       'name' => SPECIAL,
@@ -403,18 +403,21 @@ private class ODDocxMergeTest {
     ODTemplateCompiler.compile(warm, true);
     ODTemplateCompiler.compile(warm, false);
 
-    Integer cpu0 = Limits.getCpuTime();
-    ODTemplateCompiler.Template tracked = ODTemplateCompiler.compile(
-      source,
-      true
-    );
-    Integer trackedMs = Limits.getCpuTime() - cpu0;
-    cpu0 = Limits.getCpuTime();
-    ODTemplateCompiler.Template plain = ODTemplateCompiler.compile(
-      source,
-      false
-    );
-    Integer plainMs = Limits.getCpuTime() - cpu0;
+    // The fastest of three runs per mode, interleaved, so one slow run on a busy org doesn't decide.
+    ODTemplateCompiler.Template tracked;
+    ODTemplateCompiler.Template plain;
+    Integer trackedMs;
+    Integer plainMs;
+    for (Integer i = 0; i < 3; i++) {
+      Integer cpu0 = Limits.getCpuTime();
+      tracked = ODTemplateCompiler.compile(source, true);
+      Integer ms = Limits.getCpuTime() - cpu0;
+      trackedMs = trackedMs == null ? ms : Math.min(trackedMs, ms);
+      cpu0 = Limits.getCpuTime();
+      plain = ODTemplateCompiler.compile(source, false);
+      ms = Limits.getCpuTime() - cpu0;
+      plainMs = plainMs == null ? ms : Math.min(plainMs, ms);
+    }
 
     Assert.isTrue(tracked.isValid() && plain.isValid());
     String timings =
@@ -428,6 +431,41 @@ private class ODDocxMergeTest {
     System.debug(LoggingLevel.INFO, timings);
     Assert.isTrue(trackedMs > 0, timings);
     Assert.isTrue(plainMs <= trackedMs * 0.7, 'at least 30% lower: ' + timings);
+  }
+
+  @IsTest
+  static void escapesTripleBracesWithoutHtmlTracking() {
+    String body =
+      '<w:p><w:r><w:drawing><wp:docPr id="1" name="Picture 1" descr="{{{Name}}}"/></w:drawing></w:r></w:p>' +
+      para('Name: {{{Name}}}');
+    String source = ODDocxNormalizer.normalise(document(body));
+    ODTemplateCompiler.Template plain = ODTemplateCompiler.compile(
+      source,
+      false
+    );
+    Assert.isTrue(plain.isValid(), String.valueOf(plain.errors));
+    Assert.areEqual(
+      ODTemplateCompiler.NODE_VAR,
+      firstVar(plain.nodes).kind,
+      'compiled as an escaped tag'
+    );
+    ODTemplateCompiler.Template escaped = ODTemplateCompiler.compile(
+      source.replace('{{{Name}}}', '{{Name}}'),
+      false
+    );
+
+    Map<String, String> expected = new Map<String, String>{
+      'A "B" & C' => 'A &quot;B&quot; &amp; C',
+      'x" foo="y' => 'x&quot; foo=&quot;y'
+    };
+    for (String name : expected.keySet()) {
+      Map<String, Object> data = new Map<String, Object>{ 'name' => name };
+      String html = ODMergeEngine.render(plain, data).html;
+      Assert.areEqual(ODMergeEngine.render(escaped, data).html, html);
+      Assert.isTrue(html.contains('descr="' + expected.get(name) + '"'), html);
+      Assert.isTrue(html.contains('Name: ' + expected.get(name)), html);
+      Assert.isFalse(html.contains(name), html);
+    }
   }
 
   @IsTest

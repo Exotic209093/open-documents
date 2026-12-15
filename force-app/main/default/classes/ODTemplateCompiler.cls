@@ -404,9 +404,9 @@ public with sharing class ODTemplateCompiler {
 
   /**
    * `trackHtml` false compiles without following the source's HTML: nodes carry no attribute
-   * context, so every {{ }} is escaped and every {{{ }}} sanitised as if in element text. For
-   * sources whose tags all sit in element text, such as normalised Word parts (ODDocxMerge).
-   * Null tracks.
+   * context, and every {{ }} and {{{ }}} is escaped as if in element text ({{{ }}} compiles as
+   * NODE_VAR, never sanitised as markup). For sources whose tags all sit in element text or quoted
+   * attributes, such as normalised Word parts (ODDocxMerge). Null tracks.
    */
   public static Template compile(String source, Boolean trackHtml) {
     return new Parser(source == null ? '' : source, trackHtml != false).parse();
@@ -1128,7 +1128,8 @@ public with sharing class ODTemplateCompiler {
           throw new ParseException('Empty tag');
         }
         Node n = new Node();
-        n.kind = escape ? NODE_VAR : NODE_RAW;
+        // Without HTML tracking a {{{ }}} could sit in an attribute, so it is escaped like {{ }}.
+        n.kind = escape || html == null ? NODE_VAR : NODE_RAW;
         n.offset = offset;
         n.expr = parseExpr(innerText, start);
         if (html != null) {
