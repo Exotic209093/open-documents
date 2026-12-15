@@ -39,6 +39,18 @@ function rememberRecord(objectApiName, recordId) {
   }
 }
 
+/** Page proportions (width, height in mm) for the first-load stencil. */
+const PAGE_MM = {
+  A3: [297, 420],
+  A4: [210, 297],
+  A5: [148, 210],
+  Letter: [216, 279],
+  Legal: [216, 356]
+};
+
+/** "Line 3, column 5: …" in a merge error, as ODTemplateCompiler writes it. */
+const LOCATION = /\bLine (\d+), column (\d+)\b/i;
+
 /**
  * Live preview for Template Studio: merges the draft against a chosen record in Apex,
  * draws the first pages with the in-browser engine, then the rest when the browser is idle or
@@ -61,6 +73,7 @@ export default class OdStudioPreview extends LightningElement {
   warnings = [];
   timings;
   error;
+  downloadError;
   zoom = 100;
   downloading = false;
   testPdf;
@@ -198,6 +211,7 @@ export default class OdStudioPreview extends LightningElement {
     this.warnings = [];
     this.timings = null;
     this.error = null;
+    this.downloadError = null;
     this.status = "idle";
     this._lastMerge = null;
     this._lastPreviewMs = null;
@@ -416,8 +430,9 @@ export default class OdStudioPreview extends LightningElement {
       return;
     }
     const seq = ++this._seq;
+    // Keep the pages and any error notice until this preview finishes, so a
+    // refresh does not flash and a stale preview stays labelled.
     this.status = "merging";
-    this.error = null;
     this.testPdf = null;
     if (this._calling) {
       // One previewDraft call at a time: the latest edit runs when the current call returns.
@@ -475,7 +490,7 @@ export default class OdStudioPreview extends LightningElement {
       if (seq !== this._seq) {
         return;
       }
-      this.pages = this.toPages(out.pages, 0, seq);
+      this.pages = this.toPages(out.pages, 0);
       this.pageCount = out.pageCount || this.pages.length;
       this.warnings = [
         ...mergeWarnings,
@@ -489,6 +504,7 @@ export default class OdStudioPreview extends LightningElement {
         roundTripMs
       };
       this._lastPreviewMs = now() - started;
+      this.error = null;
       this.status = "ready";
       if (Math.min(this.pageCount, MAX_PREVIEW_PAGES) > this.pages.length) {
         this.scheduleRest(seq, merge.html, options);
@@ -509,10 +525,11 @@ export default class OdStudioPreview extends LightningElement {
     }
   }
 
-  toPages(sources, start, seq) {
+  toPages(sources, start) {
     return (sources || []).map((src, i) => {
       const n = start + i + 1;
-      return { key: `p${n}-${seq}`, src, alt: `Page ${n}`, label: `Page ${n}` };
+      // Stable keys update each <img> in place instead of re-creating it.
+      return { key: `p${n}`, src, alt: `Page ${n}`, label: `Page ${n}` };
     });
   }
 
@@ -562,7 +579,7 @@ export default class OdStudioPreview extends LightningElement {
       if (rest.seq !== this._seq || this.pages.length !== start) {
         return;
       }
-      this.pages = [...this.pages, ...this.toPages(out.pages, start, rest.seq)];
+      this.pages = [...this.pages, ...this.toPages(out.pages, start)];
     } catch (error) {
       if (rest.seq === this._seq) {
         this.warnings = [
@@ -579,6 +596,14 @@ export default class OdStudioPreview extends LightningElement {
     }
   }
 
+  /** Asks the Studio to move the caret to the error's line and column. */
+  handleJump() {
+    const location = this.errorLocation;
+    if (location) {
+      this.dispatchEvent(new CustomEvent("jump", { detail: location }));
+    }
+  }
+
   handleZoom(event) {
     this.zoom = Number(event.detail.value) || 100;
   }
@@ -588,6 +613,7 @@ export default class OdStudioPreview extends LightningElement {
       return;
     }
     this.downloading = true;
+    this.downloadError = null;
     try {
       await loadEngine();
       const pdf = await renderPdf(this._lastMerge.html, this.renderOptions);
@@ -595,7 +621,7 @@ export default class OdStudioPreview extends LightningElement {
       this.testPdf = `${fileName}: ${pdf.pageCount} page${pdf.pageCount === 1 ? "" : "s"}, ${formatBytes(pdf.bytes.length)}, rendered in ${formatMs(pdf.ms)}`;
       this.saveFile(pdf.bytes, fileName);
     } catch (error) {
-      this.error = `The test PDF could not be rendered: ${reduceError(error)}`;
+      this.downloadError = `The test PDF could not be rendered: ${reduceError(error)}`;
     } finally {
       this.downloading = false;
     }
@@ -678,8 +704,8 @@ export default class OdStudioPreview extends LightningElement {
     return this.status === "merging" || this.status === "rendering";
   }
 
-  get busyLabel() {
-    return this.status === "merging" ? "Merging…" : "Rendering…";
+  get pagesBusy() {
+    return this.isBusy ? "true" : "false";
   }
 
   get hasPages() {
@@ -688,6 +714,60 @@ export default class OdStudioPreview extends LightningElement {
 
   get pagesDrawn() {
     return this.pages.length;
+  }
+
+  /** A refresh over pages already shown: they stay, with a progress bar. */
+  get showProgress() {
+    return this.isBusy && this.hasPages;
+  }
+
+  /** The first preview: a page-shaped stencil until the pages arrive. */
+  get showStencil() {
+    return (
+      !this.hasPages &&
+      !this.error &&
+      (this.isBusy || (this.loadingRecords && !this.recordId))
+    );
+  }
+
+  get stencilStyle() {
+    const { pageSize, orientation } = this.renderOptions;
+    let [w, h] = PAGE_MM[pageSize] || PAGE_MM.A4;
+    if (orientation === "Landscape") {
+      [w, h] = [h, w];
+    }
+    return `width: ${this.zoom}%; aspect-ratio: ${w} / ${h}`;
+  }
+
+  get errorTitle() {
+    return this.hasPages
+      ? "Showing the last good preview"
+      : "The preview could not be drawn";
+  }
+
+  /** `{ line, column }` when the error names a place in the template, else null. */
+  get errorLocation() {
+    const match = this.error ? LOCATION.exec(this.error) : null;
+    return match ? { line: Number(match[1]), column: Number(match[2]) } : null;
+  }
+
+  get jumpLabel() {
+    const location = this.errorLocation;
+    return location ? `Go to line ${location.line}` : "";
+  }
+
+  /** Text for the polite live region. */
+  get statusText() {
+    if (this.isBusy) {
+      return this.hasPages ? "Updating the preview" : "Loading the preview";
+    }
+    if (this.status === "error" && this.error) {
+      return `${this.errorTitle}. ${this.error}`;
+    }
+    if (this.status === "ready") {
+      return `Preview updated. ${this.pageSummary}`;
+    }
+    return "";
   }
 
   get pageStyle() {

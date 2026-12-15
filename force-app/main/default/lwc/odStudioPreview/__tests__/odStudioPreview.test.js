@@ -736,6 +736,149 @@ describe("c-od-studio-preview", () => {
     expect(
       el.shadowRoot.querySelector(".od-preview-error").textContent
     ).toContain("The merge failed: Bad field Foo");
+    // Nothing was drawn yet, so there is no last good preview to point at.
+    expect(
+      el.shadowRoot.querySelector(".od-preview-stale-title").textContent
+    ).toContain("The preview could not be drawn");
+    expect(el.shadowRoot.querySelector(".od-preview-jump")).toBeNull();
+  });
+
+  it("shows a page-shaped stencil on first load, not a spinner", async () => {
+    let resolveMerge;
+    previewDraft.mockReturnValue(
+      new Promise((resolve) => {
+        resolveMerge = resolve;
+      })
+    );
+    const el = mount();
+    await drain();
+    const panel = el.shadowRoot.querySelector(".od-preview-panel");
+    expect(panel.dataset.status).toBe("merging");
+    const stencil = el.shadowRoot.querySelector(".od-preview-stencil");
+    expect(stencil).not.toBeNull();
+    // Letter, landscape: wider than tall.
+    expect(stencil.getAttribute("style")).toContain("aspect-ratio: 279 / 216");
+    expect(el.shadowRoot.querySelector("lightning-spinner")).toBeNull();
+    expect(el.shadowRoot.querySelector(".od-preview-progress")).toBeNull();
+    expect(
+      el.shadowRoot.querySelector(".od-preview-status").textContent
+    ).toContain("Loading the preview");
+
+    resolveMerge(MERGE);
+    await drain(20);
+    expect(el.shadowRoot.querySelector(".od-preview-stencil")).toBeNull();
+    expect(el.shadowRoot.querySelectorAll("img.od-page")).toHaveLength(2);
+  });
+
+  it("keeps the pages during a refresh with a progress bar", async () => {
+    const el = mount();
+    await drain(20);
+    const before = el.shadowRoot.querySelector("img.od-page");
+    expect(before).not.toBeNull();
+
+    let resolveMerge;
+    previewDraft.mockReturnValue(
+      new Promise((resolve) => {
+        resolveMerge = resolve;
+      })
+    );
+    el.bodyHtml = "<p>{{Name}}!</p>";
+    jest.advanceTimersByTime(600);
+    await drain();
+    const panel = el.shadowRoot.querySelector(".od-preview-panel");
+    expect(panel.dataset.status).toBe("merging");
+    expect(el.shadowRoot.querySelectorAll("img.od-page")).toHaveLength(2);
+    expect(el.shadowRoot.querySelector(".od-preview-progress")).not.toBeNull();
+    expect(el.shadowRoot.querySelector(".od-preview-stencil")).toBeNull();
+    expect(el.shadowRoot.querySelector("lightning-spinner")).toBeNull();
+    expect(
+      el.shadowRoot.querySelector(".od-pages").getAttribute("aria-busy")
+    ).toBe("true");
+    expect(
+      el.shadowRoot.querySelector(".od-preview-status").textContent
+    ).toContain("Updating the preview");
+
+    renderPngPages.mockResolvedValue({
+      pages: ["data:image/png;base64,CCC", "data:image/png;base64,DDD"],
+      pageCount: 2,
+      ms: 40
+    });
+    resolveMerge(MERGE);
+    await drain(20);
+    expect(panel.dataset.status).toBe("ready");
+    expect(el.shadowRoot.querySelector(".od-preview-progress")).toBeNull();
+    // The same <img> is updated in place, so the page does not flash.
+    const after = el.shadowRoot.querySelector("img.od-page");
+    expect(after).toBe(before);
+    expect(after.getAttribute("src")).toBe("data:image/png;base64,CCC");
+    expect(
+      el.shadowRoot.querySelector(".od-preview-status").textContent
+    ).toContain("Preview updated. 2 pages");
+  });
+
+  it("labels the last good preview after an error and jumps to the line", async () => {
+    const el = mount();
+    await drain(20);
+    previewDraft.mockRejectedValue({
+      body: {
+        message:
+          "The template has errors. Line 3, column 7: {{#each}} is not closed."
+      }
+    });
+    el.bodyHtml = "<p>{{#each Lines}}</p>";
+    jest.advanceTimersByTime(600);
+    await drain(20);
+
+    const panel = el.shadowRoot.querySelector(".od-preview-panel");
+    expect(panel.dataset.status).toBe("error");
+    expect(el.shadowRoot.querySelectorAll("img.od-page")).toHaveLength(2);
+    const stale = el.shadowRoot.querySelector(".od-preview-stale");
+    expect(stale.textContent).toContain("Showing the last good preview");
+    expect(stale.textContent).toContain("Line 3, column 7");
+    expect(
+      el.shadowRoot.querySelector(".od-preview-status").textContent
+    ).toContain("Showing the last good preview. The merge failed:");
+
+    const jump = el.shadowRoot.querySelector(".od-preview-jump");
+    expect(jump.label).toBe("Go to line 3");
+    const onJump = jest.fn();
+    el.addEventListener("jump", onJump);
+    jump.dispatchEvent(new CustomEvent("click"));
+    expect(onJump).toHaveBeenCalledTimes(1);
+    expect(onJump.mock.calls[0][0].detail).toEqual({ line: 3, column: 7 });
+
+    // The notice stays while the next refresh runs, then recovery clears it.
+    let resolveMerge;
+    previewDraft.mockReturnValue(
+      new Promise((resolve) => {
+        resolveMerge = resolve;
+      })
+    );
+    el.bodyHtml = "<p>{{#each Lines}}{{/each}}</p>";
+    jest.advanceTimersByTime(600);
+    await drain();
+    expect(panel.dataset.status).toBe("merging");
+    expect(el.shadowRoot.querySelector(".od-preview-stale")).not.toBeNull();
+    resolveMerge(MERGE);
+    await drain(20);
+    expect(panel.dataset.status).toBe("ready");
+    expect(el.shadowRoot.querySelector(".od-preview-stale")).toBeNull();
+  });
+
+  it("labels a render error over the last good preview without a jump", async () => {
+    const el = mount();
+    await drain(20);
+    renderPngPages.mockRejectedValue(new Error("out of memory"));
+    el.css = "p { color: red }";
+    jest.advanceTimersByTime(600);
+    await drain(20);
+    expect(el.shadowRoot.querySelectorAll("img.od-page")).toHaveLength(2);
+    const stale = el.shadowRoot.querySelector(".od-preview-stale");
+    expect(stale.textContent).toContain("Showing the last good preview");
+    expect(stale.textContent).toContain(
+      "The page could not be rendered: out of memory"
+    );
+    expect(el.shadowRoot.querySelector(".od-preview-jump")).toBeNull();
   });
 
   it("explains when there are no records", async () => {
