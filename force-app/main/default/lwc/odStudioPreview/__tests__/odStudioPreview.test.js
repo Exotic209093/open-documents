@@ -405,6 +405,69 @@ describe("c-od-studio-preview", () => {
     expect(picker(el).value).toBe("Small deal");
   });
 
+  it("ignores Enter until the results for the typed text arrive", async () => {
+    const el = mount();
+    await drain();
+    press(el, "ArrowDown");
+    await drain();
+    previewDraft.mockClear();
+    searchRecords.mockResolvedValue([RECORDS[1]]);
+
+    type(el, "Small");
+    await drain();
+    press(el, "Enter");
+    await drain();
+    expect(previewDraft).not.toHaveBeenCalled();
+    expect(
+      window.localStorage.getItem(rememberedRecordKey("Opportunity"))
+    ).toBeNull();
+    expect(picker(el).value).toBe("Small");
+
+    jest.advanceTimersByTime(300);
+    await drain();
+    press(el, "Enter");
+    await drain();
+    expect(previewDraft.mock.calls[0][0].recordId).toBe(RECORDS[1].id);
+  });
+
+  it("hides the no-records message once a search with no matches is closed", async () => {
+    const el = mount();
+    await drain();
+    searchRecords.mockResolvedValue([]);
+    type(el, "Nothing");
+    jest.advanceTimersByTime(300);
+    await drain();
+    expect(el.shadowRoot.querySelector(".od-no-records")).not.toBeNull();
+    press(el, "Escape");
+    await drain();
+    expect(picker(el).value).toBe("Big deal");
+    expect(el.shadowRoot.querySelector(".od-no-records")).toBeNull();
+  });
+
+  it("keeps a record found by search ticked in the full list", async () => {
+    const found = { id: "006000000000007AAA", name: "Found deal" };
+    const el = mount();
+    await drain();
+    searchRecords.mockResolvedValue([found]);
+    type(el, "Found");
+    jest.advanceTimersByTime(300);
+    await drain();
+    press(el, "Enter");
+    await drain();
+    expect(picker(el).value).toBe("Found deal");
+
+    searchRecords.mockResolvedValue(RECORDS);
+    press(el, "ArrowDown");
+    await drain();
+    const opts = options(el);
+    expect(opts.map((o) => o.textContent.trim())).toEqual([
+      "Found deal",
+      "Big deal",
+      "Small deal"
+    ]);
+    expect(opts[0].getAttribute("aria-selected")).toBe("true");
+  });
+
   it("restores the chosen name when the search is cancelled", async () => {
     const el = mount();
     await drain();

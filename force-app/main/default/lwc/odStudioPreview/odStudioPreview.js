@@ -221,6 +221,10 @@ export default class OdStudioPreview extends LightningElement {
       if (seq !== this._recordSeq) {
         return;
       }
+      // Keep the chosen record in the full list so reopening it shows the tick.
+      if (!text && this.recordId && !rows.some((r) => r.id === this.recordId)) {
+        rows = [{ id: this.recordId, name: this.recordName }, ...rows];
+      }
       this.records = rows;
       this._recordsTerm = text;
       this.activeIndex = -1;
@@ -260,6 +264,7 @@ export default class OdStudioPreview extends LightningElement {
   /** Closes the list and shows the chosen record's name again. */
   closeList() {
     clearTimeout(this._searchTimer);
+    this._searchTimer = null;
     this.listOpen = false;
     this.editing = false;
     this.searchTerm = "";
@@ -270,12 +275,21 @@ export default class OdStudioPreview extends LightningElement {
     this.searchTerm = event.target.value;
     this.editing = true;
     this.listOpen = true;
+    this.activeIndex = -1;
     const term = this.searchTerm;
     clearTimeout(this._searchTimer);
     // eslint-disable-next-line @lwc/lwc/no-async-operation
-    this._searchTimer = setTimeout(
-      () => this.loadRecords(term),
-      SEARCH_DEBOUNCE_MS
+    this._searchTimer = setTimeout(() => {
+      this._searchTimer = null;
+      this.loadRecords(term);
+    }, SEARCH_DEBOUNCE_MS);
+  }
+
+  /** True while the shown list is not yet the result for what is typed. */
+  get listStale() {
+    const term = this.editing ? this.searchTerm.trim() : "";
+    return (
+      !!this._searchTimer || this.loadingRecords || this._recordsTerm !== term
     );
   }
 
@@ -313,6 +327,10 @@ export default class OdStudioPreview extends LightningElement {
           return;
         }
         event.preventDefault();
+        if (this.listStale) {
+          // The results for the typed text have not arrived: choose nothing yet.
+          break;
+        }
         const index =
           this.activeIndex >= 0 ? this.activeIndex : this.editing ? 0 : -1;
         if (this.records[index]) {
@@ -615,7 +633,8 @@ export default class OdStudioPreview extends LightningElement {
       !!this._rootObject &&
       !this.loadingRecords &&
       !this.recordsError &&
-      this.records.length === 0
+      this.records.length === 0 &&
+      (this.editing || !this.recordId)
     );
   }
 
