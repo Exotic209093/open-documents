@@ -378,18 +378,52 @@ private class ODPermissionMatrixTest {
       );
       Assert.isTrue(g.Record_Link__c.contains('Open record'), g.Record_Link__c);
 
-      Document_Generation__c blank = new Document_Generation__c(
-        Status__c = 'Queued'
+      // No link unless Record Id is a 15- or 18-character Id: blank, a
+      // path that would make a protocol-relative URL, or other free text.
+      List<Document_Generation__c> unlinked = new List<Document_Generation__c>{
+        new Document_Generation__c(Status__c = 'Queued'),
+        new Document_Generation__c(
+          Status__c = 'Queued',
+          Record_Id__c = '/example.org'
+        ),
+        new Document_Generation__c(
+          Status__c = 'Queued',
+          Record_Id__c = 'not a record id'
+        ),
+        new Document_Generation__c(
+          Status__c = 'Queued',
+          Record_Id__c = '/example.org/abc'
+        ),
+        new Document_Generation__c(
+          Status__c = 'Queued',
+          Record_Id__c = String.valueOf(a.Id).left(14)
+        )
+      };
+      Database.insert(unlinked, AccessLevel.USER_MODE);
+      for (Document_Generation__c u : [
+        SELECT Record_Id__c, Record_Link__c
+        FROM Document_Generation__c
+        WHERE Id IN :unlinked
+        WITH USER_MODE
+      ]) {
+        Assert.isNull(u.Record_Link__c, 'Record Id: ' + u.Record_Id__c);
+      }
+
+      Document_Generation__c shortId = new Document_Generation__c(
+        Status__c = 'Queued',
+        Record_Id__c = String.valueOf(a.Id).left(15)
       );
-      Database.insert(blank, AccessLevel.USER_MODE);
-      Assert.isNull(
-        [
-          SELECT Record_Link__c
-          FROM Document_Generation__c
-          WHERE Id = :blank.Id
-          WITH USER_MODE
-        ]
-        .Record_Link__c
+      Database.insert(shortId, AccessLevel.USER_MODE);
+      String shortLink = [
+        SELECT Record_Link__c
+        FROM Document_Generation__c
+        WHERE Id = :shortId.Id
+        WITH USER_MODE
+      ]
+      .Record_Link__c;
+      Assert.isTrue(
+        shortLink.contains('href="/' + String.valueOf(a.Id).left(15) + '"'),
+        shortLink
       );
     }
   }
