@@ -157,16 +157,20 @@ public with sharing class ODTemplateCompiler {
     'groupby' => '(groupBy OpportunityLineItems "Product2.Family")'
   };
 
-  private static final Set<String> GLOBAL_ROOTS = new Set<String>{
-    'org',
-    'user',
-    'brand',
-    'today',
-    'now',
-    'record',
-    'locale',
-    'language'
+  // Global variables ($Org, ...) as documented; GLOBAL_ROOTS holds them in lower case.
+  private static final List<String> GLOBAL_NAMES = new List<String>{
+    'Org',
+    'User',
+    'Brand',
+    'Today',
+    'Now',
+    'Record',
+    'Locale',
+    'Language'
   };
+  private static final Set<String> GLOBAL_ROOTS = new Set<String>(
+    String.join(GLOBAL_NAMES, ',').toLowerCase().split(',')
+  );
   private static final Set<String> LOOP_VARS = new Set<String>{
     'index',
     'number',
@@ -395,6 +399,41 @@ public with sharing class ODTemplateCompiler {
   /** Errors only (empty list = valid). */
   public static List<TemplateError> validate(String source) {
     return compile(source).errors;
+  }
+
+  /**
+   * The tag grammar as data, for clients that check or write templates (docs/contracts.md,
+   * Tag grammar): helpers as { name: [min args, max args (-1 = unlimited), example?] } with the
+   * documented casing, then blocks, loop variables, globals and the operators of `where`.
+   */
+  public static Map<String, Object> grammar() {
+    Map<String, Object> byName = new Map<String, Object>();
+    for (String name : HELPERS.keySet()) {
+      List<Integer> arity = HELPERS.get(name);
+      List<Object> entry = new List<Object>{ arity[0], arity[1] };
+      if (LIST_HELPER_EXAMPLES.containsKey(name)) {
+        entry.add(LIST_HELPER_EXAMPLES.get(name));
+      }
+      byName.put(
+        CASED_NAMES.containsKey(name) ? CASED_NAMES.get(name) : name,
+        entry
+      );
+    }
+    return new Map<String, Object>{
+      'helpers' => byName,
+      'blocks' => prefixed('#', new List<String>(BLOCKS)),
+      'loopVars' => prefixed('@', new List<String>(LOOP_VARS)),
+      'globals' => prefixed('$', GLOBAL_NAMES),
+      'whereOps' => new List<String>(WHERE_OPS)
+    };
+  }
+
+  private static List<String> prefixed(String prefix, List<String> names) {
+    List<String> out = new List<String>();
+    for (String n : names) {
+      out.add(prefix + n);
+    }
+    return out;
   }
 
   /**
