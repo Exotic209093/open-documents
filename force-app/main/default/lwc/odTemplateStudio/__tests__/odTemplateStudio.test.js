@@ -884,6 +884,91 @@ describe("c-od-template-studio", () => {
       );
       expect(getTemplate).toHaveBeenLastCalledWith({ templateId: OTHER_ID });
     });
+
+    it("closes cleanly when the first save of a template without a draft refreshes late", async () => {
+      getTemplate.mockResolvedValue({ ...DETAIL, draft: null });
+      const el = await mountOpen();
+      let answer;
+      getTemplate.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+      );
+      saveDraft.mockResolvedValue({ id: DETAIL.draft.id, stamp: STAMP });
+      $(el, "c-od-studio-code-editor").dispatchEvent(editEvent("<p>New</p>"));
+      await drain();
+      CurrentPageReference.emit(at(null));
+      await drain(20);
+      expect(saveDraft).toHaveBeenCalledTimes(1);
+      answer(DETAIL);
+      await drain(20);
+      expect($(el, ".od-placeholder")).not.toBeNull();
+      expect($(el, ".od-title")).toBeNull();
+    });
+
+    it("drops an earlier navigation still waiting on its save", async () => {
+      const el = await mountOpen();
+      let finish;
+      saveDraft.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>Unsaved</p>")
+      );
+      await drain();
+      CurrentPageReference.emit(at(OTHER_ID));
+      await drain();
+      CurrentPageReference.emit(at(null));
+      await drain();
+      finish({ id: DETAIL.draft.id, stamp: STAMP });
+      await drain(20);
+      expect(getTemplate).not.toHaveBeenCalledWith({ templateId: OTHER_ID });
+      expect($(el, ".od-placeholder")).not.toBeNull();
+    });
+
+    it("keeps the template open when its edits cannot be saved", async () => {
+      const el = await mountOpen();
+      saveDraft.mockRejectedValue({ body: { message: "Offline" } });
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>Unsaved</p>")
+      );
+      await drain();
+      CurrentPageReference.emit(at(null));
+      await drain(20);
+      expect(mockNavigate).toHaveBeenCalledWith(at(TEMPLATE_ID), true);
+      expect($(el, ".od-title").textContent).toContain("Quote");
+      expect($(el, ".od-placeholder")).toBeNull();
+      expect($(el, ".od-retry-save")).not.toBeNull();
+      // The reference it navigated back to does not reload the template.
+      CurrentPageReference.emit(at(TEMPLATE_ID));
+      await drain(20);
+      expect(getTemplate).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores page references for other pages", async () => {
+      const el = await mountOpen();
+      CurrentPageReference.emit({
+        type: "standard__recordPage",
+        attributes: { recordId: "006000000000001AAA", actionName: "view" }
+      });
+      await drain(20);
+      expect($(el, ".od-title").textContent).toContain("Quote");
+    });
+
+    it("retries a failed load when its row is chosen again", async () => {
+      getTemplate.mockRejectedValueOnce({ body: { message: "Busy" } });
+      const el = await mountOpen();
+      expect($(el, ".od-load-error")).not.toBeNull();
+      $(el, "c-od-studio-template-list").dispatchEvent(
+        new CustomEvent("select", { detail: { id: TEMPLATE_ID } })
+      );
+      await drain(20);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(getTemplate).toHaveBeenCalledTimes(2);
+      expect($(el, ".od-title").textContent).toContain("Quote");
+    });
   });
 
   it("shows a readable error when the template cannot be opened", async () => {

@@ -289,9 +289,19 @@ export default class OdTemplateStudio extends NavigationMixin(
   _pageRef;
   /** The template the last select or close asked for (null: none), so a repeated page reference is ignored. */
   _routeId = null;
+  /** "type/apiName" of the page the Studio sits on; other pages' references are ignored. */
+  _hostKey;
 
   @wire(CurrentPageReference)
   wiredPageRef(ref) {
+    if (ref) {
+      // Only the page the Studio sits on (the first reference) may open or close a template.
+      const host = `${ref.type}/${(ref.attributes && ref.attributes.apiName) || ""}`;
+      if (this._hostKey && host !== this._hostKey) {
+        return;
+      }
+      this._hostKey = host;
+    }
     this._pageRef = ref;
     const id = (ref && ref.state && ref.state.c__templateId) || null;
     if (id === this._routeId) {
@@ -351,7 +361,14 @@ export default class OdTemplateStudio extends NavigationMixin(
    */
   handleTemplateSelect(event) {
     const id = event.detail.id;
-    if (!id || id === this._routeId) {
+    if (!id) {
+      return;
+    }
+    if (id === this._routeId) {
+      if (this.loadError) {
+        // The URL already names it: retry the failed load.
+        this.selectTemplate(id);
+      }
       return;
     }
     if (!this._pageRef) {
@@ -398,15 +415,40 @@ export default class OdTemplateStudio extends NavigationMixin(
     }
   }
 
-  /** Back to the template list (the URL lost c__templateId), saving pending edits first. */
+  /**
+   * Back to the template list (the URL lost c__templateId), saving pending edits first. If they
+   * cannot be saved (error or conflict), the template stays open and the URL names it again.
+   */
   async closeTemplate() {
     this._routeId = null;
     const seq = ++this._loadSeq;
-    if (this.saveState === "dirty" || this.saveState === "saving") {
+    // Edits typed while saving leave it dirty: save those too.
+    while (
+      this.saveState === "dirty" ||
+      this.saveState === "saving" ||
+      this.saveState === "error"
+    ) {
+      // eslint-disable-next-line no-await-in-loop
       await this.saveNow();
       if (seq !== this._loadSeq) {
         return;
       }
+      if (this.saveState === "error") {
+        break;
+      }
+    }
+    if (
+      this.templateId &&
+      (this.saveState === "error" || this.saveState === "conflict")
+    ) {
+      this._routeId = this.templateId;
+      if (this._pageRef) {
+        this[NavigationMixin.Navigate](
+          templateStudioPageRef(this.templateId),
+          true
+        );
+      }
+      return;
     }
     clearTimeout(this._saveTimer);
     clearTimeout(this._validateTimer);
@@ -479,9 +521,15 @@ export default class OdTemplateStudio extends NavigationMixin(
    *   version itself (publish, storing the Word file), never to paper over someone else's save.
    */
   async reloadDetail(takeStamp = false) {
-    const detail = await getTemplate({ templateId: this.templateId });
+    const templateId = this.templateId;
+    const seq = this._loadSeq;
+    const detail = await getTemplate({ templateId });
+    if (templateId !== this.templateId || seq !== this._loadSeq) {
+      // The template was closed or another one opened meanwhile.
+      return;
+    }
     const d = detail || {};
-    this.template = normalizeTemplate(d.template, this.templateId);
+    this.template = normalizeTemplate(d.template, templateId);
     this.versions = d.versions || [];
     const draft = d.draft || {};
     this.draftId = draft.id || null;

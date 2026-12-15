@@ -491,7 +491,8 @@ The open template lives in the page reference, so Back, Forward, reload and copi
 
 - `c__templateId` (state on the `OD_Template_Studio` tab, `standard__navItemPage`): the template that is open. `odUtils.templateStudioPageRef(templateId)` builds the reference; without an Id it opens the template list.
 - Choosing a template in the list navigates to the tab with `c__templateId`; the page reference, not the click, loads it. A page reference naming the template already open is ignored.
-- A page reference without `c__templateId` closes the open template and shows the list. Opening another template or closing one first saves pending edits.
+- A page reference without `c__templateId` closes the open template and shows the list. Opening another template or closing one first saves pending edits. If they cannot be saved (error or conflict), the template stays open and the Studio navigates back to its `c__templateId` (replacing the history entry).
+- Only page references for the page the Studio sits on (same `type` and `attributes.apiName` as the first one it received) open or close a template.
 
 ### Screen flow component
 
