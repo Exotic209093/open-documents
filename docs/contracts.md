@@ -759,11 +759,14 @@ public static final Integer MAX_BATCH_RECORDS = 2000; // ODGenerateController
 
 @AuraEnabled public static BatchProgress getBatchProgress(Id jobId, Id templateId, List<Id> recordIds);
 // BatchProgress: jobStatus, jobError, total, succeeded, failed, queued, finished,
-//   failures: [ { generationId, generationName, recordId, recordName, error } ] (at most 100)
+//   failures: [ { generationId, generationName, recordId, recordName, error } ] (at most 100),
+//   outputs: [ { generationId, generationName, recordId, recordName, contentDocumentId } ] (at most 200)
 ```
 
 - Progress counts the latest `Document_Generation__c` per selected record among the rows the job's submitter created, for any version of the template, since the job was created (all read in user mode). Succeeded and Failed rows count as such; Queued and Running rows (including those `ODGenerationJob` finishes later) and records with no row yet count as queued.
 - `finished` is true when the `AsyncApexJob` is Completed, Failed or Aborted and no row is Queued or Running. Records that still have no row then count as failed, with the job's `ExtendedStatus` (or "No document was generated.") as the error. Only the running user's own job is read; another user's job Id returns `jobStatus` null and progress from the rows alone.
+- `outputs` is empty until `finished`; then it lists the succeeded records in selection order, each with its generation and the generated File (`contentDocumentId` from `Output_File_Id__c`). `recordName` (in failures and outputs) is the record's name field where the user can read it, otherwise null.
+- `odBulkGenerate` shows the counts and a plain progress line (`Generating 3 documents. You can leave this page; each file is saved to its record.`), never the job status. When finished it offers **Back to list** (the list view it came from), **View in generation log** (the `Document_Generation__c` list view `Created_Today`) and **Generate with another template**, and a collapsible list of the generated files, each with a link to its record and one to its File.
 
 ### Template access control
 
