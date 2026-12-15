@@ -1,0 +1,43 @@
+.od-samples {
+  max-height: 18rem;
+  overflow-y: auto;
+  border: 1px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
+  border-radius: var(--slds-g-radius-border-2, 0.25rem);
+}
+
+.od-sample {
+  padding: 0.5rem 0.75rem;
+}
+
+.od-sample + .od-sample {
+  border-top: 1px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
+}
+
+/* The chosen sample: an accent bar on its leading edge, besides the filled radio. */
+.od-sample_checked {
+  box-shadow: inset 3px 0 0
+    var(--slds-g-color-accent-1, var(--lwc-brandAccessible));
+}
+
+.od-sample-name {
+  font-weight: var(--slds-g-font-weight-bold, 700);
+}
+
+/* Line the detail text up under the name, past the radio circle. */
+.od-sample-detail {
+  padding-left: 1.5rem;
+}
+
+.od-sample-meta,
+.od-sample-reason {
+  color: var(--slds-g-color-on-surface-1, var(--lwc-colorTextWeak));
+}
+
+.od-sample-description {
+  color: var(--slds-g-color-on-surface-2, var(--lwc-colorTextDefault));
+}
+
+.od-sample_disabled .od-sample-name,
+.od-sample_disabled .od-sample-description {
+  color: var(--slds-g-color-on-surface-1, var(--lwc-colorTextWeak));
+}

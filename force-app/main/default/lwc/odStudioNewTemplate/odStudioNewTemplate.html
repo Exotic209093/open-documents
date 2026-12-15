@@ -1,6 +1,15 @@
 <template>
   <lightning-modal-header label={heading}></lightning-modal-header>
   <lightning-modal-body>
+    <lightning-radio-group
+      class="od-start-from slds-m-bottom_small"
+      label="Start from"
+      type="button"
+      options={startOptions}
+      value={startFrom}
+      onchange={handleStartFrom}
+    ></lightning-radio-group>
+
     <lightning-input
       class="od-name slds-m-bottom_small"
       label="Name"
@@ -11,164 +20,238 @@
       onkeydown={handleNameKeydown}
     ></lightning-input>
 
-    <div class={objectFieldClass}>
-      <label class="slds-form-element__label" for="od-object-input">
-        <abbr class="slds-required" title="required">* </abbr>Object
-      </label>
-      <div class="slds-form-element__control">
-        <div class="slds-combobox_container">
-          <div class={comboboxClass}>
-            <div
-              class="slds-combobox__form-element slds-input-has-icon slds-input-has-icon_right"
-              role="none"
-            >
-              <input
-                id="od-object-input"
-                class="od-object slds-input slds-combobox__input"
-                type="text"
-                role="combobox"
-                autocomplete="off"
-                required
-                aria-autocomplete="list"
-                aria-controls="od-object-listbox"
-                aria-expanded={ariaExpanded}
-                aria-activedescendant={activeOptionId}
-                aria-describedby="od-object-error od-object-count"
-                aria-invalid={ariaInvalid}
-                placeholder={objectPlaceholder}
-                value={query}
-                oninput={handleQuery}
-                onkeydown={handleObjectKeydown}
-                onclick={handleObjectClick}
-                onblur={handleObjectBlur}
-              />
-              <lightning-icon
-                class="slds-input__icon slds-input__icon_right"
-                icon-name="utility:search"
-                size="x-small"
-              ></lightning-icon>
-            </div>
-            <div
-              id="od-object-listbox"
-              class="od-object-listbox slds-dropdown slds-dropdown_length-7 slds-dropdown_fluid"
-              role="listbox"
-              aria-label="Objects"
-              onmousedown={handleListboxMousedown}
-            >
-              <template for:each={optionGroups} for:item="group">
-                <ul
-                  key={group.key}
-                  class="slds-listbox slds-listbox_vertical"
-                  role="group"
-                  aria-label={group.label}
-                >
-                  <template lwc:if={group.label}>
-                    <li role="presentation" class="slds-listbox__item">
-                      <div
-                        class="slds-media slds-listbox__option slds-listbox__option_plain"
-                        role="presentation"
+    <template lwc:if={isSample}>
+      <fieldset class={sampleFieldClass}>
+        <legend class="slds-form-element__legend slds-form-element__label">
+          <abbr class="slds-required" title="required">* </abbr>Sample
+        </legend>
+        <div class="slds-form-element__control">
+          <template lwc:if={loadingSamples}>
+            <p class="od-samples-status slds-text-color_weak" role="status">
+              Loading samples…
+            </p>
+          </template>
+          <template lwc:elseif={samplesError}>
+            <p class="od-samples-error slds-text-color_error" role="alert">
+              Samples could not be loaded: {samplesError}
+            </p>
+          </template>
+          <template lwc:elseif={hasSamples}>
+            <ul class="od-samples">
+              <template for:each={sampleOptions} for:item="sample">
+                <li key={sample.key} class={sample.className}>
+                  <span class="slds-radio">
+                    <input
+                      type="radio"
+                      id={sample.id}
+                      class="od-sample-input"
+                      name="od-sample"
+                      value={sample.name}
+                      checked={sample.checked}
+                      disabled={sample.disabled}
+                      aria-describedby={sample.detailId}
+                      onchange={handleSampleChange}
+                    />
+                    <label class="slds-radio__label" for={sample.id}>
+                      <span class="slds-radio_faux"></span>
+                      <span class="od-sample-name">{sample.name}</span>
+                    </label>
+                  </span>
+                  <div id={sample.detailId} class="od-sample-detail">
+                    <p class="od-sample-meta slds-text-body_small">
+                      {sample.meta}
+                    </p>
+                    <template lwc:if={sample.description}>
+                      <p class="od-sample-description slds-text-body_small">
+                        {sample.description}
+                      </p>
+                    </template>
+                    <template lwc:if={sample.reason}>
+                      <p
+                        class="od-sample-reason slds-text-body_small slds-text-color_weak"
                       >
-                        <h3 class="slds-listbox__option-header">
-                          {group.label}
-                        </h3>
-                      </div>
-                    </li>
-                  </template>
-                  <template for:each={group.options} for:item="opt">
-                    <li
-                      key={opt.apiName}
-                      role="presentation"
-                      class="slds-listbox__item"
-                    >
-                      <div
-                        id={opt.id}
-                        class={opt.className}
-                        role="option"
-                        aria-selected={opt.ariaSelected}
-                        data-index={opt.index}
-                        onclick={handleOptionClick}
-                      >
-                        <span
-                          class="slds-media__figure slds-listbox__option-icon"
+                        {sample.reason}
+                      </p>
+                    </template>
+                  </div>
+                </li>
+              </template>
+            </ul>
+          </template>
+          <template lwc:else>
+            <p class="od-samples-status slds-text-color_weak">
+              There are no samples to start from.
+            </p>
+          </template>
+        </div>
+        <template lwc:if={sampleError}>
+          <div class="od-sample-error slds-form-element__help" role="alert">
+            {sampleError}
+          </div>
+        </template>
+      </fieldset>
+    </template>
+
+    <template lwc:else>
+      <div class={objectFieldClass}>
+        <label class="slds-form-element__label" for="od-object-input">
+          <abbr class="slds-required" title="required">* </abbr>Object
+        </label>
+        <div class="slds-form-element__control">
+          <div class="slds-combobox_container">
+            <div class={comboboxClass}>
+              <div
+                class="slds-combobox__form-element slds-input-has-icon slds-input-has-icon_right"
+                role="none"
+              >
+                <input
+                  id="od-object-input"
+                  class="od-object slds-input slds-combobox__input"
+                  type="text"
+                  role="combobox"
+                  autocomplete="off"
+                  required
+                  aria-autocomplete="list"
+                  aria-controls="od-object-listbox"
+                  aria-expanded={ariaExpanded}
+                  aria-activedescendant={activeOptionId}
+                  aria-describedby="od-object-error od-object-count"
+                  aria-invalid={ariaInvalid}
+                  placeholder={objectPlaceholder}
+                  value={query}
+                  oninput={handleQuery}
+                  onkeydown={handleObjectKeydown}
+                  onclick={handleObjectClick}
+                  onblur={handleObjectBlur}
+                />
+                <lightning-icon
+                  class="slds-input__icon slds-input__icon_right"
+                  icon-name="utility:search"
+                  size="x-small"
+                ></lightning-icon>
+              </div>
+              <div
+                id="od-object-listbox"
+                class="od-object-listbox slds-dropdown slds-dropdown_length-7 slds-dropdown_fluid"
+                role="listbox"
+                aria-label="Objects"
+                onmousedown={handleListboxMousedown}
+              >
+                <template for:each={optionGroups} for:item="group">
+                  <ul
+                    key={group.key}
+                    class="slds-listbox slds-listbox_vertical"
+                    role="group"
+                    aria-label={group.label}
+                  >
+                    <template lwc:if={group.label}>
+                      <li role="presentation" class="slds-listbox__item">
+                        <div
+                          class="slds-media slds-listbox__option slds-listbox__option_plain"
+                          role="presentation"
                         >
-                          <template lwc:if={opt.chosen}>
-                            <lightning-icon
-                              icon-name="utility:check"
-                              size="x-small"
-                              alternative-text="Selected"
-                            ></lightning-icon>
-                          </template>
-                        </span>
-                        <span class="slds-media__body">
+                          <h3 class="slds-listbox__option-header">
+                            {group.label}
+                          </h3>
+                        </div>
+                      </li>
+                    </template>
+                    <template for:each={group.options} for:item="opt">
+                      <li
+                        key={opt.apiName}
+                        role="presentation"
+                        class="slds-listbox__item"
+                      >
+                        <div
+                          id={opt.id}
+                          class={opt.className}
+                          role="option"
+                          aria-selected={opt.ariaSelected}
+                          data-index={opt.index}
+                          onclick={handleOptionClick}
+                        >
                           <span
-                            class="slds-listbox__option-text slds-listbox__option-text_entity"
-                            >{opt.label}</span
+                            class="slds-media__figure slds-listbox__option-icon"
                           >
-                          <span
-                            class="slds-listbox__option-meta slds-listbox__option-meta_entity"
-                            >{opt.apiName}</span
-                          >
-                        </span>
-                      </div>
-                    </li>
-                  </template>
-                </ul>
-              </template>
-              <template lwc:if={listboxStatus}>
-                <p
-                  class="od-object-status slds-p-around_small slds-text-color_weak"
-                  aria-hidden="true"
-                >
-                  {listboxStatus}
-                </p>
-              </template>
+                            <template lwc:if={opt.chosen}>
+                              <lightning-icon
+                                icon-name="utility:check"
+                                size="x-small"
+                                alternative-text="Selected"
+                              ></lightning-icon>
+                            </template>
+                          </span>
+                          <span class="slds-media__body">
+                            <span
+                              class="slds-listbox__option-text slds-listbox__option-text_entity"
+                              >{opt.label}</span
+                            >
+                            <span
+                              class="slds-listbox__option-meta slds-listbox__option-meta_entity"
+                              >{opt.apiName}</span
+                            >
+                          </span>
+                        </div>
+                      </li>
+                    </template>
+                  </ul>
+                </template>
+                <template lwc:if={listboxStatus}>
+                  <p
+                    class="od-object-status slds-p-around_small slds-text-color_weak"
+                    aria-hidden="true"
+                  >
+                    {listboxStatus}
+                  </p>
+                </template>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-      <template lwc:if={objectError}>
-        <div
-          id="od-object-error"
-          class="od-object-error slds-form-element__help"
+        <template lwc:if={objectError}>
+          <div
+            id="od-object-error"
+            class="od-object-error slds-form-element__help"
+          >
+            {objectError}
+          </div>
+        </template>
+        <p
+          id="od-object-count"
+          class="od-object-count slds-text-body_small slds-text-color_weak slds-m-top_xx-small"
+          aria-live="polite"
         >
-          {objectError}
-        </div>
-      </template>
-      <p
-        id="od-object-count"
-        class="od-object-count slds-text-body_small slds-text-color_weak slds-m-top_xx-small"
-        aria-live="polite"
-      >
-        {matchSummary}
-      </p>
-      <template lwc:if={objectsError}>
-        <p class="slds-text-color_error" role="alert">
-          Objects could not be loaded: {objectsError}
+          {matchSummary}
         </p>
-      </template>
-    </div>
+        <template lwc:if={objectsError}>
+          <p class="slds-text-color_error" role="alert">
+            Objects could not be loaded: {objectsError}
+          </p>
+        </template>
+      </div>
 
-    <div class="slds-grid slds-gutters_x-small">
-      <div class="slds-col slds-size_1-of-2">
-        <lightning-combobox
-          class="od-page-size"
-          label="Page size"
-          options={pageSizes}
-          value={pageSize}
-          onchange={handlePageSize}
-        ></lightning-combobox>
+      <div class="slds-grid slds-gutters_x-small">
+        <div class="slds-col slds-size_1-of-2">
+          <lightning-combobox
+            class="od-page-size"
+            label="Page size"
+            options={pageSizes}
+            value={pageSize}
+            onchange={handlePageSize}
+          ></lightning-combobox>
+        </div>
+        <div class="slds-col slds-size_1-of-2">
+          <lightning-radio-group
+            class="od-orientation"
+            label="Orientation"
+            type="button"
+            options={orientations}
+            value={orientation}
+            onchange={handleOrientation}
+          ></lightning-radio-group>
+        </div>
       </div>
-      <div class="slds-col slds-size_1-of-2">
-        <lightning-radio-group
-          class="od-orientation"
-          label="Orientation"
-          type="button"
-          options={orientations}
-          value={orientation}
-          onchange={handleOrientation}
-        ></lightning-radio-group>
-      </div>
-    </div>
+    </template>
 
     <template lwc:if={error}>
       <p

@@ -2,6 +2,8 @@ import { createElement } from "lwc";
 import OdStudioNewTemplate, { MAX_OBJECT_OPTIONS } from "c/odStudioNewTemplate";
 import listObjects from "@salesforce/apex/ODTemplateController.listObjects";
 import createTemplate from "@salesforce/apex/ODTemplateController.createTemplate";
+import listSamples from "@salesforce/apex/ODSampleInstaller.listSamples";
+import createFromSample from "@salesforce/apex/ODSampleInstaller.createFromSample";
 
 const mockClose = jest.fn();
 jest.mock("lightning/modal", () => {
@@ -25,6 +27,16 @@ jest.mock(
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
+jest.mock(
+  "@salesforce/apex/ODSampleInstaller.listSamples",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSampleInstaller.createFromSample",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
 
 // eslint-disable-next-line @lwc/lwc/no-async-operation
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -36,6 +48,33 @@ const OBJECTS = [
   { apiName: "Opportunity", label: "Opportunity" },
   { apiName: "OpportunityLineItem", label: "Opportunity Product" },
   { apiName: "Shipment__c", label: "Shipment" }
+];
+
+const SAMPLES = [
+  {
+    name: "Opportunity Quote",
+    rootObject: "Opportunity",
+    description: "A quote with line items and totals.",
+    pageSize: "A4",
+    orientation: "Portrait",
+    available: true
+  },
+  {
+    name: "Asset Register",
+    rootObject: "Asset__c",
+    description: "Assets by location.",
+    pageSize: "Letter",
+    orientation: "Landscape",
+    available: false
+  },
+  {
+    name: "Account Summary",
+    rootObject: "Account",
+    description: "One page per account.",
+    pageSize: "Letter",
+    orientation: "Portrait",
+    available: true
+  }
 ];
 
 function mount() {
@@ -312,10 +351,190 @@ describe("c-od-studio-new-template", () => {
     expect(mockClose).not.toHaveBeenCalled();
   });
 
+  it("starts from Blank and does not load the samples", async () => {
+    const el = mount();
+    await flush();
+    expect($(el, ".od-start-from").value).toBe("blank");
+    expect($(el, ".od-object")).not.toBeNull();
+    expect($(el, ".od-samples")).toBeNull();
+    expect(listSamples).not.toHaveBeenCalled();
+  });
+
   it("closes without a result on cancel", async () => {
     const el = mount();
     await flush();
     $(el, ".od-cancel").dispatchEvent(new CustomEvent("click"));
     expect(mockClose).toHaveBeenCalledWith(undefined);
+  });
+
+  describe("start from a sample", () => {
+    async function mountSample() {
+      const el = mount();
+      await flush();
+      $(el, ".od-start-from").dispatchEvent(
+        new CustomEvent("change", { detail: { value: "sample" } })
+      );
+      await flush();
+      return el;
+    }
+
+    function pick(el, index) {
+      const input = $$(el, ".od-sample-input")[index];
+      input.checked = true;
+      input.dispatchEvent(new CustomEvent("change"));
+    }
+
+    beforeEach(() => {
+      listSamples.mockResolvedValue(SAMPLES);
+      createFromSample.mockResolvedValue("a00000000000010AAA");
+    });
+
+    it("lists the samples with object, page and description, disabling unavailable ones", async () => {
+      const el = await mountSample();
+      expect(listSamples).toHaveBeenCalledTimes(1);
+      expect($(el, ".od-object")).toBeNull();
+      expect($(el, ".od-page-size")).toBeNull();
+      expect($(el, ".od-orientation")).toBeNull();
+
+      expect(
+        $$(el, ".od-sample-name").map((n) => n.textContent.trim())
+      ).toEqual(["Opportunity Quote", "Asset Register", "Account Summary"]);
+      expect(
+        $$(el, ".od-sample-meta").map((n) => n.textContent.trim())
+      ).toEqual([
+        "Opportunity, A4 portrait",
+        "Asset__c, Letter landscape",
+        "Account, Letter portrait"
+      ]);
+      expect($$(el, ".od-sample-description")[0].textContent.trim()).toBe(
+        "A quote with line items and totals."
+      );
+
+      const inputs = $$(el, ".od-sample-input");
+      expect(inputs.map((i) => i.disabled)).toEqual([false, true, false]);
+      const reasons = $$(el, ".od-sample-reason");
+      expect(reasons).toHaveLength(1);
+      expect(reasons[0].textContent.trim()).toBe(
+        "Not available: this org has no Asset__c object."
+      );
+      // The reason is part of the disabled option's description.
+      expect(inputs[1].getAttribute("aria-describedby")).toBeTruthy();
+    });
+
+    it("loads the samples once when switching back and forth", async () => {
+      const el = await mountSample();
+      const start = $(el, ".od-start-from");
+      start.dispatchEvent(
+        new CustomEvent("change", { detail: { value: "blank" } })
+      );
+      await flush();
+      expect($(el, ".od-object")).not.toBeNull();
+      start.dispatchEvent(
+        new CustomEvent("change", { detail: { value: "sample" } })
+      );
+      await flush();
+      expect(listSamples).toHaveBeenCalledTimes(1);
+      expect($$(el, ".od-sample-input")).toHaveLength(3);
+    });
+
+    it("fills Name when a sample is chosen, without replacing a typed name", async () => {
+      const el = await mountSample();
+      pick(el, 0);
+      await flush();
+      expect($(el, ".od-name").value).toBe("Opportunity Quote");
+      expect($$(el, ".od-sample")[0].className).toContain("od-sample_checked");
+
+      // Another sample replaces the name the first one filled in.
+      pick(el, 2);
+      await flush();
+      expect($(el, ".od-name").value).toBe("Account Summary");
+
+      typeName(el, "Key accounts");
+      pick(el, 0);
+      await flush();
+      expect($(el, ".od-name").value).toBe("Key accounts");
+    });
+
+    it("ignores a disabled sample", async () => {
+      const el = await mountSample();
+      pick(el, 1);
+      await flush();
+      expect($(el, ".od-name").value).toBe("");
+      expect($$(el, ".od-sample_checked")).toHaveLength(0);
+    });
+
+    it("creates the template from the chosen sample and closes with its Id", async () => {
+      const el = await mountSample();
+      pick(el, 0);
+      await flush();
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(createFromSample).toHaveBeenCalledWith({
+        sampleName: "Opportunity Quote",
+        name: "Opportunity Quote"
+      });
+      expect(createTemplate).not.toHaveBeenCalled();
+      expect(mockClose).toHaveBeenCalledWith("a00000000000010AAA");
+    });
+
+    it("submits from Name with Enter, using the typed name", async () => {
+      const el = await mountSample();
+      pick(el, 2);
+      await flush();
+      const name = typeName(el, "  Key accounts ");
+      key(name, "Enter");
+      await flush();
+      expect(createFromSample).toHaveBeenCalledWith({
+        sampleName: "Account Summary",
+        name: "Key accounts"
+      });
+    });
+
+    it("asks for a sample before creating", async () => {
+      const el = await mountSample();
+      typeName(el, "Quote");
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect($(el, ".od-sample-error").textContent.trim()).toBe(
+        "Choose a sample to start from."
+      );
+      expect($(el, ".od-sample-field").className).toContain("slds-has-error");
+      expect(createFromSample).not.toHaveBeenCalled();
+
+      pick(el, 0);
+      await flush();
+      expect($(el, ".od-sample-error")).toBeNull();
+    });
+
+    it("shows a server error from create and stays open", async () => {
+      createFromSample.mockRejectedValue({
+        body: { message: "Object Opportunity is not available in this org." }
+      });
+      const el = await mountSample();
+      pick(el, 0);
+      await flush();
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect($(el, ".od-create-error").textContent).toContain(
+        "Object Opportunity is not available in this org."
+      );
+      expect(mockClose).not.toHaveBeenCalled();
+      expect($(el, ".od-create").disabled).toBe(false);
+    });
+
+    it("says when the samples could not be loaded", async () => {
+      listSamples.mockRejectedValue({ body: { message: "No access" } });
+      const el = await mountSample();
+      expect($(el, ".od-samples-error").textContent).toContain("No access");
+      expect($(el, ".od-samples")).toBeNull();
+    });
+
+    it("says when there are no samples", async () => {
+      listSamples.mockResolvedValue([]);
+      const el = await mountSample();
+      expect($(el, ".od-samples-status").textContent.trim()).toBe(
+        "There are no samples to start from."
+      );
+    });
   });
 });

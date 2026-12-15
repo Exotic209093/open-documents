@@ -45,7 +45,7 @@ Template authors work in **Template Studio** (the Open Documents app, **Template
 
 ### Create a template
 
-1. Press **New**. Give it a **Name**, choose the **Object** it is built from (the "root object": Opportunity, Account, a custom object), a **Page size** (A4, Letter, Legal) and an **Orientation**.
+1. Press **New**. Give it a **Name**, choose the **Object** it is built from (the "root object": Opportunity, Account, a custom object), a **Page size** (A4, Letter, Legal) and an **Orientation**. To start from one of the packaged samples instead, set **Start from** to **A sample** and pick one: the Name fills in (change it if you like), and the object, page settings, HTML and CSS come from the sample. The new template opens with the sample's content as a draft. A sample whose object isn't in your org is shown but can't be picked.
 2. Edit the content (below). The preview refreshes as you type. Press **Refresh preview** or Ctrl+Enter to force it.
 3. Pick a **Preview record** above the preview (search by name) so you see real data.
 4. Press **Publish**. Publishing checks the template, makes it the active version and archives the previous one. Until you publish, users keep generating with the last published version. Edits are saved as a **Draft**.

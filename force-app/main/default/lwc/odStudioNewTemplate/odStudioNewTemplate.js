@@ -2,6 +2,8 @@ import { api } from "lwc";
 import LightningModal from "lightning/modal";
 import listObjects from "@salesforce/apex/ODTemplateController.listObjects";
 import createTemplate from "@salesforce/apex/ODTemplateController.createTemplate";
+import listSamples from "@salesforce/apex/ODSampleInstaller.listSamples";
+import createFromSample from "@salesforce/apex/ODSampleInstaller.createFromSample";
 import { reduceError } from "c/odUtils";
 
 export const MAX_OBJECT_OPTIONS = 200;
@@ -16,9 +18,17 @@ const COMMON_OBJECTS = [
 ];
 const NAME_REQUIRED = "Give the template a name.";
 const OBJECT_REQUIRED = "Choose the object the template is for.";
+const SAMPLE_REQUIRED = "Choose a sample to start from.";
+const BLANK = "blank";
+const SAMPLE = "sample";
 
 /**
  * "New template" dialog. Closes with the new template's Id, or undefined when cancelled.
+ *
+ * "Start from" chooses Blank (name, object, page size, orientation; createTemplate) or
+ * A sample (name and one of the packaged samples; createFromSample makes a Draft version 1
+ * with the sample's HTML, CSS and settings). Samples whose object is not in the org are
+ * listed but disabled, with the reason.
  *
  * The object is chosen with one searchable combobox (SLDS combobox blueprint, ARIA 1.2
  * pattern): typing filters by label or API name, the arrow keys move through the list,
@@ -26,6 +36,19 @@ const OBJECT_REQUIRED = "Choose the object the template is for.";
  */
 export default class OdStudioNewTemplate extends LightningModal {
   @api heading = "New template";
+
+  startFrom = BLANK;
+  startOptions = [
+    { label: "Blank", value: BLANK },
+    { label: "A sample", value: SAMPLE }
+  ];
+  samples;
+  samplesError;
+  loadingSamples = false;
+  sampleName;
+  sampleError;
+  /** The Name the last chosen sample filled in, so choosing another sample can replace it. */
+  filledName;
 
   objects = [];
   objectsError;
@@ -86,6 +109,96 @@ export default class OdStudioNewTemplate extends LightningModal {
       this.loadingObjects = false;
       if (this.open) {
         this.activeIndex = this.matches.length ? 0 : -1;
+      }
+    }
+  }
+
+  get isSample() {
+    return this.startFrom === SAMPLE;
+  }
+
+  async loadSamples() {
+    this.loadingSamples = true;
+    this.samplesError = undefined;
+    try {
+      this.samples = (await listSamples()) || [];
+    } catch (error) {
+      this.samplesError = reduceError(error);
+    } finally {
+      this.loadingSamples = false;
+    }
+  }
+
+  get hasSamples() {
+    return Boolean(this.samples && this.samples.length);
+  }
+
+  get selectedSample() {
+    return (this.samples || []).find((s) => s.name === this.sampleName);
+  }
+
+  objectLabel(apiName) {
+    const found = this.objects.find((o) => o.apiName === apiName);
+    return found ? found.label : apiName;
+  }
+
+  get sampleOptions() {
+    return (this.samples || []).map((s, i) => {
+      const available = s.available !== false;
+      const checked = s.name === this.sampleName;
+      const orientation = String(s.orientation || "Portrait").toLowerCase();
+      return {
+        key: s.name,
+        id: `od-sample-${i}`,
+        detailId: `od-sample-detail-${i}`,
+        name: s.name,
+        description: s.description,
+        meta: `${this.objectLabel(s.rootObject)}, ${s.pageSize || "A4"} ${orientation}`,
+        checked,
+        disabled: !available,
+        reason: available
+          ? undefined
+          : `Not available: this org has no ${s.rootObject} object.`,
+        className:
+          "od-sample" +
+          (checked ? " od-sample_checked" : "") +
+          (available ? "" : " od-sample_disabled")
+      };
+    });
+  }
+
+  get sampleFieldClass() {
+    return (
+      "slds-form-element od-sample-field slds-m-bottom_small" +
+      (this.sampleError ? " slds-has-error" : "")
+    );
+  }
+
+  handleStartFrom(event) {
+    this.startFrom = event.detail.value;
+    this.error = null;
+    if (this.isSample && !this.samples && !this.loadingSamples) {
+      this.loadSamples();
+    }
+  }
+
+  handleSampleChange(event) {
+    const sample = (this.samples || []).find(
+      (s) => s.name === event.target.value
+    );
+    if (!sample || sample.available === false) {
+      return;
+    }
+    this.sampleName = sample.name;
+    this.sampleError = undefined;
+    const current = String(this.name || "").trim();
+    if (!current || current === this.filledName) {
+      this.name = sample.name;
+      this.filledName = sample.name;
+      const nameField = this.template.querySelector(".od-name");
+      if (nameField) {
+        nameField.value = sample.name;
+        nameField.setCustomValidity("");
       }
     }
   }
@@ -362,6 +475,10 @@ export default class OdStudioNewTemplate extends LightningModal {
     nameField.setCustomValidity(name ? "" : NAME_REQUIRED);
     nameField.reportValidity();
 
+    if (this.isSample) {
+      return this.validateSample(name, nameField);
+    }
+
     this.objectError = this.rootObject ? undefined : OBJECT_REQUIRED;
     const objectInput = this.template.querySelector(".od-object");
     objectInput.setCustomValidity(this.objectError || "");
@@ -372,6 +489,24 @@ export default class OdStudioNewTemplate extends LightningModal {
     }
     if (this.objectError) {
       objectInput.focus();
+      return false;
+    }
+    return true;
+  }
+
+  validateSample(name, nameField) {
+    this.sampleError = this.selectedSample ? undefined : SAMPLE_REQUIRED;
+    if (!name) {
+      nameField.focus();
+      return false;
+    }
+    if (this.sampleError) {
+      const first = this.template.querySelector(
+        ".od-sample-input:not([disabled])"
+      );
+      if (first) {
+        first.focus();
+      }
       return false;
     }
     return true;
@@ -388,12 +523,14 @@ export default class OdStudioNewTemplate extends LightningModal {
     this.saving = true;
     this.error = null;
     try {
-      const id = await createTemplate({
-        name,
-        rootObject: this.rootObject,
-        pageSize: this.pageSize,
-        orientation: this.orientation
-      });
+      const id = this.isSample
+        ? await createFromSample({ sampleName: this.sampleName, name })
+        : await createTemplate({
+            name,
+            rootObject: this.rootObject,
+            pageSize: this.pageSize,
+            orientation: this.orientation
+          });
       this.close(id);
     } catch (error) {
       this.error = reduceError(error);
