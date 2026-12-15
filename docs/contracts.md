@@ -702,7 +702,7 @@ Planned (decision of 15 December 2026, see [architecture.md](architecture.md#tem
 
 | Class              | Job                                                                                                                                                                                                                                                                 |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ODDocxPackage`    | Opens a `.docx` with `Compression.ZipReader`, lists and reads its text parts, and writes it back with `Compression.ZipWriter`, copying unchanged parts (shipped, see below). Planned: refuse unsafe packages (macros, external relationships, parts too large)      |
+| `ODDocxPackage`    | Opens a `.docx` with `Compression.ZipReader`, lists and reads its text parts, and writes it back with `Compression.ZipWriter`, copying unchanged parts, and checks it for macros, external relationships and oversized parts (shipped, see below)                   |
 | `ODDocxNormalizer` | Joins tags that Word split across runs, moves block tags that stand alone in a paragraph out of it, and moves a row's opening and closing block tags outside `<w:tr>` so the row repeats. Scans with `indexOf`; regular expressions only on one paragraph at a time |
 | `ODDocxMerge`      | Normalises the document, header and footer parts, compiles them with `ODTemplateCompiler`, plans and resolves the data as for HTML templates, fills them with `ODMergeEngine` and returns the filled `.docx`                                                        |
 | `ODDocxLint`       | Validation in Word terms: each problem is reported with the tag and the text around it (`tag`, `state`, `near`), not an XML line and column                                                                                                                         |
@@ -722,7 +722,26 @@ public void putBinary(String name, Blob data); // replaces or adds a part, e.g. 
 public Blob toBlob();
 // Put parts are compressed again; every other entry is copied unchanged with ZipWriter.addEntry(ZipEntry),
 // in the original order, so parts such as styles.xml never become Apex strings. Added parts come last.
+
+public List<ODDocxPackage.Problem> check(); // empty when the file passes
+// Problem { severity ('error' | 'warning'), code, part (null for the whole file), message }, all @AuraEnabled.
+// Reads the file as it was opened; sizes come from the zip directory (ZipEntry.getUncompressedSize()).
+public static final Integer MAX_ENTRIES = 2000;
+public static final Integer MAX_PART_BYTES = 4 * 1024 * 1024;   // per mergeable part (partNames())
+public static final Integer MAX_TOTAL_BYTES = 20 * 1024 * 1024; // all parts, uncompressed
+public static final Integer MAX_METADATA_BYTES = 256 * 1024;     // [Content_Types].xml and each .rels part, which check() reads
 ```
+
+| `code`            | Severity | When                                                                                                                                                                                                                                        | `part`                                                                |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `MACROS`          | error    | A VBA project part (`vbaProject.bin` in any folder, any letter case), or a `macroEnabled` or `vbaProject` content type in `[Content_Types].xml` (`.docm`, `.dotm`)                                                                          | the VBA part or `[Content_Types].xml`                                 |
+| `TOO_MANY_PARTS`  | error    | More than `MAX_ENTRIES` zip entries                                                                                                                                                                                                         | null                                                                  |
+| `PART_TOO_LARGE`  | error    | A mergeable part over `MAX_PART_BYTES` uncompressed, or `[Content_Types].xml` or a `.rels` part over `MAX_METADATA_BYTES` (the check must read these, so it refuses one it will not read)                                                   | the part                                                              |
+| `TOO_LARGE`       | error    | Over `MAX_TOTAL_BYTES` uncompressed in all                                                                                                                                                                                                  | null                                                                  |
+| `UNREADABLE_PART` | error    | A `.rels` part that is not well-formed XML or declares a DOCTYPE                                                                                                                                                                            | the part                                                              |
+| `EXTERNAL_LINK`   | warning  | A relationship with `TargetMode="External"` that is not a hyperlink (attached template, linked picture; `unknown` when it has no `Type`); one per part. `.rels` parts are parsed as XML, so prefixes, line breaks and spacing do not matter | the part the `.rels` belongs to (`_rels/.rels` for the package's own) |
+
+Upload and publish of a Word template refuse a file with any `error` (#158).
 
 - Error code `PDF_NEEDS_RENDERER` (`ODGenerationService.ERR_PDF_NEEDS_RENDERER`), step `resolveTemplates`: a PDF was requested from a Word template with no user present and no hosted renderer, so no Docify conversion is available. The caller should ask for Word output or set up the hosted renderer. The request fails; it never returns a Word file instead. Word output from a Word template needs no renderer and works in every context.
 - PDF from a Word template is the filled `.docx` converted by Docify: `odDocify` in the browser, the hosted renderer otherwise. The native renderer is never used for a Word template.
