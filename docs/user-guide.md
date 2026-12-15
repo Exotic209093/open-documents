@@ -62,6 +62,8 @@ Visual mode is best for letters and simple layouts. Switch to Code for anything 
 
 The **Code** tab is the template's HTML with merge tags. The **CSS** tab is its stylesheet. Write ordinary HTML and CSS. The editor shows errors and warnings for the template when you save.
 
+To insert a field while you type in the **Code** tab, type `{{`. A list of the object's fields opens at the cursor. Keep typing to narrow it (by label or API name), use the Up and Down arrows to pick one, then press Enter or Tab to insert its tag, formatted for the field type as in the field picker: `{{am` then Enter gives `{{currency Amount}}` on an Opportunity template. Esc closes the list and keeps what you typed. Ctrl+Z undoes the insert in browsers that support it. Tab indents when the list is closed; press Esc, then Tab, to leave the editor.
+
 ### The field picker
 
 Open the **Fields** tab. It lists the fields of the template's object.
