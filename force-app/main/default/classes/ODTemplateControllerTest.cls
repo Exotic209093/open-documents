@@ -417,7 +417,13 @@ private class ODTemplateControllerTest {
       } else if (scenario == 'previewWrongObject') {
         Account a = new Account(Name = 'P');
         insert a;
-        ODTemplateController.previewDraft('{{Name}}', null, 'Contact', a.Id);
+        ODTemplateController.previewDraft(
+          '{{Name}}',
+          null,
+          'Contact',
+          a.Id,
+          null
+        );
       }
       Assert.fail('expected error for ' + scenario);
     } catch (AuraHandledException e) {
@@ -728,9 +734,19 @@ private class ODTemplateControllerTest {
         '<b>{{Name}}</b>',
         'b{}',
         'Account',
-        a.Id
+        a.Id,
+        null
       );
       Assert.isTrue(r.html.contains('<b>Preview Co</b>'));
+      Assert.isNotNull(r.plan, 'returns the plan for the next preview');
+      ODMergeService.MergeResult again = ODTemplateController.previewDraft(
+        '<i>{{Name}}</i>',
+        'b{}',
+        'Account',
+        a.Id,
+        r.plan
+      );
+      Assert.isTrue(again.html.contains('<i>Preview Co</i>'));
       expectError('is for Contact records', 'previewWrongObject');
     }
   }

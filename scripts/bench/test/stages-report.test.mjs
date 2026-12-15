@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  apexString,
   failureOf,
   median,
   parseStagesLine,
@@ -125,4 +126,12 @@ test("toMarkdown orders stages and shows counts and failures", () => {
   assert.equal(md[0], "| Operation | Size | Runs | compile | toPdf | Total |");
   assert.equal(md[2], "| bulk | 200 | 1 | 1 / 2 | 9 / 10 (200) | 10 / 12 |");
   assert.equal(md[3], "| merge | 1000 | 0 |  |  | limit exceeded |");
+});
+
+test("apexString escapes backslashes, quotes and line breaks", () => {
+  assert.equal(apexString("plain"), "'plain'");
+  assert.equal(
+    apexString('{"m":"doesn\'t \\"x\\""}\n'),
+    '\'{"m":"doesn\\\'t \\\\"x\\\\""}\\n\''
+  );
 });

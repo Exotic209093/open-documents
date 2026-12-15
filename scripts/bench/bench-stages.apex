@@ -14,6 +14,10 @@
 //   preview - the steps of ODTemplateController.previewDraft for the quote's draft (compile with no
 //             cache key, plan from describes, query, merge), then previewDraft itself in the same
 //             transaction (warm: describes and globals already loaded).
+//   reuse   - the Studio's second preview of the same draft: previewDraft, cold, with the query plan
+//             the first preview returned (PREVIEW_PLAN), so it skips planning. run-stages.mjs gets
+//             the plan from an OP = 'plan' run (prints what previewDraft returns) and replaces the
+//             PREVIEW_PLAN line.
 //
 // The steps call the same public methods ODMergeService.mergeShared calls, in the same order; the
 // document head mirrors ODMergeService.documentHead. A published version brings its stored query
@@ -29,6 +33,7 @@
 
 final String OP = 'merge';
 final Integer SIZE = 1;
+final String PREVIEW_PLAN = null;
 final Integer RENDER_CAP = 200;
 final Integer SAVE_CAP = 20;
 final String FILE_TAG = 'OD bench-stages';
@@ -93,7 +98,7 @@ if (recordIds.size() < (OP == 'bulk' ? SIZE : 1) || templates.isEmpty()) {
 }
 Id versionId = templates[0].Active_Version__c;
 // The draft the Studio would send (not a server stage).
-Document_Template_Version__c draft = OP == 'preview'
+Document_Template_Version__c draft = OP == 'preview' || OP == 'plan' || OP == 'reuse'
   ? [SELECT Body_Html__c, Css__c FROM Document_Template_Version__c WHERE Id = :versionId WITH USER_MODE]
   : null;
 
@@ -113,7 +118,28 @@ class StageTimer {
   }
 }
 Map<String, Object> out = new Map<String, Object>{ 'op' => OP, 'size' => SIZE };
+if (OP == 'plan') {
+  out.put('plan', ODTemplateController.previewDraft(draft.Body_Html__c, draft.Css__c, 'Opportunity', recordIds[0], null).plan);
+  System.debug(LoggingLevel.ERROR, 'OD_STAGES ' + JSON.serialize(out));
+  return;
+}
 StageTimer timer = new StageTimer();
+if (OP == 'reuse') {
+  if (PREVIEW_PLAN == null) {
+    throw new IllegalArgumentException('Set PREVIEW_PLAN to the plan an OP = \'plan\' run printed.');
+  }
+  ODMergeService.MergeResult r = ODTemplateController.previewDraft(draft.Body_Html__c, draft.Css__c, 'Opportunity', recordIds[0], PREVIEW_PLAN);
+  timer.lap('previewDraft', 1);
+  out.put('planReused', r.plan == PREVIEW_PLAN);
+  out.put('previewHtmlBytes', r.html.length());
+  out.put('heapBytes', Limits.getHeapSize());
+  out.put('totalCpuMs', timer.cpu0 - timer.cpuStart);
+  out.put('totalWallMs', timer.wall0 - timer.wallStart);
+  out.put('queries', Limits.getQueries());
+  out.put('stages', timer.stages);
+  System.debug(LoggingLevel.ERROR, 'OD_STAGES ' + JSON.serialize(out));
+  return;
+}
 
 // ---- load version ----
 ODMergeService.Source src;
@@ -189,7 +215,7 @@ timer.lap('merge', merged.size());
 
 if (OP == 'preview') {
   // ---- the controller call itself, warm ----
-  ODMergeService.MergeResult r = ODTemplateController.previewDraft(src.bodyHtml, src.css, src.rootObject, recordIds[0]);
+  ODMergeService.MergeResult r = ODTemplateController.previewDraft(src.bodyHtml, src.css, src.rootObject, recordIds[0], null);
   timer.lap('previewDraftWarm', 1);
   out.put('previewHtmlBytes', r.html.length());
 } else {

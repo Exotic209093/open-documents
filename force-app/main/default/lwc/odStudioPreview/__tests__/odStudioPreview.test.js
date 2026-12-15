@@ -130,7 +130,8 @@ describe("c-od-studio-preview", () => {
       bodyHtml: "<p>{{Name}}</p>",
       css: "",
       rootObject: "Opportunity",
-      recordId: RECORDS[0].id
+      recordId: RECORDS[0].id,
+      plan: null
     });
     expect(renderPngPages).toHaveBeenCalledWith(
       MERGE.html,
@@ -311,6 +312,30 @@ describe("c-od-studio-preview", () => {
     expect(previewDraft).toHaveBeenCalledTimes(1);
     expect(previewDraft.mock.calls[0][0].bodyHtml).toBe("<p>12</p>");
     expect(previewDraft.mock.calls[0][0].css).toBe("p { color: red }");
+  });
+
+  it("sends back the query plan of the last merge until the object changes", async () => {
+    previewDraft.mockResolvedValue({
+      ...MERGE,
+      plan: '{"objectName":"Opportunity"}'
+    });
+    const el = mount();
+    await drain();
+    expect(previewDraft.mock.calls[0][0].plan).toBeNull();
+
+    el.bodyHtml = "<p>{{Name}}!</p>";
+    el.refresh();
+    await drain();
+    expect(previewDraft.mock.calls[1][0].plan).toBe(
+      '{"objectName":"Opportunity"}'
+    );
+
+    el.rootObject = "Account";
+    await drain();
+    const first = previewDraft.mock.calls
+      .map(([args]) => args)
+      .find((args) => args.rootObject === "Account");
+    expect(first.plan).toBeNull();
   });
 
   it("refreshes immediately on request", async () => {

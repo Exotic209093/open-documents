@@ -78,6 +78,9 @@ export default class OdStudioPreview extends LightningElement {
   _scrolledId;
   _lastMerge;
   _rest;
+  // Query plan the last merge used (JSON). Sent back so Apex can skip planning while the draft's
+  // field paths are unchanged; dropped when the root object changes.
+  _plan = null;
 
   @api
   get rootObject() {
@@ -88,6 +91,7 @@ export default class OdStudioPreview extends LightningElement {
       return;
     }
     this._rootObject = value;
+    this._plan = null;
     this.recordId = null;
     this.recordName = "";
     this.records = [];
@@ -407,7 +411,8 @@ export default class OdStudioPreview extends LightningElement {
         bodyHtml: this._bodyHtml,
         css: this._css,
         rootObject: this._rootObject,
-        recordId: this.recordId
+        recordId: this.recordId,
+        plan: this._plan
       });
     } catch (error) {
       if (seq === this._seq) {
@@ -420,6 +425,7 @@ export default class OdStudioPreview extends LightningElement {
       return;
     }
     this._lastMerge = merge || {};
+    this._plan = (merge && merge.plan) || null;
     const roundTripMs = now() - started;
     this.status = "rendering";
     const mergeWarnings = (merge && merge.warnings) || [];
