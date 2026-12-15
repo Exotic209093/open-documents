@@ -560,11 +560,12 @@ The module also turns off transitions under `prefers-reduced-motion: reduce`. Th
 
 ### Template Studio gallery
 
-`odStudioGallery` is the Studio's entry view. It calls `listTemplates` and does not load `odDocify`.
+`odStudioGallery` is the Studio's entry view. It calls `listTemplates` (and `ODSampleInstaller.installSamples` from the empty state) and does not load `odDocify`.
 
 - A heading, a search box and **New template** (opens `odStudioNewTemplate`), then a list of `odStudioTemplateCard`s in a grid of columns at least 11rem wide (two columns on a phone). Sheets stand on a common baseline.
 - Search is client-side and matches the name, `objectLabel`, `rootObject` or description, ignoring case. A polite live region reads the count (`3 templates`, `1 of 3 templates match`). No matches shows a line with **Clear search**, which empties the box and focuses it.
-- While loading it shows page-shaped stencils (no spinner). A failed load shows the reason and **Retry**; no templates shows "No templates yet" with **New template**.
+- While loading it shows page-shaped stencils (no spinner). A failed load shows the reason and **Retry**; no templates shows "No templates yet" with **Install sample templates** (primary) and **New template**.
+- **Install sample templates** calls `installSamples`, the same as Home. While it runs the button is disabled and reads "Installing samples"; then the toast from `odUtils.samplesInstalledToast(result)` (the text Home's setup shows) and the list reloads. A failure shows "Samples could not be installed" and the reason inline (`role="alert"`), with no toast.
 - Opening a card, or creating a template in the dialog (the list then reloads), fires `open` with `{ id }`. `@api refresh()` reloads the list.
 
 ### Template Studio URL state

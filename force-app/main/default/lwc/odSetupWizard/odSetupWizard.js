@@ -9,7 +9,13 @@ import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedC
 import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import { loadEngine, engineInfo } from "c/odDocify";
-import { formatMs, now, objectLayoutsUrl, reduceError } from "c/odUtils";
+import {
+  formatMs,
+  now,
+  objectLayoutsUrl,
+  reduceError,
+  samplesInstalledToast
+} from "c/odUtils";
 
 export const SEARCH_DELAY_MS = 300;
 export const POLL_MS = 1000;
@@ -582,14 +588,7 @@ export default class OdSetupWizard extends LightningElement {
     this.installing = true;
     try {
       const result = await installSamples();
-      const n = Number(result && result.created) || 0;
-      this.toast(
-        n ? "Sample templates installed" : "Samples already installed",
-        n
-          ? `${n} sample template${n === 1 ? " is" : "s are"} ready in Template Studio.`
-          : "Every sample template already exists.",
-        "success"
-      );
+      this.dispatchEvent(new ShowToastEvent(samplesInstalledToast(result)));
       await this.loadStatus();
       this.dispatchEvent(new CustomEvent("samplesinstalled"));
     } catch (error) {

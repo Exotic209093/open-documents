@@ -59,15 +59,34 @@
           <p class="od-panel-title">No templates yet</p>
           <p class="od-panel-text">
             A template is the page a record becomes: a quote, a letter, a
-            statement.
+            statement. Start from the samples for Account, Contact, Opportunity
+            and Case, or from a blank page.
           </p>
-          <lightning-button
-            class="od-empty-new"
-            variant="brand"
-            label="New template"
-            icon-name="utility:add"
-            onclick={handleNew}
-          ></lightning-button>
+          <template lwc:if={installError}>
+            <div class="od-install-error" role="alert">
+              <p class="od-panel-title">Samples could not be installed</p>
+              <p class="od-panel-text">{installError}</p>
+            </div>
+          </template>
+          <div class="od-empty-actions">
+            <lightning-button
+              class="od-install"
+              variant="brand"
+              label={installLabel}
+              icon-name="utility:download"
+              disabled={installing}
+              onclick={handleInstallSamples}
+            ></lightning-button>
+            <lightning-button
+              class="od-empty-new"
+              label="New template"
+              icon-name="utility:add"
+              onclick={handleNew}
+            ></lightning-button>
+          </div>
+          <p class="slds-assistive-text" role="status">
+            <template lwc:if={installing}>Installing sample templates</template>
+          </p>
         </div>
       </template>
 
