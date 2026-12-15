@@ -15,11 +15,26 @@ To get an `od` command on your PATH, run `npm link` in `cli/`.
 
 ## Commands
 
-| Command                         | What it does                                |
-| ------------------------------- | ------------------------------------------- |
-| `od --help`                     | Shows usage                                 |
-| `od whoami --target-org my-org` | Shows the org ID and username for the alias |
-| `od whoami -o my-org --json`    | The same as JSON: `{ "orgId", "username" }` |
+| Command                              | What it does                                |
+| ------------------------------------ | ------------------------------------------- |
+| `od --help`                          | Shows usage                                 |
+| `od whoami --target-org my-org`      | Shows the org ID and username for the alias |
+| `od whoami -o my-org --json`         | The same as JSON: `{ "orgId", "username" }` |
+| `od init quote --object Opportunity` | Writes a starter template folder `quote/`   |
+
+## Template folders
+
+A template folder holds one template as files, so it can live in git and be edited by agents:
+
+```text
+quote/
+  template.html   the body, in the Open Documents tag language
+  template.css    the styles
+  template.json   name, rootObject, description, pageSize, orientation, marginMm,
+                  fileNamePattern, outputFormat, preferredRenderer, emailSubject
+```
+
+`name` and `rootObject` are required; the other settings are optional. A bad `template.json` gives one error per field. The full rules are in [docs/contracts.md](../docs/contracts.md#template-folder-format). `od init` refuses a folder that already has files.
 
 `--target-org` is required for every command that talks to an org. There is no default org, so a command never runs against the wrong one by accident.
 

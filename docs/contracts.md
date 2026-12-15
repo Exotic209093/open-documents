@@ -835,11 +835,40 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 | -------------------------------- | ------------------------------------------------------------------------- |
 | `od --help`, `od help`           | usage, exit 0                                                             |
 | `od whoami --target-org <alias>` | `Org ID:` and `Username:` lines; with `--json`, `{ "orgId", "username" }` |
+| `od init <dir> --object <name>`  | writes a starter template folder to `<dir>`; no org needed                |
 
 - Exit codes: 0 success, 1 error (message on stderr as `Error: ...`), 2 usage error.
 - `--target-org` (`-o`) is required for every org command; there is no default org. It accepts an sf CLI alias or username (letters, digits and `. _ @ + -`, starting with a letter or digit).
 - Auth: once per process the CLI runs `sf org display --target-org <alias> --json` for the instance URL, and `sf org auth show-access-token --target-org <alias> --json --no-prompt` when `org display` hides the token (sf 2.x). The token is kept in memory only, sent only to the instance URL over https, and redacted from every message before any truncation; a test asserts no part of it reaches stdout, stderr or an error.
 - `whoami` reads `/services/oauth2/userinfo` and prints only the org ID and username.
+- `init` needs `--object` (exit 2 without it) and refuses a `<dir>` that already has files (exit 1), so it never overwrites work. The starter body uses only `Id`, `$Org.Name` and `$Today`, so it merges for any object.
+
+#### Template folder format
+
+A template as files, for git and for agents. `cli/src/format.mjs` reads and writes it (`readTemplateFolder`, `writeTemplateFolder`, `validateSettings`).
+
+| File            | Holds                                                                    |
+| --------------- | ------------------------------------------------------------------------ |
+| `template.html` | the body (`Body_Html__c` on the version), in the tag language; required  |
+| `template.css`  | the CSS (`Css__c` on the version); optional (missing reads as empty)     |
+| `template.json` | the settings below, as one JSON object; written with 2-space indentation |
+
+| Key                 | `Document_Template__c` field | Rule                                                    |
+| ------------------- | ---------------------------- | ------------------------------------------------------- |
+| `name`              | `Name`                       | required, non-empty string, at most 80 characters       |
+| `rootObject`        | `Root_Object__c`             | required, object API name (`Opportunity`, `Invoice__c`) |
+| `description`       | `Description__c`             | string, at most 32768 characters                        |
+| `pageSize`          | `Page_Size__c`               | `A4`, `Letter`, `Legal` or `A3`                         |
+| `orientation`       | `Orientation__c`             | `Portrait` or `Landscape`                               |
+| `marginMm`          | `Margin_mm__c`               | number from 0 to 999.9, at most one decimal place       |
+| `fileNamePattern`   | `File_Name_Pattern__c`       | string, at most 255 characters                          |
+| `outputFormat`      | `Output_Format__c`           | `PDF` or `DOCX`                                         |
+| `preferredRenderer` | `Preferred_Renderer__c`      | `Auto`, `In_Browser`, `Hosted` or `Native`              |
+| `emailSubject`      | `Email_Subject__c`           | string, at most 255 characters                          |
+
+- Keys other than `name` and `rootObject` may be left out or `null` (the field default applies). An unknown key is an error.
+- Validation reports every problem at once, one `{ field, message }` per field (`(root)` when the file is not a JSON object or not valid JSON). The CLI prints them as `template.json is not valid:` followed by one `  <field>: <message>` line each.
+- Writing validates first and writes nothing when the settings are invalid. `template.json` is written with the keys in the table order and unset keys left out, so reading and writing a folder again gives identical files. HTML and CSS are written byte for byte.
 
 ### Locale and language
 
