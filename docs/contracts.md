@@ -384,7 +384,7 @@ Shapes (all `@AuraEnabled` fields):
 - `TemplateOption`: `id, name, description, preferredRenderer, pageSize, orientation, outputFormat` (`PDF` or `DOCX`; the Generate card's default format), `templateType` (`HTML` or `Word`; see [Word templates](#word-templates))
 - `PrepareResult`: `generationId`, `merge` (`MergeResult`)
 - `CompleteResult`: `generationId, contentVersionId, contentDocumentId, durationMs`
-- `GenerationRow`: `id, name, templateName, renderer, status, durationMs, createdDate, createdByName, contentDocumentId, error`
+- `GenerationRow`: `id, name, templateName, renderer, status, durationMs, createdDate, createdByName, contentDocumentId, fileTitle, error`. `getHistory` fills `fileTitle` with the file's name (`ContentDocument.Title` plus `.` and `FileExtension`, unless the title already ends with it) from one user-mode query; it is null when there is no file or the user can't see it. `odGenerationHistory` uses it as the file link text, falling back to "Open file", and marks rows with `emailedTo` as "Emailed" with the `emailedAt` date (the addresses are not shown).
 - `Metrics`: `orgName` (`UserInfo.getOrganizationName()`, for the odHome heading), `days` (30), `total`, `counts` (list of `CountRow`), `averageMs`, `p50Ms`, `p95Ms`, `sampled` (percentiles from the latest 10,000 rows only), `slowest` (top 5 `GenerationRow` by `durationMs`)
 - `CountRow`: `renderer`, `status` (picklist API values), `count`; one row per renderer and status pair
 - `InstallResult`: `created`, `createdNames`, `skipped`
@@ -464,7 +464,7 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 | `odBulkGenerate`         | URL (list view button)                | Generate one template for the records selected in a list view; batch progress and failures                                                                                                           |
 | `odTemplateStudio`       | App page / tab                        | Template list, code + visual editor, field picker, settings, live preview, publish, versions (view, compare, restore)                                                                                |
 | `odStudioVersions`       | Inside `odTemplateStudio`             | Versions tab list. Takes `versions`, `draft-id`, `draft-version-number`, `active-version-id`, `read-only`, `busy`; fires `view`, `compare` (`{ versionId, target }`) and `restore` (`{ versionId }`) |
-| `odGenerationHistory`    | Record page                           | Generated documents for the record with renderer and duration                                                                                                                                        |
+| `odGenerationHistory`    | Record page                           | Generated documents for the record: file name link, Emailed marker, renderer and duration                                                                                                            |
 | `odHome`                 | App page (Open Documents home)        | Getting started, health checks, usage metrics, install sample templates                                                                                                                              |
 | `odStudioFields`         | Service module (no template)          | Template Studio field data: loading, search and merge tag scaffolds. See below                                                                                                                       |
 
