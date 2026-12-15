@@ -24,6 +24,7 @@ Every helper works as a subexpression in parentheses: `{{currency (mul (sum Oppo
 - Dates: `{{date (addDays CloseDate 30) "d MMM yyyy"}}`, `{{addMonths CloseDate 12}}`, `{{daysBetween CreatedDate $Today}}`.
 - Picklists and checkboxes: `{{value StageName}}` (API value), `{{yesno IsPrivate "Yes" "No"}}`.
 - Images and codes: `{{image Logo_Url__c "Logo"}}` (URL or ContentVersion Id, optional alt text), `{{qr Id}}`, `{{barcode ProductCode}}` (Code 128, ASCII).
+- Charts: `{{chart OpportunityLineItems "bar" "Product2.Name" "TotalPrice"}}` (`"bar"`, `"line"` or `"pie"`; label and value fields quoted; brand colour). Drawn by the in-browser renderer; native and hosted show a table.
 
 ## Globals
 
@@ -40,7 +41,7 @@ Every helper works as a subexpression in parentheses: `{{currency (mul (sum Oppo
 - A picklist prints its label, but `eq`, `#if`, `where`, `sortBy` and `groupBy` use the API value: `(eq StageName "Closed Won")`.
 - Loops nest at most two levels (`#each` inside `#each`; a `groupBy` `Rows` loop does not count).
 - The template HTML and the CSS are each at most 131,072 characters. Use Files images (`{{image "068…"}}`), not data URIs.
-- The native renderer (server-side default without the hosted renderer) is CSS 2.1: no flexbox, grid, `var()`, `calc()`, `rem`, `rgba()`, gradients, `border-radius`, shadows, `transform` or `:nth-child()`; `{{qr}}` and `{{barcode}}` are left out. Lay out with tables.
+- The native renderer (server-side default without the hosted renderer) is CSS 2.1: no flexbox, grid, `var()`, `calc()`, `rem`, `rgba()`, gradients, `border-radius`, shadows, `transform` or `:nth-child()`; `{{qr}}` and `{{barcode}}` are left out, `{{chart}}` becomes a table. Lay out with tables.
 - A missing field renders blank with a warning; an unknown helper or unclosed block is an error.
 
 ## Workflow

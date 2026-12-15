@@ -1,10 +1,10 @@
 /**
  * Native renderer: Salesforce's built-in PDF engine through Blob.toPdf (CSS 2.1 only).
  * Before rendering it moves running headers and footers to the top of the body (the engine
- * needs running elements before the content), drops QR codes and barcodes (with a warning) and checks
- * Salesforce Files images. Blob.toPdf loads /sfc/servlet.shepherd URLs itself, as the running user,
- * in synchronous and asynchronous Apex; it ignores data URI images (measured, API 68.0), so Files
- * images are left as URLs.
+ * needs running elements before the content), drops QR codes and barcodes and shows charts as
+ * tables (with a warning), and checks Salesforce Files images. Blob.toPdf loads
+ * /sfc/servlet.shepherd URLs itself, as the running user, in synchronous and asynchronous Apex;
+ * it ignores data URI images (measured, API 68.0), so Files images are left as URLs.
  */
 public with sharing class ODNativeRenderer implements ODRenderer {
   private static final Pattern QR_IMG = Pattern.compile(
@@ -80,6 +80,12 @@ public with sharing class ODNativeRenderer implements ODRenderer {
           'Barcodes are drawn by the in-browser and hosted renderers only, so they were left out of this PDF.'
         );
       }
+    }
+    if (ODChart.hasCharts(out)) {
+      out = ODChart.asTables(out);
+      warnings.add(
+        'Charts are drawn by the in-browser renderer only, so this PDF shows them as tables.'
+      );
     }
     Document_Settings__mdt s = ODSettings.get();
     if (

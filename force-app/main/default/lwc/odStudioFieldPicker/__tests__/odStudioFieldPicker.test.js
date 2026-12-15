@@ -208,6 +208,7 @@ describe("c-od-studio-field-picker", () => {
       "(sortBy ",
       "(limit ",
       "(groupBy ",
+      "{{chart ",
       "{{Key}}",
       "{{Count}}",
       "Rows",

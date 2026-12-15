@@ -299,6 +299,17 @@ See the Images section below: `{{image …}}`.
 
 Both are drawn by the in-browser and hosted renderers. The native renderer leaves them out and warns. Control the size with CSS: `img.od-qr { width: 30mm; height: 30mm; }` and `img.od-barcode { height: 12mm; }`.
 
+### Charts **(next release)**
+
+`{{chart OpportunityLineItems "bar" "Product2.Name" "TotalPrice"}}` draws a chart of a related list: the list, the type (`"bar"`, `"line"` or `"pie"`), then the field for the labels and the field for the values, all but the list in quotes. Bars, the line and the first slice use your brand colour.
+
+- Choose and order the rows first: `{{chart (limit (sortBy OpportunityLineItems "TotalPrice" "desc") 8) "bar" "Product2.Name" "TotalPrice"}}`. A bar or line chart shows at most 50 rows and a pie 12.
+- Count per value with `groupBy`: `{{chart (groupBy OpportunityLineItems "Product2.Family") "pie" "Key" "Count"}}`.
+- An empty list prints nothing, so wrap a heading in `{{#if OpportunityLineItems}}…{{/if}}`.
+- The in-browser renderer draws the chart. The native and hosted renderers show a table of the labels and values instead, and warn.
+
+![A bar chart of revenue by product, a line chart of monthly bookings and a pie chart of order lines per product family, each in the brand colour, as the in-browser renderer draws them.](images/charts-in-browser.png)
+
 ## Headers, footers and page breaks
 
 Put one header and one footer anywhere in the template. They repeat on every page:

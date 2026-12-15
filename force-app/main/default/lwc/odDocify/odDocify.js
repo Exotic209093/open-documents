@@ -285,6 +285,84 @@ export function extractChrome(html) {
   };
 }
 
+/** Pixels per CSS pixel of a chart drawn to an image, so it stays sharp when printed. */
+const CHART_SCALE = 2;
+
+function loadSvgImage(svg) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("the browser could not read it"));
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  });
+}
+
+async function svgToPng(svg, width, height) {
+  const img = await loadSvgImage(svg);
+  const canvas = document.createElement("canvas");
+  canvas.width = width * CHART_SCALE;
+  canvas.height = height * CHART_SCALE;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("no canvas");
+  }
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/png");
+}
+
+/**
+ * Charts from {{chart}} (docs/contracts.md, Charts) are inline SVG, which Docify does not draw.
+ * Each one is drawn onto a canvas and replaced by a PNG image of the same size. A chart that
+ * can't be drawn shows its fallback table instead, with a warning.
+ */
+export async function drawCharts(html, warnings) {
+  if (!html || !html.includes("od-chart-svg")) {
+    return html;
+  }
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const svgs = Array.from(doc.querySelectorAll("svg.od-chart-svg"));
+  if (!svgs.length) {
+    return html;
+  }
+  const serializer = new XMLSerializer();
+  let failed = 0;
+  for (const svg of svgs) {
+    const width = Number(svg.getAttribute("width")) || 480;
+    const height = Number(svg.getAttribute("height")) || 240;
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const src = await svgToPng(
+        serializer.serializeToString(svg),
+        width,
+        height
+      );
+      const img = doc.createElement("img");
+      img.setAttribute("class", "od-chart-img");
+      img.setAttribute("src", src);
+      img.setAttribute("alt", "Chart");
+      img.setAttribute("style", `width:${width}px;height:${height}px`);
+      svg.replaceWith(img);
+    } catch {
+      failed++;
+      const table = svg.parentNode?.querySelector("table.od-chart-table");
+      if (table) {
+        table.removeAttribute("style");
+      }
+      svg.remove();
+    }
+  }
+  if (failed) {
+    warnings.push(
+      failed === 1
+        ? "A chart could not be drawn, so it is shown as a table."
+        : `${failed} charts could not be drawn, so they are shown as tables.`
+    );
+  }
+  // Serialises the DOMParser document, not component DOM.
+  // eslint-disable-next-line @lwc/lwc/no-inner-html
+  return "<!DOCTYPE html>" + doc.documentElement.outerHTML;
+}
+
 /** A Salesforce Files download URL: version (068) or document (069) Id. */
 const FILE_IMAGE_URL =
   /^(?:https:\/\/[^/]+)?\/sfc\/servlet\.shepherd\/(version|document)\/download\/((?:068|069)[A-Za-z0-9]{12,15})(?:[?#].*)?$/;
@@ -441,8 +519,8 @@ async function loadImages(srcs, warnings) {
 
 async function buildDocument(html, opts) {
   await loadEngine();
-  const parts = extractChrome(html);
   const warnings = [];
+  const parts = extractChrome(await drawCharts(html, warnings));
   let doc = new WasmDocument(parts.html);
   if (parts.css) {
     doc = doc.withCss(parts.css);

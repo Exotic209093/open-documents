@@ -130,7 +130,8 @@ const HELPERS = new Set([
   "capitalize",
   "lines",
   "value",
-  "yesno"
+  "yesno",
+  "chart"
 ]);
 const BLOCKS = new Set(["each", "if", "unless"]);
 

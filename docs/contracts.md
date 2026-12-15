@@ -42,6 +42,7 @@ HTML templates are HTML plus CSS; Word templates are a `.docx` file with the sam
 | `{{value StageName}}`, `{{yesno IsPrivate "Yes" "No"}}`                                                          | A picklist's stored API value; words for a checkbox. See [Picklists and checkboxes](#picklists-and-checkboxes)                                                                                                                                                                             |
 | `{{image Logo_Url__c}}`                                                                                          | `<img>` for a URL field or a ContentVersion Id. Also takes a quoted literal: `{{image "068…"}}` (ContentVersion Id, 15 or 18 characters) or an https or relative URL. Ids become `<img src="/sfc/servlet.shepherd/version/download/<id>" alt="">`; the renderers load the File as the user |
 | `{{qr Id}}`                                                                                                      | QR code of the value. The merge engine emits `<img class="od-qr" src="od-qr:<n>" data-od-qr="<escaped value>" alt="QR code">`; the in-browser renderer draws it natively, the native renderer omits it with a warning                                                                      |
+| `{{chart OpportunityLineItems "bar" "Product2.Name" "TotalPrice"}}`                                              | Bar, line or pie chart of a child list, built as inline SVG in the brand colour. See [Charts](#charts)                                                                                                                                                                                     |
 | `{{$Org.Name}}`, `{{$Org.Street}}`, `{{$Org.City}}`, `{{$Org.PostalCode}}`, `{{$Org.Country}}`, `{{$Org.Phone}}` | Organization record                                                                                                                                                                                                                                                                        |
 | `{{$User.Name}}`, `{{$User.Email}}`, `{{$User.Title}}`                                                           | Running user                                                                                                                                                                                                                                                                               |
 | `{{$Brand.PrimaryColor}}`, `{{$Brand.TextColor}}`, `{{$Brand.LogoUrl}}`, `{{$Brand.CompanyName}}`                | Org branding, see below                                                                                                                                                                                                                                                                    |
@@ -71,7 +72,7 @@ Rules:
   - A merged element name (`<h{{Level}}>`) that starts, or could start, `script`, `style`, `iframe`, `object`, `embed`, `svg`, `math`, `textarea`, `title` or a similar element renders blank with a warning; so does an attribute name (`<td {{Attr}}>`) that starts, or could start, `on`, `srcdoc` or `formaction`.
   - A merged element name may only hold letters, digits, `_`, `.`, `:` and `-`; anything else renders blank with a warning.
   - In an unquoted attribute value, an element name or an attribute name, whitespace, `=`, `` ` `` and `/` are escaped as well. `{{{ }}}` inside a tag or an HTML comment is escaped like `{{ }}` instead of sanitised as markup.
-  - Plain-text merges (subjects, file names) are not HTML and are not checked. Values from `image`, `qr` and `barcode` are built by the engine and are not re-checked.
+  - Plain-text merges (subjects, file names) are not HTML and are not checked. Values from `image`, `qr`, `barcode` and `chart` are built by the engine and are not re-checked.
 
 ### Child list helpers
 
@@ -85,6 +86,20 @@ Rules:
 - `groupBy`: `(groupBy List "Field")` returns one entry per distinct value of the field, in the order each value first appears (sort the list first to order the groups). Each entry has `Key` (the value; one group with a blank `Key` holds the rows without one), `Count` (number of rows) and `Rows` (the group's rows). Inside `{{#each (groupBy …)}}` the paths are `Key`, `Count`, `Rows` and `../…`; `{{#each Rows}}` loops over the group's rows with the same fields as the original list and is not an extra nesting level for the query plan.
 
 `concat` takes one or more values and joins them into one string with nothing in between: `{{qr (concat "https://example.com/pay?ref=" Name)}}`, `{{image (concat "https://cdn.example.com/" ProductCode ".png")}}`. Null and blank parts are empty. Text is used as it is, numbers without grouping (`1234.5`), dates and times in the running user's format; wrap a part in `date`, `number` or `currency` for another format. The result is plain text and is HTML-escaped on output like any value.
+
+### Charts
+
+`{{chart List "type" "LabelField" "ValueField"}}` draws a chart of a child list: one bar, point or slice per row. **Decided** (December 2026): positional arguments, like the other list helpers, not `type="bar"` hash arguments, which the tag language does not have.
+
+- The list is a child relationship, `Rows` or a list helper, as for `sum`: `{{chart (sortBy OpportunityLineItems "TotalPrice" "desc") "bar" "Product2.Name" "TotalPrice"}}`. For a count per value, chart a `groupBy`: `{{chart (groupBy OpportunityLineItems "Product2.Family") "pie" "Key" "Count"}}`.
+- The type is `"bar"`, `"line"` or `"pie"` in quotes (any case). The label and value fields are field names in quotes, relative to each row, collected for the child list's query like the field of `sum`. Anything else is a template error.
+- Labels print like `{{Field}}` (a picklist as its label, numbers and dates in the locale's format) and are cut to fit with `…`. Values are numbers; blank counts as 0. Axis ticks, the pie legend's percentages and the fallback table use the locale's number format.
+- Bars, the line and the first slice use `$Brand.PrimaryColor`; a value that is not `#rgb`, `#rrggbb`, `rgb(r, g, b)` or a colour name falls back to `#0176d3`. Further slices use a fixed palette. Bar and line axes always include 0, so negative values are drawn below it; a pie leaves out rows whose value is 0 or less.
+- Size 480 × 240 px. Bar and line charts draw the first 50 rows, a pie the first 12; more rows add a warning (choose them with `sortBy` and `limit`). An empty list, or a pie with no positive value, renders nothing.
+- Output (`ODChart.build`): `<div class="od-chart od-chart-<type>">` holding `<svg class="od-chart-svg" xmlns="http://www.w3.org/2000/svg" width="480" height="240" …>` (shapes and text only: no script, links, images or styles; every label escaped) and a fallback `<table class="od-chart-table" style="display:none">` with one row per drawn row: label and formatted value.
+- In-browser renderer (`odDocify`): Docify does not draw SVG, so before layout each `svg.od-chart-svg` is drawn onto a canvas at twice its size and replaced by `<img class="od-chart-img" src="data:image/png;base64,…" style="width:480px;height:240px">`. If drawing fails, the SVG is removed, the table shown and a warning added.
+- Native and hosted renderers: `ODChart.asTables(html)` removes each chart's SVG and shows its table, and the renderer adds a warning (`ODNativeRenderer.prepareHtml`, `ODHostedRenderer.render`). Template Studio reports `{{chart}}` as a [native renderer warning](#native-renderer-warnings).
+- Email bodies are sanitised (`sanitizeHtml` removes `svg`), so a chart in an email body renders nothing. Word templates do not support `chart`.
 
 ### Date arithmetic
 
@@ -453,6 +468,7 @@ Only CSS is scanned: `style="…"` attributes and `<style>` blocks in the body, 
 | `multi-column`  | `columns`, `column-count`, `column-width`                                           | One column                                       |
 | `css3-selector` | `:nth-child()`, `:nth-of-type()`, `:first-of-type`, `:last-child`, `:not()`         | Rule never matches (`:first-child` and `+` work) |
 | `qr`, `barcode` | `{{qr …}}`, `{{barcode …}}` (located at the helper name)                            | Left out, with a warning at generation           |
+| `chart`         | `{{chart …}}` (located at the helper name)                                          | Shown as a table, with a warning at generation   |
 
 Severity and `Preferred_Renderer__c`: **Decided** (December 2026): warnings are downgraded, never suppressed, because no setting rules native out completely (the Generate button falls back to native when the in-browser engine fails, and a request can ask for `Native`). `severity` is `warning` when server-side generation would use native by default, that is when `Preferred_Renderer__c` is `Native` or the hosted renderer is not configured (`ODSettings.hostedRendererConfigured()`). Otherwise (`Auto`, `In_Browser` or `Hosted` with a hosted renderer configured) it is `info`. Without a `templateId`, the template is treated as `Auto`.
 
@@ -745,7 +761,7 @@ Tag placement rules (the language is the one in [Template language](#template-la
 - Block tags on their own line: a paragraph whose only text is `{{#if …}}`, `{{else}}`, `{{/if}}`, `{{#unless …}}`, `{{/unless}}`, `{{#each …}}` or `{{/each}}` is removed and leaves no empty line, so the paragraphs between show, hide or repeat whole. A block tag inside a paragraph with other text works on that text only.
 - Row repeat: put `{{#each Children}}` in the first cell of a table row and `{{/each}}` in the last cell; the whole row repeats once per child record, keeping the table's style. A block tag that is a cell's only paragraph stays in place, because a cell must keep a paragraph.
 - Pictures: set a picture's alt text to `{{image Field}}` (or `{{image "068…"}}`) to replace it with that image, in the same box and position.
-- Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked changes are not supported, and `ODDocxLint` reports them. `{{{raw}}}`, `qr` and `barcode` produce HTML and are not supported in Word templates.
+- Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked changes are not supported, and `ODDocxLint` reports them. `{{{raw}}}`, `qr`, `barcode` and `chart` produce HTML and are not supported in Word templates.
 - Limits: the file is at most 3 MB; the merged `word/document.xml` at most about 2.5 million characters in a synchronous transaction.
 
 ### Bulk parallel jobs

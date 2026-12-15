@@ -59,8 +59,16 @@ public with sharing class ODHostedRenderer implements ODRenderer {
     if (merged.warnings == null) {
       merged.warnings = new List<String>();
     }
-    String html = ODFileImages.inline(
-      merged.html,
+    String html = merged.html;
+    // The hosted service's engine does not draw SVG (docs/contracts.md, Charts).
+    if (ODChart.hasCharts(html)) {
+      html = ODChart.asTables(html);
+      merged.warnings.add(
+        'Charts are drawn by the in-browser renderer only, so the hosted renderer shows them as tables.'
+      );
+    }
+    html = ODFileImages.inline(
+      html,
       merged.warnings,
       maxImageBytes(merged.html)
     );
