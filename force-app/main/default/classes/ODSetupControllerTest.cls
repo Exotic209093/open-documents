@@ -170,6 +170,7 @@ private class ODSetupControllerTest {
 
       // Values not given keep the current ones.
       ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODSettings.testOverride.Bulk_Parallel_Jobs__c = 8;
       Metadata.DeployContainer c = ODSetupController.buildContainer(
         ODSettings.get(),
         new Map<String, Object>{ 'brandCompanyName' => ' ' }
@@ -183,6 +184,11 @@ private class ODSetupControllerTest {
       }
       Assert.areEqual('OD_Renderer', kept.get('Named_Credential__c'));
       Assert.isNull(kept.get('Brand_Company_Name__c'));
+      Assert.areEqual(
+        8,
+        ((Decimal) kept.get('Bulk_Parallel_Jobs__c')).intValue(),
+        'the wizard keeps Bulk_Parallel_Jobs__c'
+      );
       Assert.areEqual(
         true,
         kept.get('Publish_Events__c'),

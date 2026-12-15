@@ -717,6 +717,12 @@ Tag placement rules (the language is the one in [Template language](#template-la
 - Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked changes are not supported, and `ODDocxLint` reports them. `{{{raw}}}`, `qr` and `barcode` produce HTML and are not supported in Word templates.
 - Limits: the file is at most 3 MB; the merged `word/document.xml` at most about 2.5 million characters in a synchronous transaction.
 
+### Bulk parallel jobs
+
+- `Document_Settings__mdt.Bulk_Parallel_Jobs__c` (Number 2,0; 1 to 40; the shipped `Default` record has 1): the most background jobs one bulk run may use at the same time. Those jobs share the org's asynchronous Apex capacity (jobs running at once, and the Apex flex queue) and its daily asynchronous Apex allowance with every other job in the org, so raise it only when the org has room.
+- `ODSettings.bulkParallelJobs()` → `Integer`: the value clamped to 1..`ODSettings.MAX_BULK_PARALLEL_JOBS` (40); blank or below 1 returns 1.
+- The setup wizard does not edit it; `ODSetupController.saveSettings` keeps the stored value. Nothing reads it yet: a bulk run still uses one job.
+
 ### List view generation
 
 Users select records in a list view and generate one document per record in the background (`ODBatchGenerate`).
