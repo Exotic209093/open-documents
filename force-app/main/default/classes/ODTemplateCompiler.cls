@@ -240,6 +240,10 @@ public with sharing class ODTemplateCompiler {
     'style'
   };
   private static final Map<String, Template> STATIC_CACHE = new Map<String, Template>();
+  // Set after the first Cache.Org failure (no default partition or no capacity): later compiles in
+  // the transaction skip Platform Cache instead of throwing and catching again.
+  @TestVisible
+  private static Boolean orgCacheUnavailable = false;
 
   /** One compiled node. */
   public class Node {
@@ -449,23 +453,25 @@ public with sharing class ODTemplateCompiler {
       return t;
     }
     String cacheKey = orgCacheKey(key);
-    try {
-      Object cached = Cache.Org.get(cacheKey);
-      if (cached instanceof Template) {
-        t = (Template) cached;
+    if (!orgCacheUnavailable) {
+      try {
+        Object cached = Cache.Org.get(cacheKey);
+        if (cached instanceof Template) {
+          t = (Template) cached;
+        }
+      } catch (Exception e) {
+        // No default org partition or no capacity: static cache only.
+        orgCacheUnavailable = true;
       }
-    } catch (Exception e) {
-      // No default org partition or no capacity: static cache only.
-      t = null;
     }
     if (t == null) {
       t = compile(source);
-      if (t.isValid()) {
+      if (t.isValid() && !orgCacheUnavailable) {
         try {
           Cache.Org.put(cacheKey, t);
         } catch (Exception e) {
           // Platform Cache is optional.
-          t.usesQr = t.usesQr;
+          orgCacheUnavailable = true;
         }
       }
     }
