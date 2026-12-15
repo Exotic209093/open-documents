@@ -1,4 +1,10 @@
-import { diffLines, splitLines, MAX_DIFF_CELLS } from "c/odUtils";
+import {
+  diffLines,
+  splitLines,
+  MAX_DIFF_CELLS,
+  formatRelativeTime,
+  formatDateTime
+} from "c/odUtils";
 
 const kinds = (rows) =>
   rows.map((r) => `${{ same: " ", add: "+", del: "-" }[r.type]}${r.text}`);
@@ -96,6 +102,59 @@ describe("c/odUtils diffLines", () => {
         oldLine: side + 2,
         newLine: side + 2
       })
+    );
+  });
+});
+
+describe("c/odUtils formatRelativeTime", () => {
+  // Local noon, so the calendar dates below hold in every time zone.
+  const from = new Date(2026, 11, 15, 12);
+  const ago = (seconds) => new Date(from.getTime() - seconds * 1000);
+
+  it.each([
+    [10, "just now"],
+    [5 * 60, "5 minutes ago"],
+    [2 * 3600, "2 hours ago"],
+    [86400, "yesterday"],
+    [3 * 86400, "3 days ago"]
+  ])("describes %i seconds ago as %s", (seconds, text) => {
+    expect(formatRelativeTime(ago(seconds), from)).toBe(text);
+  });
+
+  it.each([
+    [59.6 * 60, "1 hour ago"],
+    [23.7 * 3600, "yesterday"]
+  ])("rounds %f seconds ago up into the next unit: %s", (seconds, text) => {
+    expect(formatRelativeTime(ago(seconds), from)).toBe(text);
+  });
+
+  it("gives a date when the days round up to a week", () => {
+    expect(formatRelativeTime(ago(6.6 * 86400), from)).toMatch(/^on /);
+  });
+
+  it("treats a time slightly in the future as just now", () => {
+    expect(formatRelativeTime(ago(-5 * 60), from)).toBe("just now");
+  });
+
+  it("gives a date for anything a week or more ago", () => {
+    // Day and month order follow the locale.
+    expect(formatRelativeTime(new Date(2026, 11, 3, 12), from)).toMatch(
+      /^on (Dec 3|3 Dec)$/
+    );
+    expect(formatRelativeTime(new Date(2025, 5, 1, 12), from)).toMatch(
+      /^on (Jun 1, 2025|1 Jun 2025)$/
+    );
+  });
+
+  it("gives nothing for a missing or invalid value", () => {
+    expect(formatRelativeTime(null, from)).toBe("");
+    expect(formatRelativeTime("not a date", from)).toBe("");
+    expect(formatDateTime(undefined)).toBe("");
+  });
+
+  it("gives the full date and time for a tooltip", () => {
+    expect(formatDateTime("2026-12-15T12:00:00Z")).toMatch(
+      /^(Dec 15, 2026|15 Dec 2026), \d/
     );
   });
 });
