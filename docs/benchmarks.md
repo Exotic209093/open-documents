@@ -383,6 +383,60 @@ Issue #164. `node scripts/bench/run-stages.mjs --runs 5` (`bench-stages.apex`), 
 - **bulk** is the `Contact Letter` sample (one page). Load to merge run for all records in one query set; `Blob.toPdf` for up to 200 and the File and log inserts for 20 (one `ODBatchGenerate` chunk) to stay inside the synchronous CPU limit. Per letter: merge 2.6 to 3.2 ms of CPU, `Blob.toPdf` 6 to 8 ms, File insert 56 to 63 ms of CPU and 200 to 300 ms of wall time. The File insert is 92% of the 20-letter run's wall time.
 - **preview** is what `ODTemplateController.previewDraft` does with the quote as an unsaved draft. Planning from describes costs about 105 ms of CPU at every size, a third of the 1-line preview. The total includes `previewDraftWarm`, the real `previewDraft` call made afterwards in the same transaction (95 ms at 1 line, 1,133 ms at 1,000 lines): describes are then cached, so the cold call costs roughly the sum of the other stages.
 
+### Per-stage and throughput baselines (15 December 2026)
+
+Where the time goes in bulk, how far parallel jobs take it, and what was measured and found not to help, so the next optimisation targets the right stage.
+
+**Setup.** Developer edition scratch org (API 68.0), package source at commit db8b34b, demo data and sample templates, 1,000 benchmark Contacts, the "Contact Letter" sample (one page, native renderer), debug logging off. Server stages were timed by a temporary REST class deployed to that scratch org only (not in the repository), which calls the package's own classes and reads `Limits.getCpuTime()` and `System.currentTimeMillis()` around each stage. Each stage row is the median of 3 or 4 requests. Throughput runs are 1,000 documents, timed from the start of the first job to the last `Document_Generation__c` row saved; every run ended with 1,000 Succeeded and 0 errors. Studio timings: headless Chromium (Playwright) on Windows 11, home broadband, 4 to 7 measured runs a row.
+
+**Caveats.** One org, one evening, small samples. Throughput timestamps have 1 s resolution, so the 20 s and 36 s runs carry about 5% error. Parallel capacity in a scratch org does not predict production: a busy org shares its asynchronous capacity with other jobs, and the two 40-job runs below differed by 1.5x in the same org.
+
+Per document in bulk, inside one transaction:
+
+| Stage                                             | Per document               | Measured as                                                    |
+| ------------------------------------------------- | -------------------------- | -------------------------------------------------------------- |
+| Query and merge, 20 records in one call           | 4.2 ms CPU                 | 83 to 88 ms for 20                                             |
+| Query and merge, 200 or 1,000 records in one call | 1.7 ms CPU                 | 318 to 346 ms for 200; 1,447 to 1,804 ms for 1,000 (7 queries) |
+| `Blob.toPdf`, one call per document               | 7.5 ms                     | 1,425 to 1,662 ms for 199                                      |
+| `ContentVersion` insert, 20 in one DML            | **276 ms wall, 62 ms CPU** | 5,200 to 6,335 ms for 20                                       |
+| `ContentVersion` insert, one DML each             | 290 ms wall, 63 ms CPU     | 5,404 to 6,421 ms for 20                                       |
+| `ContentVersion` insert, 100 in one DML           | 320 ms wall, 55 ms CPU     | 30.4 and 33.9 s for 100                                        |
+| `Document_Generation__c` log row                  | 1 to 3 ms                  | 45 to 151 ms for 20                                            |
+| `generateAll`, 20 documents, whole pipeline       | 248 ms wall, 73 ms CPU     | 4,428 to 5,878 ms wall for 20                                  |
+
+The File insert is about 93% of a bulk document's time and 62 of its 73 ms of CPU. Merge and render together are under 12 ms, so no change to merge or render can make bulk more than about 1.05x faster while every document is saved as a File.
+
+Throughput, 1,000 documents:
+
+| Run                                                              | Wall        | Documents a minute | Against one batch job |
+| ---------------------------------------------------------------- | ----------- | ------------------ | --------------------- |
+| 1 `ODBatchGenerate` job, scope 20 (today's maximum)              | 331 s       | **186**            | 1x                    |
+| 5 `ODBatchGenerate` jobs at once, scope 20                       | 75 s        | 800                | 4.3x                  |
+| 10 `ODGenerationJob` Queueables at once, 100 records each        | 36 s        | 1,667              | 9x                    |
+| 20 Queueables at once, 50 records each                           | 23 s        | 2,609              | 14x                   |
+| 40 Queueables at once, 25 records each, two runs                 | 20 and 31 s | 3,000 and 1,935    | 16x and 10x           |
+| 1 batch job, scope 200 (scope limit bypassed by the bench class) | 249 s       | 241                | 1.3x                  |
+| 5 batch jobs at once, scope 200                                  | 72 s        | 833                | 4.5x                  |
+
+The single batch job spends about 1.4 s per chunk waiting to be scheduled (50 chunks of about 5.2 s of work in 331 s). Parallel jobs were started directly by the bench class; the product does not fan out a bulk run yet.
+
+Studio preview, keystroke in the code editor to the preview redrawn (`odTemplateStudio`, Opportunity Quote sample):
+
+| Record                     | Pages drawn | Keystroke to preview, median (p95) | Wait before the Apex call | Apex round trip | Draw     |
+| -------------------------- | ----------- | ---------------------------------- | ------------------------- | --------------- | -------- |
+| Quote, 1 line              | 1           | **1,001 ms** (1,396)               | 619 ms                    | 308 ms          | 85 ms    |
+| Quote, 150 lines           | 12          | 2,106 ms (2,490)                   | 611 ms                    | 358 ms          | 1,191 ms |
+| Quote, 1,000 lines         | 30 of 74    | 4,965 ms (5,302)                   | 619 ms                    | 893 ms          | 3,242 ms |
+| Quote, 150 lines, CSS edit | 12          | 1,839 ms (2,005)                   | 620 ms                    | 371 ms          | 839 ms   |
+
+The wait before the call is the fixed debounce. On the 1-line quote `previewDraft` used 177 ms of CPU: planning the query 100 ms (it is re-planned on every keystroke for a draft), compiling 16 ms, `$Brand`, `$User` and `$Org` 19 ms (4 queries), the record query 18 ms and the merge 6 ms. Drawing costs about 100 ms a page, up to 30 pages. Opening the Studio to the first preview took 4.0 to 4.5 s.
+
+**Measured, no gain:**
+
+- **Batching `ContentVersion` inserts in one DML.** 276 ms a File for 20 in one statement against 290 ms one at a time, and 320 ms each for 100 in one statement: 1.0x. `ODBatchGenerate` already inserts a chunk's Files in one DML.
+- **Platform Cache for compiled templates.** Compiling the sample quote costs 16 to 20 ms of CPU once per transaction (under 0.1 ms a document in bulk). The org had no default Platform Cache partition (`Cache.Org.put` throws "A default partition was not found"), so the cache never hits; a packaged partition gets no capacity until an admin allocates some, and Developer and scratch orgs have none.
+- **A larger scope when jobs already run in parallel.** Scope 200 lifts one batch job from 186 to 241 a minute (1.3x), but with 5 jobs at once it gives 833 against 800 at scope 20, within the run-to-run spread.
+
 ## Salesforce limits that bound these numbers
 
 From the scratch org, API 68.0, measured on 12 December 2026 (`Limits.getLimitCpuTime()`, `Limits.getLimitHeapSize()` in a synchronous anonymous transaction): CPU 10,000 ms, heap 10,000,000 bytes. A third party also reports that Salesforce raised asynchronous heap to 25 MB in Winter '27 [C]; confirm in the current Apex limits documentation before relying on it. The contract's note that a Lightning request carries about 4 MB of base64 is our working assumption and is not re-verified here.
