@@ -13,6 +13,8 @@ import validate from "@salesforce/apex/ODTemplateController.validate";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
 import saveTemplateImage from "@salesforce/apex/ODTemplateController.saveTemplateImage";
+import saveThumbnail from "@salesforce/apex/ODTemplateController.saveThumbnail";
+import { pageThumbnail } from "./thumbnail";
 import { storeImages } from "c/odStudioWordImport";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import {
@@ -68,7 +70,9 @@ export function normalizeTemplate(t, fallbackId) {
       pick(src, ["Required_Permission__c", "requiredPermission"]) || "",
     // Older servers don't send canEdit: treat the template as editable.
     canEdit: pick(src, ["canEdit"]) !== false,
-    canManageLocked: !!pick(src, ["canManageLocked"])
+    canManageLocked: !!pick(src, ["canManageLocked"]),
+    thumbnailVersionId:
+      pick(src, ["Thumbnail_Version_Id__c", "thumbnailVersionId"]) || null
   };
 }
 
@@ -199,9 +203,15 @@ export default class OdTemplateStudio extends NavigationMixin(
   _validateSeq = 0;
   _pendingInsert;
   _pendingJump;
+  /** { id, file }: a Word file to import once the new template it was chosen for has loaded. */
+  _pendingImport;
   _loadSeq = 0;
   _versionCache = new Map();
   _panelSeq = 0;
+  /** Template Id whose thumbnail is due after a publish, saved from the next finished preview. */
+  _thumbnailDue = null;
+  /** Templates whose thumbnail this session already saved or tried to save. */
+  _thumbnailTried = new Set();
 
   /** The current page reference; without one (outside a Lightning page) selecting opens directly. */
   _pageRef;
@@ -272,6 +282,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       this._galleryMounted = true;
     }
     this.moveFocus();
+    this.startPendingImport();
     if (this._pendingInsert && EDITOR_TABS.has(this.activeTab)) {
       const snippet = this._pendingInsert;
       this._pendingInsert = null;
@@ -294,10 +305,12 @@ export default class OdTemplateStudio extends NavigationMixin(
    * copied links work; wiredPageRef then loads it. Outside a Lightning page it opens directly.
    */
   handleTemplateSelect(event) {
-    const id = event.detail.id;
+    const { id, file } = event.detail;
     if (!id) {
       return;
     }
+    // A template created from a Word file: run the import review once it has loaded.
+    this._pendingImport = file ? { id, file } : null;
     if (id === this._routeId) {
       if (this.loadError) {
         // The URL already names it: retry the failed load.
@@ -344,18 +357,46 @@ export default class OdTemplateStudio extends NavigationMixin(
     this._newFromLink = true;
     try {
       this[NavigationMixin.Navigate](templateStudioPageRef(), true);
-      const id = await OdStudioNewTemplate.open({
+      const result = await OdStudioNewTemplate.open({
         size: "small",
         label: "New template",
         description: "Create a document template",
         objectApiName: objectApiName || undefined
       });
+      // The dialog closes with an Id, or with { id, file } when started from a Word file.
+      const id = result && typeof result === "object" ? result.id : result;
       if (id) {
         this._galleryStale = true;
-        this.handleTemplateSelect({ detail: { id } });
+        const file =
+          result && typeof result === "object" ? result.file : undefined;
+        this.handleTemplateSelect({ detail: file ? { id, file } : { id } });
       }
     } finally {
       this._newFromLink = false;
+    }
+  }
+
+  /**
+   * Opens the Word import review for the file a new template was started from, once that
+   * template is open and editable. Cancelling the review leaves the blank template open.
+   */
+  startPendingImport() {
+    const pending = this._pendingImport;
+    if (!pending) {
+      return;
+    }
+    if (this.templateId !== pending.id || this.loadingTemplate) {
+      return;
+    }
+    const importer = this.refs.wordImport;
+    if (this.loadError || !this.template || !importer) {
+      // The new template did not load: drop the file rather than import it later.
+      this._pendingImport = null;
+      return;
+    }
+    this._pendingImport = null;
+    if (!this.importDisabled) {
+      importer.importFile(pending.file);
     }
   }
 
@@ -1045,11 +1086,58 @@ export default class OdTemplateStudio extends NavigationMixin(
       } else {
         this.toast("Published", live, "success");
       }
+      this._thumbnailDue = this.template.id;
+      this.maybeSaveThumbnail();
     } catch (error) {
       this.toast("Not published", reduceError(error), "error");
     } finally {
       this.publishing = false;
     }
+  }
+
+  // ---------- thumbnail ----------
+
+  /**
+   * Saves page 1 of the preview as the gallery thumbnail when one is due: after a publish, and
+   * once per session while an editable template has none. It reuses the preview's image, so no
+   * extra render runs. Without a current preview page it waits for the next `rendered` event.
+   */
+  maybeSaveThumbnail() {
+    const t = this.template;
+    if (!t || !t.id || this.readOnly) {
+      return;
+    }
+    const due =
+      this._thumbnailDue === t.id ||
+      (!t.thumbnailVersionId && !this._thumbnailTried.has(t.id));
+    const preview = this.refs.preview;
+    const page = due && preview ? preview.firstPage() : null;
+    if (!page) {
+      return;
+    }
+    this._thumbnailDue = null;
+    this._thumbnailTried.add(t.id);
+    this.storeThumbnail(t.id, page);
+  }
+
+  /** Failures are ignored: the gallery shows its placeholder instead. */
+  async storeThumbnail(templateId, page) {
+    try {
+      const base64Png = await pageThumbnail(page);
+      if (!base64Png) {
+        return;
+      }
+      const versionId = await saveThumbnail({ templateId, base64Png });
+      if (this.template && this.template.id === templateId) {
+        this.template = { ...this.template, thumbnailVersionId: versionId };
+      }
+    } catch {
+      // Not worth interrupting the author for.
+    }
+  }
+
+  handlePreviewRendered() {
+    this.maybeSaveThumbnail();
   }
 
   toast(title, message, variant) {

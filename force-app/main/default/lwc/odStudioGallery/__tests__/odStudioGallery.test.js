@@ -260,6 +260,26 @@ describe("c-od-studio-gallery", () => {
     });
   });
 
+  it("passes on the Word file a new template was started from", async () => {
+    const file = { name: "Quote.docx", size: 2048 };
+    OdStudioNewTemplate.open.mockResolvedValue({
+      id: "a00000000000009AAA",
+      file
+    });
+    const el = mount();
+    await flush();
+    const handler = jest.fn();
+    el.addEventListener("open", handler);
+    el.shadowRoot
+      .querySelector(".od-new")
+      .dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(handler.mock.calls[0][0].detail).toEqual({
+      id: "a00000000000009AAA",
+      file
+    });
+  });
+
   it("does nothing when the dialog is cancelled", async () => {
     OdStudioNewTemplate.open.mockResolvedValue(undefined);
     const el = mount();

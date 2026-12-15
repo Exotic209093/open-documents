@@ -1425,6 +1425,9 @@ private class ODTemplateControllerTest {
         'Portrait'
       );
       Assert.isNull(listedRow(tid).thumbnailVersionId);
+      Assert.isNull(
+        ODTemplateController.getTemplate(tid).template.thumbnailVersionId
+      );
 
       first = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
       ContentVersion cv = [
@@ -1444,6 +1447,11 @@ private class ODTemplateControllerTest {
         .Thumbnail_Version_Id__c
       );
       Assert.areEqual(String.valueOf(first), listedRow(tid).thumbnailVersionId);
+      // Template Studio reads it to know whether the template still needs one.
+      Assert.areEqual(
+        String.valueOf(first),
+        ODTemplateController.getTemplate(tid).template.thumbnailVersionId
+      );
 
       // A second save is a new version of the same File, not a second File.
       second = ODTemplateController.saveThumbnail(tid, PNG_BASE64);

@@ -20,8 +20,11 @@ import previewDraft from "@salesforce/apex/ODTemplateController.previewDraft";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
 import saveTemplateImage from "@salesforce/apex/ODTemplateController.saveTemplateImage";
+import saveThumbnail from "@salesforce/apex/ODTemplateController.saveThumbnail";
 import { loadEngine, renderPngPages, engineInfo } from "c/odDocify";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
+import OdStudioWordImportReview from "c/odStudioWordImportReview";
+import { pageThumbnail } from "../thumbnail";
 
 const mockNavigate = jest.fn();
 jest.mock("lightning/navigation", () => {
@@ -131,6 +134,12 @@ jest.mock(
   { virtual: true }
 );
 jest.mock(
+  "@salesforce/apex/ODTemplateController.saveThumbnail",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock("../thumbnail", () => ({ pageThumbnail: jest.fn() }));
+jest.mock(
   "@salesforce/apex/ODTemplateController.listObjects",
   () => ({ default: jest.fn() }),
   { virtual: true }
@@ -239,6 +248,8 @@ describe("c-od-template-studio", () => {
       diagnostics: [],
       warnings: []
     });
+    pageThumbnail.mockResolvedValue("VEhVTUI=");
+    saveThumbnail.mockResolvedValue("068000000000009AAA");
   });
 
   afterEach(() => {
@@ -877,6 +888,44 @@ describe("c-od-template-studio", () => {
       await drain(20);
       expect(getTemplate).toHaveBeenCalledWith({ templateId: TEMPLATE_ID });
       expect($(el, ".od-title").textContent).toContain("Quote");
+    });
+
+    it("opens the import review for the Word file a new template was started from", async () => {
+      // The LightningModal stub has no static open().
+      const open = jest.fn().mockResolvedValue(undefined);
+      OdStudioWordImportReview.open = open;
+      try {
+        const el = createElement("c-od-template-studio", {
+          is: OdTemplateStudio
+        });
+        document.body.appendChild(el);
+        CurrentPageReference.emit(at(null));
+        await drain();
+        const file = { name: "Quote.docx", size: 2048 };
+        $(el, "c-od-studio-gallery").dispatchEvent(
+          new CustomEvent("open", { detail: { id: TEMPLATE_ID, file } })
+        );
+        await drain();
+        expect(open).not.toHaveBeenCalled();
+        CurrentPageReference.emit(at(TEMPLATE_ID));
+        await drain(20);
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(open).toHaveBeenCalledWith(
+          expect.objectContaining({ file, rootObject: "Opportunity" })
+        );
+
+        // Cancelling the review leaves the new template open, unchanged, and asks once.
+        await drain(20);
+        expect($(el, ".od-title").textContent).toContain("Quote");
+        expect(saveDraft).not.toHaveBeenCalled();
+        CurrentPageReference.emit(at(OTHER_ID));
+        await drain(20);
+        CurrentPageReference.emit(at(TEMPLATE_ID));
+        await drain(20);
+        expect(open).toHaveBeenCalledTimes(1);
+      } finally {
+        delete OdStudioWordImportReview.open;
+      }
     });
 
     it("does not navigate to the template that is already open", async () => {
@@ -1861,6 +1910,100 @@ describe("c-od-template-studio", () => {
       expect($(el, ".od-locked-note")).toBeNull();
       expect($(el, "c-od-studio-code-editor").readOnly).toBe(false);
       expect($(el, ".od-publish").disabled).toBe(false);
+    });
+  });
+  describe("thumbnail", () => {
+    const withThumbnail = {
+      ...DETAIL,
+      template: {
+        ...DETAIL.template,
+        Thumbnail_Version_Id__c: "068000000000001AAA"
+      }
+    };
+
+    it("reads the thumbnail Id from the template", () => {
+      expect(normalizeTemplate(withThumbnail.template).thumbnailVersionId).toBe(
+        "068000000000001AAA"
+      );
+      expect(
+        normalizeTemplate({ thumbnailVersionId: "068000000000002AAA" })
+          .thumbnailVersionId
+      ).toBe("068000000000002AAA");
+      expect(normalizeTemplate(DETAIL.template).thumbnailVersionId).toBeNull();
+    });
+
+    it("saves the preview's first page after a publish, without another render", async () => {
+      getTemplate.mockResolvedValue(withThumbnail);
+      const el = await mountOpen();
+      await drain(20);
+      expect($(el, "c-od-studio-preview").firstPage()).toBe(
+        "data:image/png;base64,AAA"
+      );
+      // The template already has a thumbnail: opening it saves none.
+      expect(saveThumbnail).not.toHaveBeenCalled();
+      const renders = renderPngPages.mock.calls.length;
+
+      $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+      await drain(40);
+      expect(publishVersion).toHaveBeenCalled();
+      expect(pageThumbnail).toHaveBeenCalledWith("data:image/png;base64,AAA");
+      expect(saveThumbnail).toHaveBeenCalledTimes(1);
+      expect(saveThumbnail).toHaveBeenCalledWith({
+        templateId: TEMPLATE_ID,
+        base64Png: "VEhVTUI="
+      });
+      expect(renderPngPages).toHaveBeenCalledTimes(renders);
+    });
+
+    it("saves one once per session when the template has none", async () => {
+      const el = await mountOpen();
+      await drain(20);
+      expect(saveThumbnail).toHaveBeenCalledTimes(1);
+      expect(saveThumbnail).toHaveBeenCalledWith({
+        templateId: TEMPLATE_ID,
+        base64Png: "VEhVTUI="
+      });
+      // Later previews don't save it again.
+      const preview = $(el, "c-od-studio-preview");
+      await preview.refresh();
+      await drain(20);
+      preview.dispatchEvent(new CustomEvent("rendered"));
+      await drain(20);
+      expect(saveThumbnail).toHaveBeenCalledTimes(1);
+    });
+
+    it("tries once and stays quiet when saving fails", async () => {
+      const toast = jest.fn();
+      saveThumbnail.mockRejectedValue({ body: { message: "Too large" } });
+      const el = await mountOpen();
+      el.addEventListener("lightning__showtoast", toast);
+      await drain(20);
+      expect(saveThumbnail).toHaveBeenCalledTimes(1);
+      $(el, "c-od-studio-preview").dispatchEvent(new CustomEvent("rendered"));
+      await drain(20);
+      expect(saveThumbnail).toHaveBeenCalledTimes(1);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it("saves nothing where the browser can't draw the thumbnail", async () => {
+      pageThumbnail.mockResolvedValue(null);
+      await mountOpen();
+      await drain(20);
+      expect(pageThumbnail).toHaveBeenCalled();
+      expect(saveThumbnail).not.toHaveBeenCalled();
+    });
+
+    it("saves nothing for a read-only template", async () => {
+      getTemplate.mockResolvedValue({
+        ...DETAIL,
+        template: { ...DETAIL.template, locked: true, canEdit: false }
+      });
+      const el = await mountOpen();
+      await drain(20);
+      $(el, "c-od-studio-preview").dispatchEvent(new CustomEvent("rendered"));
+      await drain(20);
+      expect(pageThumbnail).not.toHaveBeenCalled();
+      expect(saveThumbnail).not.toHaveBeenCalled();
     });
   });
 });

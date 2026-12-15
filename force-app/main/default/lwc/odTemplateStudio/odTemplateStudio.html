@@ -85,6 +85,7 @@
             ></lightning-button>
           </template>
           <c-od-studio-word-import
+            lwc:ref="wordImport"
             class="slds-m-right_x-small"
             root-object={rootObject}
             disabled={importDisabled}
@@ -332,6 +333,7 @@
                 orientation={previewOrientation}
                 margin-mm={previewMargin}
                 onjump={handlePreviewJump}
+                onrendered={handlePreviewRendered}
               ></c-od-studio-preview>
             </template>
             <template lwc:else>
