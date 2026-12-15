@@ -517,6 +517,203 @@ private class ODConsolidatedOutputTest {
   }
 
   @IsTest
+  static void combinedPdfOnlySavesNoFilePerRecord() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(3);
+      Document_Template__c t = ODTestFactory.template(
+        'Print run',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      Contact wrongType = new Contact(LastName = 'Wrong');
+      insert wrongType;
+      Id gone = accs[2].Id;
+      delete accs[2];
+      ODBatchGenerate.Options o = new ODBatchGenerate.Options();
+      o.combinedPdf = true;
+      o.perRecordFiles = false;
+      o.fileName = 'Print';
+      ODBatchGenerate job = new ODBatchGenerate(
+          t.Id,
+          new List<Id>{ accs[1].Id, wrongType.Id, gone, accs[0].Id }
+        )
+        .withOptions(o);
+      Integer filesBefore = [SELECT COUNT() FROM ContentVersion];
+      // Run the steps in this transaction so the job's counts can be read.
+      job.execute(null, new List<Id>{ accs[1].Id, wrongType.Id });
+      job.execute(null, new List<Id>{ gone, accs[0].Id });
+      job.finish(null);
+
+      Assert.areEqual(2, job.succeeded);
+      Assert.areEqual(2, job.failed);
+      Assert.areEqual(1, job.consolidatedGenerationIds.size());
+      Document_Generation__c pdfRow = consolidated('PDF');
+      Assert.areEqual(pdfRow.Id, job.consolidatedGenerationIds[0]);
+      Assert.areEqual('Succeeded', pdfRow.Status__c);
+      Assert.areEqual(2, pdfRow.Record_Count__c);
+      Assert.isTrue(
+        pdfRow.Error__c.startsWith('Left out 2 of 4 records: ' + wrongType.Id),
+        pdfRow.Error__c
+      );
+      Assert.isTrue(isPdf(fileOf(pdfRow).VersionData));
+      Assert.areEqual(
+        filesBefore + 1,
+        [SELECT COUNT() FROM ContentVersion],
+        'Only the combined PDF is saved'
+      );
+      String html = ODConsolidatedOutput.lastCombinedHtml;
+      Assert.isTrue(
+        html.indexOf('Bulk 1') >= 0 &&
+          html.indexOf('Bulk 1') < html.indexOf('Bulk 0'),
+        'Records in input order'
+      );
+
+      Map<String, Document_Generation__c> rows = new Map<String, Document_Generation__c>();
+      for (Document_Generation__c g : [
+        SELECT
+          Record_Id__c,
+          Status__c,
+          Error__c,
+          Output_File_Id__c,
+          Output_Format__c,
+          Template_Version__c,
+          Consolidated_Generation__c
+        FROM Document_Generation__c
+        WHERE Record_Count__c = NULL
+      ]) {
+        rows.put(g.Record_Id__c, g);
+      }
+      Assert.areEqual(4, rows.size(), 'One row per record');
+      for (Document_Generation__c g : rows.values()) {
+        Assert.areEqual(pdfRow.Id, g.Consolidated_Generation__c);
+        Assert.isNull(g.Output_File_Id__c, 'No file per record');
+        Assert.areEqual('PDF', g.Output_Format__c);
+        Assert.areEqual(pdfRow.Template_Version__c, g.Template_Version__c);
+      }
+      for (Account a : new List<Account>{ accs[0], accs[1] }) {
+        Document_Generation__c g = rows.get(String.valueOf(a.Id));
+        Assert.areEqual('Succeeded', g.Status__c);
+        Assert.isNull(g.Error__c);
+      }
+      Document_Generation__c contactRow = rows.get(
+        String.valueOf(wrongType.Id)
+      );
+      Assert.areEqual('Failed', contactRow.Status__c);
+      Assert.areEqual(
+        'This template is for Account records, not Contact.',
+        contactRow.Error__c
+      );
+      Document_Generation__c goneRow = rows.get(String.valueOf(gone));
+      Assert.areEqual('Failed', goneRow.Status__c);
+      Assert.isTrue(
+        goneRow.Error__c.startsWith('Record not found'),
+        goneRow.Error__c
+      );
+    }
+  }
+
+  @IsTest
+  static void combinedPdfOnlyRunsAsOneChunk() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'Print batch',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODBatchGenerate.Options o = new ODBatchGenerate.Options();
+      o.combinedPdf = true;
+      o.perRecordFiles = false;
+      Assert.areEqual(
+        ODBatchGenerate.MAX_CONSOLIDATED_RECORDS,
+        ODBatchGenerate.scopeFor(5, o)
+      );
+      Assert.areEqual(
+        5,
+        ODBatchGenerate.scopeFor(5, new ODBatchGenerate.Options())
+      );
+      Assert.areEqual(
+        ODBatchGenerate.DEFAULT_SCOPE,
+        ODBatchGenerate.scopeFor(null, null)
+      );
+      Integer filesBefore = [SELECT COUNT() FROM ContentVersion];
+      Test.startTest();
+      ODBatchGenerate.run(t.Id, idsOf(accs), 1, o);
+      Test.stopTest();
+      Assert.areEqual(
+        2,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE
+            Record_Count__c = NULL
+            AND Status__c = 'Succeeded'
+            AND Consolidated_Generation__c != NULL
+        ]
+      );
+      Assert.areEqual(2, consolidated('PDF').Record_Count__c);
+      Assert.areEqual(filesBefore + 1, [SELECT COUNT() FROM ContentVersion]);
+    }
+  }
+
+  @IsTest
+  static void combinedPdfOnlyWithoutTemplateFailsEveryRecord() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      ODBatchGenerate.Options o = new ODBatchGenerate.Options();
+      o.combinedPdf = true;
+      o.perRecordFiles = false;
+      ODBatchGenerate job = new ODBatchGenerate('Missing', idsOf(accs))
+        .withOptions(o);
+      job.execute(null, idsOf(accs));
+      job.finish(null);
+      Assert.areEqual(0, job.succeeded);
+      Assert.areEqual(2, job.failed);
+      Assert.areEqual('Failed', consolidated('PDF').Status__c);
+      for (Document_Generation__c g : [
+        SELECT Status__c, Error__c
+        FROM Document_Generation__c
+        WHERE Record_Count__c = NULL
+      ]) {
+        Assert.areEqual('Failed', g.Status__c);
+        Assert.isTrue(
+          g.Error__c.startsWith('The template was not found'),
+          g.Error__c
+        );
+      }
+    }
+  }
+
+  @IsTest
+  static void perRecordFilesOffNeedsACombinedPdfOnly() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Id> ids = new List<Id>{ ODTestFactory.fakeId(Account.SObjectType) };
+      ODBatchGenerate.Options noPdf = new ODBatchGenerate.Options();
+      noPdf.perRecordFiles = false;
+      ODBatchGenerate.Options withZip = new ODBatchGenerate.Options();
+      withZip.perRecordFiles = false;
+      withZip.combinedPdf = true;
+      withZip.zip = true;
+      for (
+        ODBatchGenerate.Options o : new List<ODBatchGenerate.Options>{
+          noPdf,
+          withZip
+        }
+      ) {
+        try {
+          new ODBatchGenerate((Id) null, ids).withOptions(o);
+          Assert.fail('Expected the options to be refused');
+        } catch (ODException e) {
+          Assert.isTrue(
+            e.getMessage().contains('needs a combined PDF and no ZIP'),
+            e.getMessage()
+          );
+        }
+      }
+    }
+  }
+
+  @IsTest
   static void helpers() {
     System.runAs(ODTestFactory.adminUser()) {
       Set<String> used = new Set<String>();

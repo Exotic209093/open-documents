@@ -140,7 +140,7 @@ sf apex run --file scripts/bench/bench-batch-seed.apex --target-org od-bench
 sf apex run --file scripts/bench/bench-batch-consolidated.apex --target-org od-bench
 ```
 
-Change `RECORDS` at the top of the script for other sizes (the cap is 500). When the job has finished, and a few seconds more for its `finish` step, print the results:
+Change `RECORDS` at the top of the script for other sizes (the cap is 500). Set `PER_RECORD_FILES = false` for a print run: only the combined PDF, with no file per record (`OD_RECORD_FILES` then counts the per-record log rows, which have no file). When the job has finished, and a few seconds more for its `finish` step, print the results:
 
 ```sh
 sf apex run --file scripts/bench/bench-batch-consolidated-result.apex --target-org od-bench

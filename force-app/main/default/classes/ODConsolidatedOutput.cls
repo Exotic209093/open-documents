@@ -6,6 +6,10 @@
  * failed, are left out of a file and listed on its Document_Generation__c row (and in
  * failures.csv inside the ZIP); they never cost the file itself. Each file is saved as a
  * Salesforce File linked to the record the caller named, or to the running user.
+ *
+ * With perRecordFiles false the run saved no file per record (Tracker.addPending): the combined
+ * PDF merges every record itself, and one Document_Generation__c row per record (no file) is
+ * written, linked to the combined PDF's row by Consolidated_Generation__c.
  */
 public with sharing class ODConsolidatedOutput {
   public static final String FORMAT_ZIP = 'ZIP';
@@ -44,6 +48,8 @@ public with sharing class ODConsolidatedOutput {
     public Id linkToId;
     public String fileName;
     public Tracker tracker;
+    /** False: the run saved no file per record, so write one log row per record here. */
+    public Boolean perRecordFiles = true;
   }
 
   /** Per-record outcomes of a run, in record order. Small enough for Database.Stateful. */
@@ -64,6 +70,14 @@ public with sharing class ODConsolidatedOutput {
       }
       entries.add(e);
     }
+
+    /** A record that was not generated on its own: only the combined PDF merges it. */
+    public void addPending(Id recordId) {
+      Entry e = new Entry();
+      e.recordId = recordId;
+      e.pending = true;
+      entries.add(e);
+    }
   }
 
   public class Entry {
@@ -71,6 +85,11 @@ public with sharing class ODConsolidatedOutput {
     public Id contentVersionId;
     public Id queuedGenerationId;
     public String error;
+    /** Not generated on its own (Tracker.addPending). */
+    public Boolean pending = false;
+    /** Set by the combined PDF: whether the record is in it (and, without per-record files, in the saved file), or why it was left out. */
+    public Boolean inCombined = false;
+    public String combinedReason;
   }
 
   /** A built file waiting to be saved, with its log row. */
@@ -123,7 +142,11 @@ public with sharing class ODConsolidatedOutput {
       buildZip(o, entries);
       outs.add(o);
     }
-    return save(outs, req.linkToId, tpl);
+    List<Id> ids = save(outs, req.linkToId, tpl);
+    if (req.perRecordFiles == false && req.combinedPdf == true) {
+      saveRecordRows(entries, outs[0], ids[0], tpl);
+    }
+    return ids;
   }
 
   // ------------------------------------------------------------------ inputs
@@ -279,7 +302,10 @@ public with sharing class ODConsolidatedOutput {
         while (i < entries.size() && ids.size() < mergeChunk) {
           Entry e = entries[i++];
           chunk.add(e);
-          if (e.error == null && e.contentVersionId != null) {
+          if (e.pending == true && e.error == null) {
+            e.error = wrongObject(e.recordId, src.rootObject);
+          }
+          if (isCandidate(e)) {
             ids.add(e.recordId);
           }
         }
@@ -296,7 +322,7 @@ public with sharing class ODConsolidatedOutput {
           String body;
           String reason;
           List<String> bodyLinks = new List<String>();
-          if (e.error != null || e.contentVersionId == null) {
+          if (!isCandidate(e)) {
             reason = e.error;
           } else {
             if (stopReason == null && Limits.getCpuTime() > cpuBudget) {
@@ -346,6 +372,7 @@ public with sharing class ODConsolidatedOutput {
             reasons[c] = stopReason;
           }
           if (body == null) {
+            chunk[c].combinedReason = reasons[c];
             o.leftOut.add(describe(chunk[c].recordId, reasons[c]));
             continue;
           }
@@ -363,12 +390,14 @@ public with sharing class ODConsolidatedOutput {
           }
           if (size + cost > budget) {
             stopReason = 'The combined PDF reached its size limit (heap).';
+            chunk[c].combinedReason = stopReason;
             o.leftOut.add(describe(chunk[c].recordId, stopReason));
             continue;
           }
           size += cost;
           usedImages.addAll(firstUse);
           bodies.add(body);
+          chunk[c].inCombined = true;
         }
       }
       o.recordCount = bodies.size();
@@ -417,6 +446,27 @@ public with sharing class ODConsolidatedOutput {
     } finally {
       o.durationMs = (Integer) (System.currentTimeMillis() - t0);
     }
+  }
+
+  /** True when the record can go in the combined PDF: it succeeded, or it was not generated. */
+  private static Boolean isCandidate(Entry e) {
+    return e.error == null && (e.contentVersionId != null || e.pending == true);
+  }
+
+  /** Why a record can't be merged with a template of `rootObject`, or null when it can. */
+  private static String wrongObject(Id recordId, String rootObject) {
+    if (recordId == null) {
+      return 'No record Id.';
+    }
+    String recordType = String.valueOf(recordId.getSObjectType());
+    if (String.isBlank(rootObject) || recordType.equalsIgnoreCase(rootObject)) {
+      return null;
+    }
+    return 'This template is for ' +
+      rootObject +
+      ' records, not ' +
+      recordType +
+      '.';
   }
 
   /**
@@ -872,6 +922,45 @@ public with sharing class ODConsolidatedOutput {
       generationIds.add(g.Id);
     }
     return generationIds;
+  }
+
+  /**
+   * One Document_Generation__c row per record of a run without per-record files: Succeeded when
+   * the record is in the saved combined PDF, else Failed with the reason. No file of their own;
+   * Consolidated_Generation__c links them to the combined PDF's row.
+   */
+  private static void saveRecordRows(
+    List<Entry> entries,
+    Output o,
+    Id consolidatedId,
+    Document_Template__c tpl
+  ) {
+    Boolean saved = o.error == null && o.cv != null;
+    List<Document_Generation__c> rows = new List<Document_Generation__c>();
+    for (Entry e : entries) {
+      // In the combined PDF only when its file was saved.
+      e.inCombined = saved && e.inCombined == true;
+      Document_Generation__c g = new Document_Generation__c(
+        Template_Version__c = tpl == null ? null : tpl.Active_Version__c,
+        Record_Id__c = e.recordId == null ? null : String.valueOf(e.recordId),
+        Renderer__c = o.renderer,
+        Output_Format__c = ODMergeService.FORMAT_PDF,
+        Consolidated_Generation__c = consolidatedId
+      );
+      if (e.inCombined) {
+        g.Status__c = ODGenerationService.STATUS_SUCCEEDED;
+      } else {
+        String reason = e.combinedReason != null
+          ? e.combinedReason
+          : (e.error != null ? e.error : o.error);
+        g.Status__c = ODGenerationService.STATUS_FAILED;
+        g.Error__c = (reason == null ? 'Failed.' : reason).left(32000);
+      }
+      rows.add(g);
+    }
+    if (!rows.isEmpty()) {
+      Database.insert(rows, AccessLevel.USER_MODE);
+    }
   }
 
   private static String report(Output o) {

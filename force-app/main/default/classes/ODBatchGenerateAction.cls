@@ -18,7 +18,7 @@ public with sharing class ODBatchGenerateAction {
 
     @InvocableVariable(
       label='Record Ids'
-      description='Ids of the records to generate a document for, all of the template\'s object. Each record gets its own file. Up to 500 when a ZIP or combined PDF is requested.'
+      description='Ids of the records to generate a document for, all of the template\'s object. Each record gets its own file unless Save a File per Record is false. Up to 500 when a ZIP or combined PDF is requested.'
       required=true
     )
     public List<Id> recordIds;
@@ -36,6 +36,12 @@ public with sharing class ODBatchGenerateAction {
     public Boolean combinedPdf;
 
     @InvocableVariable(
+      label='Save a File per Record'
+      description='False saves only the combined PDF, no file per record: much faster for print runs. Needs Create Combined PDF true and Create ZIP false. Each record still gets a Document Generation record, without a file. Default true.'
+    )
+    public Boolean perRecordFiles;
+
+    @InvocableVariable(
       label='Link Consolidated Files To'
       description='Optional Id of the record to attach the ZIP and combined PDF to, for example a Campaign. Leave blank to save them to the running user\'s own files.'
     )
@@ -49,7 +55,7 @@ public with sharing class ODBatchGenerateAction {
 
     @InvocableVariable(
       label='Batch Size'
-      description='Records per batch transaction, 1 to 20. Default 10. Use smaller sizes for large documents.'
+      description='Records per batch transaction, 1 to 20. Default 10. Use smaller sizes for large documents. Ignored when Save a File per Record is false.'
     )
     public Integer batchSize;
   }
@@ -96,26 +102,31 @@ public with sharing class ODBatchGenerateAction {
         opts.combinedPdf = i.combinedPdf == true;
         opts.linkToId = i.linkToId;
         opts.fileName = i.fileName;
+        opts.perRecordFiles = i.perRecordFiles != false;
         ODBatchGenerate job = i.templateId != null
           ? new ODBatchGenerate(i.templateId, i.recordIds)
           : new ODBatchGenerate(i.templateName, i.recordIds);
         o.jobId = Database.executeBatch(
           job.withOptions(opts),
-          ODBatchGenerate.clampScope(i.batchSize)
+          ODBatchGenerate.scopeFor(i.batchSize, opts)
         );
         o.success = true;
-        o.message =
-          'Started generating ' +
-          i.recordIds.size() +
-          (i.recordIds.size() == 1 ? ' document' : ' documents') +
-          ' in the background' +
-          (opts.consolidates()
-            ? ', with ' +
-              (opts.zip && opts.combinedPdf
-                ? 'a ZIP and a combined PDF'
-                : (opts.zip ? 'a ZIP' : 'a combined PDF')) +
-              ' when they are done.'
-            : '.');
+        o.message = (opts.combinedOnly()
+          ? 'Started building one combined PDF of ' +
+            i.recordIds.size() +
+            (i.recordIds.size() == 1 ? ' record' : ' records') +
+            ' in the background.'
+          : 'Started generating ' +
+            i.recordIds.size() +
+            (i.recordIds.size() == 1 ? ' document' : ' documents') +
+            ' in the background' +
+            (opts.consolidates()
+              ? ', with ' +
+                (opts.zip && opts.combinedPdf
+                  ? 'a ZIP and a combined PDF'
+                  : (opts.zip ? 'a ZIP' : 'a combined PDF')) +
+                ' when they are done.'
+              : '.'));
       } catch (Exception e) {
         o.message = e.getMessage();
       }

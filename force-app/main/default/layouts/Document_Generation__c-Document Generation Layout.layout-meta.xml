@@ -30,6 +30,10 @@
                 <behavior>Edit</behavior>
                 <field>Record_Count__c</field>
             </layoutItems>
+            <layoutItems>
+                <behavior>Readonly</behavior>
+                <field>Consolidated_Generation__c</field>
+            </layoutItems>
         </layoutColumns>
         <layoutColumns>
             <layoutItems>
