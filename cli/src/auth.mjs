@@ -12,7 +12,7 @@ export class OdError extends Error {
 
 // Aliases and usernames only. On Windows sf is a .cmd file, which Node runs through the shell,
 // so anything else is refused before it reaches a command line.
-const TARGET_ORG = /^[\w.@+-]{1,255}$/;
+const TARGET_ORG = /^[A-Za-z0-9][\w.@+-]{0,254}$/;
 const SAFE_ARG = /^-{0,2}[\w.@+-]+$/;
 
 export function checkTargetOrg(targetOrg) {
@@ -24,7 +24,7 @@ export function checkTargetOrg(targetOrg) {
   }
   if (!TARGET_ORG.test(targetOrg)) {
     throw new OdError(
-      "--target-org can only contain letters, digits and . _ @ + -",
+      "--target-org must start with a letter or digit and can only contain letters, digits and . _ @ + -",
       2
     );
   }
@@ -57,18 +57,21 @@ export function runSf(args) {
 
 async function sfJson(args, run) {
   const stdout = await run(args);
+  // The subcommand is every argument before the first flag, e.g. "org auth show-access-token".
+  const flag = args.findIndex((arg) => arg.startsWith("-"));
+  const command = `sf ${args.slice(0, flag === -1 ? args.length : flag).join(" ")}`;
   let parsed;
   try {
     parsed = JSON.parse(stdout);
   } catch {
     // Never echo stdout here: it can hold the token.
     throw new OdError(
-      `"sf ${args[0]} ${args[1]}" did not return JSON. Check that the Salesforce CLI (sf) is installed and on PATH.`
+      `"${command}" did not return JSON. Check that the Salesforce CLI (sf) is installed and on PATH.`
     );
   }
   if (parsed?.status !== 0 || !parsed.result) {
     const reason = parsed?.message || parsed?.name || "unknown error";
-    throw new OdError(`sf ${args.slice(0, 2).join(" ")} failed: ${reason}`);
+    throw new OdError(`${command} failed: ${reason}`);
   }
   return parsed.result;
 }
@@ -94,7 +97,15 @@ export async function getSession(
   if (!usableToken(accessToken)) {
     // sf 2.x hides secrets in org display; this command returns the token for scripts.
     const shown = await sfJson(
-      ["org", "auth", "show-access-token", "--target-org", targetOrg, "--json"],
+      [
+        "org",
+        "auth",
+        "show-access-token",
+        "--target-org",
+        targetOrg,
+        "--json",
+        "--no-prompt"
+      ],
       run
     );
     accessToken = shown.accessToken;
@@ -175,7 +186,7 @@ export async function request(session, path, { fetchFn = fetch } = {}) {
         : "";
     throw new OdError(
       redact(
-        `Salesforce returned ${response.status} for ${url.pathname}${detail ? ` (${detail.slice(0, 200)})` : ""}.${hint}`,
+        `Salesforce returned ${response.status} for ${url.pathname}${detail ? ` (${redact(detail, [session.accessToken]).slice(0, 200)})` : ""}.${hint}`,
         [session.accessToken]
       )
     );

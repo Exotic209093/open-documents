@@ -764,8 +764,8 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 | `od whoami --target-org <alias>` | `Org ID:` and `Username:` lines; with `--json`, `{ "orgId", "username" }` |
 
 - Exit codes: 0 success, 1 error (message on stderr as `Error: ...`), 2 usage error.
-- `--target-org` (`-o`) is required for every org command; there is no default org. It accepts an sf CLI alias or username (letters, digits and `. _ @ + -`).
-- Auth: once per process the CLI runs `sf org display --target-org <alias> --json` for the instance URL, and `sf org auth show-access-token --target-org <alias> --json` when `org display` hides the token (sf 2.x). The token is kept in memory only, sent only to the instance URL over https, and redacted from every message; a test asserts it never reaches stdout, stderr or an error.
+- `--target-org` (`-o`) is required for every org command; there is no default org. It accepts an sf CLI alias or username (letters, digits and `. _ @ + -`, starting with a letter or digit).
+- Auth: once per process the CLI runs `sf org display --target-org <alias> --json` for the instance URL, and `sf org auth show-access-token --target-org <alias> --json --no-prompt` when `org display` hides the token (sf 2.x). The token is kept in memory only, sent only to the instance URL over https, and redacted from every message before any truncation; a test asserts no part of it reaches stdout, stderr or an error.
 - `whoami` reads `/services/oauth2/userinfo` and prints only the org ID and username.
 
 ### Locale and language

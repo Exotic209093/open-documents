@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { main, HELP } from "../src/cli.mjs";
 import { getSession, request, runSf, OdError } from "../src/auth.mjs";
 
-const TOKEN = "00DTEST0000000!AQ.secret-token-value_123";
+const TOKEN = "00DTOKEN000000!AQ.secret-token-value_123";
 const ORG_ID = "00DTEST000000000AAA";
 const USERNAME = "agent@example.com";
 const INSTANCE = "https://example.my.salesforce.com";
@@ -83,9 +83,16 @@ async function od(argv, deps = {}) {
   return { code, stdout: stdout.text, stderr: stderr.text };
 }
 
+// Fails on the whole token or any 12-character piece of it, so a token cut by truncation counts.
 function assertNoToken(...texts) {
-  for (const text of texts)
-    assert.ok(!String(text).includes(TOKEN), `token leaked in: ${text}`);
+  for (const text of texts) {
+    for (let i = 0; i + 12 <= TOKEN.length; i++) {
+      assert.ok(
+        !String(text).includes(TOKEN.slice(i, i + 12)),
+        `token leaked in: ${text}`
+      );
+    }
+  }
 }
 
 test("--help and help print usage and exit 0", async () => {
@@ -120,9 +127,19 @@ test("whoami requires --target-org and never calls sf without it", async () => {
 
 test("whoami refuses target orgs with shell characters", async () => {
   const run = stubSf();
-  for (const alias of ["a&b", "a b", "x|y", '"q"', "a;b", "$(x)"]) {
-    const r = await od(["whoami", "--target-org", alias], { runSf: run });
+  for (const alias of [
+    "a&b",
+    "a b",
+    "x|y",
+    '"q"',
+    "a;b",
+    "$(x)",
+    "--help",
+    "-x"
+  ]) {
+    const r = await od(["whoami", `--target-org=${alias}`], { runSf: run });
     assert.equal(r.code, 2, alias);
+    assert.match(r.stderr, /--target-org must start with/, alias);
   }
   assert.equal(run.calls.length, 0);
 });
@@ -139,7 +156,15 @@ test("whoami prints the org id and username only", async () => {
   assert.equal(r.stderr, "");
   assert.deepEqual(run.calls, [
     ["org", "display", "--target-org", "my-org", "--json"],
-    ["org", "auth", "show-access-token", "--target-org", "my-org", "--json"]
+    [
+      "org",
+      "auth",
+      "show-access-token",
+      "--target-org",
+      "my-org",
+      "--json",
+      "--no-prompt"
+    ]
   ]);
   assert.equal(fetch.calls.length, 1);
   assert.equal(fetch.calls[0].url, `${INSTANCE}/services/oauth2/userinfo`);
@@ -191,6 +216,20 @@ test("sf failures are reported with sf's message", async () => {
   });
   assert.equal(missing.code, 1);
   assert.match(missing.stderr, /Salesforce CLI \(sf\) is installed/);
+
+  const fallback = await od(["whoami", "-o", "my-org"], {
+    runSf: stubSf({
+      fail: {
+        "org auth show-access-token": json(null, 1, "Token unavailable.")
+      }
+    }),
+    fetch: stubFetch(userinfo)
+  });
+  assert.equal(fallback.code, 1);
+  assert.match(
+    fallback.stderr,
+    /sf org auth show-access-token failed: Token unavailable\./
+  );
 });
 
 test("a non-https instance URL is refused before any request", async () => {
@@ -219,6 +258,8 @@ test("the token never appears in stdout, stderr or error messages", async () => 
       ),
     "plain-text error echoing the token": () =>
       new Response(`Bad_OAuth_Token ${TOKEN}`, { status: 403 }),
+    "token straddling the 200-character detail cut": () =>
+      new Response(`${"x".repeat(180)}${TOKEN}`, { status: 500 }),
     "network error mentioning the token": () => {
       throw new TypeError(`fetch failed: Authorization: Bearer ${TOKEN}`);
     },
