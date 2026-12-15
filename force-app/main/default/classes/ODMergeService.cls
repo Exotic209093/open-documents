@@ -45,6 +45,8 @@ public with sharing class ODMergeService {
     /** The template this part came from (packs). */
     @AuraEnabled
     public String templateName;
+    /** True when the body or file name pattern uses $Now or $Today, so the output changes with time. */
+    public Boolean timeBased = false;
   }
 
   /** Everything needed to merge: template source plus page options. */
@@ -196,6 +198,8 @@ public with sharing class ODMergeService {
     ODTemplateCompiler.Template fileTpl;
     List<String> warnings = new List<String>();
     String head;
+    /** The body or file name pattern uses $Now or $Today. */
+    Boolean timeBased = false;
   }
 
   /**
@@ -256,6 +260,11 @@ public with sharing class ODMergeService {
       addPaths(paths, c.fileTpl.collectFieldPaths());
       used.addAll(c.body.globals);
       used.addAll(c.fileTpl.globals);
+      c.timeBased =
+        c.body.globals.contains('now') ||
+        c.body.globals.contains('today') ||
+        c.fileTpl.globals.contains('now') ||
+        c.fileTpl.globals.contains('today');
       compiled.add(c);
     }
     Map<String, ODTemplateCompiler.Template> plainTpls = compileTexts(
@@ -339,6 +348,7 @@ public with sharing class ODMergeService {
         r.outputFormat = c.src.outputFormat;
         r.fileName = safeFileName(fn.html, c.src.outputFormat);
         r.templateName = c.src.templateName;
+        r.timeBased = c.timeBased;
         r.pageSize = c.src.pageSize;
         r.orientation = c.src.orientation;
         r.marginMm = c.src.marginMm;

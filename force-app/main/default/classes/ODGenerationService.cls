@@ -413,6 +413,25 @@ public with sharing class ODGenerationService {
     }
   }
 
+  /**
+   * SHA-256 (64 hex characters) of what a generation was made from: the output format, the
+   * renderer and the merged HTML. Equal inputs give equal hashes.
+   */
+  public static String contentHash(
+    String html,
+    String format,
+    String renderer
+  ) {
+    return EncodingUtil.convertToHex(
+      Crypto.generateDigest(
+        'SHA-256',
+        Blob.valueOf(
+          format + '\n' + renderer + '\n' + (html == null ? '' : html)
+        )
+      )
+    );
+  }
+
   /** Marks the item Failed with a Result.errorCode and a readable message. */
   private static void fail(Item it, String code, String message) {
     it.error = message;
@@ -884,6 +903,13 @@ public with sharing class ODGenerationService {
       } else {
         g.Status__c = STATUS_SUCCEEDED;
         g.Output_File_Id__c = it.cv == null ? null : it.cv.ContentDocumentId;
+        if (it.merged != null && it.merged.timeBased != true) {
+          g.Content_Hash__c = contentHash(
+            it.merged.html,
+            it.format,
+            g.Renderer__c
+          );
+        }
       }
       if (it.req.generationId != null) {
         if (it.error == null) {

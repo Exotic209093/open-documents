@@ -396,6 +396,18 @@ Issue #164. `node scripts/bench/run-stages.mjs --runs 5` (`bench-stages.apex`), 
 - **bulk** is the `Contact Letter` sample (one page). Load to merge run for all records in one query set; `Blob.toPdf` for up to 200 and the File and log inserts for 20 (one `ODBatchGenerate` chunk) to stay inside the synchronous CPU limit. Per letter: merge 2.6 to 3.2 ms of CPU, `Blob.toPdf` 6 to 8 ms, File insert 56 to 63 ms of CPU and 200 to 300 ms of wall time. The File insert is 92% of the 20-letter run's wall time.
 - **preview** is what `ODTemplateController.previewDraft` does with the quote as an unsaved draft. Planning from describes costs about 105 ms of CPU at every size, a third of the 1-line preview. The total includes `previewDraftWarm`, the real `previewDraft` call made afterwards in the same transaction (95 ms at 1 line, 1,133 ms at 1,000 lines): describes are then cached, so the cold call costs roughly the sum of the other stages.
 
+### Content hash cost (15 December 2026)
+
+Issue #273. `node scripts/bench/run-stages.mjs --op bulk --runs 5` with the `contentHash` stage (`ODGenerationService.contentHash`: SHA-256 of the format, renderer and merged HTML of the one-page `Contact Letter`), Developer Edition scratch org (API 68.0), package source at commit c25a4b1 plus this change. Median of 5 transactions, CPU / wall ms, for the documents the stage handled.
+
+| Letters in the run | Hashed | `contentHash` | Per document |
+| ------------------ | ------ | ------------- | ------------ |
+| 20                 | 20     | 5 / 5         | 0.25 ms      |
+| 200                | 200    | 37 / 37       | 0.19 ms      |
+| 1,000              | 200    | 29 / 29       | 0.15 ms      |
+
+The hash adds 0.15 to 0.25 ms of CPU per document, under 1 ms, against 2.5 to 3.5 ms for the merge and 6 to 9 ms for `Blob.toPdf` in the same runs.
+
 ### Per-stage and throughput baselines (15 December 2026)
 
 Where the time goes in bulk, how far parallel jobs take it, and what was measured and found not to help, so the next optimisation targets the right stage.

@@ -189,6 +189,7 @@ public with sharing class ODMergeService {
     public Integer cpuMs; // Limits.getCpuTime() delta
     @AuraEnabled
     public Integer heapBytes;
+    public Boolean timeBased; // not @AuraEnabled: the body or file name pattern uses $Now or $Today
   }
 }
 ```
@@ -245,6 +246,7 @@ public with sharing class ODGenerationService {
   public static Result generate(Request req);
   public static List<Result> generateAll(List<Request> reqs); // bulk-safe, used by Flow / Agentforce / batch
   public static List<Result> retry(List<Id> generationIds); // see "Retry and generation log maintenance"
+  public static String contentHash(String html, String format, String renderer); // see "Content hash" below
   public class Request {
     public Id templateId;
     public String templateName;
@@ -289,6 +291,8 @@ public with sharing class ODGenerationService {
 | `RENDER_FAILED`         | `renderAll`        | The renderer failed (for the hosted renderer, often temporary)                                                                     | try again later  |
 | `SAVE_FAILED`           | `saveAll`          | The file could not be saved                                                                                                        | try again later  |
 | `QUEUE_FAILED`          | `queueRemainder`   | Work beyond the transaction budget could not be queued (no background job could be started)                                        | try again later  |
+
+**Content hash.** Each `Succeeded` generation from `ODGenerationService` stores `Document_Generation__c.Content_Hash__c` (Text 64): `contentHash(html, format, renderer)`, the lower-case hex SHA-256 of `<format>\n<renderer>\n<merged HTML>`, with the output format and renderer actually used (a DOCX that the native renderer turned into a PDF hashes as `PDF`). Equal hashes mean the same template output from the same record data. A part whose body or file name pattern uses `{{$Now}}` or `{{$Today}}` (`MergeResult.timeBased`) stores none, and so do Queued, Failed and in-browser (`ODGenerateController`) generations. Nothing reads the hash yet.
 
 Queued results have `status` `Queued`, `success` true and no file Ids; the finished document is announced by a `Document_Generation_Event__e` (see [Generation events](#generation-events)) and can be read with `GET /opendocs/v1/generations/{id}`.
 

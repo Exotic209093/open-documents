@@ -6,10 +6,11 @@
 //
 // One operation and one size per transaction (run-stages.mjs replaces the OP and SIZE lines):
 //   merge   - the "Opportunity Quote" sample on "[OD Demo] Quote <SIZE> lines": load version,
-//             compile, plan, query, merge, prepareHtml, Blob.toPdf, File insert, log insert.
+//             compile, plan, query, merge, contentHash, prepareHtml, Blob.toPdf, File insert,
+//             log insert.
 //   bulk    - the "Contact Letter" sample on the first SIZE benchmark Contacts
 //             (bench-batch-seed.apex): load, compile, plan, query and merge for all of them in one
-//             query set; prepareHtml and Blob.toPdf for up to RENDER_CAP; File and log inserts for
+//             query set; contentHash, prepareHtml and Blob.toPdf for up to RENDER_CAP; File and log inserts for
 //             up to SAVE_CAP (one ODBatchGenerate chunk). `count` on each stage says how many.
 //   preview - the steps of ODTemplateController.previewDraft for the quote's draft (compile with no
 //             cache key, plan from describes, query, merge), then previewDraft itself in the same
@@ -193,8 +194,15 @@ if (OP == 'preview') {
   timer.lap('previewDraftWarm', 1);
   out.put('previewHtmlBytes', r.html.length());
 } else {
-  // ---- prepareHtml (Files images inlined, warnings collected) ----
   Integer renderCount = Math.min(merged.size(), RENDER_CAP);
+  // ---- contentHash (SHA-256 of format, renderer and merged HTML, as ODGenerationService.saveAll) ----
+  List<String> hashes = new List<String>();
+  for (Integer i = 0; i < renderCount; i++) {
+    hashes.add(ODGenerationService.contentHash(htmlById.get(merged[i]), src.outputFormat, 'Native'));
+  }
+  timer.lap('contentHash', renderCount);
+
+  // ---- prepareHtml (Files images inlined, warnings collected) ----
   List<String> prepared = new List<String>();
   for (Integer i = 0; i < renderCount; i++) {
     prepared.add(ODNativeRenderer.prepareHtml(htmlById.get(merged[i]), new List<String>()));
@@ -249,7 +257,8 @@ if (OP == 'preview') {
         Renderer__c = 'Native',
         Status__c = 'Succeeded',
         Output_Format__c = src.outputFormat,
-        Output_File_Id__c = saved.get(cvs[i].Id).ContentDocumentId
+        Output_File_Id__c = saved.get(cvs[i].Id).ContentDocumentId,
+        Content_Hash__c = hashes[i]
       )
     );
   }
