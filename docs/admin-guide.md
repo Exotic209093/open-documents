@@ -317,6 +317,16 @@ curl "$INSTANCE/services/apexrest/opendocs/v1/templates/Quote" -H "Authorization
 
 The list returns `[{ "id", "name", "object", "active", "version", "locked" }]` for the templates the user may use (`object` is optional). One template, by Id or name, returns its settings and the HTML and CSS of its draft, or of its latest version when there is no draft, with `versionId`, `versionNumber`, `status` and `stamp`. A template the user can't see, including one whose **Required Permissions** the user lacks, is a 404 `TEMPLATE_NOT_FOUND`. See `docs/contracts.md` for every field.
 
+Users with the **Open Documents Admin** permission set can also save a template with `PUT`. A name no template has creates one (`rootObject` is required then); otherwise it saves the settings and the draft, as Template Studio does:
+
+```sh
+curl -X PUT "$INSTANCE/services/apexrest/opendocs/v1/templates/Quote" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"html":"<h1>{{Name}}</h1>","settings":{"pageSize":"Letter"},"expectedStamp":"2026-12-15T10:21:47.000Z"}'
+```
+
+It returns `{ "templateId", "versionId", "stamp", "lint" }`, with the template's errors and warnings in `lint`. Send the `stamp` from the last read or save as `expectedStamp`: when someone changed the draft since, nothing is saved and the response is a 409 `DRAFT_CONFLICT`. Locked templates need the **Manage Locked Templates** permission (403 `TEMPLATE_LOCKED`). Publishing stays in Template Studio.
+
 ### Describe: `GET /services/apexrest/opendocs/v1/describe/{path}`
 
 The fields a template can use, in a compact form for scripts and AI agents that write templates. `path` is an object (`Opportunity`) or an object followed by relationships (`Opportunity.Account`, `Opportunity.OpportunityLineItems`).
