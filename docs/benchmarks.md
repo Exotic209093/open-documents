@@ -361,6 +361,28 @@ Issue #166, baseline for issue #48 (preview latency). `scripts/bench/bench-studi
 - Opening the Studio on the template to the first preview: 3.3 to 4.8 s (one sample per script run).
 - An earlier hand-built script on the same day measured 1,001, 2,106 and 4,965 ms (median) for the three quotes in a scratch org that was also running a batch job; read those as upper bounds.
 
+### Per-stage timings (15 December 2026)
+
+Issue #164. `node scripts/bench/run-stages.mjs --runs 5` (`bench-stages.apex`), Developer Edition scratch org (API 68.0), package source at commit db8b34b, demo data, sample templates and the 1,000 benchmark Contacts. Median of 5 transactions per row, CPU / wall ms; a number in brackets is how many documents the stage handled (one otherwise). `sf apex run` records a debug log, which adds CPU to the Apex-heavy stages, so compare these numbers only with runs of the same script.
+
+| Operation | Size          | Load version | Compile | Plan      | Query             | Merge                 | `prepareHtml` | `Blob.toPdf`        | File insert        | Log insert | Total          |
+| --------- | ------------- | ------------ | ------- | --------- | ----------------- | --------------------- | ------------- | ------------------- | ------------------ | ---------- | -------------- |
+| merge     | 1 line        | 8 / 21       | 46 / 50 | 0 / 0     | 22 / 41           | 32 / 54               | 2 / 3         | 28 / 35             | 106 / 307          | 6 / 32     | 246 / 572      |
+| merge     | 25 lines      | 9 / 22       | 47 / 52 | 0 / 0     | 26 / 55           | 50 / 74               | 2 / 4         | 24 / 24             | 128 / 370          | 6 / 34     | 288 / 623      |
+| merge     | 150 lines     | 9 / 21       | 49 / 50 | 0 / 0     | 58 / 80           | 146 / 156             | 2 / 3         | 101 / 119           | 113 / 378          | 6 / 38     | 475 / 801      |
+| merge     | 1,000 lines   | 9 / 17       | 55 / 57 | 0 / 0     | 304 / 370         | 832 / 835             | 10 / 10       | 352 / 361           | 104 / 332          | 6 / 31     | 1,721 / 2,169  |
+| bulk      | 20 letters    | 8 / 16       | 27 / 30 | 0 / 0     | 14 / 19 (20)      | 64 / 68 (20)          | 8 / 9 (20)    | 155 / 157 (20)      | 1,119 / 4,031 (20) | 14 / 48    | 1,414 / 4,358  |
+| bulk      | 200 letters   | 9 / 23       | 27 / 32 | 0 / 0     | 55 / 65 (200)     | 512 / 521 (200)       | 81 / 81 (200) | 1,204 / 1,244 (200) | 1,205 / 5,680 (20) | 15 / 54    | 3,284 / 7,962  |
+| bulk      | 1,000 letters | 9 / 25       | 28 / 33 | 0 / 0     | 208 / 227 (1,000) | 2,696 / 2,715 (1,000) | 80 / 79 (200) | 1,435 / 1,435 (200) | 1,261 / 6,092 (20) | 14 / 52    | 5,654 / 10,984 |
+| preview   | 1 line        | n/a          | 56 / 57 | 111 / 133 | 23 / 41           | 24 / 34               | n/a           | n/a                 | n/a                | n/a        | 313 / 367      |
+| preview   | 25 lines      | n/a          | 47 / 48 | 105 / 126 | 25 / 39           | 37 / 43               | n/a           | n/a                 | n/a                | n/a        | 319 / 355      |
+| preview   | 150 lines     | n/a          | 51 / 51 | 101 / 121 | 60 / 76           | 127 / 131             | n/a           | n/a                 | n/a                | n/a        | 556 / 634      |
+| preview   | 1,000 lines   | n/a          | 44 / 44 | 109 / 119 | 300 / 363         | 721 / 738             | n/a           | n/a                 | n/a                | n/a        | 2,353 / 2,501  |
+
+- **merge** is the `Opportunity Quote` sample, one document per transaction. A published version brings its query plan, so planning costs nothing; the record query is one SOQL statement at every size. The File insert is the largest wall-time stage up to 150 lines; at 1,000 lines the merge (832 ms CPU) and `Blob.toPdf` (352 ms) pass it.
+- **bulk** is the `Contact Letter` sample (one page). Load to merge run for all records in one query set; `Blob.toPdf` for up to 200 and the File and log inserts for 20 (one `ODBatchGenerate` chunk) to stay inside the synchronous CPU limit. Per letter: merge 2.6 to 3.2 ms of CPU, `Blob.toPdf` 6 to 8 ms, File insert 56 to 63 ms of CPU and 200 to 300 ms of wall time. The File insert is 92% of the 20-letter run's wall time.
+- **preview** is what `ODTemplateController.previewDraft` does with the quote as an unsaved draft. Planning from describes costs about 105 ms of CPU at every size, a third of the 1-line preview. The total includes `previewDraftWarm`, the real `previewDraft` call made afterwards in the same transaction (95 ms at 1 line, 1,133 ms at 1,000 lines): describes are then cached, so the cold call costs roughly the sum of the other stages.
+
 ## Salesforce limits that bound these numbers
 
 From the scratch org, API 68.0, measured on 12 December 2026 (`Limits.getLimitCpuTime()`, `Limits.getLimitHeapSize()` in a synchronous anonymous transaction): CPU 10,000 ms, heap 10,000,000 bytes. A third party also reports that Salesforce raised asynchronous heap to 25 MB in Winter '27 [C]; confirm in the current Apex limits documentation before relying on it. The contract's note that a Lightning request carries about 4 MB of base64 is our working assumption and is not re-verified here.
