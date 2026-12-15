@@ -376,7 +376,14 @@ private class ODGenerateControllerTest {
       Assert.areEqual(0, m.total);
       Assert.areEqual(0, m.counts.size());
 
-      // Generate finishes the prepared row as before.
+      // Generate marks the row Running, so a generation lost after the click is not hidden.
+      ODGenerateController.start(unsaved);
+      Assert.areEqual(
+        ODGenerationService.STATUS_RUNNING,
+        [SELECT Status__c FROM Document_Generation__c WHERE Id = :unsaved]
+        .Status__c
+      );
+      Assert.areEqual(1, ODGenerateController.getHistory(a.Id, 10).size());
       ODGenerateController.complete(
         unsaved,
         'Closed tab.pdf',
@@ -386,6 +393,26 @@ private class ODGenerateControllerTest {
       );
       Assert.areEqual(1, ODGenerateController.getHistory(a.Id, 10).size());
       Assert.areEqual(1, ODGenerateController.getMetrics().total);
+      // A late start (it is not awaited) leaves a finished row as it is.
+      ODGenerateController.start(unsaved);
+      Assert.areEqual(
+        ODGenerationService.STATUS_SUCCEEDED,
+        [SELECT Status__c FROM Document_Generation__c WHERE Id = :unsaved]
+        .Status__c
+      );
+      // complete also finishes a row that start never reached.
+      ODGenerateController.complete(
+        unsavedPack,
+        'Closed tab pack.pdf',
+        EncodingUtil.base64Encode(Blob.valueOf('%PDF-1.7 pack')),
+        10,
+        1
+      );
+      Assert.areEqual(
+        ODGenerationService.STATUS_SUCCEEDED,
+        [SELECT Status__c FROM Document_Generation__c WHERE Id = :unsavedPack]
+        .Status__c
+      );
     }
   }
 

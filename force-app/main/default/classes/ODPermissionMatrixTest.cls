@@ -393,10 +393,11 @@ private class ODPermissionMatrixTest {
       Assert.areEqual(3, m.total);
       Assert.areEqual(3, m.slowest.size());
 
-      // The other user's generations can't be completed, failed or emailed.
+      // The other user's generations can't be started, completed, failed or emailed.
       expectNotFound(firstPrepared, 'complete');
       expectNotFound(firstPrepared, 'fail');
       expectNotFound(firstPrepared, 'completeUploaded');
+      expectNotFound(firstPrepared, 'start');
       expectNotFound(firstDone, 'getEmailDefaults');
       expectNotFound(firstDone, 'emailDocument');
     }
@@ -426,6 +427,8 @@ private class ODPermissionMatrixTest {
           1,
           1
         );
+      } else if (method == 'start') {
+        ODGenerateController.start(generationId);
       } else if (method == 'getEmailDefaults') {
         ODGenerateController.getEmailDefaults(generationId);
       } else {

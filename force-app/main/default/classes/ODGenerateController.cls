@@ -188,8 +188,8 @@ public with sharing class ODGenerateController {
 
   /**
    * Returns { generationId: Id, merge: ODMergeService.MergeResult } (the contract's PrepareResult).
-   * The generation is Prepared until complete, completeUploaded or fail finishes it, so a page that
-   * closes before Generate leaves no Running row.
+   * The generation is Prepared until Generate (start) makes it Running, or complete, completeUploaded
+   * or fail finishes it, so a page that closes before Generate leaves no Running row.
    */
   @AuraEnabled
   public static Map<String, Object> prepare(Id templateId, Id recordId) {
@@ -209,6 +209,38 @@ public with sharing class ODGenerateController {
       );
       Database.insert(g, AccessLevel.USER_MODE);
       return new Map<String, Object>{ 'generationId' => g.Id, 'merge' => m };
+    } catch (Exception e) {
+      throw auraError(e);
+    }
+  }
+
+  /**
+   * Generate clicked: moves a Prepared generation to Running. The UI calls it without waiting, so a
+   * generation lost after the click stays Running and the maintenance job marks it Abandoned.
+   * Any other status (already finished by complete or fail) is left as it is.
+   */
+  @AuraEnabled
+  public static void start(Id generationId) {
+    try {
+      ODTemplateAccess.checkCanGenerate();
+      List<Document_Generation__c> gs = [
+        SELECT Id, Status__c
+        FROM Document_Generation__c
+        WHERE Id = :generationId
+        WITH USER_MODE
+        LIMIT 1
+        FOR UPDATE
+      ];
+      if (gs.isEmpty()) {
+        throw new ODException(
+          'Generation not found, or you don\'t have access to it.'
+        );
+      }
+      if (gs[0].Status__c != ODGenerationService.STATUS_PREPARED) {
+        return;
+      }
+      gs[0].Status__c = ODGenerationService.STATUS_RUNNING;
+      Database.update(gs[0], AccessLevel.USER_MODE);
     } catch (Exception e) {
       throw auraError(e);
     }

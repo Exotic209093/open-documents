@@ -133,6 +133,43 @@ private class ODGenerateControllerBatchTest {
   }
 
   @IsTest
+  static void anOpenGenerateCardDoesNotHoldUpProgress() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      List<Id> ids = idsOf(accs);
+      Test.startTest();
+      Id jobId = ODGenerateController.startBatch(t.Id, ids);
+      Test.stopTest();
+
+      // The Generate card opens on one of the records after the run: a newer Prepared row.
+      Id preparedId = (Id) ODGenerateController.prepare(t.Id, accs[0].Id)
+        .get('generationId');
+      Assert.areEqual(
+        ODGenerationService.STATUS_PREPARED,
+        [SELECT Status__c FROM Document_Generation__c WHERE Id = :preparedId]
+        .Status__c
+      );
+
+      ODGenerateController.BatchProgress p = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids
+      );
+      // The record's batch row decides the outcome; the Prepared row is ignored.
+      Assert.isTrue(p.finished);
+      Assert.areEqual(2, p.succeeded);
+      Assert.areEqual(0, p.queued);
+      Assert.areEqual(0, p.failed);
+    }
+  }
+
+  @IsTest
   static void failedGenerationsAreListedWithTheirRows() {
     System.runAs(ODTestFactory.adminUser()) {
       List<Account> accs = ODTestFactory.accounts(2);
