@@ -17,6 +17,37 @@
         <type>Text</type>
     </nameField>
     <pluralLabel>Document Templates</pluralLabel>
+    <searchLayouts>
+        <customTabListAdditionalFields
+    >Root_Object__c</customTabListAdditionalFields>
+        <customTabListAdditionalFields
+    >Output_Format__c</customTabListAdditionalFields>
+        <customTabListAdditionalFields>Active__c</customTabListAdditionalFields>
+        <customTabListAdditionalFields
+    >Active_Version__c</customTabListAdditionalFields>
+        <customTabListAdditionalFields
+    >LAST_UPDATE</customTabListAdditionalFields>
+        <lookupDialogsAdditionalFields
+    >Root_Object__c</lookupDialogsAdditionalFields>
+        <lookupDialogsAdditionalFields
+    >Output_Format__c</lookupDialogsAdditionalFields>
+        <lookupDialogsAdditionalFields>Active__c</lookupDialogsAdditionalFields>
+        <lookupPhoneDialogsAdditionalFields
+    >Root_Object__c</lookupPhoneDialogsAdditionalFields>
+        <lookupPhoneDialogsAdditionalFields
+    >Output_Format__c</lookupPhoneDialogsAdditionalFields>
+        <lookupPhoneDialogsAdditionalFields
+    >Active__c</lookupPhoneDialogsAdditionalFields>
+        <searchResultsAdditionalFields
+    >Root_Object__c</searchResultsAdditionalFields>
+        <searchResultsAdditionalFields
+    >Output_Format__c</searchResultsAdditionalFields>
+        <searchResultsAdditionalFields>Active__c</searchResultsAdditionalFields>
+        <searchResultsAdditionalFields
+    >Active_Version__c</searchResultsAdditionalFields>
+        <searchResultsAdditionalFields
+    >LAST_UPDATE</searchResultsAdditionalFields>
+    </searchLayouts>
     <sharingModel>ReadWrite</sharingModel>
     <visibility>Public</visibility>
 </CustomObject>

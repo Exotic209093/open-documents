@@ -767,6 +767,18 @@ Published template versions and finished generations are the record of what was 
 - Field history is on for `Document_Generation__c.Status__c`, `Output_File_Id__c` and `Emailed_To__c`.
 - A user with create access can still insert a generation row directly. Rows the package writes are recognised by `CreatedBy` and the linked File (`Output_File_Id__c`); see [security review section 3](security-review.md#3-sharing-model).
 
+### List views and search layouts
+
+The object tabs ship with list views and list columns ([#183](https://github.com/Exotic209093/open-documents/issues/183)). List view API names are stable, so components and docs can link to them (`/lightning/o/<object>/list?filterName=<name>`):
+
+| Object                   | List views (API name)                                                                                            | Columns                                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `Document_Generation__c` | `All`, `Failed` (`Status__c` = Failed), `Running_or_Queued` (Running or Queued), `Created_Today` (created TODAY) | Name, Status, Template Version, Record Id, Output Format, Renderer, Duration (ms), Created By, Created Date |
+| `Document_Template__c`   | `All`, `Active` (`Active__c` true)                                                                               | Name, Root Object, Output Format, Active, Locked, Active Version, Last Modified Date                        |
+| `Document_Pack__c`       | `All`                                                                                                            | Name, Root Object, Active, Description                                                                      |
+
+All are visible to all users (`filterScope` Everything; record sharing still applies, so users see only the generations they may see). Each object's search layout sets the Recently Viewed list (search results) and tab columns to the same fields without Description, Duration and Created By. Lookup dialogs show a shorter set: Status, Template Version, Record Id and Created Date for generations; Root Object, Output Format and Active for templates; Root Object and Active for packs.
+
 ### Retry and generation log maintenance
 
 Failed or stuck generations can be restarted, and the generation log can be kept small ([#68](https://github.com/Exotic209093/open-documents/issues/68), [#96](https://github.com/Exotic209093/open-documents/issues/96)).

@@ -466,6 +466,8 @@ Leave the retention blank to keep every record; the job then only marks abandone
 Database.executeBatch(new ODMaintenanceJob());
 ```
 
+The **Document Generations** tab ships with the list views **All**, **Failed**, **Running or queued** and **Created today**, showing status, template version, record Id, format, renderer, duration and who created each one. **Document Templates** has **All** and **Active**, and **Document Packs** has **All**.
+
 To delete a specific person's data, find their generations with a report or list view on Document Generation (filter on **Emailed To** or **Record Id**), and delete them.
 
 **Files are never deleted** by Open Documents, by the maintenance job or when you delete a Document Generation record. Generated Files follow the sharing of the record they are linked to, like any other File. Remove them with your usual file retention process, for example a report on Files or a flow on `ContentDocument`.
