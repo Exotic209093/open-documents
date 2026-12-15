@@ -365,6 +365,7 @@ public static DescribeTarget describeTarget(String objectApiName); // the walk d
 // A term that is a record Id of objectApiName returns that record (the picker uses it to restore the remembered record).
 @AuraEnabled public static ODMergeService.MergeResult previewDraft(String bodyHtml, String css, String rootObject, Id recordId);
 @AuraEnabled public static void saveSettings(Id templateId, Map<String, Object> settings);  // Name, Description__c, Page_Size__c, Orientation__c, Margin_mm__c, File_Name_Pattern__c, Preferred_Renderer__c, Active__c, Locked__c, Required_Permission__c
+@AuraEnabled public static Id saveThumbnail(Id templateId, String base64Png);   // stores the first-page image for the gallery; see Template thumbnails
 @AuraEnabled(cacheable=true) public static List<ObjectOption> listObjects();      // queryable, non-setup objects the user can read: { apiName, label }, sorted by label
 ```
 
@@ -372,10 +373,11 @@ Visual mode (`odStudioVisualEditor`, `visualHtml.js` `toVisualFragment`) sanitis
 
 Shapes (all `@AuraEnabled` fields):
 
-- `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, requiredPermission, hasDraft, draftVersionNumber, lastEdited, lastEditedByName, outputFormat, pageSize, orientation`
+- `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, requiredPermission, hasDraft, draftVersionNumber, lastEdited, lastEditedByName, outputFormat, pageSize, orientation, thumbnailVersionId`
   - `lastModified` is the template record's `LastModifiedDate`. `lastEdited` is the later of that and the latest version's `LastModifiedDate` (a draft save moves it), and `lastEditedByName` is who made that edit.
   - `hasDraft` is true when the latest version (highest `Version_Number__c`) is a Draft, as in `saveDraft`; `draftVersionNumber` is its number, otherwise null.
   - `outputFormat` is `PDF` or `DOCX`; `pageSize` and `orientation` are the stored values.
+  - `thumbnailVersionId` is `Thumbnail_Version_Id__c`, the ContentVersion Id of the first-page image (see Template thumbnails), or null.
   - One query in user mode (the latest version comes from a subquery). Fields the user can't read are left out of it: the matching properties are null, and without read access to the version `Status__c` and `Version_Number__c`, `hasDraft` is false and `lastEdited` is the template's own.
 - `TemplateDetail`: `template` (all `Document_Template__c` fields above, as a map or inner class, plus `locked`, `requiredPermission`, `canEdit` and `canManageLocked`; see Template access control, and `templateType`, `HTML` or `Word`; see [Word templates](#word-templates)), `draft` (`id, versionNumber, bodyHtml, css, stamp, lastModifiedByName`; when there is no Draft version, the latest version's `bodyHtml`, `css`, `stamp` and `lastModifiedByName` with `id` null, so the editor always opens on the current content; null only for a template with no versions), `versions` (list of `id, versionNumber, status, publishedDate`)
 - `DraftSaveResult`: `id, versionNumber, stamp` (the saved Draft version and its new `SystemModstamp`, to send as the next `expectedStamp`)
@@ -683,6 +685,12 @@ Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 - After the author confirms an import, Template Studio uploads each distinct image once with `saveTemplateImage` and rewrites every `src` that used it to `/sfc/servlet.shepherd/version/download/<068 Id>`, which every renderer can draw, then saves the draft. An image that can't be uploaded (refused type, over 3 MB, or an error) stays a data URI and the import toast says so. Before Confirm, the import dialog estimates the template HTML after this rewrite and warns when it would still be over the 131,072-character limit.
 - `@AuraEnabled ODTemplateController.saveSourceDocx(Id versionId, String fileName, String base64Docx)` → `Id` (ContentVersion). It stores the original Word file and sets `Document_Template_Version__c.Source_Docx_Id__c` to its ContentDocument Id. Only a Draft version takes a Word file (Template Studio saves the draft first); any other version is refused with `The Word file can only be saved on a draft version.`, so a published version keeps the source it was published with. When the version already has a source file the user can see, the upload becomes a new version of that file instead of a second file. Files over 3 MB are refused.
 
+### Template thumbnails
+
+- `Document_Template__c.Thumbnail_Version_Id__c` (Text 18): the ContentVersion Id of an image of the template's first page, for the template gallery. Read in **Open Documents User**, edit in **Open Documents Admin**. `listTemplates` returns it as `TemplateRow.thumbnailVersionId`.
+- `@AuraEnabled ODTemplateController.saveThumbnail(Id templateId, String base64Png)` → `Id` (ContentVersion). In user mode, with the checks of `saveTemplateImage`: the user needs edit access to the template, a locked template needs the Manage Locked Templates permission, and the type comes from the bytes (PNG, JPEG, GIF, BMP or WebP). Empty images and images over 500 KB are refused. The first save creates a File named `Thumbnail` linked to the template (`FirstPublishLocationId`); later saves add a version to the File that `Thumbnail_Version_Id__c` points to while the user can see it, so a template keeps one thumbnail File. It then sets `Thumbnail_Version_Id__c` to the new version's Id.
+- Users who can read the template load the image with `ODFileImageController.getImage(thumbnailVersionId)`.
+
 ### Word templates
 
 Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. Only `ODDocxPackage` and `Template_Type__c` exist so far; the rest is planned.
@@ -780,7 +788,7 @@ public static final Integer MAX_BATCH_RECORDS = 2000; // ODGenerateController
 
 Two fields on `Document_Template__c` and one custom permission. `ODTemplateAccess` holds the checks; every entry point calls it, so the rules hold in Apex and not only in the UI.
 
-- `Locked__c` (Checkbox, default false). A locked template, its settings and its versions can be changed only by users with the custom permission `Open_Documents_Manage_Locked_Templates` (label Manage Locked Templates; granted by **Open Documents Admin**). Only those users can lock or unlock a template. `ODTemplateController.saveDraft`, `publish`, `saveSettings`, `saveSourceDocx` and `saveTemplateImage` refuse otherwise with `Template "<name>" is locked. Only users with the Manage Locked Templates permission can change it.` Two validation rules apply the same rule to every other path (record pages, the API, other Apex): `Document_Template__c.Locked_Template` and `Document_Template_Version__c.Locked_Template`. Locking does not stop deletion; control that with object delete access.
+- `Locked__c` (Checkbox, default false). A locked template, its settings and its versions can be changed only by users with the custom permission `Open_Documents_Manage_Locked_Templates` (label Manage Locked Templates; granted by **Open Documents Admin**). Only those users can lock or unlock a template. `ODTemplateController.saveDraft`, `publish`, `saveSettings`, `saveSourceDocx`, `saveTemplateImage` and `saveThumbnail` refuse otherwise with `Template "<name>" is locked. Only users with the Manage Locked Templates permission can change it.` Two validation rules apply the same rule to every other path (record pages, the API, other Apex): `Document_Template__c.Locked_Template` and `Document_Template_Version__c.Locked_Template`. Locking does not stop deletion; control that with object delete access.
 - `Required_Permission__c` (Text 255). Blank: everyone with access to the template may use it. Otherwise the API names of one or more custom permissions, separated by commas (namespace prefix included for a permission from another package, `ns__Name`). Only users with at least one of them (`FeatureManagement.checkPermission`) see the template and can generate from it:
   - `ODGenerateController.getTemplates` and `ODFindTemplatesAction` leave it out; `getPacks` leaves out packs that contain it.
   - `ODGenerateController.prepare`, `generateNative` and `preparePack` throw `You don't have permission to use template "<name>".`
