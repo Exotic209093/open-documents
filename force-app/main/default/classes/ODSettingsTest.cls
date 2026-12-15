@@ -33,4 +33,35 @@ private class ODSettingsTest {
       Assert.isTrue(ODSettings.hostedRendererConfigured());
     }
   }
+
+  @IsTest
+  static void bulkParallelJobsIsClampedAndDefaultsToOne() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<Decimal, Integer> expected = new Map<Decimal, Integer>{
+        null => 1,
+        0 => 1,
+        1 => 1,
+        100 => ODSettings.MAX_BULK_PARALLEL_JOBS
+      };
+      for (Decimal value : expected.keySet()) {
+        ODSettings.testOverride = new Document_Settings__mdt(
+          Bulk_Parallel_Jobs__c = value
+        );
+        Assert.areEqual(
+          expected.get(value),
+          ODSettings.bulkParallelJobs(),
+          'Bulk_Parallel_Jobs__c = ' + value
+        );
+      }
+      Assert.areEqual(40, ODSettings.MAX_BULK_PARALLEL_JOBS);
+    }
+  }
+
+  @IsTest
+  static void bulkParallelJobsDefaultsToOneWithoutRecord() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.recordName = 'No_Such_Record';
+      Assert.areEqual(1, ODSettings.bulkParallelJobs());
+    }
+  }
 }

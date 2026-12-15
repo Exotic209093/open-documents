@@ -8,6 +8,8 @@ public with sharing class ODSettings {
   private static String recordName = 'Default';
   /** Abandoned_After_Minutes__c when blank. */
   public static final Integer DEFAULT_ABANDONED_MINUTES = 60;
+  /** Highest value Bulk_Parallel_Jobs__c may take. */
+  public static final Integer MAX_BULK_PARALLEL_JOBS = 40;
 
   /** The Default settings record, or an empty record with defaults when none exists. */
   public static Document_Settings__mdt get() {
@@ -24,7 +26,8 @@ public with sharing class ODSettings {
         Abandoned_After_Minutes__c = DEFAULT_ABANDONED_MINUTES,
         Publish_Events__c = true,
         Email_From_Automation__c = true,
-        Email_Log_Activity__c = false
+        Email_Log_Activity__c = false,
+        Bulk_Parallel_Jobs__c = 1
       );
     }
     return s;
@@ -52,5 +55,17 @@ public with sharing class ODSettings {
   public static Integer abandonedAfterMinutes() {
     Decimal d = get().Abandoned_After_Minutes__c;
     return d == null || d < 1 ? DEFAULT_ABANDONED_MINUTES : d.intValue();
+  }
+
+  /**
+   * Most background jobs one bulk run may use at once: Bulk_Parallel_Jobs__c
+   * clamped to 1..MAX_BULK_PARALLEL_JOBS, or 1 when blank.
+   */
+  public static Integer bulkParallelJobs() {
+    Decimal d = get().Bulk_Parallel_Jobs__c;
+    if (d == null || d < 1) {
+      return 1;
+    }
+    return Math.min(d.intValue(), MAX_BULK_PARALLEL_JOBS);
   }
 }

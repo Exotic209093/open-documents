@@ -547,6 +547,10 @@ public with sharing class ODSetupController {
           : s.abandonedAfterMinutes
       )
     );
+    // Not edited by the wizard: keep the stored value.
+    md.values.add(
+      field(prefix, 'Bulk_Parallel_Jobs__c', current.Bulk_Parallel_Jobs__c)
+    );
     md.values.add(field(prefix, 'Email_From_Address__c', s.emailFromAddress));
     md.values.add(field(prefix, 'Email_Log_Activity__c', s.emailLogActivity));
     md.values.add(
