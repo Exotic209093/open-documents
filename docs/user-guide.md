@@ -303,7 +303,7 @@ Both are drawn by the in-browser and hosted renderers. The native renderer leave
 
 `{{chart OpportunityLineItems "bar" "Product2.Name" "TotalPrice"}}` draws a chart of a related list: the list, the type (`"bar"`, `"line"` or `"pie"`), then the field for the labels and the field for the values, all but the list in quotes. Bars, the line and the first slice use your brand colour.
 
-- Choose and order the rows first: `{{chart (limit (sortBy OpportunityLineItems "TotalPrice" "desc") 8) "bar" "Product2.Name" "TotalPrice"}}`. A bar or line chart shows at most 50 rows and a pie 12.
+- Choose and order the rows first: `{{chart (limit (sortBy OpportunityLineItems "TotalPrice" "desc") 8) "bar" "Product2.Name" "TotalPrice"}}`. A bar or line chart shows at most 50 rows and a pie 12 slices; a pie leaves out values of 0 or less.
 - Count per value with `groupBy`: `{{chart (groupBy OpportunityLineItems "Product2.Family") "pie" "Key" "Count"}}`.
 - An empty list prints nothing, so wrap a heading in `{{#if OpportunityLineItems}}…{{/if}}`.
 - The in-browser renderer draws the chart. The native and hosted renderers show a table of the labels and values instead, and warn.

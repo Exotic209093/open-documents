@@ -50,6 +50,13 @@ private class ODChartTest {
       );
       Assert.areEqual(3, count(html, '<tr>'));
       Assert.isTrue(html.contains('<td>Item 3</td><td>30</td>'), html);
+      // An accessible name with the type and values; the in-browser renderer uses it as alt text.
+      Assert.isTrue(
+        html.contains(
+          'role="img" aria-label="Bar chart: Item 1 10; Item 2 20; Item 3 30"'
+        ),
+        html
+      );
       Assert.isTrue(o.warnings.isEmpty(), String.valueOf(o.warnings));
     }
   }
@@ -98,6 +105,61 @@ private class ODChartTest {
       Assert.areEqual(2, count(html, '<tr>'), html);
       // The larger slice takes the large-arc flag.
       Assert.isTrue(html.contains(' 0 1 1 '), html);
+    }
+  }
+
+  @IsTest
+  static void aPieReadsPastRowsWithoutAPositiveValue() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Object> lines = new List<Object>();
+      for (Integer i = 1; i <= 51; i++) {
+        lines.add(row('Skip ' + i, Math.mod(i, 2) == 0 ? 0 : -i));
+      }
+      for (Integer i = 1; i <= 9; i++) {
+        lines.add(row('Slice ' + i, i));
+      }
+      ODMergeEngine.Output o = render(
+        '{{chart Lines "pie" "Name" "Amount"}}',
+        new Map<String, Object>{ 'lines' => lines },
+        null
+      );
+      Assert.areEqual(9, count(o.html, '<path '), o.html);
+      Assert.areEqual(9, count(o.html, '<tr>'), o.html);
+      Assert.isFalse(o.html.contains('Skip'), o.html);
+      Assert.isTrue(o.warnings.isEmpty(), String.valueOf(o.warnings));
+
+      // More than 12 positive values after the rows without one: 12 slices and a warning.
+      for (Integer i = 10; i <= 20; i++) {
+        lines.add(row('Slice ' + i, i));
+      }
+      o = render(
+        '{{chart Lines "pie" "Name" "Amount"}}',
+        new Map<String, Object>{ 'lines' => lines },
+        null
+      );
+      Assert.areEqual(ODChart.MAX_SLICES, count(o.html, '<path '), o.html);
+      Assert.areEqual(1, o.warnings.size(), String.valueOf(o.warnings));
+      Assert.isTrue(o.warnings[0].contains('at most 12 rows'));
+    }
+  }
+
+  @IsTest
+  static void drawsANearlyWholeSliceAsACircle() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String html = render(
+          '{{chart Lines "pie" "Name" "Amount"}}',
+          new Map<String, Object>{
+            'lines' => new List<Object>{ row('Big', 99999), row('Tiny', 1) }
+          },
+          null
+        )
+        .html;
+      // The big slice's arc would start and end at the same point, which SVG skips.
+      Assert.areEqual(1, count(html, '<circle '), html);
+      // The tiny slice is too thin to draw but stays in the legend and the table.
+      Assert.areEqual(0, count(html, '<path '), html);
+      Assert.isTrue(html.contains('>Tiny ('), html);
+      Assert.isTrue(html.contains('<td>Tiny</td>'), html);
     }
   }
 
@@ -334,6 +396,22 @@ private class ODChartTest {
       Assert.areEqual('chart', ws[0].feature);
       Assert.areEqual(1, ws[0].line);
       Assert.areEqual(6, ws[0].column);
+      // Hosted shows charts as tables too, so a chart is never downgraded to info.
+      ws = ODNativeCompat.check(
+        '<p>{{chart Lines "bar" "Name" "Amount"}}{{qr Id}}</p>',
+        '',
+        ODNativeCompat.SEVERITY_INFO
+      );
+      Assert.areEqual(2, ws.size(), String.valueOf(ws));
+      for (ODNativeCompat.Warning w : ws) {
+        Assert.areEqual(
+          w.feature == 'chart'
+            ? ODNativeCompat.SEVERITY_WARNING
+            : ODNativeCompat.SEVERITY_INFO,
+          w.severity,
+          w.feature
+        );
+      }
     }
   }
 }

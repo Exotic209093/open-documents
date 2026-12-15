@@ -455,6 +455,19 @@ describe("c-od-docify", () => {
       expect(warnings).toEqual([]);
     });
 
+    it("uses the chart's aria-label as the image's alt text", async () => {
+      const html = await drawCharts(
+        page(
+          chart().replace(
+            'viewBox="0 0 480 240"',
+            'viewBox="0 0 480 240" role="img" aria-label="Bar chart: A &amp; B 1; C 2"'
+          )
+        ),
+        []
+      );
+      expect(html).toContain('alt="Bar chart: A &amp; B 1; C 2"');
+    });
+
     it("shows the table when a chart can't be drawn", async () => {
       const warnings = [];
       const html = await drawCharts(

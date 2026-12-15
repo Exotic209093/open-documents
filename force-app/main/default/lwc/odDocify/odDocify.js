@@ -339,7 +339,8 @@ export async function drawCharts(html, warnings) {
       const img = doc.createElement("img");
       img.setAttribute("class", "od-chart-img");
       img.setAttribute("src", src);
-      img.setAttribute("alt", "Chart");
+      // The chart's type and values, from the aria-label ODChart sets.
+      img.setAttribute("alt", svg.getAttribute("aria-label") || "Chart");
       img.setAttribute("style", `width:${width}px;height:${height}px`);
       svg.replaceWith(img);
     } catch {

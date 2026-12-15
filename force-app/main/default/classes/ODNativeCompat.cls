@@ -415,12 +415,14 @@ public with sharing class ODNativeCompat {
       );
     }
     if (firsts.containsKey('chart')) {
+      // Always a warning: the hosted renderer also shows charts as tables, so server-side
+      // generation never draws them.
       out.add(
         located(
           'chart',
           CHART_MESSAGE,
           SOURCE_HTML,
-          severity,
+          SEVERITY_WARNING,
           html,
           firsts.get('chart'),
           counts.get('chart')

@@ -100,6 +100,10 @@ public with sharing class ODChart {
       return '';
     }
     String main = safeColor(color);
+    List<String> name = new List<String>();
+    for (Integer i = 0; i < ls.size(); i++) {
+      name.add(ls[i] + ' ' + ODMergeEngine.formatNumber(vs[i], loc));
+    }
     String body = t == 'pie'
       ? pie(ls, vs, main, loc)
       : axes(t, ls, vs, main, loc);
@@ -116,7 +120,9 @@ public with sharing class ODChart {
       WIDTH +
       ' ' +
       HEIGHT +
-      '" font-family="Helvetica, Arial, sans-serif" font-size="11" role="img">',
+      '" font-family="Helvetica, Arial, sans-serif" font-size="11" role="img" aria-label="' +
+      esc(t.capitalize() + ' chart: ' + String.join(name, '; ')) +
+      '">',
       body,
       '</svg>',
       TABLE_HIDDEN
@@ -353,7 +359,17 @@ public with sharing class ODChart {
     for (Integer i = 0; i < values.size(); i++) {
       String fill = i == 0 ? color : PALETTE[Math.mod(i - 1, PALETTE.size())];
       Double share = values[i].doubleValue() / total.doubleValue();
-      if (values.size() == 1) {
+      Double next = angle + share * 2 * Math.PI;
+      String arcStart =
+        num(cx + r * Math.cos(angle)) +
+        ' ' +
+        num(cy + r * Math.sin(angle));
+      String arcEnd =
+        num(cx + r * Math.cos(next)) +
+        ' ' +
+        num(cy + r * Math.sin(next));
+      if (arcStart == arcEnd && share > 0.5) {
+        // All or nearly all of the pie: an arc whose ends meet is not drawn, so a circle.
         out.add(
           '<circle cx="' +
             num(cx) +
@@ -365,17 +381,15 @@ public with sharing class ODChart {
             fill +
             '"/>'
         );
-      } else {
-        Double next = angle + share * 2 * Math.PI;
+      } else if (arcStart != arcEnd) {
+        // A slice too thin to see (its ends meet) is left out of the drawing, not the legend.
         out.add(
           '<path d="M' +
             num(cx) +
             ' ' +
             num(cy) +
             ' L' +
-            num(cx + r * Math.cos(angle)) +
-            ' ' +
-            num(cy + r * Math.sin(angle)) +
+            arcStart +
             ' A' +
             num(r) +
             ' ' +
@@ -383,15 +397,13 @@ public with sharing class ODChart {
             ' 0 ' +
             (share * 2 > 1 ? '1' : '0') +
             ' 1 ' +
-            num(cx + r * Math.cos(next)) +
-            ' ' +
-            num(cy + r * Math.sin(next)) +
+            arcEnd +
             ' Z" fill="' +
             fill +
             '" stroke="#ffffff" stroke-width="1"/>'
         );
-        angle = next;
       }
+      angle = next;
       Integer y = 22 + i * 18;
       String pct = ODMergeEngine.formatNumber(
         Decimal.valueOf(share * 100).setScale(1, System.RoundingMode.HALF_UP),
