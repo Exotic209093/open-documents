@@ -1,0 +1,17 @@
+{
+  "name": "open-documents-cli",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "od: the Open Documents command-line tool. No runtime dependencies.",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "od": "bin/od.mjs"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}
