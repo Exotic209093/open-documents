@@ -1,5 +1,5 @@
 import { LightningElement, wire } from "lwc";
-import { CurrentPageReference } from "lightning/navigation";
+import { CurrentPageReference, NavigationMixin } from "lightning/navigation";
 import { getRecord, getFieldValue } from "lightning/uiRecordApi";
 import BODY_FIELD from "@salesforce/schema/Document_Template_Version__c.Body_Html__c";
 import CSS_FIELD from "@salesforce/schema/Document_Template_Version__c.Css__c";
@@ -20,7 +20,8 @@ import {
   normalizeFormat,
   now,
   pick,
-  reduceError
+  reduceError,
+  templateStudioPageRef
 } from "c/odUtils";
 
 export const AUTOSAVE_MS = 1500;
@@ -237,7 +238,9 @@ export function fieldWarningPrompt(list) {
   ].join("\n");
 }
 
-export default class OdTemplateStudio extends LightningElement {
+export default class OdTemplateStudio extends NavigationMixin(
+  LightningElement
+) {
   templateId;
   template;
   versions = [];
@@ -282,11 +285,22 @@ export default class OdTemplateStudio extends LightningElement {
   _versionCache = new Map();
   _panelSeq = 0;
 
+  /** The current page reference; without one (outside a Lightning page) selecting opens directly. */
+  _pageRef;
+  /** The template the last select or close asked for (null: none), so a repeated page reference is ignored. */
+  _routeId = null;
+
   @wire(CurrentPageReference)
   wiredPageRef(ref) {
-    const id = ref && ref.state && ref.state.c__templateId;
-    if (id && id !== this.templateId) {
+    this._pageRef = ref;
+    const id = (ref && ref.state && ref.state.c__templateId) || null;
+    if (id === this._routeId) {
+      return;
+    }
+    if (id) {
       this.selectTemplate(id);
+    } else {
+      this.closeTemplate();
     }
   }
 
@@ -331,20 +345,36 @@ export default class OdTemplateStudio extends LightningElement {
 
   // ---------- loading ----------
 
+  /**
+   * Opens the chosen template through the URL (c__templateId), so Back, Forward, reload and
+   * copied links work; wiredPageRef then loads it. Outside a Lightning page it opens directly.
+   */
   handleTemplateSelect(event) {
-    this.selectTemplate(event.detail.id);
+    const id = event.detail.id;
+    if (!id || id === this._routeId) {
+      return;
+    }
+    if (!this._pageRef) {
+      this.selectTemplate(id);
+      return;
+    }
+    this[NavigationMixin.Navigate](templateStudioPageRef(id));
   }
 
   async selectTemplate(id) {
     if (!id) {
       return;
     }
+    this._routeId = id;
+    const seq = ++this._loadSeq;
     if (this.saveState === "dirty" || this.saveState === "saving") {
       await this.saveNow();
+      if (seq !== this._loadSeq) {
+        return;
+      }
     }
     clearTimeout(this._saveTimer);
     clearTimeout(this._validateTimer);
-    const seq = ++this._loadSeq;
     this.templateId = id;
     this.loadingTemplate = true;
     this.loadError = null;
@@ -366,6 +396,45 @@ export default class OdTemplateStudio extends LightningElement {
         this.loadingTemplate = false;
       }
     }
+  }
+
+  /** Back to the template list (the URL lost c__templateId), saving pending edits first. */
+  async closeTemplate() {
+    this._routeId = null;
+    const seq = ++this._loadSeq;
+    if (this.saveState === "dirty" || this.saveState === "saving") {
+      await this.saveNow();
+      if (seq !== this._loadSeq) {
+        return;
+      }
+    }
+    clearTimeout(this._saveTimer);
+    clearTimeout(this._validateTimer);
+    this._validateSeq++;
+    this._panelSeq++;
+    this.templateId = null;
+    this.template = null;
+    this.loadingTemplate = false;
+    this.loadError = null;
+    this.draftId = null;
+    this.draftVersionNumber = null;
+    this.draftStamp = null;
+    this.conflict = null;
+    this.versionPanel = null;
+    this._versionCache = new Map();
+    this.versions = [];
+    this.bodyHtml = "";
+    this.css = "";
+    this.baseVersionId = null;
+    this.baseVersionNumber = null;
+    this.baseLoaded = false;
+    this.saveState = "idle";
+    this.savedAt = null;
+    this.saveError = null;
+    this.errors = [];
+    this.validationWarnings = [];
+    this.pageSettings = {};
+    this.leftTab = "templates";
   }
 
   applyDetail(detail, id) {
