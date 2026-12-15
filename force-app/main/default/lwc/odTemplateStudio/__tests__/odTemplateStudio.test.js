@@ -1968,6 +1968,29 @@ describe("c-od-template-studio", () => {
       expect(saveThumbnail).toHaveBeenCalledTimes(1);
     });
 
+    it("takes the thumbnail again when the author picks a preview record", async () => {
+      getTemplate.mockResolvedValue(withThumbnail);
+      const el = await mountOpen();
+      await drain(20);
+      expect(saveThumbnail).not.toHaveBeenCalled();
+      const preview = $(el, "c-od-studio-preview");
+      preview.dispatchEvent(
+        new CustomEvent("rendered", { detail: { picked: false } })
+      );
+      await drain(20);
+      expect(saveThumbnail).not.toHaveBeenCalled();
+
+      preview.dispatchEvent(
+        new CustomEvent("rendered", { detail: { picked: true } })
+      );
+      await drain(20);
+      expect(saveThumbnail).toHaveBeenCalledTimes(1);
+      expect(saveThumbnail).toHaveBeenCalledWith({
+        templateId: TEMPLATE_ID,
+        base64Png: "VEhVTUI="
+      });
+    });
+
     it("tries once and stays quiet when saving fails", async () => {
       const toast = jest.fn();
       saveThumbnail.mockRejectedValue({ body: { message: "Too large" } });
@@ -1996,7 +2019,9 @@ describe("c-od-template-studio", () => {
       });
       const el = await mountOpen();
       await drain(20);
-      $(el, "c-od-studio-preview").dispatchEvent(new CustomEvent("rendered"));
+      $(el, "c-od-studio-preview").dispatchEvent(
+        new CustomEvent("rendered", { detail: { picked: true } })
+      );
       await drain(20);
       expect(pageThumbnail).not.toHaveBeenCalled();
       expect(saveThumbnail).not.toHaveBeenCalled();
