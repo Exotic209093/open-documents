@@ -143,34 +143,113 @@ describe("c-od-setup-wizard", () => {
     jest.useRealTimers();
   });
 
-  it("shows each step as done or not done and opens the first unfinished one", async () => {
+  const states = (el, sel) =>
+    Array.from($$(el, `${sel} lightning-vertical-navigation-item-icon`)).map(
+      (i) => `${i.name}:${i.dataset.state}`
+    );
+
+  it("counts only the required steps and opens the first unfinished one", async () => {
     const el = await mount();
-    const items = $$(el, "lightning-vertical-navigation-item-icon");
-    expect(Array.from(items).map((i) => i.dataset.state)).toEqual([
-      "todo",
-      "todo",
-      "done",
-      "todo",
-      "done",
-      "manual",
-      "todo"
+    expect(states(el, ".od-nav-required")).toEqual([
+      "permissions:todo",
+      "templates:todo",
+      "action:manual",
+      "maintenance:todo"
     ]);
-    expect(items[2].iconName).toBe("utility:success");
-    expect($(el, ".od-setup-progress").textContent).toBe("2 of 6 done");
+    expect(states(el, ".od-nav-settings")).toEqual([
+      "branding:default",
+      "rendering:default",
+      "email:default"
+    ]);
+    const labels = Array.from(
+      $$(el, "lightning-vertical-navigation-item-icon")
+    ).map((i) => i.label);
+    expect(labels).toEqual([
+      "Permissions",
+      "Templates",
+      "Generate action",
+      "Generation log",
+      "Branding",
+      "Rendering",
+      "Email"
+    ]);
+    expect($(el, ".od-setup-progress").textContent).toBe("3 steps to do");
     expect($(el, ".od-setup-step").dataset.step).toBe("permissions");
     expect($(el, ".od-access-summary").textContent).toBe(
       "1 admin and 0 users have Open Documents access."
     );
   });
 
-  it("collapses when every step is done and expands on request", async () => {
+  it("reads Setup complete and collapses when the required steps are done", async () => {
     getStatus.mockResolvedValue(DONE_STATUS);
     const el = await mount();
-    expect($(el, ".od-setup-progress").textContent).toBe("6 of 6 done");
+    expect($(el, ".od-setup-progress").textContent).toBe("Setup complete");
     expect($(el, "lightning-vertical-navigation")).toBeNull();
     click(el, "lightning-button-icon.od-setup-toggle");
     await settle(1);
     expect($(el, "lightning-vertical-navigation")).not.toBeNull();
+    expect(states(el, ".od-nav-required")).toEqual([
+      "permissions:done",
+      "templates:done",
+      "action:manual",
+      "maintenance:done"
+    ]);
+    // A theme colour and the default rendering and email settings are fine as they are.
+    expect(states(el, ".od-nav-settings")).toEqual([
+      "branding:default",
+      "rendering:default",
+      "email:default"
+    ]);
+    await goTo(el, "action");
+    expect($(el, ".od-step-state").textContent).toBe("Check by hand");
+    expect($(el, ".od-setup-progress").textContent).toBe("Setup complete");
+  });
+
+  it("counts one step left in the singular", async () => {
+    getStatus.mockResolvedValue({
+      ...DONE_STATUS,
+      maintenance: { scheduled: false, nextRun: null, state: null }
+    });
+    const el = await mount();
+    expect($(el, ".od-setup-progress").textContent).toBe("1 step to do");
+    expect($(el, ".od-setup-step").dataset.step).toBe("maintenance");
+  });
+
+  it("shows settings as Default or Customised, never Not done", async () => {
+    getStatus.mockResolvedValue({
+      ...STATUS,
+      emailDeliverability: false,
+      settings: {
+        ...STATUS.settings,
+        brandCompanyName: "Contoso",
+        publishEvents: false,
+        emailAllowedDomains: "example.com"
+      }
+    });
+    const el = await mount();
+    expect(states(el, ".od-nav-settings")).toEqual([
+      "branding:custom",
+      "rendering:custom",
+      "email:custom"
+    ]);
+    expect($(el, ".od-setup-progress").textContent).toBe("3 steps to do");
+    await goTo(el, "rendering");
+    expect($(el, ".od-step-state").textContent).toBe("Customised");
+    expect($(el, ".od-setup-step h3").textContent).toBe("Rendering");
+
+    getStatus.mockResolvedValue({ ...STATUS, emailDeliverability: false });
+    click(el, "lightning-button-icon.od-setup-refresh");
+    await settle();
+    expect(states(el, ".od-nav-settings")).toEqual([
+      "branding:default",
+      "rendering:default",
+      "email:default"
+    ]);
+    for (const name of ["branding", "rendering", "email"]) {
+      // eslint-disable-next-line no-await-in-loop
+      await goTo(el, name);
+      expect($(el, ".od-step-state").textContent).toBe("Default");
+    }
   });
 
   it("explains when the user can't run setup", async () => {
@@ -293,6 +372,9 @@ describe("c-od-setup-wizard", () => {
         "Northwind Traders"
       );
       expect($(el, ".od-brand").textContent).toContain("Salesforce defaults");
+      expect($(el, ".od-brand-intro").textContent).toContain(
+        "through the {{$Brand.*}} tags."
+      );
     });
 
     it("saves overrides and polls the deployment until it succeeds", async () => {
@@ -536,8 +618,8 @@ describe("c-od-setup-wizard", () => {
         }
       });
       const el = await mount();
-      const items = $$(el, "lightning-vertical-navigation-item-icon");
-      expect(items[4].dataset.state).toBe("todo");
+      // Deliverability is explained on the step but never makes it "Not done".
+      expect(states(el, ".od-nav-settings")).toContain("email:custom");
       await goTo(el, "email");
       expect($(el, ".od-email-note").textContent).toContain("deliverability");
       expect($(el, "lightning-input.od-email-from").value).toBe(
