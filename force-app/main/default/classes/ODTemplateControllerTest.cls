@@ -1415,4 +1415,203 @@ private class ODTemplateControllerTest {
       }
     }
   }
+
+  private static Map<Id, ODTemplateController.TemplateRow> rowsById() {
+    Map<Id, ODTemplateController.TemplateRow> m = new Map<Id, ODTemplateController.TemplateRow>();
+    for (
+      ODTemplateController.TemplateRow r : ODTemplateController.listTemplates()
+    ) {
+      m.put(r.id, r);
+    }
+    return m;
+  }
+
+  @IsTest
+  static void listTemplatesReportsDraftStateAndPageShape() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c live = ODTestFactory.template(
+        'Live only',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      Document_Template__c draftOnly = ODTestFactory.draftTemplate(
+        'Draft only',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      Document_Template__c liveAndDraft = ODTestFactory.template(
+        'Live and draft',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODTemplateController.saveDraft(liveAndDraft.Id, '<p>v2</p>', null);
+      Document_Template__c empty = new Document_Template__c(
+        Name = 'No versions',
+        Root_Object__c = 'Contact',
+        Output_Format__c = 'DOCX',
+        Page_Size__c = 'Letter',
+        Orientation__c = 'Landscape'
+      );
+      insert empty;
+
+      Map<Id, ODTemplateController.TemplateRow> rows = rowsById();
+
+      ODTemplateController.TemplateRow r = rows.get(live.Id);
+      Assert.isFalse(r.hasDraft, 'only a live version');
+      Assert.isNull(r.draftVersionNumber);
+      Assert.areEqual(1, r.activeVersionNumber);
+      Assert.areEqual('PDF', r.outputFormat);
+      Assert.areEqual('A4', r.pageSize);
+      Assert.areEqual('Portrait', r.orientation);
+
+      r = rows.get(draftOnly.Id);
+      Assert.isTrue(r.hasDraft, 'only a draft');
+      Assert.areEqual(1, r.draftVersionNumber);
+      Assert.isNull(r.activeVersionNumber);
+
+      r = rows.get(liveAndDraft.Id);
+      Assert.isTrue(r.hasDraft, 'a draft on top of the live version');
+      Assert.areEqual(2, r.draftVersionNumber);
+      Assert.areEqual(1, r.activeVersionNumber);
+
+      r = rows.get(empty.Id);
+      Assert.isFalse(r.hasDraft, 'no versions');
+      Assert.isNull(r.draftVersionNumber);
+      Assert.isNull(r.activeVersionNumber);
+      Assert.areEqual(r.lastModified, r.lastEdited);
+      Assert.areEqual('DOCX', r.outputFormat);
+      Assert.areEqual('Letter', r.pageSize);
+      Assert.areEqual('Landscape', r.orientation);
+    }
+  }
+
+  @IsTest
+  static void listTemplatesLastEditedFollowsTheDraftSave() {
+    User author = ODTestFactory.adminUser();
+    User editor = ODTestFactory.sysAdminUser();
+    Document_Template__c t;
+    System.runAs(author) {
+      t = ODTestFactory.template('Quote', 'Account', '<p>{{Name}}</p>');
+    }
+    Id draftId;
+    System.runAs(editor) {
+      draftId = ODTemplateController.saveDraft(t.Id, '<p>v2</p>', null);
+    }
+    String editorName = [SELECT Name FROM User WHERE Id = :editor.Id].Name;
+    Document_Template_Version__c draft = [
+      SELECT LastModifiedDate
+      FROM Document_Template_Version__c
+      WHERE Id = :draftId
+    ];
+    Document_Template__c saved = [
+      SELECT LastModifiedDate, LastModifiedById
+      FROM Document_Template__c
+      WHERE Id = :t.Id
+    ];
+    Assert.areEqual(
+      author.Id,
+      saved.LastModifiedById,
+      'a draft save leaves the template record alone'
+    );
+    System.runAs(author) {
+      ODTemplateController.TemplateRow r = rowsById().get(t.Id);
+      Assert.areEqual(saved.LastModifiedDate, r.lastModified);
+      Assert.areEqual(draft.LastModifiedDate, r.lastEdited);
+      Assert.areEqual(editorName, r.lastEditedByName);
+      Assert.isTrue(r.hasDraft);
+      Assert.areEqual(2, r.draftVersionNumber);
+    }
+  }
+
+  @IsTest
+  static void listTemplatesUsesOneQueryFor200Templates() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Document_Template__c> ts = new List<Document_Template__c>();
+      for (Integer i = 0; i < 200; i++) {
+        ts.add(
+          new Document_Template__c(
+            Name = 'Bulk ' + String.valueOf(i).leftPad(3, '0'),
+            Root_Object__c = 'Account'
+          )
+        );
+      }
+      insert ts;
+      List<Document_Template_Version__c> vs = new List<Document_Template_Version__c>();
+      for (Document_Template__c t : ts) {
+        for (Integer n = 1; n <= 2; n++) {
+          vs.add(
+            new Document_Template_Version__c(
+              Template__c = t.Id,
+              Version_Number__c = n,
+              Status__c = n == 1 ? 'Published' : 'Draft',
+              Body_Html__c = '<p>{{Name}}</p>'
+            )
+          );
+        }
+      }
+      insert vs;
+
+      Test.startTest();
+      Integer before = Limits.getQueries();
+      List<ODTemplateController.TemplateRow> rows = ODTemplateController.listTemplates();
+      Assert.areEqual(1, Limits.getQueries() - before, 'one query round');
+      Test.stopTest();
+
+      Assert.areEqual(200, rows.size());
+      for (ODTemplateController.TemplateRow r : rows) {
+        Assert.isTrue(r.hasDraft, r.name);
+        Assert.areEqual(2, r.draftVersionNumber, r.name);
+      }
+    }
+  }
+
+  @IsTest
+  static void listTemplatesLeavesOutFieldsTheUserCannotRead() {
+    Document_Template__c t;
+    System.runAs(ODTestFactory.adminUser()) {
+      t = ODTestFactory.template('Quote', 'Account', '<p>{{Name}}</p>');
+      t.Description__c = 'Private notes';
+      t.Output_Format__c = 'DOCX';
+      update t;
+      ODTemplateController.saveDraft(t.Id, '<p>v2</p>', null);
+    }
+    // Read on templates and their names only: no template fields, no versions.
+    User reader = ODTestFactory.user(new List<String>(), null, null);
+    System.runAs(new User(Id = UserInfo.getUserId())) {
+      PermissionSet ps = new PermissionSet(
+        Name = 'OD_Test_Template_Name_Only',
+        Label = 'OD Test Template Name Only'
+      );
+      insert ps;
+      insert new ObjectPermissions(
+        ParentId = ps.Id,
+        SobjectType = 'Document_Template__c',
+        PermissionsRead = true
+      );
+      insert new FieldPermissions(
+        ParentId = ps.Id,
+        SobjectType = 'Document_Template__c',
+        Field = 'Document_Template__c.Page_Size__c',
+        PermissionsRead = true
+      );
+      insert new PermissionSetAssignment(
+        AssigneeId = reader.Id,
+        PermissionSetId = ps.Id
+      );
+    }
+    System.runAs(reader) {
+      ODTemplateController.TemplateRow r = rowsById().get(t.Id);
+      Assert.isNotNull(r, 'the template is listed');
+      Assert.areEqual('Quote', r.name);
+      Assert.areEqual('A4', r.pageSize, 'a readable field is returned');
+      Assert.isNull(r.description);
+      Assert.isNull(r.outputFormat);
+      Assert.isNull(r.orientation);
+      Assert.isNull(r.rootObject);
+      Assert.isNull(r.activeVersionNumber);
+      Assert.isFalse(r.hasDraft, 'versions are not readable');
+      Assert.isNull(r.draftVersionNumber);
+      Assert.areEqual(r.lastModified, r.lastEdited);
+    }
+  }
 }

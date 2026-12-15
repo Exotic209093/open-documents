@@ -358,7 +358,11 @@ Visual mode (`odStudioVisualEditor`, `visualHtml.js` `toVisualFragment`) sanitis
 
 Shapes (all `@AuraEnabled` fields):
 
-- `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, requiredPermission`
+- `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, requiredPermission, hasDraft, draftVersionNumber, lastEdited, lastEditedByName, outputFormat, pageSize, orientation`
+  - `lastModified` is the template record's `LastModifiedDate`. `lastEdited` is the later of that and the latest version's `LastModifiedDate` (a draft save moves it), and `lastEditedByName` is who made that edit.
+  - `hasDraft` is true when the latest version (highest `Version_Number__c`) is a Draft, as in `saveDraft`; `draftVersionNumber` is its number, otherwise null.
+  - `outputFormat` is `PDF` or `DOCX`; `pageSize` and `orientation` are the stored values.
+  - One query in user mode (the latest version comes from a subquery). Fields the user can't read are left out of it: the matching properties are null, and without read access to the version `Status__c` and `Version_Number__c`, `hasDraft` is false and `lastEdited` is the template's own.
 - `TemplateDetail`: `template` (all `Document_Template__c` fields above, as a map or inner class, plus `locked`, `requiredPermission`, `canEdit` and `canManageLocked`; see Template access control), `draft` (`id, versionNumber, bodyHtml, css, stamp, lastModifiedByName`; when there is no Draft version, the latest version's `bodyHtml`, `css`, `stamp` and `lastModifiedByName` with `id` null, so the editor always opens on the current content; null only for a template with no versions), `versions` (list of `id, versionNumber, status, publishedDate`)
 - `DraftSaveResult`: `id, versionNumber, stamp` (the saved Draft version and its new `SystemModstamp`, to send as the next `expectedStamp`)
 - `VersionDetail`: `id, versionNumber, status, bodyHtml, css, publishedDate, lastModifiedByName`

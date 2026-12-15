@@ -61,6 +61,22 @@ public with sharing class ODTemplateController {
     public Boolean locked;
     @AuraEnabled
     public String requiredPermission;
+    /** The latest version (highest Version_Number__c) is a Draft. */
+    @AuraEnabled
+    public Boolean hasDraft;
+    @AuraEnabled
+    public Integer draftVersionNumber;
+    /** The later of the template's and its latest version's LastModifiedDate. */
+    @AuraEnabled
+    public Datetime lastEdited;
+    @AuraEnabled
+    public String lastEditedByName;
+    @AuraEnabled
+    public String outputFormat;
+    @AuraEnabled
+    public String pageSize;
+    @AuraEnabled
+    public String orientation;
   }
 
   public class TemplateInfo {
@@ -223,38 +239,120 @@ public with sharing class ODTemplateController {
 
   // ------------------------------------------------------------------ templates
 
+  /** Document_Template__c fields of a TemplateRow that can be left out when the user can't read them. */
+  private static final List<Schema.SObjectField> TEMPLATE_ROW_FIELDS = new List<Schema.SObjectField>{
+    Document_Template__c.Root_Object__c,
+    Document_Template__c.Description__c,
+    Document_Template__c.Active__c,
+    Document_Template__c.Active_Version__c,
+    Document_Template__c.Locked__c,
+    Document_Template__c.Required_Permission__c,
+    Document_Template__c.Output_Format__c,
+    Document_Template__c.Page_Size__c,
+    Document_Template__c.Orientation__c
+  };
+
+  /**
+   * Every template the user can read, by name, in one query in user mode: the latest version
+   * (highest Version_Number__c, as saveDraft picks it) comes from a subquery. Fields the user
+   * can't read are left out of the query and their properties stay null.
+   */
   @AuraEnabled
   public static List<TemplateRow> listTemplates() {
     try {
+      Set<Schema.SObjectField> readable = new Set<Schema.SObjectField>();
+      List<String> fields = new List<String>{
+        'Id',
+        'Name',
+        'LastModifiedDate',
+        'LastModifiedBy.Name'
+      };
+      for (Schema.SObjectField f : TEMPLATE_ROW_FIELDS) {
+        Schema.DescribeFieldResult d = f.getDescribe();
+        if (d.isAccessible()) {
+          readable.add(f);
+          fields.add(d.getName());
+        }
+      }
+      Boolean versions =
+        Schema.SObjectType.Document_Template_Version__c.isAccessible() &&
+        Schema.SObjectType.Document_Template_Version__c.fields.Version_Number__c.isAccessible() &&
+        Schema.SObjectType.Document_Template_Version__c.fields.Status__c.isAccessible();
+      Boolean activeNumber =
+        versions && readable.contains(Document_Template__c.Active_Version__c);
+      if (activeNumber) {
+        fields.add('Active_Version__r.Version_Number__c');
+      }
+      if (versions) {
+        fields.add(
+          '(SELECT Version_Number__c, Status__c, LastModifiedDate, LastModifiedBy.Name' +
+          ' FROM Versions__r ORDER BY Version_Number__c DESC LIMIT 1)'
+        );
+      }
+      String soql =
+        'SELECT ' +
+        String.join(fields, ', ') +
+        ' FROM Document_Template__c ORDER BY Name LIMIT 2000';
       List<TemplateRow> out = new List<TemplateRow>();
-      for (Document_Template__c t : [
-        SELECT
-          Id,
-          Name,
-          Root_Object__c,
-          Description__c,
-          Active__c,
-          Active_Version__r.Version_Number__c,
-          LastModifiedDate,
-          Locked__c,
-          Required_Permission__c
-        FROM Document_Template__c
-        WITH USER_MODE
-        ORDER BY Name
-        LIMIT 2000
-      ]) {
+      for (
+        Document_Template__c t : (List<Document_Template__c>) Database.query(
+          soql,
+          AccessLevel.USER_MODE
+        )
+      ) {
         TemplateRow r = new TemplateRow();
         r.id = t.Id;
         r.name = t.Name;
-        r.rootObject = t.Root_Object__c;
-        r.description = t.Description__c;
-        r.active = t.Active__c;
-        r.activeVersionNumber = t.Active_Version__r
-          ?.Version_Number__c
-          ?.intValue();
         r.lastModified = t.LastModifiedDate;
-        r.locked = t.Locked__c == true;
-        r.requiredPermission = t.Required_Permission__c;
+        r.lastEdited = t.LastModifiedDate;
+        r.lastEditedByName = t.LastModifiedBy?.Name;
+        r.rootObject = readable.contains(Document_Template__c.Root_Object__c)
+          ? t.Root_Object__c
+          : null;
+        r.description = readable.contains(Document_Template__c.Description__c)
+          ? t.Description__c
+          : null;
+        r.active = readable.contains(Document_Template__c.Active__c)
+          ? t.Active__c
+          : null;
+        r.locked =
+          readable.contains(Document_Template__c.Locked__c) &&
+          t.Locked__c == true;
+        r.requiredPermission = readable.contains(
+            Document_Template__c.Required_Permission__c
+          )
+          ? t.Required_Permission__c
+          : null;
+        r.outputFormat = readable.contains(
+            Document_Template__c.Output_Format__c
+          )
+          ? ODMergeService.normaliseFormat(t.Output_Format__c)
+          : null;
+        r.pageSize = readable.contains(Document_Template__c.Page_Size__c)
+          ? t.Page_Size__c
+          : null;
+        r.orientation = readable.contains(Document_Template__c.Orientation__c)
+          ? t.Orientation__c
+          : null;
+        r.hasDraft = false;
+        if (activeNumber) {
+          r.activeVersionNumber = t.Active_Version__r
+            ?.Version_Number__c
+            ?.intValue();
+        }
+        if (versions) {
+          for (Document_Template_Version__c v : t.Versions__r) {
+            r.hasDraft = v.Status__c == 'Draft';
+            r.draftVersionNumber = r.hasDraft
+              ? v.Version_Number__c?.intValue()
+              : null;
+            // Publishing updates the version and the template together; the version wins a tie.
+            if (v.LastModifiedDate >= r.lastEdited) {
+              r.lastEdited = v.LastModifiedDate;
+              r.lastEditedByName = v.LastModifiedBy?.Name;
+            }
+          }
+        }
         out.add(r);
       }
       return out;
