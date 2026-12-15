@@ -33,7 +33,8 @@ public with sharing class ODNativeCompat {
     @AuraEnabled
     public Integer count;
 
-    private Integer offset = 0;
+    /** Source position for sorting; transient so JSON.serialize leaves it out. */
+    private transient Integer offset = 0;
 
     public Warning(
       String feature,
