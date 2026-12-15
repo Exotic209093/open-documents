@@ -1289,46 +1289,65 @@ public with sharing class ODTemplateController {
   @AuraEnabled(cacheable=true)
   public static List<FieldNode> describeFields(String objectApiName) {
     try {
-      if (String.isBlank(objectApiName)) {
-        throw new ODException('Choose an object.');
-      }
-      List<String> segs = objectApiName.trim().split('\\.');
-      ODQueryPlanner.ObjectInfo cur = ODQueryPlanner.info(segs[0]);
-      if (cur == null || !cur.describe.isAccessible()) {
-        throw new ODException(
-          'Object "' + segs[0] + '" does not exist or you can\'t read it.'
-        );
-      }
-      String prefix = '';
-      for (Integer i = 1; i < segs.size(); i++) {
-        String s = segs[i];
-        Schema.DescribeFieldResult rel = cur.parentRel(s);
-        if (rel != null) {
-          prefix += rel.getRelationshipName() + '.';
-          List<Schema.SObjectType> refs = rel.getReferenceTo();
-          cur = ODQueryPlanner.info(
-            refs.size() == 1 && !rel.isNamePointing()
-              ? String.valueOf(refs[0])
-              : 'Name'
-          );
-        } else {
-          Schema.ChildRelationship cr = cur.childRel(s);
-          if (cr == null) {
-            throw new ODException(
-              '"' + s + '" is not a relationship on ' + cur.name + '.'
-            );
-          }
-          prefix = '';
-          cur = ODQueryPlanner.info(String.valueOf(cr.getChildSObject()));
-        }
-        if (cur == null) {
-          throw new ODException('The related object is not available.');
-        }
-      }
-      return describeNodes(cur, prefix);
+      DescribeTarget t = describeTarget(objectApiName);
+      return describeNodes(t.info, t.prefix);
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
+  }
+
+  /** Where a describeFields path ends: the object, and the merge-path prefix its lookups add. */
+  public class DescribeTarget {
+    public ODQueryPlanner.ObjectInfo info;
+    public String prefix;
+  }
+
+  /**
+   * Walks a describeFields path (Opportunity, Opportunity.Account,
+   * Opportunity.OpportunityLineItems). Throws ODException when the path is blank, the root object
+   * does not exist or can't be read, or a segment is not a relationship. Shared with ODDescribeRest.
+   */
+  public static DescribeTarget describeTarget(String objectApiName) {
+    if (String.isBlank(objectApiName)) {
+      throw new ODException('Choose an object.');
+    }
+    List<String> segs = objectApiName.trim().split('\\.');
+    ODQueryPlanner.ObjectInfo cur = ODQueryPlanner.info(segs[0]);
+    if (cur == null || !cur.describe.isAccessible()) {
+      throw new ODException(
+        'Object "' + segs[0] + '" does not exist or you can\'t read it.'
+      );
+    }
+    String prefix = '';
+    for (Integer i = 1; i < segs.size(); i++) {
+      String s = segs[i];
+      Schema.DescribeFieldResult rel = cur.parentRel(s);
+      if (rel != null) {
+        prefix += rel.getRelationshipName() + '.';
+        List<Schema.SObjectType> refs = rel.getReferenceTo();
+        cur = ODQueryPlanner.info(
+          refs.size() == 1 && !rel.isNamePointing()
+            ? String.valueOf(refs[0])
+            : 'Name'
+        );
+      } else {
+        Schema.ChildRelationship cr = cur.childRel(s);
+        if (cr == null) {
+          throw new ODException(
+            '"' + s + '" is not a relationship on ' + cur.name + '.'
+          );
+        }
+        prefix = '';
+        cur = ODQueryPlanner.info(String.valueOf(cr.getChildSObject()));
+      }
+      if (cur == null) {
+        throw new ODException('The related object is not available.');
+      }
+    }
+    DescribeTarget t = new DescribeTarget();
+    t.info = cur;
+    t.prefix = prefix;
+    return t;
   }
 
   private static List<FieldNode> describeNodes(
