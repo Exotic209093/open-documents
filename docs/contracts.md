@@ -485,6 +485,15 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 
 The module also turns off transitions under `prefers-reduced-motion: reduce`. That rule is scoped to the component whose stylesheet imports the module and does not reach child components, so every Studio component imports `c/odStudioStyles` itself. Compare view line numbers use `--od-ink`, because in SLDS 1 `--od-ink-weak` is below 4.5:1 on `--od-desk` and on the added and deleted row tints.
 
+### Template Studio URL state
+
+The open template lives in the page reference, so Back, Forward, reload and copied links work.
+
+- `c__templateId` (state on the `OD_Template_Studio` tab, `standard__navItemPage`): the template that is open. `odUtils.templateStudioPageRef(templateId)` builds the reference; without an Id it opens the template list.
+- Choosing a template in the list navigates to the tab with `c__templateId`; the page reference, not the click, loads it. A page reference naming the template already open is ignored.
+- A page reference without `c__templateId` closes the open template and shows the list. Opening another template or closing one first saves pending edits. If they cannot be saved (error or conflict), the template stays open and the Studio navigates back to its `c__templateId` (replacing the history entry).
+- Only page references for the page the Studio sits on (same `type` and `attributes.apiName` as the first one it received) open or close a template.
+
 ### Screen flow component
 
 `odGenerateDocumentFlow` (label **Generate Document** in Flow Builder) renders `odGenerateDocument` with `variant="flow"`, so a screen flow keeps the in-browser engine, the native fallback and the [timing markup](#timing-markup-benchmark-contract) unchanged.

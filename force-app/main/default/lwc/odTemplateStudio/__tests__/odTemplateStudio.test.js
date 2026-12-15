@@ -23,6 +23,29 @@ import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx
 import saveTemplateImage from "@salesforce/apex/ODTemplateController.saveTemplateImage";
 import { loadEngine, renderPngPages, engineInfo } from "c/odDocify";
 
+const mockNavigate = jest.fn();
+jest.mock("lightning/navigation", () => {
+  const {
+    createTestWireAdapter
+  } = require("@salesforce/wire-service-jest-util");
+  const Navigate = Symbol("Navigate");
+  const GenerateUrl = Symbol("GenerateUrl");
+  const NavigationMixin = (Base) =>
+    class extends Base {
+      [Navigate](pageReference, replace) {
+        mockNavigate(pageReference, replace);
+      }
+      [GenerateUrl]() {
+        return Promise.resolve("/generated");
+      }
+    };
+  NavigationMixin.Navigate = Navigate;
+  NavigationMixin.GenerateUrl = GenerateUrl;
+  return {
+    NavigationMixin,
+    CurrentPageReference: createTestWireAdapter(jest.fn())
+  };
+});
 jest.mock(
   "c/odDocify",
   () => ({
@@ -757,6 +780,194 @@ describe("c-od-template-studio", () => {
       bodyHtml: "<p>Published body</p>",
       css: "h1 { margin: 0 }",
       templateId: TEMPLATE_ID
+    });
+  });
+
+  describe("template in the URL", () => {
+    const STUDIO = {
+      type: "standard__navItemPage",
+      attributes: { apiName: "OD_Template_Studio" }
+    };
+    const OTHER_ID = "a00000000000002AAA";
+    function at(id) {
+      return id ? { ...STUDIO, state: { c__templateId: id } } : STUDIO;
+    }
+
+    it("navigates to c__templateId when a template is chosen", async () => {
+      const el = createElement("c-od-template-studio", {
+        is: OdTemplateStudio
+      });
+      document.body.appendChild(el);
+      CurrentPageReference.emit(at(null));
+      await drain();
+      $(el, "c-od-studio-template-list").dispatchEvent(
+        new CustomEvent("select", { detail: { id: TEMPLATE_ID } })
+      );
+      await drain();
+      expect(mockNavigate).toHaveBeenCalledWith(at(TEMPLATE_ID), undefined);
+      // The page reference, not the click, opens it.
+      expect(getTemplate).not.toHaveBeenCalled();
+      CurrentPageReference.emit(at(TEMPLATE_ID));
+      await drain(20);
+      expect(getTemplate).toHaveBeenCalledWith({ templateId: TEMPLATE_ID });
+      expect($(el, ".od-title").textContent).toContain("Quote");
+    });
+
+    it("does not navigate to the template that is already open", async () => {
+      const el = await mountOpen();
+      $(el, "c-od-studio-template-list").dispatchEvent(
+        new CustomEvent("select", { detail: { id: TEMPLATE_ID } })
+      );
+      await drain();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it("loads the template a new page reference names and ignores a repeat", async () => {
+      const el = await mountOpen();
+      CurrentPageReference.emit(at(TEMPLATE_ID));
+      await drain(20);
+      expect(getTemplate).toHaveBeenCalledTimes(1);
+      getTemplate.mockResolvedValue({
+        ...DETAIL,
+        template: { ...DETAIL.template, Id: OTHER_ID, Name: "Invoice" }
+      });
+      CurrentPageReference.emit(at(OTHER_ID));
+      await drain(20);
+      expect(getTemplate).toHaveBeenLastCalledWith({ templateId: OTHER_ID });
+      expect($(el, ".od-title").textContent).toContain("Invoice");
+    });
+
+    it("closes the template when c__templateId goes away", async () => {
+      const el = await mountOpen();
+      CurrentPageReference.emit(at(null));
+      await drain(20);
+      expect($(el, ".od-placeholder")).not.toBeNull();
+      expect($(el, ".od-title")).toBeNull();
+      expect($(el, "c-od-studio-template-list").selectedId).toBeNull();
+      // Forward opens it again.
+      CurrentPageReference.emit(at(TEMPLATE_ID));
+      await drain(20);
+      expect(getTemplate).toHaveBeenCalledTimes(2);
+      expect($(el, ".od-title").textContent).toContain("Quote");
+    });
+
+    it("saves pending edits before closing", async () => {
+      const el = await mountOpen();
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>Unsaved</p>")
+      );
+      await drain();
+      CurrentPageReference.emit(at(null));
+      await drain(20);
+      expect(saveDraft).toHaveBeenCalledWith(
+        expect.objectContaining({
+          templateId: TEMPLATE_ID,
+          bodyHtml: "<p>Unsaved</p>"
+        })
+      );
+      expect($(el, ".od-placeholder")).not.toBeNull();
+    });
+
+    it("saves pending edits before opening another template", async () => {
+      const el = await mountOpen();
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>Unsaved</p>")
+      );
+      await drain();
+      CurrentPageReference.emit(at(OTHER_ID));
+      await drain(20);
+      expect(saveDraft).toHaveBeenCalledWith(
+        expect.objectContaining({
+          templateId: TEMPLATE_ID,
+          bodyHtml: "<p>Unsaved</p>"
+        })
+      );
+      expect(getTemplate).toHaveBeenLastCalledWith({ templateId: OTHER_ID });
+    });
+
+    it("closes cleanly when the first save of a template without a draft refreshes late", async () => {
+      getTemplate.mockResolvedValue({ ...DETAIL, draft: null });
+      const el = await mountOpen();
+      let answer;
+      getTemplate.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+      );
+      saveDraft.mockResolvedValue({ id: DETAIL.draft.id, stamp: STAMP });
+      $(el, "c-od-studio-code-editor").dispatchEvent(editEvent("<p>New</p>"));
+      await drain();
+      CurrentPageReference.emit(at(null));
+      await drain(20);
+      expect(saveDraft).toHaveBeenCalledTimes(1);
+      answer(DETAIL);
+      await drain(20);
+      expect($(el, ".od-placeholder")).not.toBeNull();
+      expect($(el, ".od-title")).toBeNull();
+    });
+
+    it("drops an earlier navigation still waiting on its save", async () => {
+      const el = await mountOpen();
+      let finish;
+      saveDraft.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>Unsaved</p>")
+      );
+      await drain();
+      CurrentPageReference.emit(at(OTHER_ID));
+      await drain();
+      CurrentPageReference.emit(at(null));
+      await drain();
+      finish({ id: DETAIL.draft.id, stamp: STAMP });
+      await drain(20);
+      expect(getTemplate).not.toHaveBeenCalledWith({ templateId: OTHER_ID });
+      expect($(el, ".od-placeholder")).not.toBeNull();
+    });
+
+    it("keeps the template open when its edits cannot be saved", async () => {
+      const el = await mountOpen();
+      saveDraft.mockRejectedValue({ body: { message: "Offline" } });
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>Unsaved</p>")
+      );
+      await drain();
+      CurrentPageReference.emit(at(null));
+      await drain(20);
+      expect(mockNavigate).toHaveBeenCalledWith(at(TEMPLATE_ID), true);
+      expect($(el, ".od-title").textContent).toContain("Quote");
+      expect($(el, ".od-placeholder")).toBeNull();
+      expect($(el, ".od-retry-save")).not.toBeNull();
+      // The reference it navigated back to does not reload the template.
+      CurrentPageReference.emit(at(TEMPLATE_ID));
+      await drain(20);
+      expect(getTemplate).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores page references for other pages", async () => {
+      const el = await mountOpen();
+      CurrentPageReference.emit({
+        type: "standard__recordPage",
+        attributes: { recordId: "006000000000001AAA", actionName: "view" }
+      });
+      await drain(20);
+      expect($(el, ".od-title").textContent).toContain("Quote");
+    });
+
+    it("retries a failed load when its row is chosen again", async () => {
+      getTemplate.mockRejectedValueOnce({ body: { message: "Busy" } });
+      const el = await mountOpen();
+      expect($(el, ".od-load-error")).not.toBeNull();
+      $(el, "c-od-studio-template-list").dispatchEvent(
+        new CustomEvent("select", { detail: { id: TEMPLATE_ID } })
+      );
+      await drain(20);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(getTemplate).toHaveBeenCalledTimes(2);
+      expect($(el, ".od-title").textContent).toContain("Quote");
     });
   });
 
