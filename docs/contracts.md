@@ -521,6 +521,7 @@ The open template lives in the page reference, so Back, Forward, reload and copi
 - Choosing a template in the list navigates to the tab with `c__templateId`; the page reference, not the click, loads it. A page reference naming the template already open is ignored.
 - A page reference without `c__templateId` closes the open template and shows the list. Opening another template or closing one first saves pending edits. If they cannot be saved (error or conflict), the template stays open and the Studio navigates back to its `c__templateId` (replacing the history entry).
 - Only page references for the page the Studio sits on (same `type` and `attributes.apiName` as the first one it received) open or close a template.
+- The **Open in Template Studio** quick action (`Document_Template__c.OD_Open_In_Studio`, the headless Lightning web component `odOpenInStudio`) opens a template record in the Studio with `templateStudioPageRef(recordId)`. The Document Template layout offers only this action and Delete, so template settings are edited in the Studio.
 
 ### Screen flow component
 
