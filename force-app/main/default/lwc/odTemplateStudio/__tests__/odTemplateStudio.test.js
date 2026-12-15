@@ -21,6 +21,7 @@ import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
 import saveTemplateImage from "@salesforce/apex/ODTemplateController.saveTemplateImage";
 import { loadEngine, renderPngPages, engineInfo } from "c/odDocify";
+import OdStudioNewTemplate from "c/odStudioNewTemplate";
 
 const mockNavigate = jest.fn();
 jest.mock("lightning/navigation", () => {
@@ -71,6 +72,10 @@ jest.mock(
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
+jest.mock("c/odStudioNewTemplate", () => ({
+  __esModule: true,
+  default: { open: jest.fn() }
+}));
 jest.mock("lightning/confirm", () => ({
   __esModule: true,
   default: { open: jest.fn() }
@@ -954,6 +959,65 @@ describe("c-od-template-studio", () => {
       });
       await drain(20);
       expect($(el, ".od-title").textContent).toContain("Quote");
+    });
+
+    it("opens the New template dialog once from c__new with c__object", async () => {
+      let answer;
+      OdStudioNewTemplate.open.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+      );
+      const el = createElement("c-od-template-studio", {
+        is: OdTemplateStudio
+      });
+      document.body.appendChild(el);
+      const link = {
+        ...STUDIO,
+        state: { c__new: "1", c__object: "Opportunity" }
+      };
+      CurrentPageReference.emit(link);
+      await drain();
+      expect(OdStudioNewTemplate.open).toHaveBeenCalledWith(
+        expect.objectContaining({ objectApiName: "Opportunity" })
+      );
+      // The state is cleared, replacing the history entry, so a reload does not reopen it.
+      expect(mockNavigate).toHaveBeenCalledWith(STUDIO, true);
+      CurrentPageReference.emit(link);
+      CurrentPageReference.emit(STUDIO);
+      await drain();
+      expect(OdStudioNewTemplate.open).toHaveBeenCalledTimes(1);
+      expect(getTemplate).not.toHaveBeenCalled();
+
+      answer(TEMPLATE_ID);
+      await drain();
+      expect(mockNavigate).toHaveBeenLastCalledWith(at(TEMPLATE_ID), undefined);
+      expect($(el, ".od-placeholder")).not.toBeNull();
+    });
+
+    it("does nothing more when the dialog from a link is cancelled", async () => {
+      OdStudioNewTemplate.open.mockResolvedValue(undefined);
+      const el = createElement("c-od-template-studio", {
+        is: OdTemplateStudio
+      });
+      document.body.appendChild(el);
+      CurrentPageReference.emit({ ...STUDIO, state: { c__new: "1" } });
+      await drain();
+      expect(OdStudioNewTemplate.open).toHaveBeenCalledWith(
+        expect.objectContaining({ objectApiName: undefined })
+      );
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect($(el, ".od-placeholder")).not.toBeNull();
+    });
+
+    it("opens the template and not the dialog when the link names both", async () => {
+      await mountOpen();
+      CurrentPageReference.emit({
+        ...STUDIO,
+        state: { c__templateId: TEMPLATE_ID, c__new: "1" }
+      });
+      await drain(20);
+      expect(OdStudioNewTemplate.open).not.toHaveBeenCalled();
     });
 
     it("retries a failed load when its row is chosen again", async () => {

@@ -3,7 +3,8 @@ import {
   splitLines,
   MAX_DIFF_CELLS,
   formatRelativeTime,
-  formatDateTime
+  formatDateTime,
+  templateStudioPageRef
 } from "c/odUtils";
 
 const kinds = (rows) =>
@@ -155,6 +156,40 @@ describe("c/odUtils formatRelativeTime", () => {
   it("gives the full date and time for a tooltip", () => {
     expect(formatDateTime("2026-12-15T12:00:00Z")).toMatch(
       /^(Dec 15, 2026|15 Dec 2026), \d/
+    );
+  });
+});
+
+describe("templateStudioPageRef", () => {
+  const TAB = {
+    type: "standard__navItemPage",
+    attributes: { apiName: "OD_Template_Studio" }
+  };
+
+  it("opens the list, a template, or the New template dialog", () => {
+    expect(templateStudioPageRef()).toEqual(TAB);
+    expect(templateStudioPageRef("a00000000000001AAA")).toEqual({
+      ...TAB,
+      state: { c__templateId: "a00000000000001AAA" }
+    });
+    expect(templateStudioPageRef(null, { newTemplate: true })).toEqual({
+      ...TAB,
+      state: { c__new: "1" }
+    });
+    expect(
+      templateStudioPageRef(null, {
+        newTemplate: true,
+        objectApiName: "Opportunity"
+      })
+    ).toEqual({ ...TAB, state: { c__new: "1", c__object: "Opportunity" } });
+  });
+
+  it("prefers the template Id and ignores an object without newTemplate", () => {
+    expect(
+      templateStudioPageRef("a00000000000001AAA", { newTemplate: true })
+    ).toEqual({ ...TAB, state: { c__templateId: "a00000000000001AAA" } });
+    expect(templateStudioPageRef(null, { objectApiName: "Account" })).toEqual(
+      TAB
     );
   });
 });

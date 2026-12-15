@@ -23,9 +23,11 @@ const OBJECT_REQUIRED = "Choose the object the template is for.";
  * The object is chosen with one searchable combobox (SLDS combobox blueprint, ARIA 1.2
  * pattern): typing filters by label or API name, the arrow keys move through the list,
  * Enter picks the highlighted object, and Enter with the list closed creates the template.
+ * `objectApiName` preselects the object once the list has loaded, if the user can choose it.
  */
 export default class OdStudioNewTemplate extends LightningModal {
   @api heading = "New template";
+  @api objectApiName;
 
   objects = [];
   objectsError;
@@ -80,6 +82,7 @@ export default class OdStudioNewTemplate extends LightningModal {
     this.loadingObjects = true;
     try {
       this.objects = (await listObjects()) || [];
+      this.preselect();
     } catch (error) {
       this.objectsError = reduceError(error);
     } finally {
@@ -87,6 +90,17 @@ export default class OdStudioNewTemplate extends LightningModal {
       if (this.open) {
         this.activeIndex = this.matches.length ? 0 : -1;
       }
+    }
+  }
+
+  /** Chooses objectApiName (any case) when it is in the list and nothing is chosen yet. */
+  preselect() {
+    const wanted = String(this.objectApiName || "").toLowerCase();
+    const match =
+      wanted && this.objects.find((o) => o.apiName.toLowerCase() === wanted);
+    if (match && !this.rootObject && !this.query) {
+      this.rootObject = match.apiName;
+      this.query = match.label;
     }
   }
 
