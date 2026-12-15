@@ -237,7 +237,7 @@ Both apply to every way of sending (the panel, the Flow and Agentforce actions, 
 
 ## REST API
 
-External systems can generate documents, check on them and read templates with Apex REST endpoints. They run as the calling user, with that user's sharing and field access, so the integration user needs the **Open Documents User** permission set (and **API Enabled**). Use any OAuth flow that gives you an access token for that user.
+External systems can generate documents, check on them, read templates and list the fields a template can use with Apex REST endpoints. They run as the calling user, with that user's sharing and field access, so the integration user needs the **Open Documents User** permission set (and **API Enabled**). Use any OAuth flow that gives you an access token for that user.
 
 **Namespace.** The paths below are for the unlocked package, which has no namespace. Apex REST puts a managed package's namespace in front of the mapping, so in the managed `opendocs` version they become `/services/apexrest/opendocs/opendocs/v1/generate` and `/services/apexrest/opendocs/opendocs/v1/generations/{id}` until the mapping is changed (see the namespace checklist in `scripts/package/README.md`).
 
@@ -314,6 +314,25 @@ curl "$INSTANCE/services/apexrest/opendocs/v1/templates/Quote" -H "Authorization
 ```
 
 The list returns `[{ "id", "name", "object", "active", "version", "locked" }]` for the templates the user may use (`object` is optional). One template, by Id or name, returns its settings and the HTML and CSS of its draft, or of its latest version when there is no draft, with `versionId`, `versionNumber`, `status` and `stamp`. A template the user can't see, including one whose **Required Permissions** the user lacks, is a 404 `TEMPLATE_NOT_FOUND`. See `docs/contracts.md` for every field.
+
+### Describe: `GET /services/apexrest/opendocs/v1/describe/{path}`
+
+The fields a template can use, in a compact form for scripts and AI agents that write templates. `path` is an object (`Opportunity`) or an object followed by relationships (`Opportunity.Account`, `Opportunity.OpportunityLineItems`).
+
+```sh
+curl "$INSTANCE/services/apexrest/opendocs/v1/describe/Opportunity?q=amount" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "o": "Opportunity",
+  "f": ["Amount:currency"],
+  "r": { "LastAmountChangedHistory": "OpportunityHistory" },
+  "c": {}
+}
+```
+
+`f` lists the fields as `name:type`, `r` the lookups (relationship name to object, so `{{Account.Name}}`), and `c` the child relationships a template can loop over (`{{#each OpportunityLineItems}}`). Fields and objects the user can't read are left out. Add `q` to filter by name, `children=false` to leave out child relationships, and `labels=true` to add labels. An unknown object or relationship is a 404 with `errorCode` `OBJECT_NOT_FOUND`.
 
 ## Generation events
 
