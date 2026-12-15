@@ -729,15 +729,17 @@ public List<ODDocxPackage.Problem> check(); // empty when the file passes
 public static final Integer MAX_ENTRIES = 2000;
 public static final Integer MAX_PART_BYTES = 4 * 1024 * 1024;   // per mergeable part (partNames())
 public static final Integer MAX_TOTAL_BYTES = 20 * 1024 * 1024; // all parts, uncompressed
+public static final Integer MAX_METADATA_BYTES = 256 * 1024;     // [Content_Types].xml and each .rels part, which check() reads
 ```
 
-| `code`           | Severity | When                                                                                                                  | `part`                                         |
-| ---------------- | -------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `MACROS`         | error    | `word/vbaProject.bin`, or a `macroEnabled` content type in `[Content_Types].xml` (`.docm`, `.dotm`)                   | `word/vbaProject.bin` or `[Content_Types].xml` |
-| `TOO_MANY_PARTS` | error    | More than `MAX_ENTRIES` zip entries                                                                                   | null                                           |
-| `PART_TOO_LARGE` | error    | A mergeable part over `MAX_PART_BYTES` uncompressed                                                                   | the part                                       |
-| `TOO_LARGE`      | error    | Over `MAX_TOTAL_BYTES` uncompressed in all                                                                            | null                                           |
-| `EXTERNAL_LINK`  | warning  | A relationship with `TargetMode="External"` that is not a hyperlink (attached template, linked picture); one per part | the part the `.rels` belongs to                |
+| `code`            | Severity | When                                                                                                                                                                                                                                        | `part`                                                                |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `MACROS`          | error    | A VBA project part (`vbaProject.bin` in any folder, any letter case), or a `macroEnabled` or `vbaProject` content type in `[Content_Types].xml` (`.docm`, `.dotm`)                                                                          | the VBA part or `[Content_Types].xml`                                 |
+| `TOO_MANY_PARTS`  | error    | More than `MAX_ENTRIES` zip entries                                                                                                                                                                                                         | null                                                                  |
+| `PART_TOO_LARGE`  | error    | A mergeable part over `MAX_PART_BYTES` uncompressed, or `[Content_Types].xml` or a `.rels` part over `MAX_METADATA_BYTES` (the check must read these, so it refuses one it will not read)                                                   | the part                                                              |
+| `TOO_LARGE`       | error    | Over `MAX_TOTAL_BYTES` uncompressed in all                                                                                                                                                                                                  | null                                                                  |
+| `UNREADABLE_PART` | error    | A `.rels` part that is not well-formed XML or declares a DOCTYPE                                                                                                                                                                            | the part                                                              |
+| `EXTERNAL_LINK`   | warning  | A relationship with `TargetMode="External"` that is not a hyperlink (attached template, linked picture; `unknown` when it has no `Type`); one per part. `.rels` parts are parsed as XML, so prefixes, line breaks and spacing do not matter | the part the `.rels` belongs to (`_rels/.rels` for the package's own) |
 
 Upload and publish of a Word template refuse a file with any `error` (#158).
 

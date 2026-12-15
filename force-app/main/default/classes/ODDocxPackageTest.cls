@@ -258,6 +258,22 @@ private class ODDocxPackageTest {
   }
 
   @IsTest
+  static void checkAcceptsExactlyTheEntryLimit() {
+    System.runAs(ODTestFactory.adminUser()) {
+      // The real limit is tested above; lowered here so the boundary costs one small zip each side.
+      Map<String, Blob> parts = sampleParts();
+      ODDocxPackage.maxEntries = parts.size();
+      Assert.areEqual(new List<String>(), codes(check(parts)));
+
+      parts.put('word/media/extra.bin', Blob.valueOf(''));
+      Assert.areEqual(
+        new List<String>{ 'error:TOO_MANY_PARTS:null' },
+        codes(check(parts))
+      );
+    }
+  }
+
+  @IsTest
   static void checkRefusesAMergeablePartOverThePartLimit() {
     System.runAs(ODTestFactory.adminUser()) {
       ODDocxPackage.maxPartBytes = 1000;
@@ -332,6 +348,115 @@ private class ODDocxPackageTest {
             p.part == 'word/settings.xml' ? '(attachedTemplate)' : '(image)'
           ),
           p.message
+        );
+      }
+    }
+  }
+
+  @IsTest
+  static void checkRefusesAVbaProjectUnderAnotherNameOrCase() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Blob> parts = sampleParts();
+      parts.put('VBAProject.BIN', PICTURE);
+      Assert.areEqual(
+        new List<String>{ 'error:MACROS:VBAProject.BIN' },
+        codes(check(parts))
+      );
+
+      // Named by its relationship, so only the content type gives it away.
+      parts = sampleParts();
+      parts.put('word/macros1.bin', PICTURE);
+      parts.put(
+        '[Content_Types].xml',
+        Blob.valueOf(
+          '<Types><Override PartName="/word/macros1.bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>'
+        )
+      );
+      Assert.areEqual(
+        new List<String>{ 'error:MACROS:[Content_Types].xml' },
+        codes(check(parts))
+      );
+    }
+  }
+
+  @IsTest
+  static void checkRefusesPartsItMustReadButThatAreTooLarge() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODDocxPackage.maxMetadataBytes = 1000;
+      Map<String, Blob> parts = sampleParts();
+      // Padding compresses to almost nothing; a skipped part would hide the macro and the link.
+      parts.put(
+        '[Content_Types].xml',
+        Blob.valueOf(
+          '<Types>' +
+            ' '.repeat(1000) +
+            '<Default Extension="bin" ContentType="application/vnd.ms-word.document.macroEnabled.main+xml"/></Types>'
+        )
+      );
+      parts.put(
+        'word/_rels/settings.xml.rels',
+        Blob.valueOf(
+          '<Relationships>' +
+            ' '.repeat(1000) +
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" Target="http://example.com/a.dotm" TargetMode="External"/></Relationships>'
+        )
+      );
+      List<ODDocxPackage.Problem> problems = check(parts);
+      Assert.areEqual(
+        new Set<String>{
+          'error:PART_TOO_LARGE:[Content_Types].xml',
+          'error:PART_TOO_LARGE:word/_rels/settings.xml.rels'
+        },
+        new Set<String>(codes(problems))
+      );
+      Assert.areEqual(2, problems.size());
+      Assert.isTrue(problems[0].message.contains('too large to check'));
+    }
+  }
+
+  @IsTest
+  static void checkReadsRelationshipsInAnyValidXmlForm() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Blob> parts = sampleParts();
+      parts.put(
+        '_rels/.rels',
+        Blob.valueOf(
+          '<?xml version="1.0" encoding="UTF-8"?>' +
+            '<r:Relationships xmlns:r="http://schemas.openxmlformats.org/package/2006/relationships">' +
+            '<r:Relationship\n\tId="rId1" Target="a>b"\n Type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate"\tTargetMode =\n\'External\'/>' +
+            '<r:Relationship Id="rId2" Target="http://example.com/x" TargetMode="External"/>' +
+            '</r:Relationships>'
+        )
+      );
+      List<ODDocxPackage.Problem> problems = check(parts);
+      Assert.areEqual(
+        new List<String>{ 'warning:EXTERNAL_LINK:_rels/.rels' },
+        codes(problems)
+      );
+      Assert.isTrue(
+        problems[0].message.contains('(attachedTemplate, unknown)'),
+        problems[0].message
+      );
+    }
+  }
+
+  @IsTest
+  static void checkRefusesARelationshipsPartItCannotRead() {
+    System.runAs(ODTestFactory.adminUser()) {
+      for (
+        String rels : new List<String>{
+          '<Relationships><Relationship Id="rId1" TargetMode="External"></Relationships>',
+          '<!DOCTYPE r [<!ENTITY e "External">]><Relationships><Relationship Id="rId1" TargetMode="&e;"/></Relationships>'
+        }
+      ) {
+        Map<String, Blob> parts = sampleParts();
+        parts.put('word/_rels/document.xml.rels', Blob.valueOf(rels));
+        Assert.areEqual(
+          new List<String>{
+            'error:UNREADABLE_PART:word/_rels/document.xml.rels'
+          },
+          codes(check(parts)),
+          rels
         );
       }
     }
