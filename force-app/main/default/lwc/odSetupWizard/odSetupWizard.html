@@ -4,6 +4,7 @@
       <template lwc:if={status}>
         <span
           class="od-setup-progress slds-text-body_small slds-text-color_weak slds-m-right_small"
+          role="status"
           >{progressLabel}</span
         >
       </template>
@@ -51,11 +52,28 @@
               onselect={handleStepSelect}
               compact
             >
-              <lightning-vertical-navigation-section label="Steps">
-                <template for:each={navItems} for:item="item">
+              <lightning-vertical-navigation-section
+                class="od-nav-required"
+                label="Required steps"
+              >
+                <template for:each={requiredItems} for:item="item">
                   <lightning-vertical-navigation-item-icon
                     key={item.key}
-                    label={item.navLabel}
+                    label={item.label}
+                    name={item.name}
+                    icon-name={item.iconName}
+                    data-state={item.state}
+                  ></lightning-vertical-navigation-item-icon>
+                </template>
+              </lightning-vertical-navigation-section>
+              <lightning-vertical-navigation-section
+                class="od-nav-settings"
+                label="Settings"
+              >
+                <template for:each={settingItems} for:item="item">
+                  <lightning-vertical-navigation-item-icon
+                    key={item.key}
+                    label={item.label}
                     name={item.name}
                     icon-name={item.iconName}
                     data-state={item.state}
@@ -76,7 +94,7 @@
               <span class={stepBadgeClass}>{stepStateLabel}</span>
             </div>
 
-            <!-- 1. Permissions -->
+            <!-- Permissions (required) -->
             <template lwc:if={isPermissions}>
               <p class="od-access-summary slds-m-bottom_small">
                 {accessSummary}
@@ -173,11 +191,12 @@
               </p>
             </template>
 
-            <!-- 2. Branding -->
+            <!-- Branding (setting) -->
             <template lwc:if={isBranding}>
-              <p class="slds-m-bottom_small">
-                Templates use your brand through the
-                <code>{brandTag}</code> tags. This is what they get now.
+              <p class="od-brand-intro slds-m-bottom_small">
+                Templates use your brand through
+                the&#32;<code>{brandTag}</code>&#32;tags. This is what they get
+                now.
               </p>
               <div class="od-brand slds-box slds-m-bottom_small">
                 <div class="slds-media slds-media_center">
@@ -271,13 +290,22 @@
               </template>
             </template>
 
-            <!-- 3. Rendering -->
+            <!-- Rendering (setting) -->
             <template lwc:if={isRendering}>
               <p class="slds-m-bottom_small">
                 Documents render in the user's browser, with no setup. Flows,
                 batches and Agentforce render on the server with the basic
                 renderer, or with a hosted renderer for full fidelity.
               </p>
+              <template lwc:if={hostedMissingCredential}>
+                <p
+                  class="od-hosted-warning slds-text-color_error slds-m-bottom_small"
+                  role="status"
+                >
+                  The hosted renderer is on but has no Named Credential, so
+                  automation can't use it. Enter one and save.
+                </p>
+              </template>
               <lightning-input
                 class="od-hosted"
                 type="toggle"
@@ -359,7 +387,7 @@
               </template>
             </template>
 
-            <!-- 4. Templates -->
+            <!-- Templates (required) -->
             <template lwc:if={isTemplates}>
               <p class="od-templates-summary slds-m-bottom_small">
                 {templatesSummary}
@@ -379,7 +407,7 @@
               ></lightning-button>
             </template>
 
-            <!-- 6. Generate action -->
+            <!-- Generate action (required, checked by hand) -->
             <template lwc:if={isAction}>
               <p class="slds-m-bottom_x-small">
                 The Generate Document action is ready on these objects. Page
@@ -425,7 +453,7 @@
               </p>
             </template>
 
-            <!-- 5. Email -->
+            <!-- Email (setting) -->
             <template lwc:if={isEmail}>
               <template lwc:if={emailNote}>
                 <p
@@ -495,7 +523,7 @@
               </template>
             </template>
 
-            <!-- 6. Generation log -->
+            <!-- Generation log (required) -->
             <template lwc:if={isMaintenance}>
               <p class="slds-m-bottom_small">
                 Each generated document leaves a Document Generation record with

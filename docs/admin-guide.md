@@ -72,13 +72,18 @@ Template Studio is not filtered: authors still see and edit restricted templates
 
 Open the **Open Documents** app and look at the **Home** page. The **Getting started** panel shows four checks: permission set assigned, render engine loads, templates exist, a document generated. It also shows usage numbers for the last 30 days (documents, average, median, p95 time).
 
-The setup wizard on the same page covers the one-time settings, so you do not need to edit metadata by hand:
+The setup wizard on the same page covers the one-time settings, so you do not need to edit metadata by hand. Its **Required steps** are counted in the header, which reads **Setup complete** once they are done:
 
-1. **People.** Search users and assign **Open Documents Admin** or **Open Documents User**. You need the Manage Users or Assign Permission Sets permission to do this.
-2. **Branding.** Optional overrides for company name, logo URL and primary colour (see Branding below).
-3. **Hosted renderer.** Turn it on, enter the Named Credential API name, and press **Test connection** (see below). The same step has **Publish an event when a document finishes** (on by default; see Generation events).
-4. **Email.** It tells you whether your org can send email, and sets the default From address, the allowed recipient domains, whether automation may send email, and activity logging (see Email deliverability).
-5. **Generation log.** How many days to keep Document Generation records, when to mark unfinished generations failed, and a **Schedule daily** button for the maintenance job (see [Data retention and privacy](#data-retention-and-privacy)).
+- **Permissions.** Search users and assign **Open Documents Admin** or **Open Documents User**. You need the Manage Users or Assign Permission Sets permission to do this.
+- **Templates.** Install the sample templates, or create your own in Template Studio.
+- **Generate action.** Links to each object's page layouts. Salesforce code can't check layouts, so this step shows **Check by hand** and is not counted (see [Add the Generate Document action to your layouts](#add-the-generate-document-action-to-your-layouts)).
+- **Generation log.** How many days to keep Document Generation records, when to mark unfinished generations failed, and a **Schedule daily** button for the maintenance job (see [Data retention and privacy](#data-retention-and-privacy)).
+
+The **Settings** group is optional. Each shows **Default** or **Customised**, and the defaults are fine for most orgs:
+
+- **Branding.** Overrides for company name, logo URL and primary colour (see Branding below). Without them, templates use your org's Lightning theme.
+- **Rendering.** Turn on the hosted renderer, enter the Named Credential API name, and press **Test connection** (see below). The same step has **Publish an event when a document finishes** (on by default; see Generation events).
+- **Email.** It tells you whether your org can send email, and sets the default From address, the allowed recipient domains, whether automation may send email, and activity logging (see Email deliverability).
 
 Settings are saved to the `Document_Settings.Default` custom metadata record through a metadata deployment, so they take a few seconds to apply. The page shows when the save succeeded or failed.
 

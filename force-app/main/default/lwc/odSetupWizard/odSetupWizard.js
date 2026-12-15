@@ -22,15 +22,27 @@ export const ACTION_OBJECTS = [
   { apiName: "Case", label: "Case" }
 ];
 
+/**
+ * Required steps count towards progress (the Generate action can't be detected, so it is
+ * checked by hand). Settings are optional: they read Default or Customised, never Not done.
+ */
 const STEPS = [
-  { name: "permissions", label: "Permissions" },
-  { name: "branding", label: "Branding" },
-  { name: "rendering", label: "Rendering" },
-  { name: "templates", label: "Templates" },
-  { name: "email", label: "Email" },
-  { name: "action", label: "Generate action" },
-  { name: "maintenance", label: "Generation log" }
+  { name: "permissions", label: "Permissions", required: true },
+  { name: "templates", label: "Templates", required: true },
+  { name: "action", label: "Generate action", required: true },
+  { name: "maintenance", label: "Generation log", required: true },
+  { name: "branding", label: "Branding", required: false },
+  { name: "rendering", label: "Rendering", required: false },
+  { name: "email", label: "Email", required: false }
 ];
+
+const STATE_VIEW = {
+  done: { iconName: "utility:success", stateLabel: "Done" },
+  todo: { iconName: "utility:routing_offline", stateLabel: "Not done" },
+  manual: { iconName: "utility:info", stateLabel: "Check by hand" },
+  default: { iconName: "utility:settings", stateLabel: "Default" },
+  custom: { iconName: "utility:edit", stateLabel: "Customised" }
+};
 
 /** Limits for the generation log settings (ODSetupController.saveSettings checks them too). */
 export const RETENTION_MAX_DAYS = 3650;
@@ -60,9 +72,9 @@ const SLDS_DEFAULT_BRAND = "#0176d3";
 
 /**
  * Setup wizard on the Open Documents home page (docs/contracts.md, "Setup").
- * Seven steps: permissions, branding, rendering, templates, email, the Generate action and
- * the generation log (retention and the scheduled maintenance job).
- * Each step shows done or not done from ODSetupController.getStatus.
+ * Required steps: permissions, templates, the Generate action and the generation log
+ * (retention and the scheduled maintenance job). Optional settings: branding, rendering
+ * and email. States come from ODSetupController.getStatus.
  */
 export default class OdSetupWizard extends LightningElement {
   brandTag = "{{$Brand.*}}";
@@ -183,7 +195,7 @@ export default class OdSetupWizard extends LightningElement {
     this.loadStatus();
   }
 
-  // ---------- step 1: permissions ----------
+  // ---------- permissions ----------
 
   handleSearch(event) {
     this.searchTerm = event.target.value || "";
@@ -260,7 +272,7 @@ export default class OdSetupWizard extends LightningElement {
     }
   }
 
-  // ---------- steps 2 and 3: settings ----------
+  // ---------- settings: branding and rendering ----------
 
   handleBrandField(event) {
     const field = event.target.dataset.field;
@@ -339,7 +351,7 @@ export default class OdSetupWizard extends LightningElement {
     });
   }
 
-  // ---------- step 5: email ----------
+  // ---------- settings: email ----------
 
   handleEmailField(event) {
     const field = event.target.dataset.field;
@@ -454,7 +466,7 @@ export default class OdSetupWizard extends LightningElement {
     }
   }
 
-  // ---------- step 7: generation log ----------
+  // ---------- generation log ----------
 
   handleLogField(event) {
     const field = event.target.dataset.field;
@@ -511,7 +523,7 @@ export default class OdSetupWizard extends LightningElement {
     }
   }
 
-  // ---------- step 4: templates ----------
+  // ---------- templates ----------
 
   async handleInstallSamples() {
     this.installing = true;
@@ -582,57 +594,69 @@ export default class OdSetupWizard extends LightningElement {
     };
   }
 
-  /** done | todo | manual for each step. */
+  /**
+   * Required steps: done | todo | manual (the Generate action).
+   * Settings: default | custom.
+   */
   get stepStates() {
     const c = this.counts;
     const s = this.settings;
-    const b = this.branding;
-    const state = {
+    const done = {
       permissions: c.admins > 0 && c.admins + c.users > 1,
-      branding: !!b.source && b.source !== "default",
-      rendering: !s.hostedEnabled || !!s.namedCredential,
       templates: c.templates > 0 || !!(this.status && this.status.hasSamples),
-      email: !!this.status && this.status.emailDeliverability !== false,
       maintenance: this.maintenance.scheduled
     };
-    return STEPS.map((step) => ({
-      ...step,
-      state:
-        step.name === "action" ? "manual" : state[step.name] ? "done" : "todo"
-    }));
-  }
-
-  get navItems() {
-    return this.stepStates.map((s, index) => {
-      let iconName = "utility:routing_offline";
-      let stateLabel = "Not done";
-      if (s.state === "done") {
-        iconName = "utility:success";
-        stateLabel = "Done";
-      } else if (s.state === "manual") {
-        iconName = "utility:touch_action";
-        stateLabel = "Check by hand";
+    const custom = {
+      // Any saved override; ODBranding sets source to "settings" only for the colour.
+      branding: !!(s.brandPrimaryColor || s.brandLogoUrl || s.brandCompanyName),
+      rendering:
+        !!s.hostedEnabled ||
+        !!s.namedCredential ||
+        s.warnOnNativeFallback === false ||
+        s.publishEvents === false,
+      email:
+        !!s.emailFromAddress ||
+        !!s.emailAllowedDomains ||
+        s.emailFromAutomation === false ||
+        !!s.emailLogActivity
+    };
+    return STEPS.map((step) => {
+      let state;
+      if (!step.required) {
+        state = custom[step.name] ? "custom" : "default";
+      } else if (step.name === "action") {
+        state = "manual";
+      } else {
+        state = done[step.name] ? "done" : "todo";
       }
-      return {
-        ...s,
-        key: s.name,
-        navLabel: `${index + 1}. ${s.label}`,
-        iconName,
-        stateLabel
-      };
+      return { ...step, state };
     });
   }
 
-  get doneCount() {
-    return this.stepStates.filter((s) => s.state === "done").length;
+  get navItems() {
+    return this.stepStates.map((s) => ({
+      ...s,
+      key: s.name,
+      ...STATE_VIEW[s.state]
+    }));
   }
 
-  get trackedCount() {
-    return this.stepStates.filter((s) => s.state !== "manual").length;
+  get requiredItems() {
+    return this.navItems.filter((s) => s.required);
+  }
+
+  get settingItems() {
+    return this.navItems.filter((s) => !s.required);
+  }
+
+  /** Required steps that can be checked and are not done yet. */
+  get todoCount() {
+    return this.stepStates.filter((s) => s.state === "todo").length;
   }
 
   get progressLabel() {
-    return `${this.doneCount} of ${this.trackedCount} done`;
+    const n = this.todoCount;
+    return n ? `${n} step${n === 1 ? "" : "s"} to do` : "Setup complete";
   }
 
   get currentStep() {
@@ -641,7 +665,7 @@ export default class OdSetupWizard extends LightningElement {
 
   get stepHeading() {
     const s = this.currentStep;
-    return s ? s.navLabel : "";
+    return s ? s.label : "";
   }
 
   get stepStateLabel() {
@@ -653,6 +677,9 @@ export default class OdSetupWizard extends LightningElement {
     const s = this.currentStep;
     if (s && s.state === "done") {
       return "od-step-state slds-badge slds-theme_success";
+    }
+    if (s && s.state === "default") {
+      return "od-step-state slds-badge slds-badge_lightest";
     }
     return "od-step-state slds-badge";
   }
@@ -781,6 +808,11 @@ export default class OdSetupWizard extends LightningElement {
       !this.settings.hostedEnabled ||
       !this.settings.namedCredential
     );
+  }
+
+  /** The hosted renderer is on but has no Named Credential, so automation can't use it. */
+  get hostedMissingCredential() {
+    return !!this.settings.hostedEnabled && !this.settings.namedCredential;
   }
 
   get testHint() {
