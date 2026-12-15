@@ -227,6 +227,8 @@ The **Open Documents** column holds measured results. Cells say so where somethi
 | Data that leaves the org     | In-browser and native                                 | S-Docs and Salesforce: none. Others: vendor cloud                                          | 0 bytes to non-Salesforce hosts          | **0 bytes, measured**: no request to a non-Salesforce host, no record data outside the org's own hosts (1, 150 and 1,000-line quotes); native: 0 callouts                                                                                                                     | 14 Dec 2026, fresh scratch org, commit 6239c97               | `scripts/bench/bench-network.mjs`, about 200 requests per run. See [detail](#data-that-leaves-the-org-14-december-2026)                               |
 | Data that leaves the org     | Hosted renderer (opt-in)                              | PDF Butler: merged data, in memory. Conga, SmartCOMM: vendor cloud                         | Merged HTML only, 1 callout per document | Merged HTML only, 1 callout per document (by design)                                                                                                                                                                                                                          | Code review                                                  | Not deployed                                                                                                                                          |
 
+Template Studio preview latency (keystroke to preview redrawn) has no target yet; its baseline is in [Template Studio preview](#template-studio-preview-15-december-2026).
+
 ### Measured detail (13 December 2026)
 
 In-browser renderer, Developer sandbox, headless Chromium, median of 3 runs after 1 warm-up (`scripts/bench/bench-browser.mjs`):
@@ -342,6 +344,22 @@ What this test found and fixed: `{{image}}` with a ContentVersion Id never reach
 - Heap: a batch transaction, `finish` included, has a 25,000,000-byte heap limit in this org (from the debug log's limit usage; older Apex documentation says 12 MB for asynchronous Apex). The same 200-record build also succeeded in a synchronous transaction with 10 MB of heap. The ZIP may use 40% of the free heap for file bytes, so about 10 MB of files with a 25 MB heap; the combined PDF's merged HTML may use 20%. Records beyond that are left out and reported, never the whole file.
 - **Cap:** 500 records per run (`ODBatchGenerate.MAX_CONSOLIDATED_RECORDS`). Larger documents reach the heap budget sooner: with about 10 MB of ZIP budget, 500 files average up to 20 KB each; a 1,000-line quote (237 KB as a PDF) fits about 40 per ZIP. Split those runs, or leave the ZIP off.
 - With a trace flag on, the combined PDF took 6 s instead of under 1 s, so leave debug logging off for timings. A synchronous build of the same 200 files (no batch) took 0.9 s for the PDF and 13 s for the ZIP.
+
+### Template Studio preview (15 December 2026)
+
+Issue #166, baseline for issue #48 (preview latency). `scripts/bench/bench-studio.mjs --template "Opportunity Quote" --runs 7` (1 warm-up keystroke discarded), Developer edition scratch org (API 68.0) with the demo data and sample templates, `main` at db8b34b, headless Chromium 160 on Windows 11, home broadband. One space typed at the end of the **Code** editor (one row in the **CSS** editor) per run, timed from the keystroke to the preview's `data-status` becoming `ready`. Median / p95 in ms.
+
+| Quote, editor     | Pages drawn | Keystroke to preview | Wait before the call | Apex round trip | Draw          | Shown query / merge (median) |
+| ----------------- | ----------- | -------------------- | -------------------- | --------------- | ------------- | ---------------------------- |
+| 1 line, Code      | 1           | **983 / 1,066**      | 614 / 626            | 280 / 341       | 111 / 125     | 31 / 137                     |
+| 150 lines, Code   | 12          | **1,735 / 1,867**    | 614 / 619            | 343 / 611       | 722 / 951     | 58 / 185                     |
+| 1,000 lines, Code | 30 of 74    | **3,816 / 4,763**    | 609 / 613            | 980 / 1,071     | 2,215 / 3,174 | 274 / 548                    |
+| 150 lines, CSS    | 12          | 1,699 / 3,183        | 620 / 622            | 374 / 993       | 723 / 1,568   | 58 / 192                     |
+
+- **Wait before the call** is the Studio's fixed 600 ms debounce (`PREVIEW_DEBOUNCE_MS`): 60% of the time on a one-page record. **Apex round trip** is the `previewDraft` call, which re-plans the query on every keystroke for a draft. **Draw** is the engine drawing every page as a PNG, up to 30 (`MAX_PREVIEW_PAGES`); on the 1,000-line quote it is 58% of the time.
+- A CSS edit takes the same path as an HTML edit today: the whole draft goes back to Apex and every page is redrawn. Its p95 is one slow round trip (993 ms) in 7 runs.
+- Opening the Studio on the template to the first preview: 3.3 to 4.8 s (one sample per script run).
+- An earlier hand-built script on the same day measured 1,001, 2,106 and 4,965 ms (median) for the three quotes in a scratch org that was also running a batch job; read those as upper bounds.
 
 ## Salesforce limits that bound these numbers
 
