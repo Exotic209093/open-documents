@@ -600,7 +600,7 @@ private class ODConsolidatedOutputTest {
       );
       Assert.areEqual('Failed', contactRow.Status__c);
       Assert.areEqual(
-        'This template is for Account records, not Contact.',
+        'Template "Print run" is for Account records, not Contact.',
         contactRow.Error__c
       );
       Document_Generation__c goneRow = rows.get(String.valueOf(gone));
@@ -681,6 +681,102 @@ private class ODConsolidatedOutputTest {
           g.Error__c
         );
       }
+    }
+  }
+
+  @IsTest
+  static void combinedPdfOnlyChecksTheTemplateLikeGeneration() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c restricted = ODTestFactory.template(
+        'Restricted print',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      update new Document_Template__c(
+        Id = restricted.Id,
+        Required_Permission__c = 'OD_No_Such_Permission'
+      );
+      Document_Template__c inactive = ODTestFactory.template(
+        'Inactive print',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      update new Document_Template__c(Id = inactive.Id, Active__c = false);
+      Map<String, ODBatchGenerate> jobs = new Map<String, ODBatchGenerate>{
+        'You don\'t have permission to use template "Restricted print".' => new ODBatchGenerate(
+          restricted.Id,
+          idsOf(accs)
+        ),
+        'Template "Inactive print" is not active.' => new ODBatchGenerate(
+          'Inactive print',
+          idsOf(accs)
+        )
+      };
+      Integer filesBefore = [SELECT COUNT() FROM ContentVersion];
+      for (String expected : jobs.keySet()) {
+        ODBatchGenerate.Options o = new ODBatchGenerate.Options();
+        o.combinedPdf = true;
+        o.perRecordFiles = false;
+        ODBatchGenerate job = jobs.get(expected).withOptions(o);
+        job.execute(null, idsOf(accs));
+        job.finish(null);
+        Assert.areEqual(0, job.succeeded, expected);
+        Assert.areEqual(2, job.failed, expected);
+        Document_Generation__c pdfRow = [
+          SELECT Status__c, Error__c, Output_File_Id__c
+          FROM Document_Generation__c
+          WHERE Id = :job.consolidatedGenerationIds[0]
+        ];
+        Assert.areEqual('Failed', pdfRow.Status__c);
+        Assert.isNull(pdfRow.Output_File_Id__c);
+        Assert.isTrue(pdfRow.Error__c.startsWith(expected), pdfRow.Error__c);
+        List<Document_Generation__c> rows = [
+          SELECT Status__c, Error__c
+          FROM Document_Generation__c
+          WHERE Consolidated_Generation__c = :pdfRow.Id
+        ];
+        Assert.areEqual(2, rows.size());
+        for (Document_Generation__c g : rows) {
+          Assert.areEqual('Failed', g.Status__c);
+          Assert.areEqual(expected, g.Error__c);
+        }
+      }
+      Assert.areEqual(
+        filesBefore,
+        [SELECT COUNT() FROM ContentVersion],
+        'No file is saved'
+      );
+    }
+  }
+
+  @IsTest
+  static void combinedPdfOnlyPrefersAUsableTemplateByName() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(1);
+      ODTestFactory.template('Shared name', 'Account', '<p>Open {{Name}}</p>');
+      Document_Template__c restricted = ODTestFactory.template(
+        'Shared name',
+        'Account',
+        '<p>Restricted {{Name}}</p>'
+      );
+      update new Document_Template__c(
+        Id = restricted.Id,
+        Required_Permission__c = 'OD_No_Such_Permission'
+      );
+      ODBatchGenerate.Options o = new ODBatchGenerate.Options();
+      o.combinedPdf = true;
+      o.perRecordFiles = false;
+      ODBatchGenerate job = new ODBatchGenerate('Shared name', idsOf(accs))
+        .withOptions(o);
+      job.execute(null, idsOf(accs));
+      job.finish(null);
+      Assert.areEqual(1, job.succeeded);
+      Assert.areEqual('Succeeded', consolidated('PDF').Status__c);
+      Assert.isTrue(
+        ODConsolidatedOutput.lastCombinedHtml.contains('Open Bulk 0'),
+        'Uses the template the user may use'
+      );
     }
   }
 

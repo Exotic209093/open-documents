@@ -212,27 +212,54 @@ public with sharing class ODConsolidatedOutput {
     }
   }
 
+  /**
+   * The run's template, with the checks ODGenerationService applies before it generates: the
+   * user may use it (Required_Permission__c), it is active, and it has a published version.
+   * By name, a template the user may use wins over a restricted one. Without per-record files
+   * these checks are the only ones the records pass.
+   */
   private static Document_Template__c loadTemplate(Request req) {
     String name = req.templateName == null ? '' : req.templateName.trim();
-    List<Document_Template__c> ts = [
-      SELECT Id, Name, Active_Version__c, Preferred_Renderer__c
+    Document_Template__c tpl;
+    for (Document_Template__c t : [
+      SELECT
+        Id,
+        Name,
+        Active__c,
+        Active_Version__c,
+        Preferred_Renderer__c,
+        Required_Permission__c
       FROM Document_Template__c
       WHERE Id = :req.templateId OR Name = :name
       WITH USER_MODE
       ORDER BY Active__c DESC, LastModifiedDate DESC
-      LIMIT 1
-    ];
-    if (ts.isEmpty()) {
+      LIMIT 200
+    ]) {
+      if (req.templateId != null && t.Id != req.templateId) {
+        continue;
+      }
+      if (
+        tpl == null ||
+        (!ODTemplateAccess.canUse(tpl) && ODTemplateAccess.canUse(t))
+      ) {
+        tpl = t;
+      }
+    }
+    if (tpl == null) {
       throw new ODException(
         'The template was not found, or you don\'t have access to it.'
       );
     }
-    if (ts[0].Active_Version__c == null) {
+    ODTemplateAccess.checkCanUse(tpl);
+    if (tpl.Active__c != true) {
+      throw new ODException('Template "' + tpl.Name + '" is not active.');
+    }
+    if (tpl.Active_Version__c == null) {
       throw new ODException(
-        'Template "' + ts[0].Name + '" has no published version.'
+        'Template "' + tpl.Name + '" has no published version.'
       );
     }
-    return ts[0];
+    return tpl;
   }
 
   private static String baseName(Request req, Document_Template__c tpl) {
@@ -303,7 +330,7 @@ public with sharing class ODConsolidatedOutput {
           Entry e = entries[i++];
           chunk.add(e);
           if (e.pending == true && e.error == null) {
-            e.error = wrongObject(e.recordId, src.rootObject);
+            e.error = wrongObject(e.recordId, tpl.Name, src.rootObject);
           }
           if (isCandidate(e)) {
             ids.add(e.recordId);
@@ -453,8 +480,12 @@ public with sharing class ODConsolidatedOutput {
     return e.error == null && (e.contentVersionId != null || e.pending == true);
   }
 
-  /** Why a record can't be merged with a template of `rootObject`, or null when it can. */
-  private static String wrongObject(Id recordId, String rootObject) {
+  /** Why a record can't be merged with template `templateName` of `rootObject`, or null when it can. */
+  private static String wrongObject(
+    Id recordId,
+    String templateName,
+    String rootObject
+  ) {
     if (recordId == null) {
       return 'No record Id.';
     }
@@ -462,7 +493,10 @@ public with sharing class ODConsolidatedOutput {
     if (String.isBlank(rootObject) || recordType.equalsIgnoreCase(rootObject)) {
       return null;
     }
-    return 'This template is for ' +
+    // Same wording as ODGenerationService.
+    return 'Template "' +
+      templateName +
+      '" is for ' +
       rootObject +
       ' records, not ' +
       recordType +

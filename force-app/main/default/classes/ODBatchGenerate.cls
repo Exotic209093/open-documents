@@ -178,14 +178,22 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
     req.fileName = options.fileName;
     req.tracker = tracker;
     req.perRecordFiles = !options.combinedOnly();
-    consolidatedGenerationIds = ODConsolidatedOutput.build(req);
-    if (options.combinedOnly()) {
-      for (ODConsolidatedOutput.Entry e : tracker.entries) {
-        if (e.inCombined == true) {
-          succeeded++;
-        } else {
-          failed++;
-        }
+    if (!options.combinedOnly()) {
+      consolidatedGenerationIds = ODConsolidatedOutput.build(req);
+      return;
+    }
+    try {
+      consolidatedGenerationIds = ODConsolidatedOutput.build(req);
+    } catch (Exception e) {
+      // Nothing was saved: every record failed.
+      failed += tracker.entries.size();
+      throw e;
+    }
+    for (ODConsolidatedOutput.Entry e : tracker.entries) {
+      if (e.inCombined == true) {
+        succeeded++;
+      } else {
+        failed++;
       }
     }
   }
