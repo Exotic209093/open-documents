@@ -12,8 +12,9 @@ const STENCILS = Array.from({ length: STENCIL_COUNT }, (_, i) => ({
 /**
  * Template Studio gallery: every template as its first page in a grid, with
  * search and New template. Loads `listTemplates` and nothing else (no
- * rendering engine). `@api refresh()` reloads; fires `open` with { id } when a
- * card is opened or a new template is created.
+ * rendering engine). `@api refresh()` reloads; `@api focus()` focuses the
+ * search; fires `open` with { id } when a card is opened or a new template is
+ * created.
  */
 export default class OdStudioGallery extends LightningElement {
   templates = [];
@@ -31,6 +32,15 @@ export default class OdStudioGallery extends LightningElement {
   @api
   async refresh() {
     await this.load();
+  }
+
+  /** Focuses the search box (the Studio calls it when a template is closed). */
+  @api
+  focus() {
+    const search = this.template.querySelector(".od-search");
+    if (search) {
+      search.focus();
+    }
   }
 
   async load() {

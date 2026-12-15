@@ -578,6 +578,34 @@ describe("c-od-template-studio", () => {
     expect(previewDraft).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves Ctrl+S and Ctrl+Enter to the browser in the gallery", async () => {
+    const el = createElement("c-od-template-studio", {
+      is: OdTemplateStudio
+    });
+    document.body.appendChild(el);
+    await drain();
+    const root = $(el, ".od-studio");
+    const save = new KeyboardEvent("keydown", {
+      key: "s",
+      ctrlKey: true,
+      cancelable: true,
+      bubbles: true
+    });
+    root.dispatchEvent(save);
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      ctrlKey: true,
+      cancelable: true,
+      bubbles: true
+    });
+    root.dispatchEvent(enter);
+    await drain();
+    expect(save.defaultPrevented).toBe(false);
+    expect(enter.defaultPrevented).toBe(false);
+    expect(root.dataset.saveState).toBe("idle");
+    expect(saveDraft).not.toHaveBeenCalled();
+  });
+
   it("inserts picked fields into the active editor", async () => {
     const el = await mountOpen();
     $(el, "c-od-studio-field-picker").dispatchEvent(
@@ -1015,6 +1043,40 @@ describe("c-od-template-studio", () => {
       expect(listTemplates).toHaveBeenCalledTimes(1);
     });
 
+    it("moves focus to the Templates button on open and to the search on Back", async () => {
+      const focus = jest.spyOn(HTMLElement.prototype, "focus");
+      const el = createElement("c-od-template-studio", {
+        is: OdTemplateStudio
+      });
+      document.body.appendChild(el);
+      CurrentPageReference.emit(at(null));
+      await drain();
+      $(el, "c-od-studio-gallery").dispatchEvent(
+        new CustomEvent("open", { detail: { id: TEMPLATE_ID } })
+      );
+      CurrentPageReference.emit(at(TEMPLATE_ID));
+      await drain(20);
+      const back = $(el, ".od-back");
+      expect(focus.mock.contexts).toContain(back);
+
+      focus.mockClear();
+      back.dispatchEvent(new CustomEvent("click"));
+      CurrentPageReference.emit(at(null));
+      await drain(20);
+      const search = $(el, "c-od-studio-gallery").shadowRoot.querySelector(
+        ".od-search"
+      );
+      expect(focus.mock.contexts).toContain(search);
+      focus.mockRestore();
+    });
+
+    it("does not move focus when a link opens a template", async () => {
+      const focus = jest.spyOn(HTMLElement.prototype, "focus");
+      await mountOpen();
+      expect(focus).not.toHaveBeenCalled();
+      focus.mockRestore();
+    });
+
     it("closes directly from the Templates button outside a Lightning page", async () => {
       const el = createElement("c-od-template-studio", {
         is: OdTemplateStudio
@@ -1032,6 +1094,24 @@ describe("c-od-template-studio", () => {
     });
 
     it.each([
+      [
+        "an edit is saved",
+        async (el) => {
+          $(el, "c-od-studio-code-editor").dispatchEvent(
+            editEvent("<p>Edited</p>")
+          );
+          $(el, ".od-studio").dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "s",
+              ctrlKey: true,
+              cancelable: true,
+              bubbles: true
+            })
+          );
+          await drain();
+          expect(saveDraft).toHaveBeenCalledTimes(1);
+        }
+      ],
       [
         "publishing",
         async (el) => {
@@ -1163,6 +1243,23 @@ describe("c-od-template-studio", () => {
     getTemplate.mockRejectedValue({ body: { message: "Deleted" } });
     const el = await mountOpen();
     expect($(el, ".od-load-error").textContent).toContain("Deleted");
+    expect($(el, "c-od-studio-preview")).toBeNull();
+    expect($(el, ".od-preview-note").textContent).toContain("No preview");
+  });
+
+  it("says the preview waits while the template loads", async () => {
+    let finish;
+    getTemplate.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const el = await mountOpen();
+    expect($(el, ".od-preview-note").textContent).toContain("Loading");
+    finish(DETAIL);
+    await drain(20);
+    expect($(el, ".od-preview-note")).toBeNull();
+    expect($(el, "c-od-studio-preview")).not.toBeNull();
   });
 
   describe("Word import", () => {

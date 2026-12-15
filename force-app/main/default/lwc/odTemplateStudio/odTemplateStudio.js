@@ -213,8 +213,10 @@ export default class OdTemplateStudio extends NavigationMixin(
   _newFromLink = false;
   /** Set once the gallery has been shown; it then stays mounted (hidden while a template is open). */
   _galleryMounted = false;
-  /** Set when a template changed (publish, settings, new), so the gallery reloads when shown again. */
+  /** Set when a template changed (draft save, publish, settings, new), so the gallery reloads when shown again. */
   _galleryStale = false;
+  /** Where focus goes after the next render: "back" (a template opened) or "gallery" (one closed). */
+  _focusAfterRender;
 
   @wire(CurrentPageReference)
   wiredPageRef(ref) {
@@ -269,6 +271,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     if (!this._galleryMounted && !this.templateId) {
       this._galleryMounted = true;
     }
+    this.moveFocus();
     if (this._pendingInsert && EDITOR_TABS.has(this.activeTab)) {
       const snippet = this._pendingInsert;
       this._pendingInsert = null;
@@ -302,11 +305,31 @@ export default class OdTemplateStudio extends NavigationMixin(
       }
       return;
     }
+    // The opened card is hidden next, so focus moves to the toolbar's Templates button.
+    this._focusAfterRender = "back";
     if (!this._pageRef) {
       this.selectTemplate(id);
       return;
     }
     this[NavigationMixin.Navigate](templateStudioPageRef(id));
+  }
+
+  /** Moves focus once the view it targets has rendered (see _focusAfterRender). */
+  moveFocus() {
+    const target = this._focusAfterRender;
+    if (target === "back" && this.templateId) {
+      const back = this.refs.back;
+      if (back) {
+        this._focusAfterRender = null;
+        back.focus();
+      }
+    } else if (target === "gallery" && !this.templateId) {
+      const gallery = this.refs.gallery;
+      if (gallery) {
+        this._focusAfterRender = null;
+        gallery.focus();
+      }
+    }
   }
 
   /**
@@ -424,6 +447,10 @@ export default class OdTemplateStudio extends NavigationMixin(
     clearTimeout(this._validateTimer);
     this._validateSeq++;
     this._panelSeq++;
+    if (this.templateId) {
+      // The Templates button goes away with the toolbar, so focus moves to the gallery search.
+      this._focusAfterRender = "gallery";
+    }
     this.templateId = null;
     this.template = null;
     this.loadingTemplate = false;
@@ -586,6 +613,8 @@ export default class OdTemplateStudio extends NavigationMixin(
         }
         this.savedAt = new Date();
         this.saveError = null;
+        // The gallery card shows the draft state and last edit.
+        this._galleryStale = true;
         const changed = body !== this.bodyHtml || css !== this.css;
         this.saveState = changed ? "dirty" : "saved";
         if (changed) {
@@ -1031,7 +1060,8 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   handleKeydown(event) {
     const mod = event.ctrlKey || event.metaKey;
-    if (!mod) {
+    // The shortcuts act on an open template; in the gallery the browser keeps them.
+    if (!mod || !this.templateId) {
       return;
     }
     if (event.key === "s" || event.key === "S") {
@@ -1065,6 +1095,13 @@ export default class OdTemplateStudio extends NavigationMixin(
   /** The gallery shows when no template is open and, once shown, stays mounted to keep its search. */
   get galleryShown() {
     return this._galleryMounted || !this.templateId;
+  }
+
+  /** Stands in for the preview while the template loads or after it failed to load. */
+  get previewNote() {
+    return this.loadingTemplate
+      ? "Loading the template…"
+      : "No preview: the template is not open.";
   }
 
   get galleryClass() {

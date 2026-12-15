@@ -18,6 +18,7 @@
         <div class="slds-col slds-grow slds-m-right_small">
           <lightning-button
             class="od-back"
+            lwc:ref="back"
             variant="base"
             label="Templates"
             title="Back to all templates"
@@ -332,6 +333,13 @@
                 margin-mm={previewMargin}
                 onjump={handlePreviewJump}
               ></c-od-studio-preview>
+            </template>
+            <template lwc:else>
+              <p
+                class="od-preview-note slds-text-body_small slds-text-color_weak"
+              >
+                {previewNote}
+              </p>
             </template>
           </div>
         </div>

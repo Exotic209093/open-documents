@@ -220,6 +220,15 @@ describe("c-od-studio-gallery", () => {
     expect(names(el)).toEqual(["Quote"]);
   });
 
+  it("focuses the search on focus()", async () => {
+    const el = mount();
+    await flush();
+    const input = el.shadowRoot.querySelector(".od-search");
+    const focus = jest.spyOn(input, "focus");
+    el.focus();
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
   it("fires open from a card", async () => {
     const el = mount();
     await flush();
