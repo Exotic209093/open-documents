@@ -475,7 +475,8 @@ export default class OdGenerateDocument extends NavigationMixin(
       return;
     }
     fail({ generationId, error }).catch(() => {
-      // Best effort: the record stays Running if this fails.
+      // Best effort: the record stays Prepared if this fails; metrics and history leave it out,
+      // and the maintenance job cancels it.
     });
   }
 

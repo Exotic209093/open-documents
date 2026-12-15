@@ -1,6 +1,7 @@
 /**
  * Keeps the generation log tidy (docs/contracts.md, "Retry and generation log maintenance"):
- * marks abandoned Running and Queued generations Failed, and deletes generations older than
+ * marks abandoned Running and Queued generations Failed, old Prepared ones (a page closed before
+ * its file was saved) Cancelled, and deletes generations older than
  * Document_Settings__mdt.Generation_Retention_Days__c. Never deletes Files.
  *
  * Runs as the user who scheduled it, in user mode, so it only touches rows that user can see
@@ -11,6 +12,8 @@ public with sharing class ODMaintenanceJob implements Schedulable, Database.Batc
   /** Every day at 02:00, in the scheduling user's time zone. */
   public static final String CRON_DAILY = '0 0 2 * * ?';
   public static final String ABANDONED_PREFIX = 'Abandoned: ';
+  /** Error__c of a Prepared generation the job cancels. */
+  public static final String CANCELLED_UNSAVED = 'Cancelled: the page closed before the document was saved.';
   public static final Integer BATCH_SIZE = 200;
 
   private Integer retentionDays;
@@ -69,6 +72,7 @@ public with sharing class ODMaintenanceJob implements Schedulable, Database.Batc
   public Database.QueryLocator start(Database.BatchableContext ctx) {
     Map<String, Object> binds = new Map<String, Object>{
       'stale' => new List<String>{
+        ODGenerationService.STATUS_PREPARED,
         ODGenerationService.STATUS_RUNNING,
         ODGenerationService.STATUS_QUEUED
       },
@@ -109,6 +113,16 @@ public with sharing class ODMaintenanceJob implements Schedulable, Database.Batc
       if (expired != null && g.CreatedDate < expired) {
         deletes.add(new Document_Generation__c(Id = g.Id));
       } else if (g.CreatedDate < abandoned) {
+        if (g.Status__c == ODGenerationService.STATUS_PREPARED) {
+          updates.add(
+            new Document_Generation__c(
+              Id = g.Id,
+              Status__c = ODGenerationService.STATUS_CANCELLED,
+              Error__c = CANCELLED_UNSAVED
+            )
+          );
+          continue;
+        }
         String error = abandonedError(g, pending);
         if (error != null) {
           updates.add(

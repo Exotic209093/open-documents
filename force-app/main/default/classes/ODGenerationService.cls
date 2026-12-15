@@ -23,6 +23,11 @@ public with sharing class ODGenerationService {
   public static final String STATUS_FAILED = 'Failed';
   public static final String STATUS_QUEUED = 'Queued';
   public static final String STATUS_RUNNING = 'Running';
+  /**
+   * An in-browser generation whose record is merged but whose file is not saved yet (the Generate
+   * card prepares as soon as a template is chosen). Left out of metrics, history and bulk progress.
+   */
+  public static final String STATUS_PREPARED = 'Prepared';
   public static final String STATUS_CANCELLED = 'Cancelled';
   /** Busy answers (429, 503, 504) from the hosted renderer before a generation fails. */
   public static final Integer MAX_HOSTED_ATTEMPTS = 5;
