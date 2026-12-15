@@ -54,6 +54,7 @@
 
 /* The active option: a tint of the action colour and a bar on the leading edge. */
 .od-option[aria-selected="true"] {
+  background: var(--od-desk);
   background: color-mix(in srgb, var(--od-action) 12%, var(--od-paper));
 }
 

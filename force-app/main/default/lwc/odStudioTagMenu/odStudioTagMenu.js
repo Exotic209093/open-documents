@@ -16,11 +16,42 @@ export default class OdStudioTagMenu extends LightningElement {
   @api items = [];
   /** Accessible name of the listbox. */
   @api label = "Suggestions";
-  /** Viewport coordinates (px) of the bottom-left corner of the caret. */
-  @api top = 0;
-  @api left = 0;
+  _top = 0;
+  _left = 0;
+  _anchorHeight = 0;
+  _rendered = false;
+
+  /**
+   * Viewport coordinates (px) of the bottom-left corner of the caret. Changing
+   * them (or anchorHeight) moves the menu without a re-render.
+   */
+  @api
+  get top() {
+    return this._top;
+  }
+  set top(value) {
+    this._top = value;
+    this.reposition();
+  }
+
+  @api
+  get left() {
+    return this._left;
+  }
+  set left(value) {
+    this._left = value;
+    this.reposition();
+  }
+
   /** Caret line height (px); the menu opens above this line when it does not fit below. */
-  @api anchorHeight = 0;
+  @api
+  get anchorHeight() {
+    return this._anchorHeight;
+  }
+  set anchorHeight(value) {
+    this._anchorHeight = value;
+    this.reposition();
+  }
   /** Shows "Loading…" instead of the options. */
   @api loading = false;
   /** Shown when there are no options. */
@@ -111,6 +142,7 @@ export default class OdStudioTagMenu extends LightningElement {
   }
 
   renderedCallback() {
+    this._rendered = true;
     this.position();
     const item = this.activeItem();
     const optionId = item ? item.optionId : undefined;
@@ -125,6 +157,13 @@ export default class OdStudioTagMenu extends LightningElement {
           detail: { id: item ? item.id : undefined, optionId }
         })
       );
+    }
+  }
+
+  /** Places the menu again after a top, left or anchorHeight change, once it has rendered. */
+  reposition() {
+    if (this._rendered) {
+      this.position();
     }
   }
 

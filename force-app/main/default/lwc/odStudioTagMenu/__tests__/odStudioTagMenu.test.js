@@ -215,6 +215,57 @@ describe("c-od-studio-tag-menu", () => {
     expect(menu.dataset.placement).toBe("above");
     expect(menu.style.top).toBe(`${bottom - 20 - GAP - 200}px`);
   });
+
+  it("moves with the caret when only top, left or anchor-height change", async () => {
+    jest
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({ height: 200, width: 320 });
+    const el = mount({ top: 100, left: 40, anchorHeight: 20 });
+    const menu = el.shadowRoot.querySelector(".od-tag-menu");
+    el.top = 200;
+    el.left = 80;
+    await Promise.resolve();
+    expect(menu.dataset.placement).toBe("below");
+    expect(menu.style.top).toBe(`${200 + GAP}px`);
+    expect(menu.style.left).toBe("80px");
+    // Same items, caret near the bottom edge: the flip is re-evaluated.
+    const bottom = window.innerHeight - 10;
+    el.top = bottom;
+    await Promise.resolve();
+    expect(menu.dataset.placement).toBe("above");
+    expect(menu.style.top).toBe(`${bottom - 20 - GAP - 200}px`);
+    el.anchorHeight = 30;
+    await Promise.resolve();
+    expect(menu.style.top).toBe(`${bottom - 30 - GAP - 200}px`);
+    expect(el.top).toBe(bottom);
+    expect(el.left).toBe(80);
+    expect(el.anchorHeight).toBe(30);
+  });
+
+  it("keeps the active option while the items are filtered", async () => {
+    const el = mount();
+    const handler = jest.fn();
+    el.addEventListener("activechange", handler);
+    el.moveActive(2);
+    await Promise.resolve();
+    expect(selected(el)).toEqual(["Industry"]);
+    expect(handler).toHaveBeenCalledTimes(1);
+    // A subset that still has the active item: it stays active, no event.
+    el.items = [ITEMS[3], ITEMS[0]];
+    await Promise.resolve();
+    expect(selected(el)).toEqual(["Industry"]);
+    expect(el.activeItem().id).toBe("Industry");
+    expect(handler).toHaveBeenCalledTimes(1);
+    // A subset without it: the first option becomes active and the parent is told.
+    el.items = [ITEMS[2], ITEMS[1]];
+    await Promise.resolve();
+    expect(selected(el)).toEqual(["Owner.Name"]);
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(handler.mock.calls[1][0].detail).toEqual({
+      id: "Owner.Name",
+      optionId: options(el)[0].id
+    });
+  });
 });
 
 describe("placeMenu", () => {
