@@ -477,6 +477,15 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 - `isSystemField(field)`: true for `Id`, `IsDeleted`, the created, last modified, viewed and referenced fields, `SystemModstamp` and `LastActivityDate` (takes a field or an API name).
 - `tagFor(path, type)`: the tag to insert for a field type (`currency`, `date`, `percent`, `{{{…}}}` for rich text, `yesno` for a checkbox, otherwise `{{path}}`). `pickColumns(fields)` and `childTableHtml(relationshipName, columns)` build the `{{#each}}` table for a child relationship. `MAX_DEPTH` (4) is how many lookups deep the picker goes.
 
+### Template Studio visual editor chips
+
+`odStudioVisualEditor` shows each merge tag in text as a non-editable chip, `<span class="od-tag" contenteditable="false" data-od-tag="{{…}}">`. `data-od-tag` holds the raw tag and is the only part `fromVisual` writes back, so the HTML is byte-identical whatever the chip shows.
+
+- Simple value tags (`{{Path}}`, `{{{Path}}}`, and `currency`, `date`, `percent` or `number` of one path with literal arguments) show the field's label, with the helper in brackets: `{{date CloseDate "d MMMM yyyy"}}` shows "Close Date (date)". A lookup path adds its relationship path: "Account: Billing City". Inside `{{#each Rel}}` a path is read on the child relationship. Before the labels load, for `$`, `@` and `../` paths, inside a loop over a list helper, and for unknown paths, the chip shows the path. Class `od-tag_field`.
+- Comment tags (`{{! … }}`, `{{!-- … --}}`) show "Note" (class `od-tag_note`). Other tags show their text (class `od-tag_tag`). Every chip has the raw tag in `title`.
+- Labels come from `odStudioFields.loadFields` for the object path the tag ends on (`Opportunity`, `Opportunity.Account`, `Opportunity.OpportunityLineItems`), loaded when a chip first needs it.
+- Properties: `root-object` (the template's root object) and `field-warnings` (located [field warnings](#field-warnings), `{ message, line, column }`, for the current value). A chip whose tag a warning points into gets class `od-tag_warning` (dotted underline) and the message before the tag in `title`.
+
 ### Template Studio style roles
 
 `c/odStudioStyles` is a CSS-only module. A Studio stylesheet imports it with `@import "c/odStudioStyles";` and uses these custom properties instead of colour values; children inherit them. Each maps an SLDS 2 global styling hook to an SLDS 1 fallback, so the Studio follows the org's theme and dark mode. No hex colour belongs in an `odStudio*` or `odTemplateStudio` stylesheet.

@@ -630,6 +630,12 @@ describe("c-od-template-studio", () => {
       );
       const code = $(el, "c-od-studio-code-editor");
       expect(code.warnings).toEqual([UNKNOWN_FIELD]);
+      const visual = $(el, "c-od-studio-visual-editor");
+      expect(visual.rootObject).toBe("Opportunity");
+      expect(visual.fieldWarnings).toEqual([UNKNOWN_FIELD]);
+      expect(
+        visual.shadowRoot.querySelector(".od-tag_warning").dataset.odTag
+      ).toBe("{{Name}}");
       expect(code.shadowRoot.querySelector(".od-warnings p").textContent).toBe(
         "1 warning"
       );

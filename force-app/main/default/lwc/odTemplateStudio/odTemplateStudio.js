@@ -1226,6 +1226,13 @@ export default class OdTemplateStudio extends NavigationMixin(
     });
   }
 
+  /** Located field and relationship warnings, shown on the visual editor's chips. */
+  get fieldWarnings() {
+    return this.validationWarnings.filter(
+      (w) => FIELD_FEATURES.has(w.feature) && w.line
+    );
+  }
+
   get htmlWarnings() {
     return this.validationWarnings.filter((w) => w.source === "html");
   }

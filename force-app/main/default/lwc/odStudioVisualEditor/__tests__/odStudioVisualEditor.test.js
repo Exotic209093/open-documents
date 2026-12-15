@@ -1,6 +1,11 @@
 import { createElement } from "lwc";
 import OdStudioVisualEditor from "c/odStudioVisualEditor";
+import { clearFieldCache } from "c/odStudioFields";
+import describeFields from "@salesforce/apex/ODTemplateController.describeFields";
 import {
+  decorateChips,
+  describeTag,
+  tagWarnings,
   fromVisual,
   isSafeImageUrl,
   isUnsafeUrl,
@@ -10,6 +15,39 @@ import {
   stripUnsafeSource,
   toVisualFragment
 } from "../visualHtml";
+
+jest.mock(
+  "@salesforce/apex/ODTemplateController.describeFields",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+
+const FIELDS = {
+  Opportunity: [
+    { apiName: "Amount", label: "Amount", type: "currency", path: "Amount" },
+    {
+      apiName: "CloseDate",
+      label: "Close Date",
+      type: "date",
+      path: "CloseDate"
+    },
+    { apiName: "Name", label: "Opportunity Name", path: "Name" },
+    {
+      apiName: "OpportunityLineItems",
+      label: "Opportunity Product (OpportunityLineItems)",
+      type: "child",
+      path: "OpportunityLineItems",
+      isChild: true
+    }
+  ],
+  "Opportunity.Account": [
+    { apiName: "Name", label: "Account Name", path: "Account.Name" }
+  ],
+  "Opportunity.OpportunityLineItems": [
+    { apiName: "Name", label: "Product Name", path: "Name" },
+    { apiName: "Quantity", label: "Quantity", path: "Quantity" }
+  ]
+};
 
 // Built at runtime so the linter does not flag a script URL literal.
 const SCRIPT_URL = ["javascript", "alert(1)"].join(":");
@@ -32,7 +70,9 @@ describe("visualHtml", () => {
     expect(chips).toHaveLength(2);
     expect(chips[0].getAttribute("contenteditable")).toBe("false");
     expect(chips[0].dataset.odTag).toBe("{{Contact.FirstName}}");
-    expect(chips[1].textContent).toBe("{{currency Amount}}");
+    expect(chips[1].dataset.odTag).toBe("{{currency Amount}}");
+    expect(chips[1].textContent).toBe("Amount (currency)");
+    expect(chips[1].getAttribute("title")).toBe("{{currency Amount}}");
     // tags in attributes stay as they are
     expect(div.querySelector("img").getAttribute("src")).toBe(
       "{{Logo_Url__c}}"
@@ -408,6 +448,127 @@ describe("visualHtml", () => {
   });
 });
 
+describe("chip labels", () => {
+  const labels = new Map([
+    ["Amount", "Amount"],
+    ["CloseDate", "Close Date"]
+  ]);
+  const labelFor = (path) => labels.get(path);
+
+  it("shows the label of simple value tags, with the helper in words", () => {
+    expect(describeTag("{{Amount}}", labelFor)).toEqual({
+      kind: "field",
+      text: "Amount",
+      path: "Amount"
+    });
+    expect(describeTag("{{currency Amount}}", labelFor).text).toBe(
+      "Amount (currency)"
+    );
+    expect(describeTag('{{date CloseDate "d MMMM yyyy"}}', labelFor).text).toBe(
+      "Close Date (date)"
+    );
+    expect(describeTag("{{percent Amount}}", labelFor).text).toBe(
+      "Amount (percent)"
+    );
+    expect(describeTag("{{number Amount 2}}", labelFor).text).toBe(
+      "Amount (number)"
+    );
+    expect(describeTag("{{{Amount}}}", labelFor).text).toBe("Amount");
+  });
+
+  it("falls back to the path when the label is not known", () => {
+    expect(describeTag("{{Account.Name}}", labelFor).text).toBe("Account.Name");
+    expect(describeTag("{{currency Amount}}").text).toBe("Amount (currency)");
+    expect(describeTag("{{$Org.Name}}", labelFor).text).toBe("$Org.Name");
+  });
+
+  it("keeps the text of other tags and marks comments as notes", () => {
+    [
+      "{{#if Description}}",
+      "{{else}}",
+      "{{/if}}",
+      "{{#each OpportunityLineItems}}",
+      '{{date (addDays $Today 30) "d MMMM yyyy"}}',
+      "{{count OpportunityLineItems}}",
+      '{{yesno IsWon "Yes" "No"}}',
+      '{{Name "x"}}'
+    ].forEach((tag) => {
+      expect(describeTag(tag, labelFor)).toEqual({ kind: "tag", text: tag });
+    });
+    expect(describeTag("{{!-- Internal note --}}").kind).toBe("note");
+    expect(describeTag("{{! short }}").text).toBe("Note");
+  });
+
+  it("reads paths inside a loop on the child relationship", () => {
+    const html =
+      "<p>{{Name}}</p><table><tbody>{{#each OpportunityLineItems}}<tr><td>{{Name}}</td>" +
+      '<td>{{#each (where Children "X" 1)}}{{Name}}{{/each}}</td></tr>{{/each}}</tbody></table>' +
+      "<p>{{Name}}</p>";
+    const div = document.createElement("div");
+    div.appendChild(toVisualFragment(html));
+    const calls = [];
+    decorateChips(div, {
+      labelFor: (path, context) => {
+        calls.push(`${context}|${path}`);
+        return context ? `Child ${path}` : `Root ${path}`;
+      }
+    });
+    const names = Array.from(div.querySelectorAll(".od-tag_field")).map(
+      (c) => c.textContent
+    );
+    expect(names).toEqual(["Root Name", "Child Name", "Name", "Root Name"]);
+    expect(calls).toEqual(["|Name", "OpportunityLineItems|Name", "|Name"]);
+    expect(fromVisual(div)).toBe(html);
+  });
+
+  it("maps located field warnings to their tags", () => {
+    const html = "<p>{{Name}}</p>\n<p>{{Acount.Name}} {{date Clse}}</p>";
+    const map = tagWarnings(html, [
+      { message: "No field Acount", line: 2, column: 6 },
+      { message: "No field Clse", line: 2, column: 30 },
+      { message: "Whole template", line: null },
+      { message: "Out of range", line: 9, column: 1 }
+    ]);
+    expect(Array.from(map.entries())).toEqual([
+      ["{{Acount.Name}}", "No field Acount"],
+      ["{{date Clse}}", "No field Clse"]
+    ]);
+
+    const div = document.createElement("div");
+    div.appendChild(toVisualFragment(html));
+    decorateChips(div, { warnings: map });
+    const chip = div.querySelectorAll(".od-tag")[1];
+    expect(chip.classList.contains("od-tag_warning")).toBe(true);
+    expect(chip.getAttribute("title")).toBe("No field Acount\n{{Acount.Name}}");
+    expect(fromVisual(div)).toBe(html);
+  });
+
+  it("round-trips every sample template byte for byte", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const dir = path.resolve(__dirname, "../../../../../../samples/templates");
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".html"));
+    expect(files.length).toBeGreaterThan(0);
+    files.forEach((file) => {
+      const html = fs.readFileSync(path.join(dir, file), "utf8");
+      const div = document.createElement("div");
+      div.appendChild(toVisualFragment(html));
+      decorateChips(div, {
+        labelFor: (p) => `Label of ${p}`,
+        warnings: new Map([["{{Name}}", "Check"]])
+      });
+      // The template's own serialisation, before chips, is the baseline.
+      const plain = new DOMParser().parseFromString(
+        `<!doctype html><html><body>${protectTableTags(html)}</body></html>`,
+        "text/html"
+      );
+      // eslint-disable-next-line @lwc/lwc/no-inner-html
+      const expected = restoreTableTags(plain.body.innerHTML);
+      expect({ file, html: fromVisual(div) }).toEqual({ file, html: expected });
+    });
+  });
+});
+
 describe("c-od-studio-visual-editor", () => {
   afterEach(() => {
     while (document.body.firstChild) {
@@ -415,21 +576,91 @@ describe("c-od-studio-visual-editor", () => {
     }
   });
 
-  function mount(value) {
+  function mount(value, props) {
     const el = createElement("c-od-studio-visual-editor", {
       is: OdStudioVisualEditor
     });
+    Object.assign(el, props || {});
     el.value = value;
     document.body.appendChild(el);
     return el;
   }
+
+  it("shows field labels once the fields load, and keeps the HTML unchanged", async () => {
+    clearFieldCache();
+    describeFields.mockReset();
+    describeFields.mockImplementation(({ objectApiName }) =>
+      Promise.resolve(FIELDS[objectApiName] || [])
+    );
+    const html =
+      '<p>{{currency Amount}} {{date CloseDate "d MMMM yyyy"}} {{Account.Name}} {{Unknown__c}}</p>' +
+      "<table><tbody>{{#each OpportunityLineItems}}<tr><td>{{Name}}</td></tr>{{/each}}</tbody></table>";
+    const el = mount(html, { rootObject: "Opportunity" });
+    await flush();
+    await flush();
+    const surface = el.shadowRoot.querySelector(".od-surface");
+    const shown = Array.from(surface.querySelectorAll(".od-tag_field")).map(
+      (c) => c.textContent
+    );
+    expect(shown).toEqual([
+      "Amount (currency)",
+      "Close Date (date)",
+      "Account: Account Name",
+      "Unknown__c",
+      "Product Name"
+    ]);
+    expect(
+      describeFields.mock.calls.map((c) => c[0].objectApiName).sort()
+    ).toEqual([
+      "Opportunity",
+      "Opportunity.Account",
+      "Opportunity.OpportunityLineItems"
+    ]);
+
+    // Typing serialises the stored tags, not the labels.
+    const handler = jest.fn();
+    el.addEventListener("edit", handler);
+    surface.dispatchEvent(new CustomEvent("input"));
+    expect(handler.mock.calls[0][0].detail.value).toBe(html);
+  });
+
+  it("shows paths when the fields can't be loaded", async () => {
+    clearFieldCache();
+    describeFields.mockReset();
+    describeFields.mockImplementation(() => Promise.reject(new Error("x")));
+    const el = mount("<p>{{Amount}}</p>", { rootObject: "Opportunity" });
+    await flush();
+    await flush();
+    const chip = el.shadowRoot.querySelector(".od-tag");
+    expect(chip.textContent).toBe("Amount");
+    expect(chip.getAttribute("title")).toBe("{{Amount}}");
+  });
+
+  it("underlines chips with field warnings", async () => {
+    clearFieldCache();
+    describeFields.mockReset();
+    describeFields.mockResolvedValue([]);
+    const el = mount("<p>{{Name}} {{Acount.Name}}</p>");
+    await flush();
+    el.fieldWarnings = [
+      { message: "Acount is not a lookup", line: 1, column: 15 }
+    ];
+    const chips = el.shadowRoot.querySelectorAll(".od-tag");
+    expect(chips[0].classList.contains("od-tag_warning")).toBe(false);
+    expect(chips[1].classList.contains("od-tag_warning")).toBe(true);
+    expect(chips[1].getAttribute("title")).toBe(
+      "Acount is not a lookup\n{{Acount.Name}}"
+    );
+    el.fieldWarnings = [];
+    expect(chips[1].classList.contains("od-tag_warning")).toBe(false);
+  });
 
   it("shows the template with chips", async () => {
     const el = mount("<p>Hello {{Name}}</p>");
     await flush();
     const surface = el.shadowRoot.querySelector(".od-surface");
     expect(surface.getAttribute("contenteditable")).toBe("true");
-    expect(surface.querySelector(".od-tag").textContent).toBe("{{Name}}");
+    expect(surface.querySelector(".od-tag").dataset.odTag).toBe("{{Name}}");
   });
 
   it("does not run script from the template and warns that markup was dropped", async () => {
@@ -443,7 +674,7 @@ describe("c-od-studio-visual-editor", () => {
     expect(surface.querySelector("script")).toBeNull();
     surface.querySelector("img").dispatchEvent(new CustomEvent("error"));
     expect(window.__od).toBeUndefined();
-    expect(surface.querySelector(".od-tag").textContent).toBe("{{Name}}");
+    expect(surface.querySelector(".od-tag").dataset.odTag).toBe("{{Name}}");
     expect(el.shadowRoot.querySelector(".od-unsafe-warning")).not.toBeNull();
 
     // A clean template clears the warning.
