@@ -1,9 +1,6 @@
 import { createElement } from "lwc";
-import OdStudioFieldPicker, {
-  childTableHtml,
-  pickColumns,
-  tagFor
-} from "c/odStudioFieldPicker";
+import OdStudioFieldPicker from "c/odStudioFieldPicker";
+import { clearFieldCache } from "c/odStudioFields";
 import describeFields from "@salesforce/apex/ODTemplateController.describeFields";
 import { HELPER_GROUPS } from "../helpers";
 
@@ -101,32 +98,7 @@ describe("c-od-studio-field-picker", () => {
       document.body.removeChild(document.body.firstChild);
     }
     jest.clearAllMocks();
-  });
-
-  it("picks the helper for each field type", () => {
-    expect(tagFor("Amount", "currency")).toBe("{{currency Amount}}");
-    expect(tagFor("CloseDate", "date")).toBe("{{date CloseDate}}");
-    expect(tagFor("CreatedDate", "datetime")).toBe("{{date CreatedDate}}");
-    expect(tagFor("Discount__c", "percent")).toBe("{{percent Discount__c}}");
-    expect(tagFor("Name", "string")).toBe("{{Name}}");
-    expect(tagFor("StageName", "picklist")).toBe("{{StageName}}");
-    expect(tagFor("IsPrivate", "boolean")).toBe(
-      '{{yesno IsPrivate "Yes" "No"}}'
-    );
-  });
-
-  it("builds a child table scaffold with useful columns", () => {
-    const cols = pickColumns(LINE_ITEM);
-    expect(cols.map((c) => c.apiName)).toEqual([
-      "Name",
-      "Quantity",
-      "UnitPrice",
-      "ServiceDate"
-    ]);
-    const html = childTableHtml("OpportunityLineItems", cols);
-    expect(html).toContain("{{#each OpportunityLineItems}}");
-    expect(html).toContain("<td>{{currency UnitPrice}}</td>");
-    expect(html).toContain("{{/each}}");
+    clearFieldCache();
   });
 
   it("inserts fields with the right helper", async () => {

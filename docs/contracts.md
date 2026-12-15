@@ -454,6 +454,16 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 | `odStudioVersions`       | Inside `odTemplateStudio`             | Versions tab list. Takes `versions`, `draft-id`, `draft-version-number`, `active-version-id`, `read-only`, `busy`; fires `view`, `compare` (`{ versionId, target }`) and `restore` (`{ versionId }`) |
 | `odGenerationHistory`    | Record page                           | Generated documents for the record with renderer and duration                                                                                                                                        |
 | `odHome`                 | App page (Open Documents home)        | Getting started, health checks, usage metrics, install sample templates                                                                                                                              |
+| `odStudioFields`         | Service module (no template)          | Template Studio field data: loading, search and merge tag scaffolds. See below                                                                                                                       |
+
+### Template Studio field data
+
+`odStudioFields` holds the field data that the field picker and any other Template Studio part offering fields share, so they load and rank fields the same way without rendering the picker:
+
+- `loadFields(objectPath)`: `describeFields` for an object or path (see `ODTemplateController`), loaded once per page and shared by every caller; a blank path gives `[]`, and a failed load is not kept, so the next call tries again. `clearFieldCache()` forgets every loaded list.
+- `searchFields(fields, term)`: the fields whose `label`, `apiName` or `path` contains the term, ignoring case. A field where one of them starts with the term comes before one that only contains it, system fields come last, and the order is otherwise kept. A blank term keeps every field.
+- `isSystemField(field)`: true for `Id`, `IsDeleted`, the created, last modified, viewed and referenced fields, `SystemModstamp` and `LastActivityDate` (takes a field or an API name).
+- `tagFor(path, type)`: the tag to insert for a field type (`currency`, `date`, `percent`, `{{{…}}}` for rich text, `yesno` for a checkbox, otherwise `{{path}}`). `pickColumns(fields)` and `childTableHtml(relationshipName, columns)` build the `{{#each}}` table for a child relationship. `MAX_DEPTH` (4) is how many lookups deep the picker goes.
 
 ### Screen flow component
 
