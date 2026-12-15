@@ -59,6 +59,17 @@ Without warming, use a record whose object has one template (it is chosen automa
 
 The selector contract the script relies on is in the header of `bench-browser.mjs` and in [docs/contracts.md](../../docs/contracts.md) ("Timing markup (benchmark contract)"). If the component markup changes, change both.
 
+## Template Studio preview (keystroke to preview)
+
+`bench-studio.mjs` logs in the same way, opens the Template Studio on a template, picks the preview record, opens the **Code** (or **CSS**) tab and types one space at the end of the editor per run. For each keystroke it watches `data-status` on the preview panel (`merging`, `rendering`, `ready`) and reads the times the preview shows (`data-timing`). Afterwards it deletes the spaces it typed and waits for the autosave, so the draft text is as it was (a template without a draft gets one, as it would for a user).
+
+```sh
+node scripts/bench/bench-studio.mjs --org od-bench --template "Opportunity Quote" \
+  --record-name "[OD Demo] Quote 150 lines" --tab code --runs 7 > studio-150.json
+```
+
+Repeat for the 1 and 1,000-line quotes, and once with `--tab css`. `summary.keystrokeToReadyMs` is the key typed to the preview redrawn; it splits into `waitBeforeCallMs` (the Studio's debounce), `serverRoundTripMs` (the `previewDraft` call) and `drawMs` (drawing the pages). Each has `min`, `median`, `p95` and `max`; `summary.shown` has the query, merge, render and round-trip times the Studio shows, `studioOpenToFirstPreviewMs` is opening the Studio to the first preview (once per run of the script), and `pagesDrawn` is the number of pages drawn (the preview draws at most 30). The median and p95 also go to stderr. Options: `--warmup <n>` (default 1), `--timeout-ms <n>`, `--channel <name>`. The pure helpers are in `studio-timing.mjs`, tested with the other bench tests.
+
 ## Data that leaves the org (network capture)
 
 `bench-network.mjs` checks metric 7: that no record data leaves the org on the default paths. It needs the same Playwright setup as the browser benchmark, an active `Opportunity Quote` template and the demo data.
@@ -73,7 +84,7 @@ node scripts/bench/bench-network.mjs --org od-bench --path native     # native p
 
 Hosts are classed as `org` (its My Domain label is in the host), `salesforce` (shared Salesforce hosts such as `b.static.lightning.force.com`) or `other`, and printed as patterns (`<org>.my.salesforce.com`), so the output names no org. `pass` is true only when there is no request to an `other` host, no record data on any host but the org's own, the in-browser document was saved, and the native transaction made 0 callouts; the exit code is 1 otherwise. `recordDataSeenOnOrgHosts` above 0 shows the detector works (the org's own requests carry the record).
 
-The host rules live in `network-hosts.mjs`; their tests, and those of `aura-actions.mjs`, run with `node --test "scripts/bench/test/*.test.mjs"`.
+The host rules live in `network-hosts.mjs`; their tests, and those of `aura-actions.mjs` and `studio-timing.mjs`, run with `node --test "scripts/bench/test/*.test.mjs"`.
 
 ## Max document size (in-browser, 5 to 60 MB)
 
