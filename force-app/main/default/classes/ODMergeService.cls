@@ -48,6 +48,14 @@ public with sharing class ODMergeService {
     /** Drafts only: the query plan used, as JSON, to pass back to mergeDraft on the next preview. */
     @AuraEnabled
     public String plan;
+    /**
+     * The start of `html` up to and including the opening tag of the template CSS element, so
+     * html = pageHead + the template CSS with every "</style" written "<\/style" (blank CSS:
+     * nothing) + '</style></head><body>' + the merged body + '</body></html>'. Template Studio
+     * uses it to redraw a CSS edit from the last merge without calling Apex.
+     */
+    @AuraEnabled
+    public String pageHead;
   }
 
   /** Everything needed to merge: template source plus page options. */
@@ -230,6 +238,7 @@ public with sharing class ODMergeService {
     ODTemplateCompiler.Template body;
     ODTemplateCompiler.Template fileTpl;
     List<String> warnings = new List<String>();
+    String pageHead;
     String head;
   }
 
@@ -349,7 +358,8 @@ public with sharing class ODMergeService {
     htmlOpts.locale = locale;
     plainOpts.locale = locale;
     for (Compiled c : compiled) {
-      c.head = documentHead(c.src, c.body);
+      c.pageHead = pageHead(c.src);
+      c.head = c.pageHead + templateCss(c.src.css) + '</style></head><body>';
     }
 
     Shared out = new Shared();
@@ -379,6 +389,7 @@ public with sharing class ODMergeService {
         r.outputFormat = c.src.outputFormat;
         r.fileName = safeFileName(fn.html, c.src.outputFormat);
         r.templateName = c.src.templateName;
+        r.pageHead = c.pageHead;
         r.pageSize = c.src.pageSize;
         r.orientation = c.src.orientation;
         r.marginMm = c.src.marginMm;
@@ -747,10 +758,8 @@ public with sharing class ODMergeService {
 
   // ------------------------------------------------------------------ document
 
-  private static String documentHead(
-    Source src,
-    ODTemplateCompiler.Template body
-  ) {
+  /** The document up to and including the opening tag of the template CSS element. */
+  private static String pageHead(Source src) {
     String bodyText = src.bodyHtml == null ? '' : src.bodyHtml;
     // Page setup and running header/footer CSS are for the native renderer only. They go in their
     // own <style data-od-native> element, which the in-browser renderer skips (it sets the page and
@@ -766,14 +775,16 @@ public with sharing class ODMergeService {
     ) {
       nativeCss.add(runningCss());
     }
-    String templateCss = String.isBlank(src.css)
-      ? ''
-      : STYLE_CLOSE.matcher(src.css).replaceAll('<\\\\/style');
     return '<!doctype html><html><head><meta charset="utf-8"><style data-od-native="true">' +
       String.join(nativeCss, '\n') +
-      '</style><style>' +
-      templateCss +
-      '</style></head><body>';
+      '</style><style>';
+  }
+
+  /** Template CSS as it goes in its <style> element: "</style" is written "<\/style"; blank is nothing. */
+  private static String templateCss(String css) {
+    return String.isBlank(css)
+      ? ''
+      : STYLE_CLOSE.matcher(css).replaceAll('<\\\\/style');
   }
 
   /** The @page rule for size, orientation and margin, with running header/footer boxes when the body has them. */

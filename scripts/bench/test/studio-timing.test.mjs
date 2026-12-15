@@ -55,7 +55,21 @@ test("status marks split into wait, round trip and draw", () => {
       keystrokeToReadyMs: 1013,
       waitBeforeCallMs: 619,
       serverRoundTripMs: 308,
-      drawMs: 86
+      drawMs: 86,
+      apexCalled: true
+    }
+  );
+});
+
+test("a redraw without Apex has no round trip", () => {
+  assert.deepEqual(
+    sampleFromMarks({ t0: 100, merging: null, rendering: 720, ready: 900 }),
+    {
+      keystrokeToReadyMs: 800,
+      waitBeforeCallMs: 620,
+      serverRoundTripMs: 0,
+      drawMs: 180,
+      apexCalled: false
     }
   );
 });

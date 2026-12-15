@@ -97,6 +97,84 @@ private class ODMergeServiceTest {
     }
   }
 
+  /**
+   * Template Studio redraws a CSS edit from the last merge (odStudioPreview/mergedDocument.js):
+   * html must be pageHead + the template CSS ("</style" in any case written "<\/style") +
+   * '</style></head><body>' + the merged body + '</body></html>', and pageHead and the merged
+   * body must not depend on the CSS. Checked on every shipped sample template.
+   */
+  @IsTest
+  static void pageHeadRebuildsSampleDocumentsWithOtherCss() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Sample Co');
+      insert a;
+      Contact c = new Contact(LastName = 'Reader', AccountId = a.Id);
+      insert c;
+      Opportunity o = new Opportunity(
+        Name = 'Sample deal',
+        AccountId = a.Id,
+        StageName = 'Prospecting',
+        CloseDate = Date.today().addDays(30)
+      );
+      insert o;
+      // Standard User can't set Case.AccountId; the Contact supplies the Account.
+      Case k = new Case(Subject = 'Sample case', ContactId = c.Id);
+      insert k;
+      Map<String, Id> recordByObject = new Map<String, Id>{
+        'Opportunity' => o.Id,
+        'Account' => a.Id,
+        'Contact' => c.Id,
+        'Case' => k.Id
+      };
+      StaticResource res = [
+        SELECT Body
+        FROM StaticResource
+        WHERE Name = :ODSampleInstaller.RESOURCE_NAME
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      List<Object> samples = (List<Object>) JSON.deserializeUntyped(
+        res.Body.toString()
+      );
+      Assert.isTrue(samples.size() >= 5, 'every sample is checked');
+      String otherCss = 'h1 { color: red; } a::after { content: "</STYLE>"; }';
+      String otherInDoc = 'h1 { color: red; } a::after { content: "<\\/style>"; }';
+      String tail = '</body></html>';
+      for (Object item : samples) {
+        Map<String, Object> s = (Map<String, Object>) item;
+        String name = (String) s.get('name');
+        String css = (String) s.get('css');
+        Assert.isFalse(String.isBlank(css), name + ' has CSS');
+        Assert.isFalse(css.containsIgnoreCase('</style'), name);
+        ODMergeService.MergeResult withOwn = ODMergeService.mergeDraft(
+          (String) s.get('bodyHtml'),
+          css,
+          (String) s.get('rootObject'),
+          recordByObject.get((String) s.get('rootObject'))
+        );
+        ODMergeService.MergeResult withOther = ODMergeService.mergeDraft(
+          (String) s.get('bodyHtml'),
+          otherCss,
+          (String) s.get('rootObject'),
+          recordByObject.get((String) s.get('rootObject'))
+        );
+        Assert.areEqual(withOwn.pageHead, withOther.pageHead, name);
+        String start = withOwn.pageHead + css + '</style></head><body>';
+        Assert.isTrue(withOwn.html.startsWith(start), name);
+        Assert.isTrue(withOwn.html.endsWith(tail), name);
+        String body = withOwn.html.substring(
+          start.length(),
+          withOwn.html.length() - tail.length()
+        );
+        Assert.areEqual(
+          withOwn.pageHead + otherInDoc + '</style></head><body>' + body + tail,
+          withOther.html,
+          name
+        );
+      }
+    }
+  }
+
   @IsTest
   static void listHelpersRunOnQueriedChildRecords() {
     System.runAs(ODTestFactory.adminUser()) {
