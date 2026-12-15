@@ -15,7 +15,6 @@ import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx
 import saveTemplateImage from "@salesforce/apex/ODTemplateController.saveTemplateImage";
 import { storeImages } from "c/odStudioWordImport";
 import {
-  diffLines,
   formatMs,
   normalizeFormat,
   now,
@@ -28,8 +27,6 @@ export const AUTOSAVE_MS = 1500;
 export const VALIDATE_MS = 500;
 /** Start of saveDraft's and publish's error when the draft changed elsewhere (docs/contracts.md). */
 export const DRAFT_CONFLICT = "DRAFT_CONFLICT";
-/** Unchanged lines kept around each change in a comparison. */
-export const DIFF_CONTEXT = 3;
 
 const EDITOR_TABS = new Set(["visual", "code"]);
 /** ValidationResult warning features about fields and relationships (ODTemplateLint). */
@@ -104,85 +101,6 @@ export function conflictMessage(error) {
   return text.startsWith(DRAFT_CONFLICT)
     ? text.slice(DRAFT_CONFLICT.length).replace(/^[:\s]+/, "")
     : null;
-}
-
-/**
- * Display rows for a line diff: long unchanged runs collapse to one gap row, keeping
- * `context` lines next to each change.
- * @param {Array<{type: string, text: string, oldLine: number, newLine: number}>} rows from diffLines
- * @param {number} context
- */
-export function diffDisplayRows(rows, context = DIFF_CONTEXT) {
-  const out = [];
-  const keep = rows.map(() => false);
-  rows.forEach((r, i) => {
-    if (r.type !== "same") {
-      for (
-        let k = Math.max(0, i - context);
-        k <= Math.min(rows.length - 1, i + context);
-        k++
-      ) {
-        keep[k] = true;
-      }
-    }
-  });
-  let i = 0;
-  while (i < rows.length) {
-    if (keep[i]) {
-      const r = rows[i];
-      out.push({
-        key: `l${i}`,
-        type: r.type,
-        sign: r.type === "add" ? "+" : r.type === "del" ? "-" : " ",
-        text: r.text,
-        oldLine: r.oldLine,
-        newLine: r.newLine,
-        rowClass: `od-diff-line od-diff-${r.type}`,
-        isGap: false
-      });
-      i++;
-    } else {
-      let j = i;
-      while (j < rows.length && !keep[j]) {
-        j++;
-      }
-      const n = j - i;
-      out.push({
-        key: `g${i}`,
-        type: "gap",
-        text: `${n} unchanged line${n === 1 ? "" : "s"}`,
-        rowClass: "od-diff-line od-diff-gap",
-        isGap: true
-      });
-      i = j;
-    }
-  }
-  return out;
-}
-
-/**
- * Diff summary for one source (HTML or CSS): display rows and counts.
- * @param {string} label
- * @param {string} oldText
- * @param {string} newText
- */
-function compareSource(label, oldText, newText) {
-  const rows = diffLines(oldText, newText);
-  const added = rows.filter((r) => r.type === "add").length;
-  const removed = rows.filter((r) => r.type === "del").length;
-  const summary =
-    added + removed
-      ? `${added} line${added === 1 ? "" : "s"} added, ${removed} removed`
-      : "No differences";
-  return {
-    label,
-    heading: `${label}: ${summary}`,
-    added,
-    removed,
-    changed: added + removed > 0,
-    summary,
-    rows: added + removed ? diffDisplayRows(rows) : []
-  };
 }
 
 /**
@@ -1326,12 +1244,17 @@ export default class OdTemplateStudio extends NavigationMixin(
       this.versionPanel = {
         ...this.versionPanel,
         loading: false,
-        bodyHtml: version.bodyHtml || "",
-        css: version.css || "",
+        view: other
+          ? null
+          : { bodyHtml: version.bodyHtml || "", css: version.css || "" },
         sources: other
           ? [
-              compareSource("HTML", version.bodyHtml, other.bodyHtml),
-              compareSource("CSS", version.css, other.css)
+              {
+                label: "HTML",
+                oldText: version.bodyHtml,
+                newText: other.bodyHtml
+              },
+              { label: "CSS", oldText: version.css, newText: other.css }
             ]
           : null
       };
@@ -1424,20 +1347,6 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   get hasVersionPanel() {
     return !!this.versionPanel;
-  }
-
-  get versionPanelIsView() {
-    return (
-      !!this.versionPanel &&
-      this.versionPanel.mode === "view" &&
-      !this.versionPanel.loading &&
-      !this.versionPanel.error
-    );
-  }
-
-  get versionPanelSources() {
-    const p = this.versionPanel;
-    return p && !p.loading && !p.error && p.sources ? p.sources : [];
   }
 
   get previewPageSize() {

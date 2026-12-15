@@ -1,7 +1,6 @@
 import { createElement } from "lwc";
 import OdTemplateStudio, {
   conflictMessage,
-  diffDisplayRows,
   fieldWarningPrompt,
   normalizeTemplate,
   normalizeWarnings
@@ -1383,6 +1382,8 @@ describe("c-od-template-studio", () => {
       status: "Draft"
     };
     const versionList = (el) => $(el, "c-od-studio-versions");
+    const panel = (el) => $(el, "c-od-studio-diff");
+    const inPanel = (el, sel) => panel(el).shadowRoot.querySelector(sel);
     const fire = (el, name, detail) =>
       versionList(el).dispatchEvent(new CustomEvent(name, { detail }));
 
@@ -1409,26 +1410,32 @@ describe("c-od-template-studio", () => {
       fire(el, "view", { versionId: V1.id });
       await drain();
       expect(getVersion).toHaveBeenCalledWith({ versionId: V1.id });
-      expect($(el, ".od-version-panel-title").textContent).toContain(
+      expect(inPanel(el, ".od-version-panel-title").textContent).toContain(
         "Version 1"
       );
-      const html = $(el, ".od-version-html");
+      const html = inPanel(el, ".od-version-html");
       expect(html.value).toBe("<p>Hello</p>");
       expect(html.readOnly).toBe(true);
-      expect($(el, ".od-version-css").value).toBe("p { margin: 0 }");
-      $(el, ".od-version-panel-close").dispatchEvent(new CustomEvent("click"));
+      expect(inPanel(el, ".od-version-css").value).toBe("p { margin: 0 }");
+      panel(el).dispatchEvent(new CustomEvent("close"));
       await drain();
-      expect($(el, ".od-version-panel")).toBeNull();
+      expect(panel(el)).toBeNull();
     });
 
     it("compares a version with the current draft", async () => {
       const el = await mountOpen();
       fire(el, "compare", { versionId: V1.id, target: "draft" });
       await drain();
-      expect($(el, ".od-version-panel-title").textContent).toContain(
-        "Version 1 compared with the current draft"
-      );
-      const diffs = el.shadowRoot.querySelectorAll(".od-diff");
+      expect(panel(el).title).toBe("Version 1 compared with the current draft");
+      expect(panel(el).sources).toEqual([
+        {
+          label: "HTML",
+          oldText: "<p>Hello</p>",
+          newText: "<p>Hello {{Name}}</p>"
+        },
+        { label: "CSS", oldText: "p { margin: 0 }", newText: DETAIL.draft.css }
+      ]);
+      const diffs = panel(el).shadowRoot.querySelectorAll(".od-diff");
       expect(diffs[0].textContent).toContain("1 line added, 1 removed");
       expect(diffs[1].textContent).toContain("No differences");
       const del = diffs[0].querySelector('[data-type="del"]');
@@ -1443,12 +1450,12 @@ describe("c-od-template-studio", () => {
       await drain();
       expect(getVersion).toHaveBeenCalledWith({ versionId: V2.id });
       expect(getVersion).toHaveBeenCalledWith({ versionId: V1.id });
-      expect($(el, ".od-version-panel-title").textContent).toContain(
+      expect(inPanel(el, ".od-version-panel-title").textContent).toContain(
         "Version 2 compared with the live version"
       );
-      expect(
-        el.shadowRoot.querySelector('.od-diff [data-type="add"]').textContent
-      ).toContain("<p>Hello</p>");
+      expect(inPanel(el, '.od-diff [data-type="add"]').textContent).toContain(
+        "<p>Hello</p>"
+      );
     });
 
     it("restores a version as the draft after confirming", async () => {
@@ -1525,27 +1532,6 @@ describe("c-od-template-studio", () => {
           expectedStamp: STAMP
         })
       );
-    });
-
-    it("collapses long unchanged runs in a comparison", () => {
-      const rows = Array.from({ length: 20 }, (_, i) => ({
-        type: i === 10 ? "add" : "same",
-        text: `line ${i}`,
-        oldLine: i + 1,
-        newLine: i + 1
-      }));
-      const shown = diffDisplayRows(rows, 2);
-      expect(shown.map((r) => r.type)).toEqual([
-        "gap",
-        "same",
-        "same",
-        "add",
-        "same",
-        "same",
-        "gap"
-      ]);
-      expect(shown[0].text).toBe("8 unchanged lines");
-      expect(shown[3].sign).toBe("+");
     });
   });
 
