@@ -198,6 +198,8 @@ export default class OdStudioPreview extends LightningElement {
 
   disconnectedCallback() {
     this._connected = false;
+    // A preview still running is dropped, so a removed preview never fires `rendered`.
+    this._seq++;
     clearTimeout(this._timer);
     clearTimeout(this._searchTimer);
     this.cancelRest();

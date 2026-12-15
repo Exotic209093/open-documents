@@ -1099,8 +1099,9 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   /**
    * Saves page 1 of the preview as the gallery thumbnail when one is due: after a publish, after
-   * the author picks a preview record, and once per session while an editable template has none. It reuses the preview's image, so no
-   * extra render runs. Without a current preview page it waits for the next `rendered` event.
+   * the author picks a preview record, and once per session while an editable template has none.
+   * It reuses the preview's image, so no extra render runs. Without a current preview page it
+   * waits for the next `rendered` event.
    */
   maybeSaveThumbnail() {
     const t = this.template;
@@ -1139,7 +1140,14 @@ export default class OdTemplateStudio extends NavigationMixin(
   /** After the author picks a preview record, the thumbnail is taken again from that record. */
   handlePreviewRendered(event) {
     const t = this.template;
-    if (event && event.detail && event.detail.picked && t && t.id) {
+    if (
+      event &&
+      event.detail &&
+      event.detail.picked &&
+      t &&
+      t.id &&
+      !this.readOnly
+    ) {
       this._thumbnailDue = t.id;
     }
     this.maybeSaveThumbnail();
