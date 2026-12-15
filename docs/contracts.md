@@ -351,6 +351,7 @@ public static Id publish(Id versionId);                                         
 public static PublishResult publishVersion(Id versionId);                       // Apex convenience: no stamp check
 @AuraEnabled public static VersionDetail getVersion(Id versionId);              // one version's HTML and CSS, in user mode (View, Compare, Restore)
 @AuraEnabled public static Id createTemplate(String name, String rootObject, String pageSize, String orientation);
+@AuraEnabled public static Id duplicateTemplate(Id templateId, String name); // copy of the settings and one Draft version; see Duplicate a template
 @AuraEnabled public static ValidationResult validate(String bodyHtml, String css, Id templateId); // errors and warnings with line/col; css and templateId optional
 // With a templateId, field paths are also checked against the template's Root_Object__c (Field warnings).
 // Apex callers without a saved template use ODTemplateLint.fieldWarnings(bodyHtml, rootObject).
@@ -391,6 +392,15 @@ Shapes (all `@AuraEnabled` fields):
 - `CountRow`: `renderer`, `status` (picklist API values), `count`; one row per renderer and status pair
 - `InstallResult`: `created`, `createdNames`, `skipped`
 - `SampleInfo`: `name`, `rootObject`, `description`, `pageSize` (default `A4`), `orientation` (default `Portrait`), `available` (false when the root object does not exist in the org)
+
+### Duplicate a template
+
+`duplicateTemplate(templateId, name)` returns the new template's Id.
+
+- The copy has the source's settings: `Root_Object__c`, `Description__c`, `Page_Size__c`, `Orientation__c`, `Margin_mm__c`, `File_Name_Pattern__c`, `Preferred_Renderer__c`, `Output_Format__c`, `Email_Subject__c`, `Email_Body__c`, `Email_From_Address__c` and `Required_Permission__c`. `Active__c` and `Locked__c` are false and `Active_Version__c` is empty, so the copy is inactive and unpublished, and a locked source gives an unlocked copy.
+- `name` is trimmed and cut to 80 characters; blank gives `Copy of <source name>`.
+- It creates one Draft version (number 1) with the HTML and CSS of the source's Draft, otherwise of its live version (`Active_Version__c`), otherwise of its latest version. A source with no versions gives a copy with none. Other versions, the stored Word file and published fields are not copied.
+- User mode throughout: the user needs read access to the source and its versions and create access to templates and versions (Open Documents Admin). A source that is missing or not shared with the user throws `Template not found, or you don't have access to it.`; without object access, user mode refuses the query. On any error nothing is created.
 
 ### Concurrent edits
 

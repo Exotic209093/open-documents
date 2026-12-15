@@ -1677,4 +1677,166 @@ private class ODTemplateControllerTest {
       Assert.areEqual(r.lastModified, r.lastEdited);
     }
   }
+
+  // ------------------------------------------------------------------ duplicateTemplate
+
+  @IsTest
+  static void duplicateCopiesSettingsAndTheDraft() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.template(
+        'Quote',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      t.Description__c = 'Customer quote';
+      t.Page_Size__c = 'Letter';
+      t.Orientation__c = 'Landscape';
+      t.Margin_mm__c = 12;
+      t.File_Name_Pattern__c = 'Quote {{Name}}';
+      t.Preferred_Renderer__c = 'Native';
+      t.Output_Format__c = 'DOCX';
+      t.Email_Subject__c = 'Your quote';
+      t.Email_Body__c = 'Hello {{Name}}';
+      t.Email_From_Address__c = 'quotes@example.com';
+      t.Required_Permission__c = 'OD_Test_Permission';
+      update t;
+      ODTemplateController.saveDraft(t.Id, '<p>v2 {{Name}}</p>', 'p { x: 1 }');
+
+      Id copyId = ODTemplateController.duplicateTemplate(t.Id, '  Quote v2  ');
+      Assert.areNotEqual(t.Id, copyId);
+      ODTemplateController.TemplateDetail src = ODTemplateController.getTemplate(
+        t.Id
+      );
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        copyId
+      );
+      Assert.areEqual('Quote v2', d.template.name);
+      Assert.isFalse(d.template.active, 'the copy is inactive');
+      Assert.isFalse(d.template.locked);
+      Assert.isNull(d.template.activeVersionId, 'the copy is unpublished');
+      Assert.areEqual('Account', d.template.rootObject);
+      Assert.areEqual('Customer quote', d.template.description);
+      Assert.areEqual('Letter', d.template.pageSize);
+      Assert.areEqual('Landscape', d.template.orientation);
+      Assert.areEqual(12, d.template.marginMm);
+      Assert.areEqual('Quote {{Name}}', d.template.fileNamePattern);
+      Assert.areEqual('Native', d.template.preferredRenderer);
+      Assert.areEqual('DOCX', d.template.outputFormat);
+      Assert.areEqual('Your quote', d.template.emailSubject);
+      Assert.areEqual('Hello {{Name}}', d.template.emailBody);
+      Assert.areEqual('quotes@example.com', d.template.emailFromAddress);
+      Assert.areEqual('OD_Test_Permission', d.template.requiredPermission);
+      Assert.isTrue(d.template.canEdit);
+      Assert.isNotNull(d.draft.id, 'the copy starts with a Draft version');
+      Assert.areEqual(1, d.draft.versionNumber);
+      Assert.areEqual('<p>v2 {{Name}}</p>', d.draft.bodyHtml);
+      Assert.areEqual('p { x: 1 }', d.draft.css);
+      Assert.isTrue(d.versions.isEmpty(), 'no published versions are copied');
+      Assert.areEqual(1, src.versions.size(), 'the source keeps its versions');
+      Assert.isTrue(src.template.active, 'the source stays active');
+    }
+  }
+
+  @IsTest
+  static void duplicateWithOnlyALiveVersionCopiesIt() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.template(
+        'Invoice',
+        'Account',
+        '<p>live</p>'
+      );
+      Id copyId = ODTemplateController.duplicateTemplate(t.Id, ' ');
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        copyId
+      );
+      Assert.areEqual('Copy of Invoice', d.template.name);
+      Assert.isNotNull(d.draft.id, 'the live content becomes a Draft');
+      Assert.areEqual(1, d.draft.versionNumber);
+      Assert.areEqual('<p>live</p>', d.draft.bodyHtml);
+      Assert.areEqual('body { font-size: 10pt; }', d.draft.css);
+      Assert.isTrue(d.versions.isEmpty());
+      Assert.isFalse(d.template.active);
+    }
+  }
+
+  @IsTest
+  static void duplicateWithNoVersionsCopiesSettingsOnly() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = new Document_Template__c(
+        Name = 'Empty',
+        Root_Object__c = 'Contact',
+        Active__c = true,
+        Page_Size__c = 'Legal'
+      );
+      insert t;
+      Id copyId = ODTemplateController.duplicateTemplate(
+        t.Id,
+        'Empty '.repeat(20)
+      );
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        copyId
+      );
+      Assert.areEqual(80, d.template.name.length(), 'the name is cut to 80');
+      Assert.areEqual('Contact', d.template.rootObject);
+      Assert.areEqual('Legal', d.template.pageSize);
+      Assert.isNull(d.draft, 'a source without versions gives none');
+      Assert.areEqual(
+        0,
+        [
+          SELECT COUNT()
+          FROM Document_Template_Version__c
+          WHERE Template__c = :copyId
+        ]
+      );
+    }
+  }
+
+  @IsTest
+  static void duplicateNeedsReadAndCreateAccess() {
+    Document_Template__c t;
+    System.runAs(ODTestFactory.adminUser()) {
+      t = ODTestFactory.template('Private', 'Account', '<p>{{Name}}</p>');
+    }
+    // No Open Documents access: user mode refuses to read the source.
+    System.runAs(ODTestFactory.noAccessUser()) {
+      try {
+        ODTemplateController.duplicateTemplate(t.Id, null);
+        Assert.fail('a user without access must not duplicate');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('Document_Template__c') ||
+          e.getMessage().contains('Template not found'),
+          e.getMessage()
+        );
+      }
+    }
+    // Open Documents User can read templates but not create them.
+    System.runAs(ODTestFactory.basicUser()) {
+      try {
+        ODTemplateController.duplicateTemplate(t.Id, null);
+        Assert.fail('a user who cannot create templates must not duplicate');
+      } catch (AuraHandledException e) {
+        Assert.isNotNull(e.getMessage());
+      }
+    }
+    System.runAs(ODTestFactory.adminUser()) {
+      try {
+        ODTemplateController.duplicateTemplate(
+          ODTestFactory.fakeId(Document_Template__c.SObjectType),
+          null
+        );
+        Assert.fail('a missing template must be refused');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('Template not found'),
+          e.getMessage()
+        );
+      }
+    }
+    Assert.areEqual(
+      1,
+      [SELECT COUNT() FROM Document_Template__c],
+      'nothing was created'
+    );
+  }
 }
