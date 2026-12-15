@@ -4,8 +4,9 @@
  * that cannot occur in XML, and compiled once with ODTemplateCompiler. The data is planned and
  * resolved in user mode exactly as for an HTML template (ODQueryPlanner, ODDataResolver), the source
  * is rendered once with ODMergeEngine, and the result is split back into parts with indexOf. Line
- * feeds in values become <w:br/> in the run they are in. ODDocxPackage writes the file, copying every
- * other part unchanged.
+ * feeds in values become <w:br/> in the run they are in. Pictures whose alt text is {{image …}} are
+ * replaced through ODDocxImages; their expressions are appended to the source and rendered with it.
+ * ODDocxPackage writes the file, copying every other part unchanged.
  *
  * ODDocxMerge.Result r = ODDocxMerge.fill(docxBlob, 'Account', accountId);
  */
@@ -45,8 +46,9 @@ public with sharing class ODDocxMerge {
     for (String name : names) {
       sources.add(ODDocxNormalizer.normalise(pkg.readText(name)));
     }
+    ODDocxImages images = ODDocxImages.prepare(pkg, names, sources);
     ODTemplateCompiler.Template tpl = ODTemplateCompiler.compile(
-      String.join(sources, SEPARATOR)
+      String.join(sources, SEPARATOR) + images.source(SEPARATOR)
     );
     sources = null;
     if (!tpl.isValid()) {
@@ -89,7 +91,12 @@ public with sharing class ODDocxMerge {
       new ODMergeEngine.Options()
     );
 
-    List<String> merged = splitParts(o.html, names.size());
+    List<String> merged = splitParts(o.html, names.size() + images.size());
+    List<String> imageValues = new List<String>();
+    for (Integer i = names.size(); i < merged.size(); i++) {
+      imageValues.add(merged[i]);
+    }
+    merged[0] = images.apply(pkg, merged[0], imageValues);
     for (Integer i = 0; i < names.size(); i++) {
       pkg.putText(names[i], breakLines(merged[i]));
     }
@@ -98,6 +105,7 @@ public with sharing class ODDocxMerge {
     r.warnings.addAll(plan.warnings);
     r.warnings.addAll(data.warnings);
     r.warnings.addAll(o.warnings);
+    r.warnings.addAll(images.warnings);
     r.cpuMs = Limits.getCpuTime() - cpu0;
     r.heapBytes = Limits.getHeapSize();
     return r;
