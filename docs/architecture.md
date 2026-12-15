@@ -17,21 +17,36 @@ Status: draft, December 2026. Decisions marked **Decided** are settled. Everythi
 
 ## Template format
 
-**Decided:** HTML is the template format.
+**Decided** (reopened 15 December 2026, replacing "HTML is the template format"): a template is either an **HTML template** or a **Word template** (`Document_Template__c.Template_Type__c`). The type is set when the template is created and does not change.
 
-- Templates are HTML and CSS with Handlebars-style merge tags.
-- The Template Studio has a visual mode and a code mode, both with live preview.
-- Word (.docx) is an import format only. The browser converts an uploaded file to HTML once, when the template is saved. The original file is kept on the template version, so it can be re-imported when the converter improves.
+- **HTML templates** are HTML and CSS with Handlebars-style merge tags, edited in Template Studio (visual mode and code mode, both with live preview). They work with every renderer, including the native one, and are the format for precise layouts, automation without the hosted renderer, and templates written by agents. Importing a Word file into an HTML template stays as it is: the browser converts the file to HTML once, when the template is saved, and the original file is kept on the template version so it can be re-imported when the converter improves.
+- **Word templates** are a `.docx` file that the author edits in Word, with the same merge tags typed as text. The file is stored on the template version and is the source of truth; it is never converted to HTML for editing.
+- Both types use one tag language, one query planner, one data resolver and one merge engine. A tag means the same in both. Names and placement rules are in [contracts.md](contracts.md#word-templates).
 
-Why not Word as the base: rendering DOCX needs a full Word layout engine. Salesforce has none, and one can't run in the browser at a reasonable size. Every document would then go through a hosted service. Merge tags in DOCX are also unreliable, because Word splits typed text across several XML runs.
+**Decided:** a Word template is merged in Apex, with no renderer. `ODDocxMerge` opens the file with `Compression.ZipReader`, joins tags that Word split across XML runs, moves block tags that stand alone in a paragraph or span a table row, compiles the document, header and footer parts with `ODTemplateCompiler`, fills them with `ODMergeEngine`, and writes the file with `Compression.ZipWriter`. Every other part of the file is copied unchanged. A Word template therefore produces a Word file in every context: button, Flow, batch, REST and Agentforce. A spike measured about 400 ms CPU for a 2-page template and about 1,000 ms for a 31-page one.
+
+**Decided:** there is no native PDF from a Word template. A PDF is made by converting the filled Word file with Docify (DOCX import, then layout): in the browser when a user is present, in the hosted renderer otherwise. `Blob.toPdf` takes HTML only, so with no user and no hosted renderer the request fails with `PDF_NEEDS_RENDERER`; it does not silently return a Word file.
+
+What to expect:
+
+- **Word output looks exactly like the template.** It is the author's own file with the values filled in. Fonts, styles, sections, numbering and everything else Word supports are untouched, because Open Documents never lays the document out. Pages move only when the data is longer or shorter.
+- **PDF output is laid out by Docify, not by Word, and can differ from Word.** Content, order, pictures, headers, footers and page numbers match; line breaks, page breaks, fonts and some table styling can differ. Authors who need a PDF that matches to the pixel should use an HTML template, or open the Word file and save it as PDF in Word.
+
+Limits:
+
+- The Word file is at most 3 MB (as `saveSourceDocx` today), and not a macro-enabled or externally linked package.
+- The merged `word/document.xml` is at most about 2.5 million characters in a synchronous transaction; heap, not CPU, is the limit.
+- Tags work in the body, headers, footers and table cells. They are not supported in text boxes, footnotes, endnotes, comments, content controls or tracked changes; validation (`ODDocxLint`) says so.
+
+Why Word was import-only before: rendering DOCX needs a Word layout engine, and Word splits typed tags across several XML runs. The first applies only to PDF, which the Docify conversion above handles. The second is solved by joining runs before compiling (measured: 154 split tags in a 31-page file joined in about 100 ms CPU).
 
 ## Merge
 
 **Decided:** merge happens once, in Apex, for every renderer.
 
 1. The **data resolver** runs the template's query tree (root record, parents, child lists) in user mode, so sharing and field-level security apply.
-2. The **merge engine** fills the template's tags from that data and produces HTML.
-3. A **renderer** turns the HTML into a PDF.
+2. The **merge engine** fills the template's tags from that data and produces HTML (for a Word template, the Word file's XML).
+3. A **renderer** turns the HTML into a PDF. A Word template needs a renderer only for PDF (see [Template format](#template-format)).
 
 Supported tags (initial set):
 
@@ -45,13 +60,14 @@ Supported tags (initial set):
 
 ## Renderers
 
-|                     | Native                                                                | In-browser                              | Hosted                                |
-| ------------------- | --------------------------------------------------------------------- | --------------------------------------- | ------------------------------------- |
-| Engine              | Salesforce PDF rendering (Visualforce `renderAs="pdf"`, `Blob.toPdf`) | WebAssembly module in a static resource | Stateless HTTP service in a container |
-| Triggers            | All                                                                   | Button, quick action and screen flow    | All                                   |
-| CSS support         | CSS 2.1: no flexbox, grid or modern fonts                             | Modern CSS                              | Modern CSS                            |
-| Data leaves the org | Never                                                                 | Never                                   | Merged HTML, over HTTPS, never stored |
-| Role                | Fallback                                                              | Default for user clicks                 | Optional, for automation              |
+|                     | Native                                                                | In-browser                              | Hosted                                                    |
+| ------------------- | --------------------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------- |
+| Engine              | Salesforce PDF rendering (Visualforce `renderAs="pdf"`, `Blob.toPdf`) | WebAssembly module in a static resource | Stateless HTTP service in a container                     |
+| Triggers            | All                                                                   | Button, quick action and screen flow    | All                                                       |
+| CSS support         | CSS 2.1: no flexbox, grid or modern fonts                             | Modern CSS                              | Modern CSS                                                |
+| Data leaves the org | Never                                                                 | Never                                   | Merged HTML or filled Word file, over HTTPS, never stored |
+| Role                | Fallback                                                              | Default for user clicks                 | Optional, for automation                                  |
+| Word templates      | Not used: Word output needs no renderer, and there is no native PDF   | PDF by converting the filled Word file  | PDF by converting the filled Word file                    |
 
 ### Render engine
 
@@ -67,6 +83,8 @@ Supported tags (initial set):
 1. A user is present (button, quick action, screen flow): **in-browser**.
 2. No user (Flow, batch, API) and a hosted renderer is connected: **hosted**.
 3. Otherwise: **native**. If the template uses CSS the native renderer can't draw, the admin sees a warning.
+
+For a Word template, Word output skips this order (Apex fills the file in every context). PDF follows steps 1 and 2; instead of step 3 the request fails with `PDF_NEEDS_RENDERER`.
 
 ### Native renderer contexts
 
@@ -100,12 +118,12 @@ Costs and limits:
 
 **Decided:** object names start with `Document_`, so they can't collide with unpackaged objects in an org (`Template__c` is a common name).
 
-| Object                         | Purpose                                                                                                                                    | Sharing              |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------- |
-| `Document_Template__c`         | One document design: root object, preferred renderer, page size, orientation, margin, file name pattern, active flag, active version       | Public read/write    |
-| `Document_Template_Version__c` | Snapshot of a template (child of `Document_Template__c`): version number, status, HTML, CSS, query tree (JSON), source Word file           | Controlled by parent |
-| `Document_Generation__c`       | Audit and job state: template version, record, renderer used, status, duration, error, output file                                         | Private              |
-| `Document_Settings__mdt`       | Org-wide settings, record `Default`: hosted renderer on or off, Named Credential, warn on native fallback, brand overrides, max child rows | —                    |
+| Object                         | Purpose                                                                                                                                                                    | Sharing              |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `Document_Template__c`         | One document design: template type (HTML or Word), root object, preferred renderer, page size, orientation, margin, file name pattern, active flag, active version         | Public read/write    |
+| `Document_Template_Version__c` | Snapshot of a template (child of `Document_Template__c`): version number, status, HTML, CSS, query tree (JSON), source Word file (the template itself for a Word template) | Controlled by parent |
+| `Document_Generation__c`       | Audit and job state: template version, record, renderer used, status, duration, error, output file                                                                         | Private              |
+| `Document_Settings__mdt`       | Org-wide settings, record `Default`: hosted renderer on or off, Named Credential, warn on native fallback, brand overrides, max child rows                                 | —                    |
 
 Output is saved as a Salesforce File (`ContentVersion`) linked to the record.
 
@@ -120,13 +138,13 @@ Two permission sets: **Open Documents Admin** (manage templates, see every gener
 
 ## Phases
 
-| Phase | Scope                                                                                                                                                                       |
-| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0     | **Done.** WebAssembly runs in an LWC under Lightning Web Security; the 4.3 MB zipped engine fits the 5 MB static resource limit; native rendering contexts are listed above |
-| 1     | **Done.** Template objects, data resolver, merge engine with tests, in-browser rendering with native fallback, Template Studio, output to Files                             |
-| 2     | **Mostly done.** Flow and Agentforce actions, batch generation, REST resource. Still to do: hosted renderer service and setup wizard, email delivery, Word import           |
-| 3     | AppExchange: namespace, managed 2GP, Code Analyzer clean, security review                                                                                                   |
-| 4     | DOCX output, images from Files, barcodes and QR codes, document packs                                                                                                       |
+| Phase | Scope                                                                                                                                                                               |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | **Done.** WebAssembly runs in an LWC under Lightning Web Security; the 4.3 MB zipped engine fits the 5 MB static resource limit; native rendering contexts are listed above         |
+| 1     | **Done.** Template objects, data resolver, merge engine with tests, in-browser rendering with native fallback, Template Studio, output to Files                                     |
+| 2     | **Mostly done.** Flow and Agentforce actions, batch generation, REST resource. Still to do: hosted renderer service and setup wizard, email delivery, Word import                   |
+| 3     | AppExchange: namespace, managed 2GP, Code Analyzer clean, security review                                                                                                           |
+| 4     | DOCX output, images from Files, barcodes and QR codes, document packs. Next: Word templates (Word file merged in Apex, PDF through Docify; see [Template format](#template-format)) |
 
 ## Open questions
 
