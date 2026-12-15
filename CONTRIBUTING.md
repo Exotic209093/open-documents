@@ -37,7 +37,7 @@ sf project deploy start --source-dir force-app --target-org od-dev
 sf apex run test --target-org od-dev --code-coverage --result-format human --wait 10
 ```
 
-`npm run verify` runs Prettier, ESLint, the permission set check (`npm run check:permissions`, which fails if a class, field, page or tab is not granted in the permission sets; see [docs/contracts.md](docs/contracts.md#permissions)), the script unit tests and the Lightning web component Jest tests.
+`npm run verify` runs Prettier, ESLint, the permission set check (`npm run check:permissions`, which fails if a class, field, page or tab is not granted in the permission sets; see [docs/contracts.md](docs/contracts.md#permissions)), the static resource size check (`npm run check:resources`, which prints each static resource's size, warns above 4,900,000 bytes and fails above Salesforce's 5,242,880-byte limit), the script unit tests and the Lightning web component Jest tests.
 
 ### Code Analyzer
 
