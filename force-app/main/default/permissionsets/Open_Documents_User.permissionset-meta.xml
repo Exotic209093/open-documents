@@ -283,6 +283,11 @@
     </fieldPermissions>
     <fieldPermissions>
         <editable>false</editable>
+        <field>Document_Template__c.Thumbnail_Version_Id__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
         <field>Document_Template__c.Active_Version__c</field>
         <readable>true</readable>
     </fieldPermissions>

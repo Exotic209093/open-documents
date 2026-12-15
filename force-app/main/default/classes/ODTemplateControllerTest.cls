@@ -1384,6 +1384,181 @@ private class ODTemplateControllerTest {
     );
   }
 
+  private static ODTemplateController.TemplateRow listedRow(Id templateId) {
+    for (
+      ODTemplateController.TemplateRow r : ODTemplateController.listTemplates()
+    ) {
+      if (r.id == templateId) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  @IsTest
+  static void savesThumbnailAndReplacesIt() {
+    User reader = ODTestFactory.basicUser();
+    Id tid;
+    Id first;
+    Id second;
+    System.runAs(ODTestFactory.adminUser()) {
+      tid = ODTemplateController.createTemplate(
+        'Gallery',
+        'Account',
+        'A4',
+        'Portrait'
+      );
+      Assert.isNull(listedRow(tid).thumbnailVersionId);
+
+      first = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      ContentVersion cv = [
+        SELECT ContentDocumentId, PathOnClient, FileExtension
+        FROM ContentVersion
+        WHERE Id = :first
+      ];
+      Assert.areEqual('Thumbnail.png', cv.PathOnClient);
+      Assert.areEqual('png', cv.FileExtension);
+      Assert.areEqual(
+        first,
+        [
+          SELECT Thumbnail_Version_Id__c
+          FROM Document_Template__c
+          WHERE Id = :tid
+        ]
+        .Thumbnail_Version_Id__c
+      );
+      Assert.areEqual(String.valueOf(first), listedRow(tid).thumbnailVersionId);
+
+      // A second save is a new version of the same File, not a second File.
+      second = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      Assert.areNotEqual(first, second);
+      ContentVersion cv2 = [
+        SELECT ContentDocumentId, IsLatest
+        FROM ContentVersion
+        WHERE Id = :second
+      ];
+      Assert.areEqual(cv.ContentDocumentId, cv2.ContentDocumentId);
+      Assert.isTrue(cv2.IsLatest);
+      Assert.areEqual(
+        1,
+        [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId = :tid],
+        'one File on the template'
+      );
+      Assert.areEqual(
+        String.valueOf(second),
+        listedRow(tid).thumbnailVersionId
+      );
+    }
+    System.runAs(reader) {
+      // Users who can read the template can load the thumbnail.
+      ODTemplateController.TemplateRow r = listedRow(tid);
+      Assert.areEqual(String.valueOf(second), r.thumbnailVersionId);
+      ODFileImageController.FileImage img = ODFileImageController.getImage(
+        Id.valueOf(r.thumbnailVersionId)
+      );
+      Assert.areEqual('image/png', img.mimeType);
+      Assert.areEqual(PNG_BASE64, img.base64);
+    }
+  }
+
+  @IsTest
+  static void refusesBadThumbnails() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Gallery',
+        'Account',
+        'A4',
+        'Portrait'
+      );
+      // A stale Id in the field (a deleted File) is replaced by a new File.
+      update new Document_Template__c(
+        Id = tid,
+        Thumbnail_Version_Id__c = ODTestFactory.fakeId(
+          ContentVersion.SObjectType
+        )
+      );
+      Map<String, String> bad = new Map<String, String>{
+        'empty' => '',
+        'not supported' => EncodingUtil.base64Encode(
+          Blob.valueOf('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+        )
+      };
+      for (String k : bad.keySet()) {
+        try {
+          ODTemplateController.saveThumbnail(tid, bad.get(k));
+          Assert.fail(k);
+        } catch (AuraHandledException e) {
+          Assert.isTrue(e.getMessage().contains(k), e.getMessage());
+        }
+      }
+      ODTemplateController.maxThumbnailBytes = 40;
+      try {
+        ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+        Assert.fail('over the size limit');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('500 KB'), e.getMessage());
+      }
+      try {
+        ODTemplateController.saveThumbnail(
+          ODTestFactory.fakeId(Document_Template__c.SObjectType),
+          PNG_BASE64
+        );
+        Assert.fail('missing template');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('not found'), e.getMessage());
+      }
+      Assert.areEqual(
+        0,
+        [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId = :tid]
+      );
+
+      ODTemplateController.maxThumbnailBytes = 500 * 1024;
+      Id cvId = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      Assert.areEqual(
+        tid,
+        [SELECT FirstPublishLocationId FROM ContentVersion WHERE Id = :cvId]
+        .FirstPublishLocationId
+      );
+    }
+  }
+
+  @IsTest
+  static void thumbnailNeedsEditAccess() {
+    User reader = ODTestFactory.basicUser();
+    User outsider = ODTestFactory.user(new List<String>(), null, null);
+    Id tid;
+    System.runAs(ODTestFactory.adminUser()) {
+      tid = ODTestFactory.template('Gallery', 'Account', '<p>{{Name}}</p>').Id;
+    }
+    System.runAs(reader) {
+      try {
+        ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+        Assert.fail('read-only user');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('permission to change template'),
+          e.getMessage()
+        );
+      }
+    }
+    System.runAs(outsider) {
+      try {
+        ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+        Assert.fail('user without access to templates');
+      } catch (AuraHandledException e) {
+        Assert.isNotNull(e.getMessage());
+      }
+    }
+    Assert.areEqual(
+      0,
+      [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId = :tid]
+    );
+    Assert.isNull(
+      [SELECT Thumbnail_Version_Id__c FROM Document_Template__c WHERE Id = :tid]
+      .Thumbnail_Version_Id__c
+    );
+  }
+
   @IsTest
   static void detectsImageTypesFromBytes() {
     Map<String, String> headers = new Map<String, String>{

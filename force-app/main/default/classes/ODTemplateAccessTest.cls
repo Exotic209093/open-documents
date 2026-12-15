@@ -144,6 +144,14 @@ private class ODTemplateAccessTest {
       }
       assertRefused(err, lockedMsg);
 
+      err = null;
+      try {
+        ODTemplateController.saveThumbnail(locked.Id, PNG_BASE64);
+      } catch (Exception e) {
+        err = e;
+      }
+      assertRefused(err, lockedMsg);
+
       // The validation rules refuse direct DML too (record pages, the API).
       err = null;
       try {

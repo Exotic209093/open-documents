@@ -77,6 +77,9 @@ public with sharing class ODTemplateController {
     public String pageSize;
     @AuraEnabled
     public String orientation;
+    /** ContentVersion Id of the image of the first page (saveThumbnail), or null. */
+    @AuraEnabled
+    public String thumbnailVersionId;
   }
 
   public class TemplateInfo {
@@ -252,7 +255,8 @@ public with sharing class ODTemplateController {
     Document_Template__c.Required_Permission__c,
     Document_Template__c.Output_Format__c,
     Document_Template__c.Page_Size__c,
-    Document_Template__c.Orientation__c
+    Document_Template__c.Orientation__c,
+    Document_Template__c.Thumbnail_Version_Id__c
   };
 
   /**
@@ -336,6 +340,11 @@ public with sharing class ODTemplateController {
           : null;
         r.orientation = readable.contains(Document_Template__c.Orientation__c)
           ? t.Orientation__c
+          : null;
+        r.thumbnailVersionId = readable.contains(
+            Document_Template__c.Thumbnail_Version_Id__c
+          )
+          ? t.Thumbnail_Version_Id__c
           : null;
         r.hasDraft = false;
         if (activeNumber) {
@@ -1143,35 +1152,9 @@ public with sharing class ODTemplateController {
         );
       }
       Document_Template__c t = ts[0];
-      if (!canEditRecord(t.Id)) {
-        throw new ODException(
-          'You don\'t have permission to change template "' + t.Name + '".'
-        );
-      }
-      ODTemplateAccess.checkEditable(t);
-      if (String.isBlank(base64)) {
-        throw new ODException('The image is empty.');
-      }
-      // Refuse oversized images before decoding them, to keep heap use down.
-      String data = base64.deleteWhitespace();
-      Integer padding = data.endsWith('==') ? 2 : (data.endsWith('=') ? 1 : 0);
-      Long approxBytes = ((Long) data.length() * 3) / 4 - padding;
-      if (approxBytes > maxImageBytes) {
-        throw new ODException('The image is larger than 3 MB.');
-      }
-      String ext = imageExtension(data);
-      if (ext == null) {
-        throw new ODException(
-          'The image type is not supported. Use PNG, JPEG, GIF, BMP or WebP.'
-        );
-      }
-      Blob bytes = EncodingUtil.base64Decode(data);
-      if (bytes.size() == 0) {
-        throw new ODException('The image is empty.');
-      }
-      if (bytes.size() > maxImageBytes) {
-        throw new ODException('The image is larger than 3 MB.');
-      }
+      checkCanChange(t);
+      Blob bytes = decodeImage(base64, maxImageBytes, '3 MB');
+      String ext = imageExtension(base64.deleteWhitespace());
       String name = String.isBlank(fileName) ? 'image' : fileName.trim();
       name = name.replaceAll('[\\\\/:*?"<>|\\u0000-\\u001F]', '-')
         .replaceAll('(?i)\\.(png|jpe?g|gif|bmp|webp|emf|wmf|tiff?|svg)$', '')
@@ -1195,6 +1178,122 @@ public with sharing class ODTemplateController {
   /** Images above this size are refused by saveTemplateImage (the native renderer's limit). */
   @TestVisible
   private static Integer maxImageBytes = 3 * 1024 * 1024;
+
+  /**
+   * Stores the image of the template's first page for the template gallery and sets
+   * Thumbnail_Version_Id__c to its ContentVersion Id, which it returns. The first save creates a
+   * File linked to the template; later saves add a version to that File while the user can see
+   * it. The type and access checks of saveTemplateImage apply; images over 500 KB are refused.
+   */
+  @AuraEnabled
+  public static Id saveThumbnail(Id templateId, String base64Png) {
+    try {
+      List<Document_Template__c> ts = [
+        SELECT Id, Name, Locked__c, Thumbnail_Version_Id__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (ts.isEmpty()) {
+        throw new ODException(
+          'Template not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template__c t = ts[0];
+      checkCanChange(t);
+      Blob bytes = decodeImage(base64Png, maxThumbnailBytes, '500 KB');
+      ContentVersion cv = new ContentVersion(
+        Title = 'Thumbnail',
+        PathOnClient = 'Thumbnail.' +
+          imageExtension(base64Png.deleteWhitespace()),
+        VersionData = bytes
+      );
+      Id existing = thumbnailDocument(t.Thumbnail_Version_Id__c);
+      if (existing != null) {
+        cv.ContentDocumentId = existing;
+      } else {
+        cv.FirstPublishLocationId = t.Id;
+      }
+      Database.insert(cv, AccessLevel.USER_MODE);
+      Database.update(
+        new Document_Template__c(Id = t.Id, Thumbnail_Version_Id__c = cv.Id),
+        AccessLevel.USER_MODE
+      );
+      return cv.Id;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** Thumbnails above this size are refused by saveThumbnail. */
+  @TestVisible
+  private static Integer maxThumbnailBytes = 500 * 1024;
+
+  /** The ContentDocument Id of a ContentVersion Id that is valid and visible to the user, else null. */
+  private static Id thumbnailDocument(String versionId) {
+    Id vid;
+    try {
+      vid = Id.valueOf(versionId);
+    } catch (Exception e) {
+      return null;
+    }
+    if (vid.getSObjectType() != ContentVersion.SObjectType) {
+      return null;
+    }
+    List<ContentVersion> versions = [
+      SELECT ContentDocumentId
+      FROM ContentVersion
+      WHERE Id = :vid
+      WITH USER_MODE
+      LIMIT 1
+    ];
+    return versions.isEmpty() ? null : versions[0].ContentDocumentId;
+  }
+
+  /** Throws when the user can't edit the template record, or it is locked and they can't change it. */
+  private static void checkCanChange(Document_Template__c t) {
+    if (!canEditRecord(t.Id)) {
+      throw new ODException(
+        'You don\'t have permission to change template "' + t.Name + '".'
+      );
+    }
+    ODTemplateAccess.checkEditable(t);
+  }
+
+  /**
+   * Decodes base64 image data. Refuses empty data, types other than PNG, JPEG, GIF, BMP and
+   * WebP, and images over maxBytes (sizeText, such as "3 MB", names the limit in the error).
+   */
+  private static Blob decodeImage(
+    String base64,
+    Integer maxBytes,
+    String sizeText
+  ) {
+    if (String.isBlank(base64)) {
+      throw new ODException('The image is empty.');
+    }
+    // Refuse oversized images before decoding them, to keep heap use down.
+    String data = base64.deleteWhitespace();
+    Integer padding = data.endsWith('==') ? 2 : (data.endsWith('=') ? 1 : 0);
+    Long approxBytes = ((Long) data.length() * 3) / 4 - padding;
+    if (approxBytes > maxBytes) {
+      throw new ODException('The image is larger than ' + sizeText + '.');
+    }
+    if (imageExtension(data) == null) {
+      throw new ODException(
+        'The image type is not supported. Use PNG, JPEG, GIF, BMP or WebP.'
+      );
+    }
+    Blob bytes = EncodingUtil.base64Decode(data);
+    if (bytes.size() == 0) {
+      throw new ODException('The image is empty.');
+    }
+    if (bytes.size() > maxBytes) {
+      throw new ODException('The image is larger than ' + sizeText + '.');
+    }
+    return bytes;
+  }
 
   /** True when the running user can edit the record (object permission and sharing). */
   private static Boolean canEditRecord(Id recordId) {
