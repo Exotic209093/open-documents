@@ -360,6 +360,7 @@ Issue #166, baseline for issue #48 (preview latency). `scripts/bench/bench-studi
 - A CSS edit takes the same path as an HTML edit today: the whole draft goes back to Apex and every page is redrawn. Its p95 is one slow round trip (993 ms) in 7 runs.
 - Opening the Studio on the template to the first preview: 3.3 to 4.8 s (one sample per script run).
 - An earlier hand-built script on the same day measured 1,001, 2,106 and 4,965 ms (median) for the three quotes in a scratch org that was also running a batch job; read those as upper bounds.
+- Issue #172 made the wait adaptive: 150 ms when the last preview (call plus draw) took under 400 ms, otherwise 600 ms, with one `previewDraft` call in flight at a time. In a fresh scratch org on the same day (1-line quote, Code, two script runs, 22 measured keystrokes), a keystroke after a fast preview reached the preview in 470 to 599 ms (median 515). The Apex round trip there was 241 to 728 ms, so before 13 of the 22 keystrokes the previous call plus draw took 400 ms or more and the wait stayed at 600 ms; the run medians were 933 and 1,001 ms. The 400 ms threshold sits at about the median call plus draw for a one-page record, so the gain depends on the org's round trip.
 
 #### First two pages first (issue #171)
 

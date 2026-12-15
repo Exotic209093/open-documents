@@ -43,6 +43,23 @@ const RECORDS = [
   { id: "006000000000002AAA", name: "Small deal" }
 ];
 
+/** A previewDraft that takes `ms` of (fake) time before it returns. */
+function previewTaking(ms) {
+  return async () => {
+    jest.advanceTimersByTime(ms);
+    return MERGE;
+  };
+}
+
+/** A promise with its resolve function, for an Apex call that is still in flight. */
+function deferred() {
+  let resolve;
+  const promise = new Promise((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
 async function drain(times = 10) {
   for (let i = 0; i < times; i++) {
     // eslint-disable-next-line no-await-in-loop
@@ -248,8 +265,10 @@ describe("c-od-studio-preview", () => {
       await drain(20);
       expect(renderPngPages).toHaveBeenCalledTimes(1);
 
+      // The first preview was fast (call plus first pages), so the edit waits 150 ms; the
+      // remaining pages, due at the next idle moment, must not be drawn in that wait.
       el.bodyHtml = "<p>edited</p>";
-      jest.advanceTimersByTime(599);
+      jest.advanceTimersByTime(149);
       await drain();
       expect(renderPngPages).toHaveBeenCalledTimes(1);
       jest.advanceTimersByTime(1);
@@ -295,9 +314,11 @@ describe("c-od-studio-preview", () => {
     });
   });
 
-  it("debounces edits by 600 ms", async () => {
+  it("debounces edits by 600 ms after a preview that took 400 ms or more", async () => {
+    previewDraft.mockImplementation(previewTaking(400));
     const el = mount();
     await drain();
+    expect(previewDraft).toHaveBeenCalledTimes(1);
     previewDraft.mockClear();
 
     el.bodyHtml = "<p>1</p>";
@@ -336,6 +357,104 @@ describe("c-od-studio-preview", () => {
       .map(([args]) => args)
       .find((args) => args.rootObject === "Account");
     expect(first.plan).toBeNull();
+  });
+
+  it("debounces edits by 150 ms after a preview that took under 400 ms", async () => {
+    previewDraft.mockImplementation(previewTaking(250));
+    const el = mount();
+    await drain(20);
+    expect(
+      el.shadowRoot.querySelector(".od-preview-panel").dataset.status
+    ).toBe("ready");
+    previewDraft.mockClear();
+
+    el.bodyHtml = "<p>1</p>";
+    jest.advanceTimersByTime(100);
+    el.bodyHtml = "<p>12</p>";
+    jest.advanceTimersByTime(149);
+    expect(previewDraft).not.toHaveBeenCalled();
+    previewDraft.mockImplementation(previewTaking(700));
+    jest.advanceTimersByTime(1);
+    await drain(20);
+    expect(previewDraft).toHaveBeenCalledTimes(1);
+    expect(previewDraft.mock.calls[0][0].bodyHtml).toBe("<p>12</p>");
+
+    // That preview took 700 ms, so the next edit waits 600 ms again.
+    previewDraft.mockClear();
+    el.bodyHtml = "<p>123</p>";
+    jest.advanceTimersByTime(150);
+    await drain();
+    expect(previewDraft).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(450);
+    await drain();
+    expect(previewDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits 600 ms for edits made before the first preview finishes", async () => {
+    const first = deferred();
+    previewDraft.mockReturnValueOnce(first.promise);
+    const el = mount();
+    await drain();
+    expect(previewDraft).toHaveBeenCalledTimes(1);
+
+    el.bodyHtml = "<p>1</p>";
+    jest.advanceTimersByTime(150);
+    first.resolve(MERGE);
+    await drain(20);
+    expect(previewDraft).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(450);
+    await drain();
+    expect(previewDraft).toHaveBeenCalledTimes(2);
+    expect(previewDraft.mock.calls[1][0].bodyHtml).toBe("<p>1</p>");
+  });
+
+  it("keeps one previewDraft call in flight and then runs the latest edit", async () => {
+    const el = mount();
+    await drain(20);
+    previewDraft.mockClear();
+    renderPngPages.mockClear();
+
+    const second = deferred();
+    const third = deferred();
+    previewDraft
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise);
+    el.bodyHtml = "<p>a</p>";
+    jest.advanceTimersByTime(150);
+    await drain();
+    expect(previewDraft).toHaveBeenCalledTimes(1);
+
+    el.bodyHtml = "<p>ab</p>";
+    jest.advanceTimersByTime(150);
+    el.css = "p { color: red }";
+    jest.advanceTimersByTime(150);
+    el.refresh();
+    await drain();
+    expect(previewDraft).toHaveBeenCalledTimes(1);
+
+    // The stale response is dropped and the latest edit goes out once.
+    second.resolve({ ...MERGE, html: "<p>stale</p>" });
+    await drain(20);
+    expect(previewDraft).toHaveBeenCalledTimes(2);
+    expect(previewDraft.mock.calls[1][0]).toEqual(
+      expect.objectContaining({
+        bodyHtml: "<p>ab</p>",
+        css: "p { color: red }"
+      })
+    );
+    expect(renderPngPages).not.toHaveBeenCalled();
+    expect(
+      el.shadowRoot.querySelector(".od-preview-panel").dataset.status
+    ).toBe("merging");
+
+    third.resolve(MERGE);
+    await drain(20);
+    expect(previewDraft).toHaveBeenCalledTimes(2);
+    expect(renderPngPages).toHaveBeenCalledTimes(1);
+    expect(renderPngPages.mock.calls[0][0]).toBe(MERGE.html);
+    expect(
+      el.shadowRoot.querySelector(".od-preview-panel").dataset.status
+    ).toBe("ready");
   });
 
   it("refreshes immediately on request", async () => {

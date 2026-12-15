@@ -6,6 +6,9 @@ import { loadEngine, renderPngPages, renderPdf, engineInfo } from "c/odDocify";
 import { formatBytes, formatMs, now, reduceError } from "c/odUtils";
 
 export const PREVIEW_DEBOUNCE_MS = 600;
+/** Debounce used when the last complete preview took under PREVIEW_FAST_THRESHOLD_MS. */
+export const PREVIEW_FAST_DEBOUNCE_MS = 150;
+export const PREVIEW_FAST_THRESHOLD_MS = 400;
 export const SEARCH_DEBOUNCE_MS = 300;
 export const MAX_PREVIEW_PAGES = 30;
 /** Pages drawn before the preview shows; the rest (up to MAX_PREVIEW_PAGES) follow when idle. */
@@ -81,6 +84,9 @@ export default class OdStudioPreview extends LightningElement {
   // Query plan the last merge used (JSON). Sent back so Apex can skip planning while the draft's
   // field paths are unchanged; dropped when the root object changes.
   _plan = null;
+  _lastPreviewMs = null;
+  _calling = false;
+  _rerun = false;
 
   @api
   get rootObject() {
@@ -175,7 +181,15 @@ export default class OdStudioPreview extends LightningElement {
     this.cancelRest();
     clearTimeout(this._timer);
     // eslint-disable-next-line @lwc/lwc/no-async-operation
-    this._timer = setTimeout(() => this.run(), PREVIEW_DEBOUNCE_MS);
+    this._timer = setTimeout(() => this.run(), this.debounceMs);
+  }
+
+  /** 150 ms after a fast preview (call plus draw under 400 ms), else 600 ms. */
+  get debounceMs() {
+    return this._lastPreviewMs !== null &&
+      this._lastPreviewMs < PREVIEW_FAST_THRESHOLD_MS
+      ? PREVIEW_FAST_DEBOUNCE_MS
+      : PREVIEW_DEBOUNCE_MS;
   }
 
   clearOutput() {
@@ -186,6 +200,7 @@ export default class OdStudioPreview extends LightningElement {
     this.error = null;
     this.status = "idle";
     this._lastMerge = null;
+    this._lastPreviewMs = null;
     this.testPdf = null;
     this.cancelRest();
   }
@@ -404,6 +419,12 @@ export default class OdStudioPreview extends LightningElement {
     this.status = "merging";
     this.error = null;
     this.testPdf = null;
+    if (this._calling) {
+      // One previewDraft call at a time: the latest edit runs when the current call returns.
+      this._rerun = true;
+      return;
+    }
+    this._calling = true;
     const started = now();
     let merge;
     try {
@@ -418,8 +439,15 @@ export default class OdStudioPreview extends LightningElement {
       if (seq === this._seq) {
         this.status = "error";
         this.error = `The merge failed: ${reduceError(error)}`;
+        this._lastPreviewMs = null;
       }
       return;
+    } finally {
+      this._calling = false;
+      if (this._rerun) {
+        this._rerun = false;
+        this.run();
+      }
     }
     if (seq !== this._seq) {
       return;
@@ -460,6 +488,7 @@ export default class OdStudioPreview extends LightningElement {
         renderMs: out.ms,
         roundTripMs
       };
+      this._lastPreviewMs = now() - started;
       this.status = "ready";
       if (Math.min(this.pageCount, MAX_PREVIEW_PAGES) > this.pages.length) {
         this.scheduleRest(seq, merge.html, options);
@@ -474,6 +503,7 @@ export default class OdStudioPreview extends LightningElement {
         mergeMs: merge.mergeMs,
         roundTripMs
       };
+      this._lastPreviewMs = null;
       this.status = "error";
       this.error = `The page could not be rendered: ${reduceError(error)}`;
     }
