@@ -457,6 +457,34 @@ describe("c-od-studio-preview", () => {
     ).toBe("ready");
   });
 
+  it("exposes the first page of a current preview and says when it is shown", async () => {
+    const rendered = jest.fn();
+    const el = mount();
+    el.addEventListener("rendered", rendered);
+    expect(el.firstPage()).toBeNull();
+    await drain(20);
+    expect(rendered).toHaveBeenCalledTimes(1);
+    expect(el.firstPage()).toBe("data:image/png;base64,AAA");
+
+    // An edit makes the shown page out of date until its preview has run.
+    el.bodyHtml = "<p>changed</p>";
+    expect(el.firstPage()).toBeNull();
+    jest.advanceTimersByTime(600);
+    await drain(20);
+    expect(rendered).toHaveBeenCalledTimes(2);
+    expect(el.firstPage()).toBe("data:image/png;base64,AAA");
+  });
+
+  it("has no first page after a failed render", async () => {
+    const rendered = jest.fn();
+    renderPngPages.mockRejectedValue(new Error("boom"));
+    const el = mount();
+    el.addEventListener("rendered", rendered);
+    await drain(20);
+    expect(el.firstPage()).toBeNull();
+    expect(rendered).not.toHaveBeenCalled();
+  });
+
   it("refreshes immediately on request", async () => {
     const el = mount();
     await drain();
