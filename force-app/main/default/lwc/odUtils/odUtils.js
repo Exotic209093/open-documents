@@ -85,6 +85,58 @@ export function formatMs(ms) {
   return `${(rounded / 1000).toFixed(1)} s`;
 }
 
+const RELATIVE_UNITS = [
+  ["minute", 60, 3600],
+  ["hour", 3600, 86400],
+  ["day", 86400, 7 * 86400]
+];
+
+/**
+ * When something happened, relative to `from`: "just now", "5 minutes ago",
+ * "yesterday", then a short date ("on Dec 3", with the year when it differs).
+ * @param {string|number|Date} value
+ * @param {Date} [from] defaults to the current time
+ * @returns {string} "" for a missing or invalid value
+ */
+export function formatRelativeTime(value, from = new Date()) {
+  const date = value === null || value === undefined ? null : new Date(value);
+  if (!date || isNaN(date.getTime())) {
+    return "";
+  }
+  const seconds = (date.getTime() - from.getTime()) / 1000;
+  if (Math.abs(seconds) < 60) {
+    return "just now";
+  }
+  const unit = RELATIVE_UNITS.find(([, , below]) => Math.abs(seconds) < below);
+  if (unit) {
+    return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(
+      Math.round(seconds / unit[1]),
+      unit[0]
+    );
+  }
+  const options = { month: "short", day: "numeric" };
+  if (date.getFullYear() !== from.getFullYear()) {
+    options.year = "numeric";
+  }
+  return `on ${date.toLocaleDateString(undefined, options)}`;
+}
+
+/**
+ * Full date and time for a tooltip, such as "Dec 15, 2026, 2:03 PM".
+ * @param {string|number|Date} value
+ * @returns {string} "" for a missing or invalid value
+ */
+export function formatDateTime(value) {
+  const date = value === null || value === undefined ? null : new Date(value);
+  if (!date || isNaN(date.getTime())) {
+    return "";
+  }
+  return date.toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short"
+  });
+}
+
 /** Wall-clock milliseconds with sub-ms precision where available. */
 export function now() {
   return typeof performance !== "undefined" && performance.now

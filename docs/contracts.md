@@ -483,6 +483,7 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 | `odTemplateStudio`         | App page / tab                        | Template list, code + visual editor, field picker, settings, live preview, publish, versions (view, compare, restore)                                                                                                                                 |
 | `odStudioVersions`         | Inside `odTemplateStudio`             | Versions tab list. Takes `versions`, `draft-id`, `draft-version-number`, `active-version-id`, `read-only`, `busy`; fires `view`, `compare` (`{ versionId, target }`) and `restore` (`{ versionId }`)                                                  |
 | `odStudioDiff`             | Inside `odTemplateStudio`             | Version View and Compare panel. Takes `title`, `loading`, `error`, and either `sources` (`[{ label, oldText, newText }]`, shown as line diffs) or `view` (`{ bodyHtml, css }`, shown read-only); fires `close`                                        |
+| `odStudioTemplateCard`     | Inside the Template Studio gallery    | One template as its first page: a sheet at the page size and orientation (thumbnail or placeholder), then name, object, state and last edit. Takes `row`; fires `open` (`{ id }`). See below                                                          |
 | `odStudioWordImport`       | Inside `odTemplateStudio`             | Import Word button and file input. Takes `root-object`, `disabled`; `@api importFile(file)` lets other entry points pass a File. Opens `odStudioWordImportReview` and fires `import` with the detail it closes with (see [Word import](#word-import)) |
 | `odStudioWordImportReview` | `LightningModal`                      | Word import review: converts the File, lists conversion notes, maps merge fields. Closes with the `import` detail, or undefined when cancelled                                                                                                        |
 | `odGenerationHistory`      | Record page                           | Generated documents for the record with renderer and duration                                                                                                                                                                                         |
@@ -517,6 +518,15 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 | `--od-shadow-page` | `--slds-g-shadow-2`                  | `--lwc-shadowDrag`         | Page sheets only                                   |
 
 The module also turns off transitions under `prefers-reduced-motion: reduce`. That rule is scoped to the component whose stylesheet imports the module and does not reach child components, so every Studio component imports `c/odStudioStyles` itself. Compare view line numbers use `--od-ink`, because in SLDS 1 `--od-ink-weak` is below 4.5:1 on `--od-desk` and on the added and deleted row tints.
+
+### Template Studio template card
+
+`odStudioTemplateCard` is presentational: it loads nothing and takes one `row`, a `TemplateRow` (see `ODTemplateController`) that may also carry `objectLabel` (shown instead of `rootObject`) and `thumbnail` (an image URL or data URI of page 1).
+
+- The sheet has the page's proportions: A4, Letter, Legal or A3 (A4 when blank or unknown), turned for `Landscape`. Every sheet stands on the bottom edge of an A4 portrait stage, so cards in a row share one baseline. Without a thumbnail the sheet shows the template name and three rules, hidden from assistive technology.
+- The sheet and the name are one link, so a card is one tab stop named by the template. A click or Enter fires `open` with `{ id }`.
+- State is a list of words, each with an icon: the publish state (`Live v2`, `Live v2, draft changes` or `Not published`), then `Inactive` and `Locked` when they apply.
+- `Edited 2 hours ago by Ana` from `lastEdited` and `lastEditedByName` (`odUtils.formatRelativeTime`), with the full date and time in `title` (`odUtils.formatDateTime`); left out when `lastEdited` is blank.
 
 ### Template Studio URL state
 

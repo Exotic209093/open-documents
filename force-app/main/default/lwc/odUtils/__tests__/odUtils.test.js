@@ -1,4 +1,10 @@
-import { diffLines, splitLines, MAX_DIFF_CELLS } from "c/odUtils";
+import {
+  diffLines,
+  splitLines,
+  MAX_DIFF_CELLS,
+  formatRelativeTime,
+  formatDateTime
+} from "c/odUtils";
 
 const kinds = (rows) =>
   rows.map((r) => `${{ same: " ", add: "+", del: "-" }[r.type]}${r.text}`);
@@ -96,6 +102,43 @@ describe("c/odUtils diffLines", () => {
         oldLine: side + 2,
         newLine: side + 2
       })
+    );
+  });
+});
+
+describe("c/odUtils formatRelativeTime", () => {
+  const from = new Date("2026-12-15T12:00:00Z");
+  const ago = (seconds) => new Date(from.getTime() - seconds * 1000);
+
+  it.each([
+    [10, "just now"],
+    [5 * 60, "5 minutes ago"],
+    [2 * 3600, "2 hours ago"],
+    [86400, "yesterday"],
+    [3 * 86400, "3 days ago"]
+  ])("describes %i seconds ago as %s", (seconds, text) => {
+    expect(formatRelativeTime(ago(seconds), from)).toBe(text);
+  });
+
+  it("gives a date for anything a week or more ago", () => {
+    // Day and month order follow the locale.
+    expect(formatRelativeTime("2026-12-03T12:00:00Z", from)).toMatch(
+      /^on (Dec 3|3 Dec)$/
+    );
+    expect(formatRelativeTime("2025-06-01T12:00:00Z", from)).toMatch(
+      /^on (Jun 1, 2025|1 Jun 2025)$/
+    );
+  });
+
+  it("gives nothing for a missing or invalid value", () => {
+    expect(formatRelativeTime(null, from)).toBe("");
+    expect(formatRelativeTime("not a date", from)).toBe("");
+    expect(formatDateTime(undefined)).toBe("");
+  });
+
+  it("gives the full date and time for a tooltip", () => {
+    expect(formatDateTime("2026-12-15T12:00:00Z")).toMatch(
+      /^(Dec 15, 2026|15 Dec 2026), \d/
     );
   });
 });
