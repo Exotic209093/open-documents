@@ -752,7 +752,7 @@ Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 
 ### Word templates
 
-Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. Only `ODDocxPackage` and `Template_Type__c` exist so far; the rest is planned.
+Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. `ODDocxPackage`, `ODDocxNormalizer`, `ODDocxMerge` and `Template_Type__c` exist so far; the rest is planned.
 
 - `Document_Template__c.Template_Type__c` (shipped): restricted picklist `HTML` (default) or `Word`, set when the template is created and never changed (`ODTemplateController.saveSettings` refuses it). Existing templates are `HTML`: a blank value reads as `HTML` (`ODMergeService.normaliseTemplateType`; constants `TEMPLATE_TYPE_HTML`, `TEMPLATE_TYPE_WORD`). `ODGenerateController.TemplateOption.templateType` and `ODTemplateController.TemplateDetail.template.templateType` carry it. Open Documents Admin can edit it; Open Documents User can read it. Nothing yet behaves differently for a Word template. A Word template's source of truth is the `.docx` file on its version (`Document_Template_Version__c.Source_Docx_Id__c`); its `Query_Tree__c` is filled from the file's tags at publish, as for HTML.
 - Apex classes:
@@ -761,7 +761,7 @@ Planned (decision of 15 December 2026, see [architecture.md](architecture.md#tem
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ODDocxPackage`    | Opens a `.docx` with `Compression.ZipReader`, lists and reads its text parts, and writes it back with `Compression.ZipWriter`, copying unchanged parts, and checks it for macros, external relationships and oversized parts (shipped, see below)                                                                                               |
 | `ODDocxNormalizer` | Joins tags that Word split across runs, moves block tags that stand alone in a paragraph out of it, and moves a row's opening and closing block tags outside `<w:tr>` so the row repeats, and keeps and reports tags in text boxes, deleted text, notes and comments. Scans with `indexOf`; regular expressions only on one paragraph at a time |
-| `ODDocxMerge`      | Normalises the document, header and footer parts, compiles them with `ODTemplateCompiler`, plans and resolves the data as for HTML templates, fills them with `ODMergeEngine` and returns the filled `.docx`                                                                                                                                    |
+| `ODDocxMerge`      | Normalises the document, header and footer parts, compiles them with `ODTemplateCompiler`, plans and resolves the data as for HTML templates, fills them with `ODMergeEngine` and returns the filled `.docx` (shipped, see below)                                                                                                               |
 | `ODDocxLint`       | Validation in Word terms: each problem is reported with the tag and the text around it (`tag`, `state`, `near`), not an XML line and column                                                                                                                                                                                                     |
 
 - `ODDocxPackage` (public, `with sharing`) opens a `.docx` and writes it back:
@@ -848,6 +848,28 @@ public static String hoistBlocks(String partXml);
 //   text) is not a tag here. Only innermost rows: a row that holds a nested table is copied unchanged and
 //   its inner rows are checked.
 // Everything else is copied unchanged. Paragraphs and rows are found with indexOf.
+```
+
+`ODDocxMerge` (public, `with sharing`; shipped: one record, Word output):
+
+```apex
+public static ODDocxMerge.Result fill(Blob docx, String rootObject, Id recordId);
+// Result { Blob docx; List<String> warnings; Integer cpuMs; Integer heapBytes }
+// 1. ODDocxPackage.open, then ODDocxNormalizer.normalise on each part of partNames().
+// 2. The parts are joined with U+0001 (not allowed in XML, so never in a part) and compiled once with
+//    ODTemplateCompiler.compile. Errors throw ODException with the first error's message (no line or column).
+// 3. ODQueryPlanner.plan and ODDataResolver.resolve (user mode, fields the user can't read stripped), as for
+//    an HTML template; $ variables from ODMergeEngine.defaultGlobals, $Record from ODMergeService.recordGlobal.
+// 4. ODMergeEngine.render once with default Options (values escaped & < > " '), then split back into parts
+//    with indexOf. A line feed inside a <w:t> (with any carriage return just before it) becomes
+//    </w:t><w:br/><w:t xml:space="preserve"> in the same run; line feeds elsewhere are kept.
+// 5. Every part of partNames() is written with ODDocxPackage.putText; other parts are copied unchanged.
+// warnings: plan warnings, then data warnings ("You don't have access to Account.Description, so it was
+// left blank."), then merge warnings, worded exactly as for an HTML template.
+// Throws ODException: ODDocxPackage.ERR_NOT_ZIP / ERR_NO_DOCUMENT; ERR_NO_RECORD ("Record not found, or you
+// don't have access to it.") for a null, deleted or unreadable record; "This template is for <root> records,
+// not <type>." for a record of another object; ERR_PARTS when a block opened in one part (body, header,
+// footer) is closed in another and the parts no longer split.
 ```
 
 Tag placement rules (the language is the one in [Template language](#template-language); these say where tags go in a Word file):
