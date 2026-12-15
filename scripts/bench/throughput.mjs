@@ -3,14 +3,17 @@
 
 import { parseArgs } from "node:util";
 
-export const MODES = ["batch", "queueable"];
-/** Flex queue holds at most 100 batch jobs; one transaction may enqueue at most 50 Queueables. */
-export const MAX_JOBS = { batch: 100, queueable: 50 };
+export const MODES = ["batch", "queueable", "bulkrun"];
+/**
+ * Flex queue holds at most 100 batch jobs; one transaction may enqueue at most 50 Queueables.
+ * bulkrun takes its job count from Bulk_Parallel_Jobs__c, so --jobs only labels the run.
+ */
+export const MAX_JOBS = { batch: 100, queueable: 50, bulkrun: 40 };
 const BENCH_ACCOUNT = "[OD Demo] Batch Benchmark";
 
 export const USAGE =
   "Usage: node scripts/bench/bench-throughput.mjs --org <alias> [--records 1000] " +
-  "[--mode batch|queueable] [--jobs 1,5,10,20,40] [--scope 20] [--runs 1] " +
+  "[--mode batch|queueable|bulkrun] [--jobs 1,5,10,20,40] [--scope 20] [--runs 1] " +
   '[--template "Contact Letter"] [--poll-s 5] [--timeout-s 1800] [--cleanup]';
 
 function positiveInt(name, value) {
@@ -83,8 +86,9 @@ function paramsLine(params) {
 
 /**
  * Anonymous Apex that splits the first `records` benchmark Contacts into `jobs` slices and starts
- * one ODBatchGenerate (batch mode) or ODGenerationJob (queueable mode) per slice. Prints
- * OD_THROUGHPUT {records, jobIds, sinceMs} or {records, error}.
+ * one ODBatchGenerate (batch mode) or ODGenerationJob (queueable mode) per slice, or makes one
+ * ODBulkRun.start call (bulkrun mode, which slices by Bulk_Parallel_Jobs__c). Prints
+ * OD_THROUGHPUT {records, jobIds, sinceMs, parallelJobs} or {records, error}.
  */
 export function startApex({ mode, records, jobs, scope, template }) {
   return `${paramsLine({ mode, records, jobs, scope, template })}
@@ -110,20 +114,25 @@ if (templates.isEmpty()) {
   Long sinceMs = System.currentTimeMillis() / 1000 * 1000;
   Integer per = (ids.size() + jobs - 1) / jobs;
   List<Id> jobIds = new List<Id>();
-  for (Integer start = 0; start < ids.size(); start += per) {
-    List<Id> part = new List<Id>();
-    List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
-    for (Integer k = start; k < Math.min(ids.size(), start + per); k++) {
-      part.add(ids[k]);
-      ODGenerationService.Request r = new ODGenerationService.Request();
-      r.templateId = templates[0].Id;
-      r.recordId = ids[k];
-      reqs.add(r);
-    }
-    if ((String) p.get('mode') == 'batch') {
-      jobIds.add(ODBatchGenerate.run(templates[0].Id, part, (Integer) p.get('scope')));
-    } else {
-      jobIds.add(System.enqueueJob(new ODGenerationJob(reqs)));
+  if ((String) p.get('mode') == 'bulkrun') {
+    jobIds.add(ODBulkRun.start(templates[0].Id, ids));
+    out.put('parallelJobs', ODSettings.bulkParallelJobs());
+  } else {
+    for (Integer start = 0; start < ids.size(); start += per) {
+      List<Id> part = new List<Id>();
+      List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
+      for (Integer k = start; k < Math.min(ids.size(), start + per); k++) {
+        part.add(ids[k]);
+        ODGenerationService.Request r = new ODGenerationService.Request();
+        r.templateId = templates[0].Id;
+        r.recordId = ids[k];
+        reqs.add(r);
+      }
+      if ((String) p.get('mode') == 'batch') {
+        jobIds.add(ODBatchGenerate.run(templates[0].Id, part, (Integer) p.get('scope')));
+      } else {
+        jobIds.add(System.enqueueJob(new ODGenerationJob(reqs)));
+      }
     }
   }
   out.put('jobIds', jobIds);
