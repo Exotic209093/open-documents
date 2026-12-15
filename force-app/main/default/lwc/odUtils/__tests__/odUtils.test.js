@@ -107,7 +107,8 @@ describe("c/odUtils diffLines", () => {
 });
 
 describe("c/odUtils formatRelativeTime", () => {
-  const from = new Date("2026-12-15T12:00:00Z");
+  // Local noon, so the calendar dates below hold in every time zone.
+  const from = new Date(2026, 11, 15, 12);
   const ago = (seconds) => new Date(from.getTime() - seconds * 1000);
 
   it.each([
@@ -120,12 +121,27 @@ describe("c/odUtils formatRelativeTime", () => {
     expect(formatRelativeTime(ago(seconds), from)).toBe(text);
   });
 
+  it.each([
+    [59.6 * 60, "1 hour ago"],
+    [23.7 * 3600, "yesterday"]
+  ])("rounds %f seconds ago up into the next unit: %s", (seconds, text) => {
+    expect(formatRelativeTime(ago(seconds), from)).toBe(text);
+  });
+
+  it("gives a date when the days round up to a week", () => {
+    expect(formatRelativeTime(ago(6.6 * 86400), from)).toMatch(/^on /);
+  });
+
+  it("treats a time slightly in the future as just now", () => {
+    expect(formatRelativeTime(ago(-5 * 60), from)).toBe("just now");
+  });
+
   it("gives a date for anything a week or more ago", () => {
     // Day and month order follow the locale.
-    expect(formatRelativeTime("2026-12-03T12:00:00Z", from)).toMatch(
+    expect(formatRelativeTime(new Date(2026, 11, 3, 12), from)).toMatch(
       /^on (Dec 3|3 Dec)$/
     );
-    expect(formatRelativeTime("2025-06-01T12:00:00Z", from)).toMatch(
+    expect(formatRelativeTime(new Date(2025, 5, 1, 12), from)).toMatch(
       /^on (Jun 1, 2025|1 Jun 2025)$/
     );
   });

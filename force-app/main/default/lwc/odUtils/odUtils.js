@@ -93,7 +93,9 @@ const RELATIVE_UNITS = [
 
 /**
  * When something happened, relative to `from`: "just now", "5 minutes ago",
- * "yesterday", then a short date ("on Dec 3", with the year when it differs).
+ * "yesterday", then a short date for a week or more ("on Dec 3", with the
+ * year when it differs). The relative text is English; the date follows the
+ * locale. A time after `from` is "just now".
  * @param {string|number|Date} value
  * @param {Date} [from] defaults to the current time
  * @returns {string} "" for a missing or invalid value
@@ -103,16 +105,21 @@ export function formatRelativeTime(value, from = new Date()) {
   if (!date || isNaN(date.getTime())) {
     return "";
   }
-  const seconds = (date.getTime() - from.getTime()) / 1000;
-  if (Math.abs(seconds) < 60) {
+  // A time slightly ahead of `from` (client clock behind the server) is "just now".
+  const seconds = Math.max(0, (from.getTime() - date.getTime()) / 1000);
+  if (seconds < 60) {
     return "just now";
   }
-  const unit = RELATIVE_UNITS.find(([, , below]) => Math.abs(seconds) < below);
-  if (unit) {
-    return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(
-      Math.round(seconds / unit[1]),
-      unit[0]
-    );
+  // Round first, then pick the unit, so 59.6 minutes is "1 hour ago", not "60 minutes ago".
+  for (const [unit, size, below] of RELATIVE_UNITS) {
+    const count = Math.round(seconds / size);
+    if (count * size < below) {
+      // English, like the rest of the caption ("Edited ... by ...").
+      return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(
+        -count,
+        unit
+      );
+    }
   }
   const options = { month: "short", day: "numeric" };
   if (date.getFullYear() !== from.getFullYear()) {

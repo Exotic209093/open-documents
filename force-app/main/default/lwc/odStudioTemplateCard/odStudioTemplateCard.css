@@ -98,7 +98,7 @@
 
 .od-name {
   font-size: var(--slds-g-font-scale-1, 0.875rem);
-  font-weight: var(--slds-g-font-weight-bold, 700);
+  font-weight: 600;
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
@@ -108,9 +108,10 @@
   text-decoration: underline;
 }
 
+/* --od-ink, not --od-ink-weak: the caption sits on the desk, where --od-ink-weak is below 4.5:1 in SLDS 1. */
 .od-meta {
   margin: 0;
-  color: var(--od-ink-weak);
+  color: var(--od-ink);
   font-size: var(--slds-g-font-scale-neg-1, 0.75rem);
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -128,5 +129,5 @@
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  --slds-c-icon-color-foreground-default: var(--od-ink-weak);
+  --slds-c-icon-color-foreground-default: var(--od-ink);
 }

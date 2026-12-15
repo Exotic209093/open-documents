@@ -24,7 +24,7 @@
       <span class="od-name">{item.name}</span>
     </a>
     <p class="od-meta od-object">{objectLabel}</p>
-    <ul class="od-meta od-states" aria-label="State">
+    <ul class="od-meta od-states" role="list" aria-label="State">
       <template for:each={states} for:item="state">
         <li key={state.key} class="od-state" data-state={state.key}>
           <lightning-icon
