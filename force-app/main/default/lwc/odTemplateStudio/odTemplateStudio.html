@@ -254,101 +254,15 @@
                   onrestore={handleVersionRestore}
                 ></c-od-studio-versions>
                 <template lwc:if={hasVersionPanel}>
-                  <section
-                    class="od-version-panel slds-box slds-box_x-small slds-m-top_small"
-                    aria-label={versionPanel.title}
-                  >
-                    <div
-                      class="slds-grid slds-grid_vertical-align-center slds-m-bottom_x-small"
-                    >
-                      <h3
-                        class="od-version-panel-title slds-col slds-text-heading_small"
-                      >
-                        {versionPanel.title}
-                      </h3>
-                      <lightning-button-icon
-                        class="od-version-panel-close"
-                        icon-name="utility:close"
-                        variant="bare"
-                        alternative-text="Close"
-                        onclick={handleCloseVersionPanel}
-                      ></lightning-button-icon>
-                    </div>
-                    <template lwc:if={versionPanel.loading}>
-                      <div class="slds-is-relative od-version-loading">
-                        <lightning-spinner
-                          alternative-text="Loading version"
-                          size="small"
-                        ></lightning-spinner>
-                      </div>
-                    </template>
-                    <template lwc:if={versionPanel.error}>
-                      <p
-                        class="od-version-error slds-text-color_error"
-                        role="alert"
-                      >
-                        {versionPanel.error}
-                      </p>
-                    </template>
-                    <template lwc:if={versionPanelIsView}>
-                      <c-od-studio-code-editor
-                        class="od-version-html"
-                        label="HTML"
-                        read-only
-                        value={versionPanel.bodyHtml}
-                      ></c-od-studio-code-editor>
-                      <c-od-studio-code-editor
-                        class="od-version-css slds-m-top_small"
-                        label="CSS"
-                        language="css"
-                        read-only
-                        value={versionPanel.css}
-                      ></c-od-studio-code-editor>
-                    </template>
-                    <template for:each={versionPanelSources} for:item="src">
-                      <div key={src.label} class="od-diff slds-m-bottom_small">
-                        <h4 class="slds-text-title_caps slds-m-bottom_xx-small">
-                          {src.heading}
-                        </h4>
-                        <template lwc:if={src.changed}>
-                          <div
-                            class="od-diff-lines"
-                            role="table"
-                            aria-label={src.label}
-                          >
-                            <template for:each={src.rows} for:item="row">
-                              <div
-                                key={row.key}
-                                class={row.rowClass}
-                                role="row"
-                                data-type={row.type}
-                              >
-                                <template lwc:if={row.isGap}>
-                                  <span class="od-diff-text" role="cell"
-                                    >… {row.text}</span
-                                  >
-                                </template>
-                                <template lwc:else>
-                                  <span class="od-diff-num" role="cell"
-                                    >{row.oldLine}</span
-                                  >
-                                  <span class="od-diff-num" role="cell"
-                                    >{row.newLine}</span
-                                  >
-                                  <span class="od-diff-sign" role="cell"
-                                    >{row.sign}</span
-                                  >
-                                  <span class="od-diff-text" role="cell"
-                                    >{row.text}</span
-                                  >
-                                </template>
-                              </div>
-                            </template>
-                          </div>
-                        </template>
-                      </div>
-                    </template>
-                  </section>
+                  <c-od-studio-diff
+                    class="slds-m-top_small"
+                    title={versionPanel.title}
+                    loading={versionPanel.loading}
+                    error={versionPanel.error}
+                    sources={versionPanel.sources}
+                    view={versionPanel.view}
+                    onclose={handleCloseVersionPanel}
+                  ></c-od-studio-diff>
                 </template>
               </lightning-tab>
             </lightning-tabset>
