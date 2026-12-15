@@ -757,12 +757,12 @@ Planned (decision of 15 December 2026, see [architecture.md](architecture.md#tem
 - `Document_Template__c.Template_Type__c` (shipped): restricted picklist `HTML` (default) or `Word`, set when the template is created and never changed (`ODTemplateController.saveSettings` refuses it). Existing templates are `HTML`: a blank value reads as `HTML` (`ODMergeService.normaliseTemplateType`; constants `TEMPLATE_TYPE_HTML`, `TEMPLATE_TYPE_WORD`). `ODGenerateController.TemplateOption.templateType` and `ODTemplateController.TemplateDetail.template.templateType` carry it. Open Documents Admin can edit it; Open Documents User can read it. Nothing yet behaves differently for a Word template. A Word template's source of truth is the `.docx` file on its version (`Document_Template_Version__c.Source_Docx_Id__c`); its `Query_Tree__c` is filled from the file's tags at publish, as for HTML.
 - Apex classes:
 
-| Class              | Job                                                                                                                                                                                                                                                                 |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ODDocxPackage`    | Opens a `.docx` with `Compression.ZipReader`, lists and reads its text parts, and writes it back with `Compression.ZipWriter`, copying unchanged parts, and checks it for macros, external relationships and oversized parts (shipped, see below)                   |
-| `ODDocxNormalizer` | Joins tags that Word split across runs, moves block tags that stand alone in a paragraph out of it, and moves a row's opening and closing block tags outside `<w:tr>` so the row repeats. Scans with `indexOf`; regular expressions only on one paragraph at a time |
-| `ODDocxMerge`      | Normalises the document, header and footer parts, compiles them with `ODTemplateCompiler`, plans and resolves the data as for HTML templates, fills them with `ODMergeEngine` and returns the filled `.docx`                                                        |
-| `ODDocxLint`       | Validation in Word terms: each problem is reported with the tag and the text around it (`tag`, `state`, `near`), not an XML line and column                                                                                                                         |
+| Class              | Job                                                                                                                                                                                                                                                                                                                                             |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ODDocxPackage`    | Opens a `.docx` with `Compression.ZipReader`, lists and reads its text parts, and writes it back with `Compression.ZipWriter`, copying unchanged parts, and checks it for macros, external relationships and oversized parts (shipped, see below)                                                                                               |
+| `ODDocxNormalizer` | Joins tags that Word split across runs, moves block tags that stand alone in a paragraph out of it, and moves a row's opening and closing block tags outside `<w:tr>` so the row repeats, and keeps and reports tags in text boxes, deleted text, notes and comments. Scans with `indexOf`; regular expressions only on one paragraph at a time |
+| `ODDocxMerge`      | Normalises the document, header and footer parts, compiles them with `ODTemplateCompiler`, plans and resolves the data as for HTML templates, fills them with `ODMergeEngine` and returns the filled `.docx`                                                                                                                                    |
+| `ODDocxLint`       | Validation in Word terms: each problem is reported with the tag and the text around it (`tag`, `state`, `near`), not an XML line and column                                                                                                                                                                                                     |
 
 - `ODDocxPackage` (public, `with sharing`) opens a `.docx` and writes it back:
 
@@ -803,17 +803,31 @@ Upload and publish of a Word template refuse a file with any `error` (#158).
 - Error code `PDF_NEEDS_RENDERER` (`ODGenerationService.ERR_PDF_NEEDS_RENDERER`), step `resolveTemplates`: a PDF was requested from a Word template with no user present and no hosted renderer, so no Docify conversion is available. The caller should ask for Word output or set up the hosted renderer. The request fails; it never returns a Word file instead. Word output from a Word template needs no renderer and works in every context.
 - PDF from a Word template is the filled `.docx` converted by Docify: `odDocify` in the browser, the hosted renderer otherwise. The native renderer is never used for a Word template.
 
-`ODDocxNormalizer` (shipped: joining split tags, moving block tags):
+`ODDocxNormalizer` (shipped: joining split tags, moving block tags, reporting tags in places that are not filled):
 
 ```apex
 public static String normalise(String partXml); // hoistBlocks(joinTags(partXml)): the compiler's input
+public static ODDocxNormalizer.Result normalise(String partName, String partXml);
+// Result { String xml; List<Finding> findings }: xml is normalise(partXml); findings name the tags in the
+// part's text boxes and deleted text, which are not filled. partName is copied to each finding's part.
+public static List<ODDocxNormalizer.Finding> noteFindings(ODDocxPackage pkg);
+// Tags in word/footnotes.xml, word/endnotes.xml and word/comments.xml (also tags split across runs).
+// These parts are read only for this check; they are never merged, so their tags stay as typed.
+// Finding { place, part, tags }, all @AuraEnabled. One Finding per place per part; tags are the distinct
+// tags there in document order (Word quotes made plain). place is PLACE_TEXT_BOX ('textBox'),
+// PLACE_DELETED_TEXT ('deletedText'), PLACE_FOOTNOTE ('footnote'), PLACE_ENDNOTE ('endnote') or
+// PLACE_COMMENT ('comment'). ODDocxLint turns findings into UNSUPPORTED_PLACE (#156).
 public static String joinTags(String partXml);
 // For each paragraph that contains "{": collects its <w:t> texts, finds {{…}} and {{{…}}} in the joined
 // text, and moves a tag that crosses run boundaries whole into the first of its runs. Inside a tag only,
 // curly quotes and non-breaking spaces become plain ones and &amp; &lt; &gt; &quot; are decoded. Runs
 // whose text changed are written as <w:t xml:space="preserve">; other runs and paragraphs without tags
-// are copied byte for byte. The line break after the XML declaration is removed. A paragraph that
-// contains another paragraph (text box) is left untouched. Paragraphs are found with indexOf; regular
+// are copied byte for byte. The line break after the XML declaration is removed. In a paragraph that
+// holds a text box (<w:txbxContent>, usually twice: mc:AlternateContent and its VML fallback), every "{"
+// inside the text box becomes &#123;, so the compiler sees no tag and the filled file shows the tag as
+// typed; only the paragraph's own runs are joined. A paragraph that holds paragraphs outside a text box
+// is copied unchanged. Deleted text (<w:delText>) is not part of the joined text and its "{" become
+// &#123; too; inserted text (<w:ins>) is joined as normal text. Paragraphs are found with indexOf; regular
 // expressions run on one paragraph at a time, so parts of any size avoid "Regex too complicated".
 // The result is compiler input: a decoded "&" or "<" inside a tag is valid XML again only once merged.
 // An empty paragraph written <w:p …/> is skipped.
@@ -842,7 +856,7 @@ Tag placement rules (the language is the one in [Template language](#template-la
 - Block tags on their own line: a paragraph whose only text is `{{#if …}}`, `{{else}}`, `{{/if}}`, `{{#unless …}}`, `{{/unless}}`, `{{#each …}}` or `{{/each}}` is removed and leaves no empty line, so the paragraphs between show, hide or repeat whole. A block tag inside a paragraph with other text works on that text only.
 - Row repeat: put `{{#each Children}}` at the start of the first cell of a table row and `{{/each}}` at the end of the last cell (or both around the content of a one-cell row); the whole row repeats once per child record, keeping the table's style. `{{#if}}` and `{{#unless}}` placed the same way show or hide the row. A block with `{{else}}` works inside the row's cells, not on the whole row. In a nested table this works on the inner table's rows. A block tag that is a cell's only paragraph stays in place, because a cell must keep a paragraph.
 - Pictures: set a picture's alt text to `{{image Field}}` (or `{{image "068…"}}`) to replace it with that image, in the same box and position.
-- Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked changes are not supported, and `ODDocxLint` reports them. `{{{raw}}}`, `qr` and `barcode` produce HTML and are not supported in Word templates.
+- Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked deletions are not supported, and `ODDocxLint` reports them. Tags in text boxes and deleted text stay in the filled file as typed instead of failing the merge; inserted text (tracked insertions) is filled like normal text. `{{{raw}}}`, `qr` and `barcode` produce HTML and are not supported in Word templates.
 - Limits: the file is at most 3 MB; the merged `word/document.xml` at most about 2.5 million characters in a synchronous transaction.
 
 ### Bulk parallel jobs
