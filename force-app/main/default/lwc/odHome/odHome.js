@@ -118,7 +118,8 @@ export default class OdHome extends NavigationMixin(LightningElement) {
     return this.recent.map((r) => ({
       id: r.id,
       name: r.name,
-      objectName: r.rootObject || "",
+      // Built here so the spaces survive: the template compiler trims static text by elements.
+      metaPrefix: r.rootObject ? `${r.rootObject}, edited ` : "Edited ",
       lastEdited: r.lastEdited,
       hasDraft: r.hasDraft === true,
       ariaLabel: `Open ${r.name} in Template Studio`

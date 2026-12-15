@@ -1733,6 +1733,11 @@ private class ODTemplateControllerTest {
       Assert.isNull(r.draftVersionNumber);
       Assert.isNull(r.activeVersionNumber);
       Assert.areEqual(r.lastModified, r.lastEdited);
+      Assert.areEqual(
+        UserInfo.getUserId(),
+        r.lastEditedById,
+        'with no versions, the template edit is the last edit'
+      );
       Assert.areEqual('DOCX', r.outputFormat);
       Assert.areEqual('Letter', r.pageSize);
       Assert.areEqual('Landscape', r.orientation);

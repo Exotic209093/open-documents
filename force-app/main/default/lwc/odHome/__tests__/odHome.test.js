@@ -344,7 +344,12 @@ describe("c-od-home", () => {
     );
     expect(names).toEqual(["T6", "T5", "T4", "T3", "T2"]);
     expect($$(el, ".od-recent-draft")).toHaveLength(1);
-    expect($(el, ".od-recent-object").textContent).toBe("Opportunity");
+    // Words keep their spaces (the relative date renders nothing in Jest).
+    const meta = Array.from($$(el, ".od-recent-meta")).map(
+      (p) => p.textContent
+    );
+    expect(meta[0]).toBe("Opportunity, edited ");
+    expect(meta[1]).toBe("Edited ");
 
     $$(el, ".od-open-template")[1].click();
     expect(mockNavigate.mock.calls[0][0]).toEqual({

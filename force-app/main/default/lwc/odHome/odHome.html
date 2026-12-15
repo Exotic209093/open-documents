@@ -60,12 +60,11 @@
                     ></lightning-badge>
                   </template>
                 </div>
-                <p class="slds-text-body_small slds-text-color_weak">
-                  <template lwc:if={row.objectName}>
-                    <span class="od-recent-object">{row.objectName}</span>,
-                  </template>
-                  edited
-                  <lightning-relative-date-time
+                <!-- An expression keeps its spaces; static text next to elements is trimmed. -->
+                <p
+                  class="od-recent-meta slds-text-body_small slds-text-color_weak"
+                >
+                  {row.metaPrefix}<lightning-relative-date-time
                     value={row.lastEdited}
                   ></lightning-relative-date-time>
                 </p>
