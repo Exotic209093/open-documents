@@ -37,6 +37,10 @@ private class ODDocxImagesTest {
   }
 
   private static Blob docx(String body, String headerBody) {
+    return docx(body, headerBody, RELS);
+  }
+
+  private static Blob docx(String body, String headerBody, String rels) {
     Compression.ZipWriter writer = new Compression.ZipWriter();
     writer.addEntry('[Content_Types].xml', Blob.valueOf(TYPES));
     writer.addEntry(
@@ -49,7 +53,7 @@ private class ODDocxImagesTest {
           '<w:sectPr/></w:body></w:document>'
       )
     );
-    writer.addEntry(ODDocxImages.RELS_PART, Blob.valueOf(RELS));
+    writer.addEntry(ODDocxImages.RELS_PART, Blob.valueOf(rels));
     if (headerBody != null) {
       writer.addEntry(
         'word/header1.xml',
@@ -57,6 +61,9 @@ private class ODDocxImagesTest {
       );
     }
     writer.addEntry('word/media/image1.jpeg', Blob.valueOf('template picture'));
+    if (rels.contains('Target="media/od1.png"')) {
+      writer.addEntry('word/media/od1.png', Blob.valueOf('earlier image'));
+    }
     return writer.getArchive();
   }
 
@@ -93,7 +100,12 @@ private class ODDocxImagesTest {
         picture(1, '{{image Description}}', true) +
         picture(
           2,
-          '{{image &quot;' + logo.ContentDocumentId + '&quot;}}',
+          '{{image &quot;' + logo.ContentDocumentId + '&quot; “Logo of ” }}',
+          false
+        ) +
+        picture(
+          3,
+          '{{image Description (concat Name &quot; logo&quot;)}}',
           false
         );
 
@@ -126,6 +138,7 @@ private class ODDocxImagesTest {
         rels
       );
       Assert.isTrue(rels.contains('Id="rIdOd2"'), rels);
+      Assert.isTrue(rels.contains('Id="rIdOd3"'), rels);
       Assert.isTrue(rels.contains('Id="rId4"'), 'existing ones stay: ' + rels);
       String types = xml(out, '[Content_Types].xml');
       Assert.isTrue(
@@ -135,10 +148,17 @@ private class ODDocxImagesTest {
       String doc = xml(out, ODDocxPackage.DOCUMENT_PART);
       Assert.isTrue(doc.contains('<a:blip r:embed="rIdOd1">'), doc);
       Assert.isTrue(doc.contains('<a:blip r:embed="rIdOd2">'), doc);
+      Assert.isTrue(doc.contains('<a:blip r:embed="rIdOd3">'), doc);
       Assert.isFalse(doc.contains('rId4'), doc);
       Assert.isFalse(doc.contains('svgBlip'), 'the SVG version is removed');
       Assert.isFalse(doc.contains('{{'), doc);
-      Assert.areEqual(4, doc.countMatches('descr=""'), 'alt text cleared');
+      Assert.areEqual(2, doc.countMatches('descr=""'), 'alt text cleared');
+      Assert.areEqual(
+        2,
+        doc.countMatches('descr="Logo of "'),
+        'the second argument is the alt text: ' + doc
+      );
+      Assert.areEqual(2, doc.countMatches('descr="Acme logo"'), doc);
       Assert.isTrue(
         doc.contains('<wp:extent cx="952500" cy="476250"/>'),
         'same size'
@@ -170,9 +190,9 @@ private class ODDocxImagesTest {
       Map<String, Blob> out = parts(r.docx);
       String doc = xml(out, ODDocxPackage.DOCUMENT_PART);
       Assert.isTrue(doc.contains('<a:blip r:embed="rId4">'), doc);
-      Assert.isFalse(
-        doc.contains('svgBlip'),
-        'the SVG version is removed; its picture stays'
+      Assert.isTrue(
+        doc.contains('<asvg:svgBlip r:embed="rId5"/>'),
+        'the template\'s picture keeps its SVG version'
       );
       Assert.isFalse(doc.contains('rIdOd'), doc);
       Assert.isFalse(out.containsKey('word/media/od1.png'));
@@ -249,6 +269,162 @@ private class ODDocxImagesTest {
       Assert.areEqual(1, doc.countMatches('Ada'), doc);
       Assert.isFalse(doc.contains('rIdOd'), doc);
       Assert.isTrue(doc.contains('descr="A plain picture"'), doc);
+    }
+  }
+
+  @IsTest
+  static void newIdsSkipTheTemplatesAndEachOther() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ContentVersion logo = ODFileImagesTest.png('logo');
+      Account a = account(logo.Id);
+      String rels = RELS.replace(
+        '</Relationships>',
+        '<Relationship Id="rIdOd1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/od1.png"/></Relationships>'
+      );
+      String body =
+        picture(1, '{{image Description}}', false) +
+        picture(2, '{{image Description}}', false);
+
+      ODDocxMerge.Result r = ODDocxMerge.fill(
+        docx(body, null, rels),
+        'Account',
+        a.Id
+      );
+
+      Assert.areEqual(0, r.warnings.size(), String.valueOf(r.warnings));
+      Map<String, Blob> out = parts(r.docx);
+      String outRels = xml(out, ODDocxImages.RELS_PART);
+      Assert.areEqual(1, outRels.countMatches('Id="rIdOd1"'), outRels);
+      Assert.areEqual(1, outRels.countMatches('Id="rIdOd2"'), outRels);
+      Assert.areEqual(1, outRels.countMatches('Id="rIdOd3"'), outRels);
+      Assert.isTrue(
+        outRels.contains(
+          'Id="rIdOd2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/od2.png"'
+        ),
+        'the File gets a new part: ' + outRels
+      );
+      Assert.areEqual(
+        'earlier image',
+        out.get('word/media/od1.png').toString(),
+        'the existing part is kept'
+      );
+      Assert.areEqual(
+        ODFileImagesTest.PNG_BASE64,
+        EncodingUtil.base64Encode(out.get('word/media/od2.png'))
+      );
+      String doc = xml(out, ODDocxPackage.DOCUMENT_PART);
+      Assert.isTrue(doc.contains('<a:blip r:embed="rIdOd2">'), doc);
+      Assert.isTrue(doc.contains('<a:blip r:embed="rIdOd3">'), doc);
+    }
+  }
+
+  @IsTest
+  static void addsOnePartPerFileAndNewContentTypes() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ContentVersion first = ODFileImagesTest.png('first');
+      ContentVersion gif = new ContentVersion(
+        Title = 'third',
+        PathOnClient = 'third.gif',
+        VersionData = EncodingUtil.base64Decode(
+          'R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs='
+        )
+      );
+      insert gif;
+      Account a = account(null);
+      String body =
+        picture(1, '{{image &quot;' + first.Id + '&quot;}}', false) +
+        picture(2, '{{image &quot;' + gif.Id + '&quot;}}', false);
+
+      ODDocxMerge.Result r = ODDocxMerge.fill(
+        docx(body, null),
+        'Account',
+        a.Id
+      );
+
+      Assert.areEqual(0, r.warnings.size(), String.valueOf(r.warnings));
+      Map<String, Blob> out = parts(r.docx);
+      Assert.isTrue(out.containsKey('word/media/od1.png'), out.keySet() + '');
+      Assert.isTrue(out.containsKey('word/media/od2.gif'), out.keySet() + '');
+      String rels = xml(out, ODDocxImages.RELS_PART);
+      Assert.isTrue(rels.contains('Target="media/od1.png"'), rels);
+      Assert.isTrue(rels.contains('Target="media/od2.gif"'), rels);
+      String types = xml(out, '[Content_Types].xml');
+      Assert.areEqual(
+        1,
+        types.countMatches(
+          '<Default Extension="png" ContentType="image/png"/>'
+        ),
+        types
+      );
+      Assert.areEqual(
+        1,
+        types.countMatches(
+          '<Default Extension="gif" ContentType="image/gif"/>'
+        ),
+        types
+      );
+    }
+  }
+
+  @IsTest
+  static void pictureInAFalseIfLoadsNothing() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ContentVersion logo = ODFileImagesTest.png('logo');
+      Account a = account(logo.Id);
+      String body =
+        para('{{#if Phone}}') +
+        picture(1, '{{image Description}}', false) +
+        para('{{/if}}') +
+        para('{{Name}}');
+
+      ODDocxMerge.Result r = ODDocxMerge.fill(
+        docx(body, null),
+        'Account',
+        a.Id
+      );
+
+      Assert.areEqual(0, r.warnings.size(), String.valueOf(r.warnings));
+      Map<String, Blob> out = parts(r.docx);
+      String doc = xml(out, ODDocxPackage.DOCUMENT_PART);
+      Assert.isFalse(doc.contains('<w:drawing>'), doc);
+      Assert.isTrue(doc.contains('Acme'), doc);
+      Assert.isFalse(out.containsKey('word/media/od1.png'));
+      Assert.isFalse(
+        xml(out, ODDocxImages.RELS_PART).contains('rIdOd'),
+        'no relationship added'
+      );
+    }
+  }
+
+  @IsTest
+  static void linkedPictureIsKept() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ContentVersion logo = ODFileImagesTest.png('logo');
+      Account a = account(logo.Id);
+      String body = picture(1, '{{image Description}}', false)
+        .replace('r:embed="rId4"', 'r:link="rId9"');
+
+      ODDocxMerge.Result r = ODDocxMerge.fill(
+        docx(body, null),
+        'Account',
+        a.Id
+      );
+
+      Assert.areEqual(
+        new List<String>{
+          'The picture with alt text {{image Description}} is not a picture stored in the file, so it can\'t be replaced, so the template\'s picture was kept.'
+        },
+        r.warnings
+      );
+      Map<String, Blob> out = parts(r.docx);
+      String doc = xml(out, ODDocxPackage.DOCUMENT_PART);
+      Assert.isTrue(doc.contains('<a:blip r:link="rId9">'), doc);
+      Assert.areEqual(
+        2,
+        doc.countMatches('descr="&#123;&#123;image Description}}"'),
+        doc
+      );
+      Assert.isFalse(out.containsKey('word/media/od1.png'));
     }
   }
 

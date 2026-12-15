@@ -861,10 +861,12 @@ public static ODDocxImages prepare(ODDocxPackage pkg, List<String> partNames, Li
 // sources are the normalised parts in partNames() order; they are rewritten in place. A placeholder is a
 // <w:drawing> whose alt text (the descr attribute of wp:docPr, and of pic:cNvPr, which Word writes too) is
 // one {{image <expression>}} tag and nothing else; Word's curly quotes are read as plain ones. The first
-// argument is the expression: a path, a quoted literal or a parenthesised sub-expression; any further
-// argument (alt text) is ignored. In word/document.xml outside {{#each}}, the alt text is cleared, the
-// picture's <a:blip> points at a new relationship Id (rIdOd<N>, not used in word/_rels/document.xml.rels)
-// and an SVG version of the picture (the a:ext {96DAC541-7B7A-43D3-8B79-37D633B846F1}) is removed. In
+// argument is the expression: a path, a quoted literal or a parenthesised sub-expression. The optional
+// second argument (same forms) is the alt text: it is written into both descr attributes as {{argument}}
+// and rendered with the document; without one the alt text is cleared; further arguments are ignored. In
+// word/document.xml outside {{#each}}, the picture's <a:blip> points at a new relationship Id (rIdOd<N>,
+// one per placeholder, skipping Ids already in word/_rels/document.xml.rels and Ids given to earlier
+// placeholders). word/_rels/document.xml.rels is read only when the body contains {{image. In
 // headers, footers and inside {{#each}} (where each copy would need its own relationship), and for a picture
 // with no embedded blip, the alt text is kept as typed ("{" written &#123;, so it is not compiled) and a
 // warning is added. Drawings are found with indexOf.
@@ -877,9 +879,11 @@ public String apply(ODDocxPackage pkg, String body, List<String> values); // ret
 // JPEG, GIF and BMP; at most ODFileImages.MAX_FILES and ODDocxImages.MAX_BYTES (3,000,000) bytes, less when
 // the heap can't hold them). Each image becomes word/media/od<N>.<png|jpeg|gif|bmp> (one part per distinct
 // image), a Relationship of type .../relationships/image in word/_rels/document.xml.rels, and a <Default>
-// in [Content_Types].xml when the extension has none. A placeholder the merge left out (false {{#if}})
-// loads nothing. A blank value, a value that is not a File, or a File ODFileImages leaves out points the
-// picture back at the template's relationship (the template's picture stays) and adds a warning.
+// in [Content_Types].xml when the extension has none; the picture's SVG version (the a:ext
+// {96DAC541-7B7A-43D3-8B79-37D633B846F1} in its <a:blip>), which Word would show instead, is removed. A
+// placeholder the merge left out (false {{#if}}) loads nothing. A blank value, a value that is not a
+// File, or a File ODFileImages leaves out points the picture back at the template's relationship (the
+// template's picture stays, with its SVG version) and adds a warning.
 public final List<String> warnings;
 // "The picture with alt text {{image X}} is in a header or footer, where pictures can't be replaced yet, so
 // the template's picture was kept." / "... is inside a repeated block ({{#each}}), where ..." / "... has no
@@ -917,7 +921,7 @@ Tag placement rules (the language is the one in [Template language](#template-la
 - A tag may mix formatting (for example half bold); the filled value takes the formatting of the tag's first character. Word's curly quotes and non-breaking spaces inside a tag are read as plain ones.
 - Block tags on their own line: a paragraph whose only text is `{{#if …}}`, `{{else}}`, `{{/if}}`, `{{#unless …}}`, `{{/unless}}`, `{{#each …}}` or `{{/each}}` is removed and leaves no empty line, so the paragraphs between show, hide or repeat whole. A block tag inside a paragraph with other text works on that text only.
 - Row repeat: put `{{#each Children}}` at the start of the first cell of a table row and `{{/each}}` at the end of the last cell (or both around the content of a one-cell row); the whole row repeats once per child record, keeping the table's style. `{{#if}}` and `{{#unless}}` placed the same way show or hide the row. A block with `{{else}}` works inside the row's cells, not on the whole row. In a nested table this works on the inner table's rows. A block tag that is a cell's only paragraph stays in place, because a cell must keep a paragraph.
-- Pictures: set a picture's alt text to `{{image Field}}` (or `{{image "068…"}}`) to replace it with that image from Files (PNG, JPEG, GIF or BMP), in the same box and position; the image is stretched to the picture's box. Body only: pictures in headers, footers and `{{#each}}` blocks keep the template's picture, with a warning, as does a picture whose File is missing or unreadable.
+- Pictures: set a picture's alt text to `{{image Field}}` (or `{{image "068…"}}`) to replace it with that image from Files (PNG, JPEG, GIF or BMP), in the same box and position; the image is stretched to the picture's box. A second argument is the filled picture's alt text, for screen readers: `{{image Logo__c "Company logo"}}`; without one the alt text is left empty. Body only: pictures in headers, footers and `{{#each}}` blocks keep the template's picture, with a warning, as does a picture whose File is missing or unreadable.
 - Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked deletions are not supported, and `ODDocxLint` reports them. Tags in text boxes and deleted text stay in the filled file as typed instead of failing the merge; inserted text (tracked insertions) is filled like normal text. `{{{raw}}}`, `qr` and `barcode` produce HTML and are not supported in Word templates.
 - Limits: the file is at most 3 MB; the merged `word/document.xml` at most about 2.5 million characters in a synchronous transaction.
 

@@ -1,7 +1,8 @@
 /**
  * Picture placeholders in a Word template. A picture in the body whose alt text is
- * {{image <expression>}} is replaced by the image that the expression gives for the record (a
- * ContentVersion or ContentDocument Id, or a Files URL), in the same box and position.
+ * {{image <expression> [<alt text>]}} is replaced by the image that the expression gives for the record
+ * (a ContentVersion or ContentDocument Id, or a Files URL), in the same box and position. The optional
+ * second argument becomes the picture's alt text.
  *
  * ODDocxMerge calls prepare on the normalised parts before compiling, appends source() to the compiled
  * source so the expressions are evaluated in the same render as the document, and calls apply with the
@@ -41,6 +42,8 @@ public with sharing class ODDocxImages {
     String tag;
     /** The first argument of the image tag; compiled as {{expression}}. */
     String expression;
+    /** The second argument (alt text), written into the alt text as {{alt}}; null when there is none. */
+    String alt;
     /** The template's relationship Id, and the new one the drawing points at until apply. */
     String oldId;
     String newId;
@@ -50,15 +53,18 @@ public with sharing class ODDocxImages {
   private final List<Placeholder> placeholders = new List<Placeholder>();
   /** Placeholders that were skipped (header, repeated block) or whose image could not be loaded. */
   public final List<String> warnings = new List<String>();
+  /** The next rIdOd<N> to try; never goes back, so two placeholders never share an Id. */
+  private Integer nextId = 1;
 
   private ODDocxImages() {
   }
 
   /**
    * Finds the placeholders in `sources` (the normalised parts, in the order of `partNames`, the body
-   * first) and rewrites them in place: in the body, the alt text is cleared and the picture points at
-   * a new relationship Id; in headers and footers, and in the body inside {{#each}}, the alt text is
-   * kept as typed (as text the compiler does not read) and a warning is added.
+   * first) and rewrites them in place: in the body, the alt text becomes the tag's second argument
+   * (or is cleared) and the picture points at a new relationship Id; in headers and footers, and in
+   * the body inside {{#each}}, the alt text is kept as typed (as text the compiler does not read) and a
+   * warning is added.
    */
   public static ODDocxImages prepare(
     ODDocxPackage pkg,
@@ -66,13 +72,12 @@ public with sharing class ODDocxImages {
     List<String> sources
   ) {
     ODDocxImages images = new ODDocxImages();
-    String rels = pkg.readText(RELS_PART);
     for (Integer i = 0; i < sources.size(); i++) {
       if (sources[i] == null || !sources[i].contains('{{image')) {
         continue;
       }
       sources[i] = partNames[i] == ODDocxPackage.DOCUMENT_PART
-        ? images.prepareBody(sources[i], rels == null ? '' : rels)
+        ? images.prepareBody(sources[i], pkg.readText(RELS_PART))
         : images.keepAll(
             sources[i],
             'is in a header or footer, where pictures can\'t be replaced yet, '
@@ -98,8 +103,9 @@ public with sharing class ODDocxImages {
   /**
    * Adds the images to `pkg` (word/media/od<N>.<ext>, a relationship in word/_rels/document.xml.rels and
    * a Default content type for a new extension) and returns the merged body. `values` are the rendered
-   * expressions, in placeholder order. A picture whose value is blank, is not a File, or can't be read
-   * points at the template's picture again and adds a warning. A picture the merge left out (a false
+   * expressions, in placeholder order. A replaced picture loses its SVG version, which Word would show
+   * instead. A picture whose value is blank, is not a File, or can't be read points at the template's
+   * picture again (keeping its SVG version) and adds a warning. A picture the merge left out (a false
    * {{#if}}) loads nothing.
    */
   public String apply(ODDocxPackage pkg, String body, List<String> values) {
@@ -180,6 +186,7 @@ public with sharing class ODDocxImages {
           EncodingUtil.base64Decode(src.substringAfter(';base64,'))
         );
         targetByData.put(src, target);
+        media++;
         if (
           types != null &&
           !types.toLowerCase().contains('extension="' + ext + '"')
@@ -203,6 +210,7 @@ public with sharing class ODDocxImages {
           target +
           '"/>'
       );
+      body = removeSvg(body, p.newId);
     }
     if (!newRels.isEmpty()) {
       pkg.putText(
@@ -221,6 +229,7 @@ public with sharing class ODDocxImages {
 
   /** Rewrites the placeholders of the body. Drawings are found with indexOf. */
   private String prepareBody(String xml, String rels) {
+    rels = rels == null ? '' : rels;
     List<String> out = new List<String>();
     Integer start = 0;
     Integer depth = 0;
@@ -256,7 +265,7 @@ public with sharing class ODDocxImages {
     return String.join(out, '');
   }
 
-  /** One drawing: clear its alt text and point its picture at a new relationship. */
+  /** One drawing: its alt text becomes the tag's second argument; its picture gets a new relationship. */
   private String placeholder(String drawing, String tag, String rels) {
     Integer blip = drawing.indexOf('<a:blip ');
     Integer embedAt = blip < 0 ? -1 : drawing.indexOf(EMBED, blip);
@@ -266,27 +275,30 @@ public with sharing class ODDocxImages {
         'is not a picture stored in the file, so it can\'t be replaced, '
       );
     }
-    String expression = firstArgument(decode(tag).trim());
+    String typed = decode(tag).trim();
+    String args = typed.substring(7, typed.length() - 2).trim();
+    String expression = leadingArgument(args);
     if (expression == null) {
       return drawing;
     }
     Placeholder p = new Placeholder();
-    p.tag = decode(tag).trim();
+    p.tag = typed;
     p.expression = expression;
+    p.alt = leadingArgument(args.substring(expression.length()).trim());
     Integer valueStart = embedAt + EMBED.length();
     Integer valueEnd = drawing.indexOf('"', valueStart);
     p.oldId = drawing.substring(valueStart, valueEnd);
-    Integer n = placeholders.size() + 1;
-    while (rels.contains('"rIdOd' + n + '"')) {
-      n++;
+    while (rels.contains('"rIdOd' + nextId + '"')) {
+      nextId++;
     }
-    p.newId = 'rIdOd' + n;
+    p.newId = 'rIdOd' + nextId;
+    nextId++;
     placeholders.add(p);
     String out =
       drawing.substring(0, valueStart) +
       p.newId +
       drawing.substring(valueEnd);
-    return removeSvg(rewriteAlt(out, false));
+    return rewriteAlt(out, p.alt == null ? '' : '{{' + p.alt + '}}');
   }
 
   /** Keeps every image tag in the alt text as typed and adds a warning for each distinct one. */
@@ -311,14 +323,14 @@ public with sharing class ODDocxImages {
       }
       at = xml.indexOf(DESCR, valueEnd);
     }
-    return rewriteAlt(xml, true);
+    return rewriteAlt(xml, null);
   }
 
   /**
-   * Rewrites every alt text that is an image tag: cleared, or (keep) with "{" written as &#123; so the
-   * compiler reads no tag and Word shows the alt text as typed.
+   * Rewrites every alt text that is an image tag to `replacement`, or (null) keeps it with "{" written
+   * as &#123; so the compiler reads no tag and Word shows the alt text as typed.
    */
-  private static String rewriteAlt(String xml, Boolean keep) {
+  private static String rewriteAlt(String xml, String replacement) {
     List<String> out = new List<String>();
     Integer start = 0;
     Integer at = xml.indexOf(DESCR);
@@ -331,7 +343,9 @@ public with sharing class ODDocxImages {
       String value = xml.substring(valueStart, valueEnd);
       if (isImageTag(value)) {
         out.add(xml.substring(start, valueStart));
-        out.add(keep ? value.replace('{', '&#123;') : '');
+        out.add(
+          replacement == null ? value.replace('{', '&#123;') : replacement
+        );
         start = valueEnd;
       }
       at = xml.indexOf(DESCR, valueEnd);
@@ -340,19 +354,28 @@ public with sharing class ODDocxImages {
     return String.join(out, '');
   }
 
-  /** Removes the SVG version of a picture, which Word would show instead of the replaced image. */
-  private static String removeSvg(String drawing) {
-    Integer uri = drawing.indexOf(SVG_EXT_URI);
-    if (uri < 0) {
-      return drawing;
+  /**
+   * Removes the SVG version of the picture whose blip points at `id`, which Word would show instead of
+   * the replaced image. The SVG is an a:ext inside that <a:blip>…</a:blip>.
+   */
+  private static String removeSvg(String body, String id) {
+    Integer embed = body.indexOf(EMBED + id + '"');
+    Integer tagEnd = embed < 0 ? -1 : body.indexOf('>', embed);
+    if (tagEnd < 0 || body.substring(tagEnd - 1, tagEnd) == '/') {
+      return body;
     }
-    Integer open = drawing.lastIndexOf('<a:ext ', uri);
-    Integer close = drawing.indexOf('</a:ext>', uri);
-    if (open < 0 || close < 0) {
-      return drawing;
+    Integer blipEnd = body.indexOf('</a:blip>', tagEnd);
+    Integer uri = body.indexOf(SVG_EXT_URI, tagEnd);
+    if (blipEnd < 0 || uri < 0 || uri > blipEnd) {
+      return body;
     }
-    return drawing.substring(0, open) +
-      drawing.substring(close + '</a:ext>'.length());
+    Integer open = body.lastIndexOf('<a:ext ', uri);
+    Integer close = body.indexOf('</a:ext>', uri);
+    if (open < tagEnd || close < 0 || close > blipEnd) {
+      return body;
+    }
+    return body.substring(0, open) +
+      body.substring(close + '</a:ext>'.length());
   }
 
   /** The first alt text in the drawing that is an image tag, as written in the XML; null when none. */
@@ -396,7 +419,11 @@ public with sharing class ODDocxImages {
    */
   @TestVisible
   private static String firstArgument(String tag) {
-    String args = tag.substring(7, tag.length() - 2).trim();
+    return leadingArgument(tag.substring(7, tag.length() - 2).trim());
+  }
+
+  /** The argument at the start of `args` (trimmed); null when there is none. */
+  private static String leadingArgument(String args) {
     if (String.isEmpty(args)) {
       return null;
     }
