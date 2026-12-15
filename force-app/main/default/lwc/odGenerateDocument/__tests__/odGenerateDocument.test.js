@@ -168,6 +168,25 @@ function mount(props = {}) {
 const $ = (el, sel) => el.shadowRoot.querySelector(sel);
 const $$ = (el, sel) => el.shadowRoot.querySelectorAll(sel);
 const step = (el, key) => $(el, `[data-step="${key}"]`);
+const statusText = (el) => {
+  const text = $(el, ".od-status-text");
+  return text ? text.textContent : "";
+};
+/** Text a user sees with Details closed: everything outside the disclosure body. */
+function visibleText(el) {
+  const collect = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return ` ${node.textContent}`;
+    }
+    if (node.tagName === "DETAILS" && !node.open) {
+      const summary = node.querySelector("summary");
+      return summary ? collect(summary) : "";
+    }
+    return Array.from(node.childNodes).map(collect).join("");
+  };
+  return collect(el.shadowRoot).replace(/\s+/g, " ");
+}
+const MS_PATTERN = /\d+(\.\d+)? m?s\b/;
 const clickGenerate = (el) =>
   $(el, "lightning-button.od-generate").dispatchEvent(new CustomEvent("click"));
 
@@ -504,7 +523,7 @@ describe("c-od-generate-document", () => {
     expect($(el, ".od-warnings-toggle").textContent).toContain("4 warnings");
   });
 
-  it("shows a spinner with the engine load time while the engine is slow", async () => {
+  it("shows a spinner while the engine is slow, with the time only under Details", async () => {
     jest.useFakeTimers();
     let resolveEngine;
     loadEngine.mockReturnValue(
@@ -523,7 +542,10 @@ describe("c-od-generate-document", () => {
     }
     const wait = $(el, ".od-wait-label");
     expect(wait).not.toBeNull();
-    expect(wait.textContent).toMatch(/Loading render engine… 1\.\d s/);
+    expect(wait.textContent).toBe("Loading render engine…");
+    expect($(el, ".od-engine").textContent).toMatch(
+      /Loading render engine… 1\.\d s/
+    );
 
     resolveEngine();
     for (let i = 0; i < 10; i++) {
@@ -1232,9 +1254,7 @@ describe("c-od-generate-document", () => {
       expect(step(el, "save").textContent).toContain(
         "saving it to Salesforce Files"
       );
-      expect($(el, ".od-saving").textContent).toContain(
-        "Saving to Salesforce Files"
-      );
+      expect(statusText(el)).toBe("Saving to Files…");
       const blob = URL.createObjectURL.mock.calls[0][0];
       expect(blob.type).toBe("application/pdf");
       expect(blob.size).toBe(4);
@@ -1250,7 +1270,7 @@ describe("c-od-generate-document", () => {
       pending.resolve(COMPLETE);
       await settle();
       expect($(el, ".od-root").dataset.odState).toBe("done");
-      expect($(el, ".od-saving")).toBeNull();
+      expect(statusText(el)).toBe("Saved to Files");
       expect($(el, "a.od-download-local")).toBeNull();
       expect($(el, "a.od-download").getAttribute("href")).toBe(
         "/sfc/servlet.shepherd/document/download/069000000000001AAA"
@@ -1277,7 +1297,7 @@ describe("c-od-generate-document", () => {
       expect($(el, ".od-generate-error").textContent).toContain(
         "could not be saved to Salesforce: Storage full You can still download this copy."
       );
-      expect($(el, ".od-saving")).toBeNull();
+      expect(statusText(el)).toBe("Failed");
       expect($(el, "a.od-download-local").getAttribute("href")).toBe(
         "blob:local-file"
       );
@@ -1351,6 +1371,79 @@ describe("c-od-generate-document", () => {
       pending.resolve(COMPLETE);
       await settle();
       expect(fail).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("status line", () => {
+    it("reads Ready before a click, with timings closed under Details", async () => {
+      const el = mount();
+      await settle();
+
+      const live = $(el, ".od-status");
+      expect(live.getAttribute("role")).toBe("status");
+      expect(live.getAttribute("aria-live")).toBe("polite");
+      expect(statusText(el)).toBe("Ready");
+      const details = $(el, "details.od-details");
+      expect(details.open).toBe(false);
+      expect($(el, "summary").textContent.trim()).toBe("Details");
+      expect(visibleText(el)).toContain("Ready");
+      expect(visibleText(el)).not.toMatch(MS_PATTERN);
+      expect(visibleText(el)).not.toContain("Waiting");
+      // Still in the DOM for scripts/bench/bench-browser.mjs.
+      expect(details.contains(step(el, "merge"))).toBe(true);
+      expect(step(el, "merge").dataset.ms).toBe("20");
+      expect($(el, ".od-root").dataset.engineMs).toBe("42");
+
+      details.open = true;
+      expect(visibleText(el)).toMatch(MS_PATTERN);
+      expect($(el, ".od-preview-ms").textContent).toBe(
+        "Preview rendered in 31 ms"
+      );
+    });
+
+    it("reads Preparing while the record data merges", async () => {
+      prepare.mockReturnValue(new Promise(() => {}));
+      const el = mount();
+      await settle();
+      expect(statusText(el)).toBe("Preparing…");
+    });
+
+    it("reads Generating, then Saved to Files, without visible timings", async () => {
+      let resolveRender;
+      renderPdf.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveRender = resolve;
+        })
+      );
+      const el = mount();
+      await settle();
+      clickGenerate(el);
+      await settle();
+      expect(statusText(el)).toBe("Generating…");
+
+      resolveRender({ bytes: new Uint8Array([37, 80]), pageCount: 1, ms: 9 });
+      await settle();
+      expect($(el, ".od-root").dataset.odState).toBe("done");
+      expect(statusText(el)).toBe("Saved to Files");
+      expect($(el, ".od-status lightning-icon").iconName).toBe(
+        "utility:success"
+      );
+      expect(visibleText(el)).not.toMatch(MS_PATTERN);
+      for (const key of ["merge", "render", "save", "total"]) {
+        expect(step(el, key).dataset.ms).toMatch(/^\d+$/);
+      }
+    });
+
+    it("reads Failed with the reason in an alert", async () => {
+      complete.mockRejectedValue({ body: { message: "Too big" } });
+      URL.createObjectURL = undefined;
+      const el = mount();
+      await settle();
+      clickGenerate(el);
+      await settle();
+      expect(statusText(el)).toBe("Failed");
+      expect($(el, ".od-generate-error").getAttribute("role")).toBe("alert");
+      expect($(el, ".od-generate-error").textContent).toContain("Too big");
     });
   });
 });

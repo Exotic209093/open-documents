@@ -1133,7 +1133,9 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (this.preparing) {
       return "Merging record data…";
     }
-    return this.showEngineWait ? this.engineWaitLabel : "Rendering preview…";
+    return this.showEngineWait
+      ? "Loading render engine…"
+      : "Rendering preview…";
   }
 
   get engineSummary() {
@@ -1158,7 +1160,56 @@ export default class OdGenerateDocument extends NavigationMixin(
     }
     const total = this.previewPageCount ? ` of ${this.previewPageCount}` : "";
     const part = this.isPackSelected ? "Part 1, page" : "Page";
-    return `${part} 1${total}, rendered in ${formatMs(this.previewMs)}`;
+    return `${part} 1${total}`;
+  }
+
+  /** The preview's render time, shown under Details. */
+  get previewTiming() {
+    return this.previewMs === undefined || this.previewMs === null
+      ? ""
+      : `Preview rendered in ${formatMs(this.previewMs)}`;
+  }
+
+  /**
+   * The one status line users see: preparing, Ready, Generating, Saving to Files, Saved to Files
+   * or Failed (the reason follows in an alert). Timings stay under Details.
+   */
+  get status() {
+    if (this.odState === "error" || this.generateError) {
+      return { label: "Failed", icon: "utility:error", variant: "error" };
+    }
+    if (this.odState === "done") {
+      return {
+        label: "Saved to Files",
+        icon: "utility:success",
+        variant: "success"
+      };
+    }
+    if (this.odState === "saving") {
+      return { label: "Saving to Files…" };
+    }
+    if (this.running) {
+      return { label: "Generating…" };
+    }
+    if (this.preparing) {
+      return { label: "Preparing…" };
+    }
+    if (this.canGenerate) {
+      return { label: "Ready" };
+    }
+    return { label: "" };
+  }
+
+  get statusLabel() {
+    return this.status.label;
+  }
+
+  get statusIcon() {
+    return this.status.icon || null;
+  }
+
+  get statusIconVariant() {
+    return this.status.variant || "";
   }
 
   get canGenerate() {
