@@ -170,8 +170,8 @@ public with sharing class ODMergeService {
     Id recordId
   );
   // As above, reusing `plan` (MergeResult.plan from an earlier call, or null) when it is for the same
-  // root object and loads or reports every field path of the draft (body and file name); otherwise
-  // the draft is planned again. A reused plan still runs in user mode.
+  // root object, reported no field warnings and loads every field path of the draft (body and file
+  // name); otherwise the draft is planned again. A reused plan still runs in user mode.
   public static MergeResult mergeDraft(
     String bodyHtml,
     String css,
@@ -379,7 +379,7 @@ public static DescribeTarget describeTarget(String objectApiName); // the walk d
 @AuraEnabled(cacheable=true) public static List<RecordOption> searchRecords(String objectApiName, String term); // for the preview record picker; an encrypted name field is searched with SOSL (ODRecordSearch), most recently changed first
 // A term that is a record Id of objectApiName returns that record (the picker uses it to restore the remembered record).
 @AuraEnabled public static ODMergeService.MergeResult previewDraft(String bodyHtml, String css, String rootObject, Id recordId, String plan);
-// plan: MergeResult.plan from the previous preview of this draft, or null. Reused while the root object and field paths are unchanged (ODMergeService.mergeDraft).
+// plan: MergeResult.plan from the previous preview of this draft, or null. Reused while the root object and field paths are unchanged and the plan reported no field warnings (ODMergeService.mergeDraft).
 @AuraEnabled public static void saveSettings(Id templateId, Map<String, Object> settings);  // Name, Description__c, Page_Size__c, Orientation__c, Margin_mm__c, File_Name_Pattern__c, Preferred_Renderer__c, Active__c, Locked__c, Required_Permission__c
 @AuraEnabled public static Id saveThumbnail(Id templateId, String base64Png);   // stores the first-page image for the gallery; see Template thumbnails
 @AuraEnabled(cacheable=true) public static List<ObjectOption> listObjects();      // queryable, non-setup objects the user can read: { apiName, label }, sorted by label

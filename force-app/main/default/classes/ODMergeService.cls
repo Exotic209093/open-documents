@@ -100,8 +100,8 @@ public with sharing class ODMergeService {
 
   /**
    * As above, reusing `plan` (MergeResult.plan from an earlier preview) while it was planned for
-   * the same root object and covers the draft's field paths; otherwise the draft is planned
-   * again. The query runs in user mode either way. The result carries the plan used.
+   * the same root object, reported no field warnings and covers the draft's field paths;
+   * otherwise the draft is planned again. The query runs in user mode either way. The result carries the plan used.
    */
   public static MergeResult mergeDraft(
     String bodyHtml,
@@ -501,11 +501,12 @@ public with sharing class ODMergeService {
   );
 
   /**
-   * True when a plan the caller passed back (draft preview) is for `rootObject` and loads, or
-   * reports as invalid, every field path in `paths`. Checked by name only, without describes: a
-   * path the planner rewrites (such as {{Account}} to Account.Name) is not covered, so the draft
-   * is planned again. Names in the plan must be plain field and object names, as the planner
-   * writes them. On success the plan's warnings are narrowed to the paths still in use.
+   * True when a plan the caller passed back (draft preview) is for `rootObject`, reported no
+   * invalid field paths or loops, and loads every field path in `paths`. A plan with warnings is
+   * never reused: the field or loop it reported may exist, or be readable, by now. Checked by name
+   * only, without describes: a path the planner rewrites (such as {{Account}} to Account.Name) is
+   * not covered, so the draft is planned again. Names in the plan must be plain field and object
+   * names, as the planner writes them; a malformed plan is planned again.
    */
   @TestVisible
   private static Boolean draftPlanCovers(
@@ -518,24 +519,19 @@ public with sharing class ODMergeService {
       String.isBlank(rootObject) ||
       p.objectName == null ||
       !p.objectName.equalsIgnoreCase(rootObject) ||
+      (p.warnings != null && !p.warnings.isEmpty()) ||
+      (p.pathWarnings != null && !p.pathWarnings.isEmpty()) ||
       !plainNames(p.fields, p.children, 0)
     ) {
       return false;
     }
-    Set<String> invalid = new Set<String>();
-    if (p.pathWarnings != null) {
-      for (ODQueryPlanner.PathWarning w : p.pathWarnings) {
-        invalid.add(w.context + '|' + w.path);
-      }
-    }
     for (String ctx : paths.keySet()) {
-      String lctx = ctx.toLowerCase();
       List<String> have = p.fields;
-      if (String.isNotEmpty(lctx)) {
-        if (invalid.contains(lctx + '|' + lctx)) {
-          continue; // the loop itself was reported: its paths are not loaded
-        }
-        ODQueryPlanner.ChildPlan c = childPlan(p.children, lctx.split('\\.'));
+      if (String.isNotEmpty(ctx)) {
+        ODQueryPlanner.ChildPlan c = childPlan(
+          p.children,
+          ctx.toLowerCase().split('\\.')
+        );
         if (c == null) {
           return false;
         }
@@ -543,46 +539,15 @@ public with sharing class ODMergeService {
       }
       Set<String> loaded = lowerSet(have);
       for (String path : paths.get(ctx)) {
-        if (String.isBlank(path)) {
-          continue;
-        }
-        String lp = path.toLowerCase();
-        if (!loaded.contains(lp) && !invalid.contains(lctx + '|' + lp)) {
+        if (String.isNotBlank(path) && !loaded.contains(path.toLowerCase())) {
           return false;
         }
       }
     }
-    // Keep only the warnings about paths the draft still uses.
-    List<String> warnings = new List<String>();
-    if (p.pathWarnings != null) {
-      for (ODQueryPlanner.PathWarning w : p.pathWarnings) {
-        if (usesPath(paths, w)) {
-          warnings.add(w.message);
-        }
-      }
-    }
-    p.warnings = warnings;
+    p.warnings = new List<String>();
+    p.invalidPaths = new List<String>();
+    p.pathWarnings = new List<ODQueryPlanner.PathWarning>();
     return true;
-  }
-
-  private static Boolean usesPath(
-    Map<String, Set<String>> paths,
-    ODQueryPlanner.PathWarning w
-  ) {
-    for (String ctx : paths.keySet()) {
-      if (ctx.toLowerCase() != w.context) {
-        continue;
-      }
-      if (w.isLoop == true) {
-        return true;
-      }
-      for (String path : paths.get(ctx)) {
-        if (path != null && path.toLowerCase() == w.path) {
-          return true;
-        }
-      }
-    }
-    return false;
   }
 
   private static ODQueryPlanner.ChildPlan childPlan(
@@ -610,7 +575,10 @@ public with sharing class ODMergeService {
     return found;
   }
 
-  /** True when every name the SOQL is built from is a plain (dotted) API name, at most two loop levels. */
+  /**
+   * True when every name the SOQL is built from is a plain (dotted) API name, at most two loop
+   * levels, with no null lists or entries.
+   */
   private static Boolean plainNames(
     List<String> fields,
     List<ODQueryPlanner.ChildPlan> children,
@@ -624,7 +592,10 @@ public with sharing class ODMergeService {
         return false;
       }
     }
-    if (children == null || children.isEmpty()) {
+    if (children == null) {
+      return false;
+    }
+    if (children.isEmpty()) {
       return true;
     }
     if (level >= 2) {

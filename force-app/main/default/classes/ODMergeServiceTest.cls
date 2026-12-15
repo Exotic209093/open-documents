@@ -444,18 +444,14 @@ private class ODMergeServiceTest {
   @IsTest
   static void draftPlanCoversOnlyTheSameObjectAndPaths() {
     System.runAs(ODTestFactory.adminUser()) {
-      String source = '{{Name}} {{Account.Name}} {{No_Such_Field__c}} {{#each Cases}}{{CaseNumber}}{{/each}} {{#each Nope}}{{X}}{{/each}}';
+      String source = '{{Name}} {{Account.Name}} {{#each Cases}}{{CaseNumber}}{{/each}}';
       Map<String, Boolean> expected = new Map<String, Boolean>{
         source => true,
         '{{name}} {{ACCOUNT.NAME}}' => true,
-        '{{No_Such_Field__c}}' => true, // reported when planned
         '{{#each Cases}}{{CaseNumber}}{{/each}}' => true,
-        '{{#each Nope}}{{Y}}{{/each}}' => true, // the loop itself was reported
         '{{Title}}' => false,
         '{{Account}}' => false, // the planner rewrites it, so plan again
-        '{{Other_Missing__c}}' => false,
         '{{#each Cases}}{{Subject}}{{/each}}' => false,
-        '{{#each Cases}}{{No_Such_Field__c}}{{/each}}' => false, // reported at the root, not here
         '{{#each Opportunities}}{{Name}}{{/each}}' => false
       };
       for (String draft : expected.keySet()) {
@@ -464,13 +460,35 @@ private class ODMergeServiceTest {
           ODMergeService.draftPlanCovers(
             draftPlan('Contact', source),
             'Contact',
-            ODTemplateCompiler.compile(draft).collectFieldPaths()
+            paths(draft)
           ),
           draft
         );
       }
-      Map<String, Set<String>> nameOnly = ODTemplateCompiler.compile('{{Name}}')
-        .collectFieldPaths();
+      // A plan that reported a field or loop is planned again: it may exist, or be readable, by now.
+      for (
+        String reported : new List<String>{
+          '{{Name}} {{No_Such_Field__c}}',
+          '{{Name}} {{#each Nope}}{{X}}{{/each}}',
+          '{{Name}} {{#each Cases}}{{Contacts}}{{/each}}'
+        }
+      ) {
+        ODQueryPlanner.Plan p = draftPlan('Contact', reported);
+        Assert.isFalse(p.pathWarnings.isEmpty(), reported);
+        Assert.isFalse(
+          ODMergeService.draftPlanCovers(p, 'Contact', paths(reported)),
+          reported
+        );
+        Assert.isFalse(
+          ODMergeService.draftPlanCovers(
+            draftPlan('Contact', reported),
+            'Contact',
+            paths('{{Name}}')
+          ),
+          reported + ', path removed'
+        );
+      }
+      Map<String, Set<String>> nameOnly = paths('{{Name}}');
       Assert.isFalse(
         ODMergeService.draftPlanCovers(
           draftPlan('Account', '{{Name}}'),
@@ -485,15 +503,67 @@ private class ODMergeServiceTest {
         ODMergeService.draftPlanCovers(forged, 'Contact', nameOnly),
         'names must be plain API names'
       );
-      ODQueryPlanner.Plan narrowed = draftPlan('Contact', source);
+
+      // Two loop levels are reused; names in a child plan must be plain; a third level, null
+      // lists and null entries plan again.
+      String nested = '{{Name}} {{#each Contacts}}{{LastName}}{{#each Cases}}{{Subject}}{{/each}}{{/each}}';
       Assert.isTrue(
-        ODMergeService.draftPlanCovers(narrowed, 'Contact', nameOnly)
+        ODMergeService.draftPlanCovers(
+          draftPlan('Account', nested),
+          'Account',
+          paths(nested)
+        ),
+        'two loop levels'
       );
-      Assert.areEqual(
-        0,
-        narrowed.warnings.size(),
-        'warnings about removed paths are dropped: ' + narrowed.warnings
-      );
+      for (
+        String bad : new List<String>{
+          'relationshipName',
+          'objectName',
+          'parentField',
+          'childFields',
+          'nullFields',
+          'nullChildren',
+          'nullChild',
+          'thirdLevel',
+          'nullWarning',
+          'nullPlanChildren'
+        }
+      ) {
+        ODQueryPlanner.Plan p = draftPlan('Account', nested);
+        ODQueryPlanner.ChildPlan contacts = p.children[0];
+        ODQueryPlanner.ChildPlan cases = contacts.children[0];
+        if (bad == 'relationshipName') {
+          contacts.relationshipName = 'Contacts WHERE Id != null';
+        } else if (bad == 'objectName') {
+          cases.objectName = 'Case WHERE Id != null';
+        } else if (bad == 'parentField') {
+          cases.parentField = 'ContactId) OR (Id';
+        } else if (bad == 'childFields') {
+          cases.fields.add('(SELECT Id FROM CaseComments)');
+        } else if (bad == 'nullFields') {
+          contacts.fields = null;
+        } else if (bad == 'nullChildren') {
+          cases.children = null;
+        } else if (bad == 'nullChild') {
+          contacts.children.add(null);
+        } else if (bad == 'thirdLevel') {
+          ODQueryPlanner.ChildPlan comments = new ODQueryPlanner.ChildPlan();
+          comments.relationshipName = 'CaseComments';
+          comments.key = 'casecomments';
+          comments.objectName = 'CaseComment';
+          comments.parentField = 'ParentId';
+          comments.fields.add('Id');
+          cases.children.add(comments);
+        } else if (bad == 'nullWarning') {
+          p.pathWarnings.add(null);
+        } else {
+          p.children = null;
+        }
+        Assert.isFalse(
+          ODMergeService.draftPlanCovers(p, 'Account', paths(nested)),
+          bad
+        );
+      }
     }
   }
 
@@ -503,33 +573,30 @@ private class ODMergeServiceTest {
       Account a = new Account(Name = 'Reuse Co', Phone = '555');
       insert a;
       ODMergeService.MergeResult first = ODMergeService.mergeDraft(
-        '{{Name}} {{Nope__c}}',
+        '{{Name}}',
         null,
         'Account',
         a.Id,
         null
       );
-      ODQueryPlanner.Plan returned = (ODQueryPlanner.Plan) JSON.deserialize(
-        first.plan,
-        ODQueryPlanner.Plan.class
-      );
+      ODQueryPlanner.Plan returned = readPlan(first.plan);
       Assert.areEqual('Account', returned.objectName);
-      // Mark the plan, so a result that shows the mark used it.
-      returned.pathWarnings[0].message = 'Marked plan';
+      // Mark the plan with a field the draft doesn't use, so a result that has it used the plan.
+      returned.fields.add('Website');
       String marked = JSON.serialize(returned);
 
       ODMergeService.MergeResult reused = ODMergeService.mergeDraft(
-        '<p>{{Name}}</p> {{Nope__c}}',
+        '<p>{{Name}}</p>',
         null,
         'Account',
         a.Id,
         marked
       );
       Assert.isTrue(reused.html.contains('<p>Reuse Co</p>'));
-      Assert.isTrue(reused.warnings.contains('Marked plan'), 'plan reused');
+      Assert.isTrue(readPlan(reused.plan).fields.contains('Website'), 'reused');
 
       ODMergeService.MergeResult replanned = ODMergeService.mergeDraft(
-        '{{Name}} {{Phone}} {{Nope__c}}',
+        '{{Name}} {{Phone}}',
         null,
         'Account',
         a.Id,
@@ -537,8 +604,48 @@ private class ODMergeServiceTest {
       );
       Assert.isTrue(replanned.html.contains('Reuse Co 555'));
       Assert.isFalse(
-        replanned.warnings.contains('Marked plan'),
+        readPlan(replanned.plan).fields.contains('Website'),
         'a plan that no longer covers the draft is planned again'
+      );
+
+      // A plan that reported a path is planned again, so the warning is current. (A field added,
+      // or made readable, after the first preview then merges.)
+      ODMergeService.MergeResult warned = ODMergeService.mergeDraft(
+        '{{Name}} {{Nope__c}}',
+        null,
+        'Account',
+        a.Id,
+        null
+      );
+      ODQueryPlanner.Plan warnedPlan = readPlan(warned.plan);
+      Assert.areEqual(1, warnedPlan.pathWarnings.size());
+      warnedPlan.pathWarnings[0].message = 'Old warning';
+      warnedPlan.warnings[0] = 'Old warning';
+      ODMergeService.MergeResult again = ODMergeService.mergeDraft(
+        '{{Name}} {{Nope__c}}',
+        null,
+        'Account',
+        a.Id,
+        JSON.serialize(warnedPlan)
+      );
+      Assert.isFalse(again.warnings.contains('Old warning'), 'planned again');
+      Assert.isFalse(again.warnings.isEmpty(), String.valueOf(again.warnings));
+
+      // A plan that passes the name check but no longer queries is planned again.
+      ODQueryPlanner.Plan stale = readPlan(first.plan);
+      stale.fields.add('No_Longer_There__c');
+      ODMergeService.MergeResult restored = ODMergeService.mergeDraft(
+        '{{Name}} {{No_Longer_There__c}}',
+        null,
+        'Account',
+        a.Id,
+        JSON.serialize(stale)
+      );
+      Assert.isTrue(restored.html.contains('Reuse Co'));
+      Assert.isFalse(restored.warnings.isEmpty(), 'the planner reports it');
+      Assert.isFalse(
+        readPlan(restored.plan).fields.contains('No_Longer_There__c'),
+        'stale plan replaced'
       );
 
       ODMergeService.MergeResult otherObject = ODMergeService.mergeDraft(
@@ -551,11 +658,7 @@ private class ODMergeServiceTest {
       Assert.isTrue(otherObject.html.contains('Reuse Co'));
       Assert.areEqual(
         'Account',
-        ((ODQueryPlanner.Plan) JSON.deserialize(
-            otherObject.plan,
-            ODQueryPlanner.Plan.class
-          ))
-          .objectName,
+        readPlan(otherObject.plan).objectName,
         'a plan for another object is replaced'
       );
 
@@ -563,13 +666,32 @@ private class ODMergeServiceTest {
         ODMergeService.mergeDraft('{{Name}}', null, 'Account', a.Id, 'not json')
           .html.contains('Reuse Co')
       );
+      Assert.isTrue(
+        ODMergeService.mergeDraft(
+            '{{Name}}',
+            null,
+            'Account',
+            a.Id,
+            '{"objectName":"Account","fields":["Id","Name"],"children":null,"pathWarnings":[null]}'
+          )
+          .html.contains('Reuse Co'),
+        'a malformed plan is planned again'
+      );
     }
   }
 
   private static ODQueryPlanner.Plan draftPlan(String rootObject, String body) {
-    return ODQueryPlanner.plan(
-      rootObject,
-      ODTemplateCompiler.compile(body).collectFieldPaths()
+    return ODQueryPlanner.plan(rootObject, paths(body));
+  }
+
+  private static Map<String, Set<String>> paths(String body) {
+    return ODTemplateCompiler.compile(body).collectFieldPaths();
+  }
+
+  private static ODQueryPlanner.Plan readPlan(String planJson) {
+    return (ODQueryPlanner.Plan) System.JSON.deserialize(
+      planJson,
+      ODQueryPlanner.Plan.class
     );
   }
 
