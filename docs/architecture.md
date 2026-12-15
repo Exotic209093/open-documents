@@ -89,6 +89,37 @@ Supported tags (initial set):
 
 For a Word template, Word output skips this order (Apex fills the file in every context). PDF follows steps 1 and 2; instead of step 3 the request fails with `PDF_NEEDS_RENDERER`.
 
+### Rendering off the main thread
+
+The Studio preview draws on the page's main thread, so typing stalls while it draws (#278). A spike (15 December 2026) tested three ways to move the draw off that thread.
+
+- **A Worker started by the LWC: blocked.** Lightning Web Security refuses `new Worker(...)` for a static resource script, module or classic ("Cannot create Worker with /resource/…"), and for a `blob:` script ("Unsupported MIME type").
+- **A hidden Visualforce frame that runs the engine: works, but stays on the same thread.** The frame's domain (`…vf.force.com`) is the same site as the Lightning domain (`…lightning.force.com`), so Chromium keeps it in the page's process, even with `--site-per-process`. The draw is faster outside Lightning Web Security, but it still blocks typing.
+- **A hidden Visualforce frame that starts a Worker: works, and runs off the main thread.** Visualforce pages don't run under Lightning Web Security, so the frame can start a module Worker from a static resource on its own domain. The frame only passes messages between the LWC and the Worker, and the Worker loads and runs the engine.
+
+The test used a throwaway LWC and Visualforce page in a scratch org (Chromium 160 headless; prototype not committed). It typed a key every 50 ms while drawing the preview as `odStudioPreview` does: the first 2 pages, then the rest up to 30. Blocked time is the total of long tasks (over 50 ms) on the main thread. Key delay is the longest wait between a key press and its handler. Medians of 5 runs:
+
+| Quote                            | Approach                   | Draw     | Main thread blocked | Longest task | Key delay |
+| -------------------------------- | -------------------------- | -------- | ------------------- | ------------ | --------- |
+| 1,000 lines (74 pages, 30 drawn) | Main thread (today)        | 2,101 ms | 2,102 ms            | 2,102 ms     | 2,101 ms  |
+|                                  | Worker from the LWC        | blocked  |                     |              |           |
+|                                  | Visualforce frame          | 1,678 ms | 1,603 ms            | 1,155 ms     | 1,126 ms  |
+|                                  | Visualforce frame + Worker | 1,547 ms | 321 ms              | 164 ms       | 157 ms    |
+| 150 lines (12 pages)             | Main thread (today)        | 1,202 ms | 1,203 ms            | 1,203 ms     | 1,199 ms  |
+|                                  | Visualforce frame          | 778 ms   | 697 ms              | 550 ms       | 531 ms    |
+|                                  | Visualforce frame + Worker | 410 ms   | 0 ms                | 0 ms         | 27 ms     |
+
+With the Worker, the time left on the main thread is `extractChrome`: parsing the merged HTML with `DOMParser`, about 155 ms on the 1,000-line quote. The prototype parsed it once per call, so twice per preview. Parsing once per preview would halve it.
+
+**Recommendation: go**, for the Studio preview, with a hidden Visualforce frame that starts a Worker. Conditions:
+
+- The frame accepts messages only from the org's Lightning domain, like `ODUploadBridge`. Use a new page, or new message types on that page; a page that only renders doesn't need the session Id the bridge has.
+- The Worker needs the engine's JavaScript glue as a module in a static resource, next to the `.wasm` file. Today the glue is only in the `odDocify` LWC bundle.
+- Images still load on the main thread (Apex or the upload bridge), and their bytes go to the Worker with the request.
+- Keep the main-thread engine as the fallback when the frame doesn't answer in time, for example in Experience Cloud sites or the mobile app, where the frame may not load.
+- The Worker loads a second copy of the engine when the page also renders the PDF on the main thread. Engine load time and memory in the Worker were not measured; check both before shipping.
+- Only Chromium was tested. Safari and Firefox support module Workers, but test both before shipping.
+
 ### Native renderer contexts
 
 Answers [issue #3](https://github.com/Exotic209093/open-documents/issues/3): which Apex contexts can call the native renderer. `ODNativeRenderer` uses `Blob.toPdf(html)`. It needs no Visualforce page.
