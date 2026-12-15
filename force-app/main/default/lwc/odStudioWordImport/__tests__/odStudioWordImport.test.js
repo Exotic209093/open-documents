@@ -51,6 +51,14 @@ const FIELDS = [
     relationshipName: "Account"
   },
   {
+    apiName: "OwnerId",
+    label: "Owner ID",
+    type: "reference",
+    path: "OwnerId",
+    referenceTo: "User",
+    relationshipName: "Owner"
+  },
+  {
     apiName: "Cases",
     label: "Cases",
     type: "child",
@@ -58,6 +66,22 @@ const FIELDS = [
     relationshipName: "Cases"
   }
 ];
+
+const DESCRIBE = {
+  Contact: FIELDS,
+  "Contact.Account": [
+    {
+      apiName: "Name",
+      label: "Account Name",
+      type: "string",
+      path: "Account.Name"
+    }
+  ],
+  "Contact.Owner": [
+    { apiName: "Name", label: "Full Name", type: "string", path: "Owner.Name" },
+    { apiName: "Email", label: "Email", type: "email", path: "Owner.Email" }
+  ]
+};
 
 const IMPORTED = {
   html: "<html><body><p>Dear {{Contact.FirstName}} {{Surname}}, {{ Email }}</p><p>{{Surname}}</p></body></html>",
@@ -157,17 +181,66 @@ describe("odStudioWordImport helpers", () => {
         relationshipName: "Account"
       }
     ];
-    expect(matchField("Account_Name", "Contact", withLookup)).toBe(
+    const related = {
+      Account: [
+        { path: "Account.Name", apiName: "Name", label: "Account Name" },
+        { path: "Account.Region__c", apiName: "Region__c", label: "Region" },
+        {
+          path: "Account.OwnerId",
+          apiName: "OwnerId",
+          label: "Owner ID",
+          relationshipName: "Owner"
+        }
+      ],
+      "Account.Owner": [
+        { path: "Account.Owner.Name", apiName: "Name", label: "Full Name" }
+      ]
+    };
+    expect(matchField("Account_Name", "Contact", withLookup, related)).toBe(
       "Account.Name"
     );
-    expect(matchField("account.Owner.Name", "Contact", withLookup)).toBe(
-      "Account.Owner.Name"
-    );
-    expect(matchField("Account_Region__c", "Contact", withLookup)).toBe(
-      "Account.Region__c"
-    );
-    expect(matchField("Foo_Bar", "Contact", withLookup)).toBeNull();
+    expect(
+      matchField("account.Owner.Name", "Contact", withLookup, related)
+    ).toBe("Account.Owner.Name");
+    expect(
+      matchField("Account_Region__c", "Contact", withLookup, related)
+    ).toBe("Account.Region__c");
+    expect(matchField("Foo_Bar", "Contact", withLookup, related)).toBeNull();
     expect(matchField("", "Contact", fields)).toBeNull();
+  });
+
+  it("matches a lookup path only when the parent has the field", () => {
+    const fields = [
+      {
+        path: "OwnerId",
+        apiName: "OwnerId",
+        label: "Owner ID",
+        relationshipName: "Owner"
+      }
+    ];
+    const related = {
+      Owner: [
+        { path: "Owner.Name", apiName: "Name", label: "Full Name" },
+        { path: "Owner.Email", apiName: "Email", label: "Email" }
+      ]
+    };
+    expect(matchField("Owner_Email", "Contact", fields, related)).toBe(
+      "Owner.Email"
+    );
+    expect(matchField("Owner_Full_Name", "Contact", fields, related)).toBe(
+      "Owner.Name"
+    );
+    expect(
+      matchField("Owner_Rep_Nickname", "Contact", fields, related)
+    ).toBeNull();
+
+    // Without the parent's fields nothing is matched, and the lookup is reported.
+    const missing = new Set();
+    expect(
+      matchField("Owner_Rep_Nickname", "Contact", fields, {}, missing)
+    ).toBeNull();
+    expect([...missing]).toEqual(["Owner"]);
+    expect(matchField("Owner_Email", "Contact", fields)).toBeNull();
   });
 });
 
@@ -263,7 +336,9 @@ describe("imported pictures", () => {
 
 describe("c-od-studio-word-import", () => {
   beforeEach(() => {
-    describeFields.mockResolvedValue(FIELDS);
+    describeFields.mockImplementation(({ objectApiName }) =>
+      Promise.resolve(DESCRIBE[objectApiName] || [])
+    );
     importDocx.mockResolvedValue(IMPORTED);
     toBase64.mockReturnValue("UEsDBA==");
   });
@@ -384,6 +459,52 @@ describe("c-od-studio-word-import", () => {
     expect(handler.mock.calls[0][0].detail.html).toBe(
       "<p>{{Account.Name}}</p>"
     );
+  });
+
+  it("does not match a lookup field the parent object does not have", async () => {
+    importDocx.mockResolvedValue({
+      html: "<p>«Owner_Rep_Nickname» {{Owner_Email}}</p>",
+      css: "",
+      tags: [
+        { path: "Owner_Rep_Nickname", original: "«Owner_Rep_Nickname»" },
+        { path: "Owner_Email", original: "{{Owner_Email}}" }
+      ]
+    });
+    const el = mount();
+    await el.importFile(fakeFile("a.docx", 10));
+    await settle(10);
+    expect(describeFields).toHaveBeenCalledWith({
+      objectApiName: "Contact.Owner"
+    });
+    expect(describeFields).toHaveBeenCalledTimes(2);
+    const maps = $$(el, "lightning-combobox.od-map");
+    expect(maps[0].value).toBe("__keep__");
+    expect(maps[1].value).toBe("Owner.Email");
+    const rows = $$(el, "li.od-mapping");
+    expect(rows[0].textContent).toContain("No match");
+    expect(rows[1].textContent).not.toContain("No match");
+    expect($(el, ".od-unmatched").textContent).toContain(
+      "1 field doesn't match a Contact field"
+    );
+  });
+
+  it("leaves a lookup field unmatched when the parent's fields can't be listed", async () => {
+    describeFields.mockImplementation(({ objectApiName }) => {
+      if (objectApiName === "Contact") {
+        return Promise.resolve(FIELDS);
+      }
+      return Promise.reject(new Error("no access"));
+    });
+    importDocx.mockResolvedValue({
+      html: "<p>{{Account_Name}}</p>",
+      css: "",
+      tags: [{ path: "Account_Name", original: "{{Account_Name}}" }]
+    });
+    const el = mount();
+    await el.importFile(fakeFile("a.docx", 10));
+    await settle(10);
+    expect($(el, "lightning-combobox.od-map").value).toBe("__keep__");
+    expect($(el, ".od-unmatched").textContent).toContain("1 field doesn't");
   });
 
   it("can skip the document's page settings", async () => {
