@@ -497,6 +497,7 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 | `odTemplateStudio`         | App page / tab                        | Template list, code + visual editor, field picker, settings, live preview, publish, versions (view, compare, restore)                                                                                                                                 |
 | `odStudioVersions`         | Inside `odTemplateStudio`             | Versions tab list. Takes `versions`, `draft-id`, `draft-version-number`, `active-version-id`, `read-only`, `busy`; fires `view`, `compare` (`{ versionId, target }`) and `restore` (`{ versionId }`)                                                  |
 | `odStudioDiff`             | Inside `odTemplateStudio`             | Version View and Compare panel. Takes `title`, `loading`, `error`, and either `sources` (`[{ label, oldText, newText }]`, shown as line diffs) or `view` (`{ bodyHtml, css }`, shown read-only); fires `close`                                        |
+| `odStudioGallery`          | Inside the Template Studio            | Every template as its first page in a grid (`odStudioTemplateCard`), with search and New template. Loads `listTemplates`; `@api refresh()`; fires `open` (`{ id }`). See below                                                                        |
 | `odStudioTemplateCard`     | Inside the Template Studio gallery    | One template as its first page: a sheet at the page size and orientation (thumbnail or placeholder), then name, object, state and last edit. Takes `row`; fires `open` (`{ id }`). See below                                                          |
 | `odStudioWordImport`       | Inside `odTemplateStudio`             | Import Word button and file input. Takes `root-object`, `disabled`; `@api importFile(file)` lets other entry points pass a File. Opens `odStudioWordImportReview` and fires `import` with the detail it closes with (see [Word import](#word-import)) |
 | `odStudioWordImportReview` | `LightningModal`                      | Word import review: converts the File, lists conversion notes, maps merge fields. Closes with the `import` detail, or undefined when cancelled                                                                                                        |
@@ -553,6 +554,15 @@ The module also turns off transitions under `prefers-reduced-motion: reduce`. Th
 - The sheet and the name are one link, so a card is one tab stop named by the template. A click or Enter fires `open` with `{ id }`.
 - State is a list of words, each with an icon: the publish state (`Live v2`, `Live v2, draft changes` or `Not published`), then `Inactive` and `Locked` when they apply.
 - `Edited 2 hours ago by Ana` from `lastEdited` and `lastEditedByName` (`odUtils.formatRelativeTime`), with the full date and time in `title` (`odUtils.formatDateTime`); left out when `lastEdited` is blank.
+
+### Template Studio gallery
+
+`odStudioGallery` is the Studio's entry view. It calls `listTemplates` and does not load `odDocify`.
+
+- A heading, a search box and **New template** (opens `odStudioNewTemplate`), then a list of `odStudioTemplateCard`s in a grid of columns at least 11rem wide (two columns on a phone). Sheets stand on a common baseline.
+- Search is client-side and matches the name, `objectLabel`, `rootObject` or description, ignoring case. A polite live region reads the count (`3 templates`, `1 of 3 templates match`). No matches shows a line with **Clear search**, which empties the box and focuses it.
+- While loading it shows page-shaped stencils (no spinner). A failed load shows the reason and **Retry**; no templates shows "No templates yet" with **New template**.
+- Opening a card, or creating a template in the dialog (the list then reloads), fires `open` with `{ id }`. `@api refresh()` reloads the list.
 
 ### Template Studio URL state
 
