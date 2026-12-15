@@ -27,12 +27,13 @@ To get an `od` command on your PATH, run `npm link` in `cli/`.
 
 ```sh
 od generate <template> --record <recordId> --target-org <alias> [--out <file>] [--locale de_DE] [--language de] [--timeout 120] [--json]
+od generate --template-id <templateId> --record <recordId> --target-org <alias> [options]
 ```
 
-- `<template>` is a template name, or a template Id (15 or 18 characters).
+- `<template>` is always a template name, even one that looks like an Id. To pick a template by Id, use `--template-id` (15 or 18 characters) instead of `<template>`.
 - It calls `POST /opendocs/v1/generate`. When the generation is queued (for example the hosted renderer is busy), it checks `GET /opendocs/v1/generations/{id}` every 2 seconds until it finishes or `--timeout` seconds pass.
 - With `--out`, a finished file is downloaded from the ContentVersion `VersionData` endpoint, which works with the CLI's session (the `downloadUrl` in the result only works in a signed-in browser). Without `--out`, nothing is downloaded and the file stays in Salesforce.
-- It prints the status, the `errorCode` of a failed generation, the generation and file version Ids and any warnings. It exits 0 when the document was generated and 1 when it failed, was cancelled or is still queued at the timeout, with the message on stderr. `--json` prints `{ status, errorCode, message, warnings, generationId, contentVersionId, contentDocumentId, file, bytes }`.
+- It prints the status, the `errorCode` of a failed generation, the generation and file version Ids and any warnings. It exits 0 when the document was generated and 1 when it failed, was cancelled or is still queued at the timeout, with the message on stderr. When the wait times out or the file cannot be written, the Ids are still printed, so a script can read the generation later. `--json` prints `{ status, errorCode, message, warnings, generationId, contentVersionId, contentDocumentId, file, bytes }`.
 - The template decides the output format (PDF or Word).
 
 ## Template folders

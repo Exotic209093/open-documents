@@ -25,17 +25,17 @@ function checkId(value, what) {
 
 function timeoutSeconds(value) {
   if (value === undefined) return DEFAULT_TIMEOUT_SECONDS;
-  const seconds = Number(value);
-  if (!Number.isInteger(seconds) || seconds < 0) {
+  if (!/^\d+$/.test(value)) {
     throw usage("--timeout must be a whole number of seconds.");
   }
-  return seconds;
+  return Number(value);
 }
 
-// The POST body: a 15- or 18-character Id is a templateId, anything else a templateName.
+// The POST body: the positional <template> is always a templateName (a name can look
+// like an Id, e.g. "InvoiceTemplate"); --template-id sends a templateId.
 export function generateBody(template, values) {
-  const body = SF_ID.test(template)
-    ? { templateId: template }
+  const body = values["template-id"]
+    ? { templateId: values["template-id"] }
     : { templateName: template };
   body.recordId = values.record;
   if (values.locale) body.locale = values.locale;
@@ -63,11 +63,13 @@ async function waitForGeneration(session, generationId, timeoutMs, deps, ctx) {
       `${APEX_REST}/generations/${generationId}`,
       { fetchFn: deps.fetch }
     );
-    if (DONE.has(generation.status)) return generation;
+    if (DONE.has(generation.status)) return { generation };
     if (now() + pollMs > deadline) {
-      throw new OdError(
-        `Generation ${generationId} is still ${generation.status || "Queued"} after ${Math.round(timeoutMs / 1000)} s. Read it later with GET ${APEX_REST}/generations/${generationId}.`
-      );
+      const status = generation.status || "Queued";
+      return {
+        generation: { ...generation, status },
+        timedOut: `Generation ${generationId} is still ${status} after ${Math.round(timeoutMs / 1000)} s. Read it later with GET ${APEX_REST}/generations/${generationId}.`
+      };
     }
     await pause(pollMs);
   }
@@ -75,7 +77,16 @@ async function waitForGeneration(session, generationId, timeoutMs, deps, ctx) {
 
 export async function generate(values, deps, secrets, ctx) {
   const [template] = ctx.args;
-  if (!template) throw usage("Missing <template>: a template name or Id.");
+  const templateId = values["template-id"];
+  if (template && templateId !== undefined) {
+    throw usage("Give either <template> or --template-id, not both.");
+  }
+  if (!template && templateId === undefined) {
+    throw usage("Missing <template> (a template name) or --template-id <id>.");
+  }
+  if (templateId !== undefined && !SF_ID.test(templateId)) {
+    throw usage("--template-id must be a 15- or 18-character Salesforce Id.");
+  }
   if (!values.record) throw usage("Missing --record <recordId>.");
   if (!SF_ID.test(values.record)) {
     throw usage("--record must be a 15- or 18-character Salesforce Id.");
@@ -91,6 +102,9 @@ export async function generate(values, deps, secrets, ctx) {
     body: generateBody(template, values),
     acceptError: isResult
   });
+  if (typeof result?.status !== "string") {
+    throw new OdError("Salesforce returned no generation status.");
+  }
 
   const out = {
     status: result.status,
@@ -104,8 +118,10 @@ export async function generate(values, deps, secrets, ctx) {
     bytes: null
   };
 
+  // An error after the document may exist still returns out, so --json keeps the Ids.
+  let failure = null;
   if (out.status === "Queued") {
-    const generation = await waitForGeneration(
+    const { generation, timedOut } = await waitForGeneration(
       session,
       checkId(out.generationId, "generationId"),
       timeoutMs,
@@ -115,7 +131,9 @@ export async function generate(values, deps, secrets, ctx) {
     out.status = generation.status;
     out.contentVersionId = generation.contentVersionId ?? null;
     out.contentDocumentId = generation.contentDocumentId ?? null;
-    if (generation.status !== "Succeeded") {
+    if (timedOut) {
+      out.message = failure = timedOut;
+    } else if (generation.status !== "Succeeded") {
       out.message = generation.error || `Generation ${generation.status}.`;
     }
   }
@@ -132,16 +150,15 @@ export async function generate(values, deps, secrets, ctx) {
     );
     try {
       await (deps.writeFile || writeFile)(values.out, bytes);
+      out.file = values.out;
+      out.bytes = bytes.length;
     } catch (error) {
-      throw new OdError(
-        `Could not write ${values.out}: ${error?.message || error}`
-      );
+      out.message =
+        failure = `Could not write ${values.out}: ${error?.message || error}`;
     }
-    out.file = values.out;
-    out.bytes = bytes.length;
   }
 
-  const code = out.status === "Succeeded" ? 0 : 1;
+  const code = out.status === "Succeeded" && !failure ? 0 : 1;
   if (values.json) return { stdout: JSON.stringify(out) + "\n", code };
 
   const lines = [`Status: ${out.status}`];

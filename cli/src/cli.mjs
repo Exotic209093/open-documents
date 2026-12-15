@@ -12,7 +12,7 @@ Usage: od <command> [options]
 Commands:
   whoami               Show the org ID and username of the target org
   init <dir>           Write a starter template folder (needs --object)
-  generate <template>  Generate a document from a template (name or Id) for a
+  generate <template>  Generate a document from a template (by name) for a
                        record, wait for it if it is queued, and download it
   help                 Show this help
 
@@ -24,6 +24,7 @@ Options:
 
 generate options:
   -r, --record <id>         Record to generate for (required)
+      --template-id <id>    Use the template with this Id instead of <template>
       --out <file>          Save the generated file here
       --locale <locale>     Format dates and numbers for this locale, e.g. de_DE
       --language <code>     Language for {{$Language}}, e.g. de
@@ -46,6 +47,7 @@ const OPTIONS = {
   locale: { type: "string" },
   language: { type: "string" },
   timeout: { type: "string" },
+  "template-id": { type: "string" },
   help: { type: "boolean", short: "h", default: false }
 };
 
@@ -80,12 +82,23 @@ async function init(values, deps, secrets, { args: [dir] }) {
 }
 
 // args: how many positional arguments the command takes; usage: printed when some are
-// missing (a command without usage checks its own arguments).
+// missing (a command without usage checks its own arguments); options: the OPTIONS it
+// accepts besides target-org, json and help.
 const COMMANDS = {
-  whoami: { run: whoami, args: 0 },
-  init: { run: init, args: 1, usage: "od init <dir> --object <name>" },
-  generate: { run: generate, args: 1 }
+  whoami: { run: whoami, args: 0, options: [] },
+  init: {
+    run: init,
+    args: 1,
+    usage: "od init <dir> --object <name>",
+    options: ["object"]
+  },
+  generate: {
+    run: generate,
+    args: 1,
+    options: ["record", "out", "locale", "language", "timeout", "template-id"]
+  }
 };
+const COMMON_OPTIONS = ["target-org", "json", "help"];
 
 // Returns the exit code: 0 success, 1 error, 2 usage error.
 export async function main(argv, deps = {}) {
@@ -133,6 +146,17 @@ export async function main(argv, deps = {}) {
     write(
       io.stderr,
       `Unexpected argument: ${extra[spec.args]}\nRun od --help for usage.\n`
+    );
+    return 2;
+  }
+  const allowed = new Set([...COMMON_OPTIONS, ...spec.options]);
+  const stray = Object.keys(values).find(
+    (name) => !allowed.has(name) && values[name] !== undefined
+  );
+  if (stray) {
+    write(
+      io.stderr,
+      `Unknown option for ${command}: --${stray}\nRun od --help for usage.\n`
     );
     return 2;
   }

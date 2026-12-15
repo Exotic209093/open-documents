@@ -356,6 +356,36 @@ test("usage errors: template, --record and --timeout are checked before sf runs"
       /--timeout must be/
     ],
     [
+      ["generate", "Quote", "-o", "my-org", "-r", RECORD, "--timeout", ""],
+      /--timeout must be/
+    ],
+    [
+      ["generate", "Quote", "-o", "my-org", "-r", RECORD, "--timeout", " 5"],
+      /--timeout must be/
+    ],
+    [
+      ["generate", "-o", "my-org", "-r", RECORD, "--template-id", "Quote"],
+      /--template-id must be/
+    ],
+    [
+      [
+        "generate",
+        "Quote",
+        "-o",
+        "my-org",
+        "-r",
+        RECORD,
+        "--template-id",
+        "a01000000000001AAA"
+      ],
+      /either <template> or --template-id/
+    ],
+    [
+      ["whoami", "-o", "my-org", "--record", RECORD],
+      /Unknown option for whoami: --record/
+    ],
+    [["whoami", "-o", "my-org", "--timeout", "5"], /--timeout/],
+    [
       ["generate", "Quote", "extra", "-o", "my-org"],
       /Unexpected argument: extra/
     ]
@@ -367,13 +397,137 @@ test("usage errors: template, --record and --timeout are checked before sf runs"
   assert.equal(sfCalls, 0);
 });
 
-test("a template Id is sent as templateId", () => {
-  assert.deepEqual(generateBody("a01000000000001AAA", { record: RECORD }), {
-    templateId: "a01000000000001AAA",
+test("<template> is always a templateName, even when it looks like an Id", () => {
+  for (const name of [
+    "InvoiceTemplate",
+    "QuoteTemplateV2xyz",
+    "Opportunity Quote"
+  ]) {
+    assert.deepEqual(generateBody(name, { record: RECORD, language: "de" }), {
+      templateName: name,
+      recordId: RECORD,
+      language: "de"
+    });
+  }
+  assert.deepEqual(
+    generateBody(undefined, {
+      record: RECORD,
+      "template-id": "a01000000000001AAA"
+    }),
+    { templateId: "a01000000000001AAA", recordId: RECORD }
+  );
+});
+
+test("--template-id sends templateId", async () => {
+  const fetch = stubFetch({ [`POST ${GENERATE}`]: jsonResponse(succeeded) });
+  const r = await od(
+    [
+      "generate",
+      "-o",
+      "my-org",
+      "-r",
+      RECORD,
+      "--template-id",
+      "a01000000000001"
+    ],
+    { fetch }
+  );
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(JSON.parse(fetch.calls[0].init.body), {
+    templateId: "a01000000000001",
     recordId: RECORD
   });
-  assert.deepEqual(
-    generateBody("Opportunity Quote", { record: RECORD, language: "de" }),
-    { templateName: "Opportunity Quote", recordId: RECORD, language: "de" }
+});
+
+test("--json keeps the Ids when polling times out or the file cannot be written", async () => {
+  let clock = 0;
+  const timedOut = await od(
+    [
+      "generate",
+      "Quote",
+      "-o",
+      "my-org",
+      "-r",
+      RECORD,
+      "--timeout",
+      "0",
+      "--json"
+    ],
+    {
+      fetch: stubFetch({
+        [`POST ${GENERATE}`]: jsonResponse(
+          { success: true, status: "Queued", warnings: [], generationId: GEN },
+          202
+        ),
+        [`GET ${STATUS}`]: jsonResponse({
+          generationId: GEN,
+          status: "Running"
+        })
+      }),
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      }
+    }
   );
+  assert.equal(timedOut.code, 1);
+  const queued = JSON.parse(timedOut.stdout);
+  assert.equal(queued.status, "Running");
+  assert.equal(queued.generationId, GEN);
+  assert.match(queued.message, /is still Running after 0 s/);
+
+  const unwritable = await od(
+    [
+      "generate",
+      "Quote",
+      "-o",
+      "my-org",
+      "-r",
+      RECORD,
+      "--out",
+      "q.pdf",
+      "--json"
+    ],
+    {
+      fetch: stubFetch({
+        [`POST ${GENERATE}`]: jsonResponse(succeeded),
+        [`GET ${VERSION_DATA}`]: new Response(PDF, { status: 200 })
+      }),
+      writeFile: async () => {
+        throw new Error("EACCES: permission denied");
+      }
+    }
+  );
+  assert.equal(unwritable.code, 1);
+  const saved = JSON.parse(unwritable.stdout);
+  assert.equal(saved.status, "Succeeded");
+  assert.equal(saved.generationId, GEN);
+  assert.equal(saved.contentVersionId, CV);
+  assert.equal(saved.file, null);
+  assert.match(saved.message, /Could not write q\.pdf: EACCES/);
+
+  const text = await od(
+    ["generate", "Quote", "-o", "my-org", "-r", RECORD, "--out", "q.pdf"],
+    {
+      fetch: stubFetch({
+        [`POST ${GENERATE}`]: jsonResponse(succeeded),
+        [`GET ${VERSION_DATA}`]: new Response(PDF, { status: 200 })
+      }),
+      writeFile: async () => {
+        throw new Error("EACCES");
+      }
+    }
+  );
+  assert.equal(text.code, 1);
+  assert.match(text.stdout, new RegExp(`^File version: ${CV}$`, "m"));
+  assert.equal(text.stderr, "Error: Could not write q.pdf: EACCES\n");
+});
+
+test("an answer without a status is an error", async () => {
+  const r = await od(["generate", "Quote", "-o", "my-org", "-r", RECORD], {
+    fetch: stubFetch({ [`POST ${GENERATE}`]: jsonResponse({ success: true }) })
+  });
+  assert.equal(r.code, 1);
+  assert.equal(r.stdout, "");
+  assert.equal(r.stderr, "Error: Salesforce returned no generation status.\n");
 });
