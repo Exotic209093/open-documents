@@ -39,6 +39,8 @@ sf apex run test --target-org od-dev --code-coverage --result-format human --wai
 
 `npm run verify` runs Prettier, ESLint, the permission set check (`npm run check:permissions`, which fails if a class, field, page or tab is not granted in the permission sets; see [docs/contracts.md](docs/contracts.md#permissions)), the script unit tests and the Lightning web component Jest tests.
 
+`npm run test:unit:coverage` runs the Jest tests with line coverage for every component `.js` file (tests and the generated `odDocify/docifyGlue.js` excluded) and writes the report to the git-ignored `coverage/` folder. No coverage threshold is enforced.
+
 ### Code Analyzer
 
 ```sh
