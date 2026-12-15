@@ -33,6 +33,30 @@ node scripts/bench/run-native.mjs --org od-bench --sizes 1000 --runs 3
 
 The first render in a transaction is slower (about 0.4 s of CPU for a single line) because the renderer warms up. That is why the 1-line row is not the fastest in the output.
 
+## Per-stage timings (merge, render, save)
+
+`bench-stages.apex` times each step of a native generation with `Limits.getCpuTime()` and `System.currentTimeMillis()`, calling only the package's public classes in the order `ODMergeService` and `ODGenerationService` call them: load version, compile, plan, query, merge, `prepareHtml`, `Blob.toPdf`, File insert, log insert. Use it for a before and after on any change to one of those steps. It needs the demo data, the sample templates (Open Documents home, or `ODSampleInstaller.installSamples()`) and, for `bulk`, the 1,000 benchmark Contacts (`bench-batch-seed.apex`).
+
+```sh
+node scripts/bench/run-stages.mjs --org od-bench --runs 5                    # all three operations, JSON on stdout
+node scripts/bench/run-stages.mjs --org od-bench --op preview --sizes 1 --runs 7
+node scripts/bench/run-stages.mjs --org od-bench --op merge --markdown       # a table for docs/benchmarks.md
+```
+
+Each run is one transaction (`sf apex run`), so a limit error in one size cannot hide the others; a failed size reports `failure` and stops its runs.
+
+| `--op`    | Template            | Sizes (default)                                | Stages                                                                                                                                                                          |
+| --------- | ------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `merge`   | `Opportunity Quote` | `[OD Demo] Quote N lines`: 1, 25, 150, 1,000   | All nine, one document                                                                                                                                                          |
+| `bulk`    | `Contact Letter`    | The first N benchmark Contacts: 20, 200, 1,000 | Load to merge for all N in one query set; `prepareHtml` and `Blob.toPdf` for up to 200; File and log inserts for up to 20 (one `ODBatchGenerate` chunk)                         |
+| `preview` | `Opportunity Quote` | The quote, as a draft: 1, 25, 150, 1,000       | What `ODTemplateController.previewDraft` does (compile with no cache, plan from describes, query, merge), then `previewDraftWarm`: the real call, warm, in the same transaction |
+
+The JSON has, per operation and size, `median.stages.<stage>.{cpuMs, wallMs, count}` (`count` is how many documents the stage handled, so divide for a per-document cost), `median.totalCpuMs`, `totalWallMs`, `queries`, `recordQueries`, `dmlRows`, `heapBytes`, `htmlBytes`, `pdfBytes`, and every run in `samples`. `planStored` is true when the version's query plan stored at publish was used (then `plan` is about 0).
+
+- `merge` includes loading `$User`, `$Org` and `$Brand` when the template uses them. The first `Blob.toPdf` in a transaction includes the renderer's warm-up.
+- The Files a run saves are tagged with the description `OD bench-stages`. A File can't be deleted in the transaction that created it, so the runner deletes them and their log rows at the end (`OP = 'cleanup'`). If a run is interrupted, run that operation by hand: set `OP` to `'cleanup'` in a copy of the script.
+- `sf apex run` always captures a debug log, which adds CPU to Apex-heavy stages (merge most). Compare a before and an after from the same runner and org, not with numbers from other scripts.
+
 ## In-browser renderer (Docify, headless Chromium)
 
 `bench-browser.mjs` logs in with `sf org open --url-only --json` (the URL is read in memory and never printed), opens the record page, optionally picks a template, clicks **Generate** and reads the step timings the component shows. Run it once the Open Documents components are deployed and an active template exists for the object.
@@ -84,7 +108,7 @@ node scripts/bench/bench-network.mjs --org od-bench --path native     # native p
 
 Hosts are classed as `org` (its My Domain label is in the host), `salesforce` (shared Salesforce hosts such as `b.static.lightning.force.com`) or `other`, and printed as patterns (`<org>.my.salesforce.com`), so the output names no org. `pass` is true only when there is no request to an `other` host, no record data on any host but the org's own, the in-browser document was saved, and the native transaction made 0 callouts; the exit code is 1 otherwise. `recordDataSeenOnOrgHosts` above 0 shows the detector works (the org's own requests carry the record).
 
-The host rules live in `network-hosts.mjs`; their tests, and those of `aura-actions.mjs` and `studio-timing.mjs`, run with `node --test "scripts/bench/test/*.test.mjs"`.
+The host rules live in `network-hosts.mjs`; their tests, and those of `aura-actions.mjs`, `studio-timing.mjs` and `stages-report.mjs` (the parsing and medians of `run-stages.mjs`), run with `node --test "scripts/bench/test/*.test.mjs"`.
 
 ## Max document size (in-browser, 5 to 60 MB)
 
