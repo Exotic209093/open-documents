@@ -103,14 +103,35 @@ private class ODGenerationServiceTest {
         'Account',
         '<p>{{Name}} on {{date $Today}}</p>'
       );
+      Document_Template__c nowTpl = ODTestFactory.template(
+        'Timed',
+        'Account',
+        '<p>{{Name}}{{#if $Now}} at a time{{/if}}</p>'
+      );
+      Document_Template__c datedName = ODTestFactory.template(
+        'Dated name',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      update new Document_Template__c(
+        Id = datedName.Id,
+        File_Name_Pattern__c = '{{Name}} {{date $Today}}'
+      );
       ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
       List<ODGenerationService.Result> first = ODGenerationService.generateAll(
         new List<ODGenerationService.Request>{
           req(t.Id, null, a.Id),
           req(t.Id, null, a.Id),
-          req(timed.Id, null, a.Id)
+          req(timed.Id, null, a.Id),
+          req(nowTpl.Id, null, a.Id),
+          req(datedName.Id, null, a.Id)
         }
       );
+      ODGenerationService.rendererOverride = new EmptyRenderer();
+      ODGenerationService.Result failed = ODGenerationService.generate(
+        req(t.Id, null, a.Id)
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
       a.Name = 'Hash Co Renamed';
       update a;
       ODGenerationService.Result changed = ODGenerationService.generate(
@@ -136,6 +157,18 @@ private class ODGenerationServiceTest {
       Assert.isNull(
         rows.get(first[2].generationId).Content_Hash__c,
         '$Today templates store no hash'
+      );
+      for (Integer i = 3; i < 5; i++) {
+        Assert.isTrue(first[i].success, first[i].message);
+        Assert.isNull(
+          rows.get(first[i].generationId).Content_Hash__c,
+          'a $Now body or a $Today file name stores no hash: request ' + i
+        );
+      }
+      Assert.areEqual('Failed', rows.get(failed.generationId).Status__c);
+      Assert.isNull(
+        rows.get(failed.generationId).Content_Hash__c,
+        'Failed rows store no hash'
       );
       String html = '<p>x</p>';
       Assert.areNotEqual(
