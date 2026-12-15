@@ -128,6 +128,9 @@ public with sharing class ODTemplateController {
     /** True when the user can lock and unlock templates and edit locked ones. */
     @AuraEnabled
     public Boolean canManageLocked;
+    /** ContentVersion Id of the gallery thumbnail (Thumbnail_Version_Id__c), or null. */
+    @AuraEnabled
+    public String thumbnailVersionId;
   }
 
   public class DraftInfo {
@@ -395,7 +398,8 @@ public with sharing class ODTemplateController {
           Email_Body__c,
           Email_From_Address__c,
           Locked__c,
-          Required_Permission__c
+          Required_Permission__c,
+          Thumbnail_Version_Id__c
         FROM Document_Template__c
         WHERE Id = :templateId
         WITH USER_MODE
@@ -429,6 +433,7 @@ public with sharing class ODTemplateController {
       i.requiredPermission = t.Required_Permission__c;
       i.canEdit = ODTemplateAccess.canEdit(t);
       i.canManageLocked = ODTemplateAccess.canManageLocked();
+      i.thumbnailVersionId = t.Thumbnail_Version_Id__c;
       d.template = i;
       // List versions without their bodies (up to 128 KB each), then load one body.
       Id draftId;

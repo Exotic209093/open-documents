@@ -100,6 +100,8 @@ export default class OdStudioPreview extends LightningElement {
   _lastPreviewMs = null;
   _calling = false;
   _rerun = false;
+  /** True from an edit until its debounced preview starts: the shown pages are out of date. */
+  _pending = false;
 
   @api
   get rootObject() {
@@ -172,6 +174,18 @@ export default class OdStudioPreview extends LightningElement {
     return this.run();
   }
 
+  /**
+   * The first page of the last finished preview as a PNG data URL, or null when there is none
+   * or a newer preview is pending or running (the shown page no longer matches the inputs).
+   */
+  @api
+  firstPage() {
+    if (this.status !== "ready" || this._pending || !this.pages.length) {
+      return null;
+    }
+    return this.pages[0].src;
+  }
+
   connectedCallback() {
     this._connected = true;
     if (this._rootObject) {
@@ -193,6 +207,7 @@ export default class OdStudioPreview extends LightningElement {
     // A newer edit is coming: drawing the remaining pages of this one would be wasted.
     this.cancelRest();
     clearTimeout(this._timer);
+    this._pending = true;
     // eslint-disable-next-line @lwc/lwc/no-async-operation
     this._timer = setTimeout(() => this.run(), this.debounceMs);
   }
@@ -425,6 +440,7 @@ export default class OdStudioPreview extends LightningElement {
 
   async run() {
     clearTimeout(this._timer);
+    this._pending = false;
     this.cancelRest();
     if (!this._rootObject || !this.recordId) {
       return;
@@ -509,6 +525,8 @@ export default class OdStudioPreview extends LightningElement {
       if (Math.min(this.pageCount, MAX_PREVIEW_PAGES) > this.pages.length) {
         this.scheduleRest(seq, merge.html, options);
       }
+      // The first pages are shown: firstPage() now returns this preview's page 1.
+      this.dispatchEvent(new CustomEvent("rendered"));
     } catch (error) {
       if (seq !== this._seq) {
         return;

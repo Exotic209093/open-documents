@@ -13,6 +13,8 @@ import validate from "@salesforce/apex/ODTemplateController.validate";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
 import saveTemplateImage from "@salesforce/apex/ODTemplateController.saveTemplateImage";
+import saveThumbnail from "@salesforce/apex/ODTemplateController.saveThumbnail";
+import { pageThumbnail } from "./thumbnail";
 import { storeImages } from "c/odStudioWordImport";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import {
@@ -68,7 +70,9 @@ export function normalizeTemplate(t, fallbackId) {
       pick(src, ["Required_Permission__c", "requiredPermission"]) || "",
     // Older servers don't send canEdit: treat the template as editable.
     canEdit: pick(src, ["canEdit"]) !== false,
-    canManageLocked: !!pick(src, ["canManageLocked"])
+    canManageLocked: !!pick(src, ["canManageLocked"]),
+    thumbnailVersionId:
+      pick(src, ["Thumbnail_Version_Id__c", "thumbnailVersionId"]) || null
   };
 }
 
@@ -205,6 +209,10 @@ export default class OdTemplateStudio extends NavigationMixin(
   _loadSeq = 0;
   _versionCache = new Map();
   _panelSeq = 0;
+  /** Template Id whose thumbnail is due after a publish, saved from the next finished preview. */
+  _thumbnailDue = null;
+  /** Templates whose thumbnail this session already saved or tried to save. */
+  _thumbnailTried = new Set();
 
   /** The current page reference; without one (outside a Lightning page) selecting opens directly. */
   _pageRef;
@@ -1043,11 +1051,58 @@ export default class OdTemplateStudio extends NavigationMixin(
       } else {
         this.toast("Published", live, "success");
       }
+      this._thumbnailDue = this.template.id;
+      this.maybeSaveThumbnail();
     } catch (error) {
       this.toast("Not published", reduceError(error), "error");
     } finally {
       this.publishing = false;
     }
+  }
+
+  // ---------- thumbnail ----------
+
+  /**
+   * Saves page 1 of the preview as the gallery thumbnail when one is due: after a publish, and
+   * once per session while an editable template has none. It reuses the preview's image, so no
+   * extra render runs. Without a current preview page it waits for the next `rendered` event.
+   */
+  maybeSaveThumbnail() {
+    const t = this.template;
+    if (!t || !t.id || this.readOnly) {
+      return;
+    }
+    const due =
+      this._thumbnailDue === t.id ||
+      (!t.thumbnailVersionId && !this._thumbnailTried.has(t.id));
+    const preview = this.refs.preview;
+    const page = due && preview ? preview.firstPage() : null;
+    if (!page) {
+      return;
+    }
+    this._thumbnailDue = null;
+    this._thumbnailTried.add(t.id);
+    this.storeThumbnail(t.id, page);
+  }
+
+  /** Failures are ignored: the gallery shows its placeholder instead. */
+  async storeThumbnail(templateId, page) {
+    try {
+      const base64Png = await pageThumbnail(page);
+      if (!base64Png) {
+        return;
+      }
+      const versionId = await saveThumbnail({ templateId, base64Png });
+      if (this.template && this.template.id === templateId) {
+        this.template = { ...this.template, thumbnailVersionId: versionId };
+      }
+    } catch {
+      // Not worth interrupting the author for.
+    }
+  }
+
+  handlePreviewRendered() {
+    this.maybeSaveThumbnail();
   }
 
   toast(title, message, variant) {
