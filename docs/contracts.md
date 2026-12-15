@@ -653,6 +653,20 @@ public Blob toBlob();
 - Error code `PDF_NEEDS_RENDERER` (`ODGenerationService.ERR_PDF_NEEDS_RENDERER`), step `resolveTemplates`: a PDF was requested from a Word template with no user present and no hosted renderer, so no Docify conversion is available. The caller should ask for Word output or set up the hosted renderer. The request fails; it never returns a Word file instead. Word output from a Word template needs no renderer and works in every context.
 - PDF from a Word template is the filled `.docx` converted by Docify: `odDocify` in the browser, the hosted renderer otherwise. The native renderer is never used for a Word template.
 
+`ODDocxNormalizer` (shipped: joining split tags):
+
+```apex
+public static String joinTags(String partXml);
+// For each paragraph that contains "{": collects its <w:t> texts, finds {{…}} and {{{…}}} in the joined
+// text, and moves a tag that crosses run boundaries whole into the first of its runs. Inside a tag only,
+// curly quotes and non-breaking spaces become plain ones and &amp; &lt; &gt; &quot; are decoded. Runs
+// whose text changed are written as <w:t xml:space="preserve">; other runs and paragraphs without tags
+// are copied byte for byte. The line break after the XML declaration is removed. A paragraph that
+// contains another paragraph (text box) is left untouched. Paragraphs are found with indexOf; regular
+// expressions run on one paragraph at a time, so parts of any size avoid "Regex too complicated".
+// The result is compiler input: a decoded "&" or "<" inside a tag is valid XML again only once merged.
+```
+
 Tag placement rules (the language is the one in [Template language](#template-language); these say where tags go in a Word file):
 
 - A tag may mix formatting (for example half bold); the filled value takes the formatting of the tag's first character. Word's curly quotes and non-breaking spaces inside a tag are read as plain ones.
