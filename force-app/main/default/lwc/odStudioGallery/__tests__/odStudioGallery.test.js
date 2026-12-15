@@ -2,6 +2,7 @@ import { createElement } from "lwc";
 import OdStudioGallery from "c/odStudioGallery";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
+import getImage from "@salesforce/apex/ODFileImageController.getImage";
 
 const fs = require("fs");
 const path = require("path");
@@ -18,6 +19,11 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODTemplateController.createTemplate",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODFileImageController.getImage",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -77,6 +83,58 @@ function search(el, value) {
   input.value = value;
   input.dispatchEvent(new CustomEvent("change"));
 }
+
+/** Stands in for IntersectionObserver; tests say which cells are in view. */
+class FakeObserver {
+  static instances = [];
+  constructor(callback) {
+    this.callback = callback;
+    this.targets = new Set();
+    FakeObserver.instances.push(this);
+  }
+  observe(target) {
+    this.targets.add(target);
+  }
+  unobserve(target) {
+    this.targets.delete(target);
+  }
+  disconnect() {
+    this.targets.clear();
+  }
+}
+
+/** Reports the cells for these version Ids as in view (or out of view). */
+function scroll(versionIds, isIntersecting = true) {
+  for (const observer of FakeObserver.instances) {
+    const entries = [...observer.targets]
+      .filter((target) => versionIds.includes(target.dataset.thumbnail))
+      .map((target) => ({ target, isIntersecting }));
+    if (entries.length) {
+      observer.callback(entries);
+    }
+  }
+}
+
+let nextVersion = 0;
+/** Version Ids unique to each test, as thumbnails are cached for the page. */
+const versionIds = (count) =>
+  Array.from(
+    { length: count },
+    () => `068${String(nextVersion++).padStart(12, "0")}AAA`
+  );
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const PNG = { mimeType: "image/png", base64: "iVBORw0KGgo=" };
+const thumbnailOf = (el, index) => cards(el)[index].row.thumbnail;
 
 describe("c-od-studio-gallery", () => {
   beforeEach(() => {
@@ -311,6 +369,142 @@ describe("c-od-studio-gallery", () => {
     for (const card of cards(el)) {
       expect(card.shadowRoot.querySelectorAll("a[href]")).toHaveLength(1);
     }
+  });
+
+  describe("thumbnails", () => {
+    const original = window.IntersectionObserver;
+
+    beforeEach(() => {
+      FakeObserver.instances = [];
+      window.IntersectionObserver = FakeObserver;
+    });
+
+    afterEach(() => {
+      window.IntersectionObserver = original;
+    });
+
+    function rowsWithThumbnails(count) {
+      return versionIds(count).map((thumbnailVersionId, i) => ({
+        ...ROWS[0],
+        id: `a0000000000${String(i).padStart(4, "0")}AAA`,
+        name: `Template ${i}`,
+        thumbnailVersionId
+      }));
+    }
+
+    it("requests images only for the cards in view, a few at a time", async () => {
+      const rows = rowsWithThumbnails(200);
+      listTemplates.mockResolvedValue(rows);
+      const requests = [];
+      getImage.mockImplementation(() => {
+        const request = deferred();
+        requests.push(request);
+        return request.promise;
+      });
+      const el = mount();
+      await flush();
+      expect(cards(el)).toHaveLength(200);
+      expect(getImage).not.toHaveBeenCalled();
+
+      const onScreen = rows.slice(0, 6).map((r) => r.thumbnailVersionId);
+      scroll(onScreen);
+      expect(getImage).toHaveBeenCalledTimes(3);
+
+      requests.forEach((r) => r.resolve(PNG));
+      await flush();
+      expect(getImage).toHaveBeenCalledTimes(6);
+      requests.forEach((r) => r.resolve(PNG));
+      await flush();
+      expect(getImage.mock.calls.map(([args]) => args.fileId)).toEqual(
+        onScreen
+      );
+      expect(thumbnailOf(el, 0)).toBe("data:image/png;base64,iVBORw0KGgo=");
+      expect(thumbnailOf(el, 5)).toBe("data:image/png;base64,iVBORw0KGgo=");
+      expect(thumbnailOf(el, 6)).toBeUndefined();
+    });
+
+    it("skips cards that scroll out of view before their turn", async () => {
+      const rows = rowsWithThumbnails(5);
+      listTemplates.mockResolvedValue(rows);
+      const requests = [];
+      getImage.mockImplementation(() => {
+        const request = deferred();
+        requests.push(request);
+        return request.promise;
+      });
+      const el = mount();
+      await flush();
+      const ids = rows.map((r) => r.thumbnailVersionId);
+      scroll(ids);
+      scroll(ids.slice(3), false);
+      requests.forEach((r) => r.resolve(PNG));
+      await flush();
+      expect(getImage).toHaveBeenCalledTimes(3);
+      expect(thumbnailOf(el, 3)).toBeUndefined();
+    });
+
+    it("reuses loaded thumbnails for the page", async () => {
+      const rows = rowsWithThumbnails(2);
+      listTemplates.mockResolvedValue(rows);
+      getImage.mockResolvedValue(PNG);
+      const first = mount();
+      await flush();
+      scroll(rows.map((r) => r.thumbnailVersionId));
+      await flush();
+      expect(getImage).toHaveBeenCalledTimes(2);
+      document.body.removeChild(first);
+
+      const second = mount();
+      await flush();
+      expect(thumbnailOf(second, 0)).toBe("data:image/png;base64,iVBORw0KGgo=");
+      scroll(rows.map((r) => r.thumbnailVersionId));
+      await second.refresh();
+      await flush();
+      expect(getImage).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps the placeholder when an image fails", async () => {
+      const rows = rowsWithThumbnails(2);
+      listTemplates.mockResolvedValue(rows);
+      getImage
+        .mockRejectedValueOnce({ body: { message: "No access" } })
+        .mockResolvedValueOnce(PNG);
+      const el = mount();
+      await flush();
+      scroll(rows.map((r) => r.thumbnailVersionId));
+      await flush();
+      expect(thumbnailOf(el, 0)).toBeUndefined();
+      expect(
+        cards(el)[0].shadowRoot.querySelector(".od-placeholder")
+      ).not.toBeNull();
+      expect(thumbnailOf(el, 1)).toBe("data:image/png;base64,iVBORw0KGgo=");
+
+      // The failure is not retried while the page is open.
+      scroll(rows.map((r) => r.thumbnailVersionId));
+      await flush();
+      expect(getImage).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not watch cards without a thumbnail", async () => {
+      const el = mount();
+      await flush();
+      expect(cards(el)).toHaveLength(3);
+      expect(FakeObserver.instances).toHaveLength(0);
+      expect(getImage).not.toHaveBeenCalled();
+    });
+  });
+
+  it("keeps placeholders without IntersectionObserver", async () => {
+    const original = window.IntersectionObserver;
+    delete window.IntersectionObserver;
+    listTemplates.mockResolvedValue([
+      { ...ROWS[0], thumbnailVersionId: versionIds(1)[0] }
+    ]);
+    const el = mount();
+    await flush();
+    expect(cards(el)).toHaveLength(1);
+    expect(getImage).not.toHaveBeenCalled();
+    window.IntersectionObserver = original;
   });
 
   it("does not load the rendering engine", () => {
