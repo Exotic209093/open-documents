@@ -312,6 +312,61 @@ describe("c-od-studio-new-template", () => {
     expect(mockClose).not.toHaveBeenCalled();
   });
 
+  it("preselects the object a link asked for, matching any case", async () => {
+    const el = createElement("c-od-studio-new-template", {
+      is: OdStudioNewTemplate
+    });
+    el.objectApiName = "opportunity";
+    document.body.appendChild(el);
+    await flush();
+    expect($(el, ".od-object").value).toBe("Opportunity");
+    // The chosen label counts as no search: the full list opens with it highlighted.
+    $(el, ".od-object").click();
+    await flush();
+    expect(optionLabels(el)).toHaveLength(OBJECTS.length);
+    const active = $(el, '.od-object-option[aria-selected="true"]');
+    expect(active.querySelector(".slds-listbox__option-text").textContent).toBe(
+      "Opportunity"
+    );
+    typeName(el, "Proposal");
+    $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(createTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ rootObject: "Opportunity" })
+    );
+  });
+
+  it("preselects by API name and shows the object's label", async () => {
+    const el = createElement("c-od-studio-new-template", {
+      is: OdStudioNewTemplate
+    });
+    el.objectApiName = "OPPORTUNITYLINEITEM";
+    document.body.appendChild(el);
+    await flush();
+    expect($(el, ".od-object").value).toBe("Opportunity Product");
+    typeName(el, "Lines");
+    $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(createTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ rootObject: "OpportunityLineItem" })
+    );
+  });
+
+  it("ignores a preselected object the user cannot choose", async () => {
+    const el = createElement("c-od-studio-new-template", {
+      is: OdStudioNewTemplate
+    });
+    el.objectApiName = "Secret__c";
+    document.body.appendChild(el);
+    await flush();
+    expect($(el, ".od-object").value).toBe("");
+    typeName(el, "Secret");
+    $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(createTemplate).not.toHaveBeenCalled();
+    expect($(el, ".od-object-error")).not.toBeNull();
+  });
+
   it("closes without a result on cancel", async () => {
     const el = mount();
     await flush();

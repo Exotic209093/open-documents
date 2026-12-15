@@ -14,6 +14,7 @@ import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
 import saveTemplateImage from "@salesforce/apex/ODTemplateController.saveTemplateImage";
 import { storeImages } from "c/odStudioWordImport";
+import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import {
   formatMs,
   normalizeFormat,
@@ -209,6 +210,8 @@ export default class OdTemplateStudio extends NavigationMixin(
   _routeId = null;
   /** "type/apiName" of the page the Studio sits on; other pages' references are ignored. */
   _hostKey;
+  /** True while the New template dialog that a link (c__new) asked for is open. */
+  _newFromLink = false;
 
   @wire(CurrentPageReference)
   wiredPageRef(ref) {
@@ -221,7 +224,11 @@ export default class OdTemplateStudio extends NavigationMixin(
       this._hostKey = host;
     }
     this._pageRef = ref;
-    const id = (ref && ref.state && ref.state.c__templateId) || null;
+    const state = (ref && ref.state) || {};
+    const id = state.c__templateId || null;
+    if (!id && (state.c__new === "1" || state.c__new === "true")) {
+      this.openNewFromLink(state.c__object);
+    }
     if (id === this._routeId) {
       return;
     }
@@ -294,6 +301,36 @@ export default class OdTemplateStudio extends NavigationMixin(
       return;
     }
     this[NavigationMixin.Navigate](templateStudioPageRef(id));
+  }
+
+  /**
+   * Opens the New template dialog for a link with c__new (and optional c__object), once: the
+   * Studio first replaces the URL with the plain tab, so a reload or Back does not reopen it.
+   * A created template then opens through the URL like a chosen one.
+   */
+  async openNewFromLink(objectApiName) {
+    if (this._newFromLink) {
+      return;
+    }
+    this._newFromLink = true;
+    try {
+      this[NavigationMixin.Navigate](templateStudioPageRef(), true);
+      const id = await OdStudioNewTemplate.open({
+        size: "small",
+        label: "New template",
+        description: "Create a document template",
+        objectApiName: objectApiName || undefined
+      });
+      if (id) {
+        const list = this.refs.list;
+        if (list) {
+          list.refresh();
+        }
+        this.handleTemplateSelect({ detail: { id } });
+      }
+    } finally {
+      this._newFromLink = false;
+    }
   }
 
   async selectTemplate(id) {
