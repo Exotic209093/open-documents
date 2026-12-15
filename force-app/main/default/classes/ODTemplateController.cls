@@ -66,7 +66,7 @@ public with sharing class ODTemplateController {
     public Boolean hasDraft;
     @AuraEnabled
     public Integer draftVersionNumber;
-    /** The later of the template's and its latest version's LastModifiedDate. */
+    /** The later of the template's and its latest version's LastModifiedDate; saveThumbnail changes neither. */
     @AuraEnabled
     public Datetime lastEdited;
     @AuraEnabled
@@ -128,7 +128,7 @@ public with sharing class ODTemplateController {
     /** True when the user can lock and unlock templates and edit locked ones. */
     @AuraEnabled
     public Boolean canManageLocked;
-    /** ContentVersion Id of the gallery thumbnail (Thumbnail_Version_Id__c), or null. */
+    /** ContentVersion Id of the gallery thumbnail (saveThumbnail), or null. */
     @AuraEnabled
     public String thumbnailVersionId;
   }
@@ -299,6 +299,16 @@ public with sharing class ODTemplateController {
           ' FROM Versions__r ORDER BY Version_Number__c DESC LIMIT 1)'
         );
       }
+      // The thumbnail File comes from the same query, so listing stays one query round.
+      fields.add(
+        '(SELECT ContentDocument.LatestPublishedVersionId FROM ContentDocumentLinks' +
+          ' WHERE ContentDocument.Title = \'' +
+          THUMBNAIL_TITLE +
+          '\' AND ContentDocument.FileExtension IN (\'' +
+          String.join(THUMBNAIL_EXTENSIONS, '\', \'') +
+          '\')' +
+          ' ORDER BY ContentDocument.ContentModifiedDate DESC, ContentDocumentId DESC LIMIT 1)'
+      );
       String soql =
         'SELECT ' +
         String.join(fields, ', ') +
@@ -349,6 +359,9 @@ public with sharing class ODTemplateController {
           )
           ? t.Thumbnail_Version_Id__c
           : null;
+        for (ContentDocumentLink l : t.ContentDocumentLinks) {
+          r.thumbnailVersionId = l.ContentDocument.LatestPublishedVersionId;
+        }
         r.hasDraft = false;
         if (activeNumber) {
           r.activeVersionNumber = t.Active_Version__r
@@ -433,7 +446,14 @@ public with sharing class ODTemplateController {
       i.requiredPermission = t.Required_Permission__c;
       i.canEdit = ODTemplateAccess.canEdit(t);
       i.canManageLocked = ODTemplateAccess.canManageLocked();
-      i.thumbnailVersionId = t.Thumbnail_Version_Id__c;
+      ContentDocument thumb = thumbnailDocuments(new Set<Id>{ t.Id }).get(t.Id);
+      // The field is only a fallback for older thumbnails, and only while its File still exists, so
+      // the Studio captures a new thumbnail when that File was deleted.
+      i.thumbnailVersionId = thumb != null
+        ? thumb.LatestPublishedVersionId
+        : thumbnailDocument(t.Thumbnail_Version_Id__c) != null
+            ? t.Thumbnail_Version_Id__c
+            : null;
       d.template = i;
       // List versions without their bodies (up to 128 KB each), then load one body.
       Id draftId;
@@ -1185,10 +1205,12 @@ public with sharing class ODTemplateController {
   private static Integer maxImageBytes = 3 * 1024 * 1024;
 
   /**
-   * Stores the image of the template's first page for the template gallery and sets
-   * Thumbnail_Version_Id__c to its ContentVersion Id, which it returns. The first save creates a
-   * File linked to the template; later saves add a version to that File while the user can see
-   * it. The type and access checks of saveTemplateImage apply; images over 500 KB are refused.
+   * Stores the image of the template's first page for the template gallery and returns its
+   * ContentVersion Id. The first save creates a File named Thumbnail linked to the template; later
+   * saves add a version to that File while the user can see it. The template record is not
+   * updated, so saving a thumbnail doesn't change its last-edited date. Thumbnail_Version_Id__c is
+   * only read, for thumbnails saved before this. The type and access checks of saveTemplateImage
+   * apply; images over 500 KB are refused.
    */
   @AuraEnabled
   public static Id saveThumbnail(Id templateId, String base64Png) {
@@ -1209,22 +1231,23 @@ public with sharing class ODTemplateController {
       checkCanChange(t);
       Blob bytes = decodeImage(base64Png, maxThumbnailBytes, '500 KB');
       ContentVersion cv = new ContentVersion(
-        Title = 'Thumbnail',
+        Title = THUMBNAIL_TITLE,
         PathOnClient = 'Thumbnail.' +
           imageExtension(base64Png.deleteWhitespace()),
         VersionData = bytes
       );
-      Id existing = thumbnailDocument(t.Thumbnail_Version_Id__c);
+      ContentDocument linked = thumbnailDocuments(new Set<Id>{ t.Id })
+        .get(t.Id);
+      Id existing = linked != null
+        ? linked.Id
+        : thumbnailDocument(t.Thumbnail_Version_Id__c);
       if (existing != null) {
         cv.ContentDocumentId = existing;
       } else {
         cv.FirstPublishLocationId = t.Id;
       }
+      // The template record is not updated, so its last-edited date and user stay as they were.
       Database.insert(cv, AccessLevel.USER_MODE);
-      Database.update(
-        new Document_Template__c(Id = t.Id, Thumbnail_Version_Id__c = cv.Id),
-        AccessLevel.USER_MODE
-      );
       return cv.Id;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
@@ -1234,6 +1257,46 @@ public with sharing class ODTemplateController {
   /** Thumbnails above this size are refused by saveThumbnail. */
   @TestVisible
   private static Integer maxThumbnailBytes = 500 * 1024;
+
+  /**
+   * The thumbnail File (an image File titled THUMBNAIL_TITLE) linked to each template the user
+   * can see, by template Id, in one query in user mode. Where a template has more than one, the
+   * most recently changed wins, as in listTemplates.
+   */
+  private static Map<Id, ContentDocument> thumbnailDocuments(
+    Set<Id> templateIds
+  ) {
+    Map<Id, ContentDocument> out = new Map<Id, ContentDocument>();
+    if (templateIds.isEmpty()) {
+      return out;
+    }
+    for (ContentDocumentLink l : [
+      SELECT
+        LinkedEntityId,
+        ContentDocument.Id,
+        ContentDocument.LatestPublishedVersionId
+      FROM ContentDocumentLink
+      WHERE
+        LinkedEntityId IN :templateIds
+        AND ContentDocument.Title = :THUMBNAIL_TITLE
+        AND ContentDocument.FileExtension IN :THUMBNAIL_EXTENSIONS
+      WITH USER_MODE
+      ORDER BY ContentDocument.ContentModifiedDate ASC, ContentDocumentId ASC
+    ]) {
+      out.put(l.LinkedEntityId, l.ContentDocument);
+    }
+    return out;
+  }
+
+  private static final String THUMBNAIL_TITLE = 'Thumbnail';
+  /** The extensions saveThumbnail writes (imageExtension), so other Files named Thumbnail are ignored. */
+  private static final List<String> THUMBNAIL_EXTENSIONS = new List<String>{
+    'png',
+    'jpg',
+    'gif',
+    'bmp',
+    'webp'
+  };
 
   /** The ContentDocument Id of a ContentVersion Id that is valid and visible to the user, else null. */
   private static Id thumbnailDocument(String versionId) {
