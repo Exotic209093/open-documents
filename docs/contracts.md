@@ -12,7 +12,7 @@ Status: working spec for the Phase 1–2 build, December 2026. Shared names and 
 
 ## Template language
 
-Templates are HTML plus CSS. Tags use Handlebars syntax. Paths are relative to the current context (the root record, or the current row inside `#each`).
+HTML templates are HTML plus CSS; Word templates are a `.docx` file with the same tags typed as text (see [Word templates](#word-templates)). Tags use Handlebars syntax. Paths are relative to the current context (the root record, or the current row inside `#each`).
 
 | Tag                                                                                                              | Output                                                                                                                                                                                                                                                                                     |
 | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -608,6 +608,32 @@ Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 - `@AuraEnabled ODTemplateController.saveTemplateImage(Id templateId, String fileName, String base64)` → `Id` (ContentVersion). It saves one image as a File linked to the template (`FirstPublishLocationId`), in user mode, so every user who can read the template can read the File. The user needs edit access to the template, and a locked template needs the Manage Locked Templates permission. The type comes from the bytes, not the name: PNG, JPEG, GIF, BMP or WebP; anything else, empty images and images over 3 MB are refused. The File is named `fileName` with the detected extension.
 - After the author confirms an import, Template Studio uploads each distinct image once with `saveTemplateImage` and rewrites every `src` that used it to `/sfc/servlet.shepherd/version/download/<068 Id>`, which every renderer can draw, then saves the draft. An image that can't be uploaded (refused type, over 3 MB, or an error) stays a data URI and the import toast says so. Before Confirm, the import dialog estimates the template HTML after this rewrite and warns when it would still be over the 131,072-character limit.
 - `@AuraEnabled ODTemplateController.saveSourceDocx(Id versionId, String fileName, String base64Docx)` → `Id` (ContentVersion). It stores the original Word file and sets `Document_Template_Version__c.Source_Docx_Id__c` to its ContentDocument Id. Only a Draft version takes a Word file (Template Studio saves the draft first); any other version is refused with `The Word file can only be saved on a draft version.`, so a published version keeps the source it was published with. When the version already has a source file the user can see, the upload becomes a new version of that file instead of a second file. Files over 3 MB are refused.
+
+### Word templates
+
+Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. Nothing below exists in the package yet.
+
+- `Document_Template__c.Template_Type__c`: picklist `HTML` (default) or `Word`, set when the template is created and never changed. Existing templates are `HTML`. A Word template's source of truth is the `.docx` file on its version (`Document_Template_Version__c.Source_Docx_Id__c`); its `Query_Tree__c` is filled from the file's tags at publish, as for HTML.
+- Apex classes:
+
+| Class              | Job                                                                                                                                                                                                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ODDocxPackage`    | Opens a `.docx` with `Compression.ZipReader`, lists and reads its text parts, refuses unsafe packages (macros, external relationships, parts too large), and writes it back with `Compression.ZipWriter`, copying unchanged parts                                   |
+| `ODDocxNormalizer` | Joins tags that Word split across runs, moves block tags that stand alone in a paragraph out of it, and moves a row's opening and closing block tags outside `<w:tr>` so the row repeats. Scans with `indexOf`; regular expressions only on one paragraph at a time |
+| `ODDocxMerge`      | Normalises the document, header and footer parts, compiles them with `ODTemplateCompiler`, plans and resolves the data as for HTML templates, fills them with `ODMergeEngine` and returns the filled `.docx`                                                        |
+| `ODDocxLint`       | Validation in Word terms: each problem is reported with the tag and the text around it (`tag`, `state`, `near`), not an XML line and column                                                                                                                         |
+
+- Error code `PDF_NEEDS_RENDERER` (`ODGenerationService.ERR_PDF_NEEDS_RENDERER`), step `resolveTemplates`: a PDF was requested from a Word template with no user present and no hosted renderer, so no Docify conversion is available. The caller should ask for Word output or set up the hosted renderer. The request fails; it never returns a Word file instead. Word output from a Word template needs no renderer and works in every context.
+- PDF from a Word template is the filled `.docx` converted by Docify: `odDocify` in the browser, the hosted renderer otherwise. The native renderer is never used for a Word template.
+
+Tag placement rules (the language is the one in [Template language](#template-language); these say where tags go in a Word file):
+
+- A tag may mix formatting (for example half bold); the filled value takes the formatting of the tag's first character. Word's curly quotes and non-breaking spaces inside a tag are read as plain ones.
+- Block tags on their own line: a paragraph whose only text is `{{#if …}}`, `{{else}}`, `{{/if}}`, `{{#unless …}}`, `{{/unless}}`, `{{#each …}}` or `{{/each}}` is removed and leaves no empty line, so the paragraphs between show, hide or repeat whole. A block tag inside a paragraph with other text works on that text only.
+- Row repeat: put `{{#each Children}}` in the first cell of a table row and `{{/each}}` in the last cell; the whole row repeats once per child record, keeping the table's style. A block tag that is a cell's only paragraph stays in place, because a cell must keep a paragraph.
+- Pictures: set a picture's alt text to `{{image Field}}` (or `{{image "068…"}}`) to replace it with that image, in the same box and position.
+- Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked changes are not supported, and `ODDocxLint` reports them. `{{{raw}}}`, `qr` and `barcode` produce HTML and are not supported in Word templates.
+- Limits: the file is at most 3 MB; the merged `word/document.xml` at most about 2.5 million characters in a synchronous transaction.
 
 ### List view generation
 
