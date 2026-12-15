@@ -1437,8 +1437,8 @@ private class ODTemplateControllerTest {
       ];
       Assert.areEqual('Thumbnail.png', cv.PathOnClient);
       Assert.areEqual('png', cv.FileExtension);
-      Assert.areEqual(
-        first,
+      // Found through the File's link; the template record is not updated.
+      Assert.isNull(
         [
           SELECT Thumbnail_Version_Id__c
           FROM Document_Template__c
@@ -1482,6 +1482,82 @@ private class ODTemplateControllerTest {
       );
       Assert.areEqual('image/png', img.mimeType);
       Assert.areEqual(PNG_BASE64, img.base64);
+    }
+  }
+
+  @IsTest
+  static void thumbnailKeepsLastEdited() {
+    User owner = ODTestFactory.adminUser();
+    User other = ODTestFactory.authorWithoutLockPermission();
+    Id tid;
+    System.runAs(owner) {
+      tid = ODTestFactory.template('Gallery', 'Account', '<p>{{Name}}</p>').Id;
+    }
+    ODTemplateController.TemplateRow before;
+    System.runAs(other) {
+      before = listedRow(tid);
+      ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      ODTemplateController.TemplateRow after = listedRow(tid);
+      Assert.isNotNull(after.thumbnailVersionId);
+      Assert.areEqual(before.lastEdited, after.lastEdited);
+      Assert.areEqual(before.lastEditedByName, after.lastEditedByName);
+      Assert.areEqual(
+        owner.Id,
+        [SELECT LastModifiedById FROM Document_Template__c WHERE Id = :tid]
+        .LastModifiedById,
+        'the template record is not updated'
+      );
+
+      // A second save (a new version of the File) doesn't change it either.
+      Id second = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      after = listedRow(tid);
+      Assert.areEqual(String.valueOf(second), after.thumbnailVersionId);
+      Assert.areEqual(before.lastEditedByName, after.lastEditedByName);
+
+      // A real edit still moves it.
+      ODTemplateController.saveDraft(tid, '<p>{{Name}} edited</p>', null);
+      Assert.areEqual(
+        [SELECT Name FROM User WHERE Id = :other.Id].Name,
+        listedRow(tid).lastEditedByName
+      );
+    }
+  }
+
+  @IsTest
+  static void readsThumbnailsSavedInTheField() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTestFactory.template('Gallery', 'Account', '<p>{{Name}}</p>')
+        .Id;
+      // A thumbnail saved before saveThumbnail stopped writing the field: no File named Thumbnail.
+      ContentVersion cv = new ContentVersion(
+        Title = 'Old thumbnail',
+        PathOnClient = 'Thumbnail.png',
+        VersionData = EncodingUtil.base64Decode(PNG_BASE64),
+        FirstPublishLocationId = tid
+      );
+      insert cv;
+      update new Document_Template__c(
+        Id = tid,
+        Thumbnail_Version_Id__c = cv.Id
+      );
+      Assert.areEqual(String.valueOf(cv.Id), listedRow(tid).thumbnailVersionId);
+      Assert.areEqual(
+        String.valueOf(cv.Id),
+        ODTemplateController.getTemplate(tid).template.thumbnailVersionId
+      );
+      // Saving again adds a version to that File.
+      Id next = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      Id docId = [
+        SELECT ContentDocumentId
+        FROM ContentVersion
+        WHERE Id = :cv.Id
+      ]
+      .ContentDocumentId;
+      Assert.areEqual(
+        docId,
+        [SELECT ContentDocumentId FROM ContentVersion WHERE Id = :next]
+        .ContentDocumentId
+      );
     }
   }
 
