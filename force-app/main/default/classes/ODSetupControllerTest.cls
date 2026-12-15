@@ -560,4 +560,190 @@ private class ODSetupControllerTest {
       }
     }
   }
+
+  private static String actionName(String objectName) {
+    String ns = ODSetupController.namespace();
+    return objectName +
+      '.' +
+      (String.isBlank(ns) ? '' : ns + '__') +
+      ODSetupController.GENERATE_ACTION;
+  }
+
+  private static Metadata.Layout layout(
+    String fullName,
+    List<String> lightningActions
+  ) {
+    Metadata.Layout l = new Metadata.Layout();
+    l.fullName = fullName;
+    if (lightningActions != null) {
+      l.platformActionList = new Metadata.PlatformActionList();
+      l.platformActionList.actionListContext = Metadata.PlatformActionListContextEnum.Record;
+      l.platformActionList.platformActionListItems = new List<Metadata.PlatformActionListItem>();
+      for (Integer i = 0; i < lightningActions.size(); i++) {
+        Metadata.PlatformActionListItem item = new Metadata.PlatformActionListItem();
+        item.actionName = lightningActions[i];
+        item.actionType = Metadata.PlatformActionTypeEnum.QuickAction;
+        item.sortOrder = i;
+        l.platformActionList.platformActionListItems.add(item);
+      }
+    }
+    return l;
+  }
+
+  private static List<String> actionNames(Metadata.Layout l) {
+    List<String> out = new List<String>();
+    for (
+      Metadata.PlatformActionListItem item : l.platformActionList.platformActionListItems
+    ) {
+      Assert.areEqual(out.size(), item.sortOrder, item.actionName);
+      out.add(item.actionName);
+    }
+    return out;
+  }
+
+  @IsTest
+  static void actionPlacementListsStandardLayouts() {
+    ODSetupController.testLayouts = new List<Metadata.Layout>{
+      layout(
+        'Opportunity-Opportunity Layout',
+        new List<String>{ 'Global.NewTask', actionName('Opportunity') }
+      ),
+      layout('Account-Account %28Sales%29 Layout', null),
+      layout('Contact-Contact Layout', new List<String>{ 'Global.NewTask' }),
+      layout('Contact-My Custom Layout', null)
+    };
+    System.runAs(ODTestFactory.sysAdminUser()) {
+      Map<String, ODSetupController.LayoutPlacement> byName = new Map<String, ODSetupController.LayoutPlacement>();
+      for (
+        ODSetupController.LayoutPlacement p : ODSetupController.getActionPlacement()
+      ) {
+        byName.put(p.layoutFullName, p);
+      }
+      Assert.areEqual(3, byName.size(), String.valueOf(byName.keySet()));
+      ODSetupController.LayoutPlacement opp = byName.get(
+        'Opportunity-Opportunity Layout'
+      );
+      Assert.areEqual('Opportunity', opp.objectName);
+      Assert.areEqual('Opportunity Layout', opp.layoutName);
+      Assert.isTrue(opp.hasAction);
+      ODSetupController.LayoutPlacement acc = byName.get(
+        'Account-Account %28Sales%29 Layout'
+      );
+      Assert.areEqual('Account (Sales) Layout', acc.layoutName);
+      Assert.isFalse(acc.hasAction);
+      Assert.isFalse(byName.get('Contact-Contact Layout').hasAction);
+    }
+  }
+
+  @IsTest
+  static void addActionToLayoutsDeploysChangedLayouts() {
+    Metadata.Layout inherited = layout('Account-Account Layout', null);
+    inherited.excludeButtons = new List<String>{ 'Delete' };
+    inherited.quickActionList = new Metadata.QuickActionList();
+    Metadata.QuickActionListItem task = new Metadata.QuickActionListItem();
+    task.quickActionName = 'NewTask';
+    inherited.quickActionList.quickActionListItems = new List<Metadata.QuickActionListItem>{
+      task
+    };
+    ODSetupController.testLayouts = new List<Metadata.Layout>{
+      inherited,
+      layout(
+        'Case-Case Layout',
+        new List<String>{ 'Global.NewTask', 'Global.LogACall' }
+      ),
+      layout(
+        'Opportunity-Opportunity Layout',
+        new List<String>{ actionName('Opportunity') }
+      )
+    };
+    System.runAs(ODTestFactory.sysAdminUser()) {
+      ODSetupController.fakeDeploymentId = deploymentId('010');
+      Id depId = ODSetupController.addActionToLayouts(
+        new List<String>{
+          'Account-Account Layout',
+          ' Case-Case Layout ',
+          'Opportunity-Opportunity Layout'
+        }
+      );
+      Assert.areEqual(ODSetupController.fakeDeploymentId, depId);
+      Map<String, Metadata.Layout> deployed = new Map<String, Metadata.Layout>();
+      for (
+        Metadata.Metadata m : ODSetupController.lastContainer.getMetadata()
+      ) {
+        deployed.put(m.fullName, (Metadata.Layout) m);
+      }
+      Assert.areEqual(
+        new Set<String>{ 'Account-Account Layout', 'Case-Case Layout' },
+        deployed.keySet(),
+        'a layout that already has the action is not deployed'
+      );
+
+      List<String> account = actionNames(
+        deployed.get('Account-Account Layout')
+      );
+      Assert.areEqual(actionName('Account'), account[0], 'ours comes first');
+      Assert.isTrue(account.contains('Edit'), String.valueOf(account));
+      Assert.isFalse(account.contains('Delete'), 'excluded buttons stay out');
+      Assert.areEqual('NewTask', account[account.size() - 1]);
+
+      Assert.areEqual(
+        new List<String>{
+          'Global.NewTask',
+          'Global.LogACall',
+          actionName('Case')
+        },
+        actionNames(deployed.get('Case-Case Layout')),
+        'an existing list keeps its order and gets the action last'
+      );
+
+      Assert.isNull(
+        ODSetupController.addActionToLayouts(
+          new List<String>{ 'Opportunity-Opportunity Layout' }
+        ),
+        'nothing to deploy'
+      );
+
+      for (
+        List<String> bad : new List<List<String>>{
+          null,
+          new List<String>(),
+          new List<String>{ 'Lead-Lead Layout' },
+          new List<String>{ 'Account-Missing Layout' }
+        }
+      ) {
+        try {
+          ODSetupController.addActionToLayouts(bad);
+          Assert.fail(bad + ' should be rejected');
+        } catch (AuraHandledException e) {
+          Assert.isTrue(String.isNotBlank(e.getMessage()), 'rejected: ' + bad);
+        }
+      }
+    }
+  }
+
+  @IsTest
+  static void actionPlacementNeedsCustomizeApplication() {
+    System.runAs(ODTestFactory.adminUser()) {
+      try {
+        ODSetupController.getActionPlacement();
+        Assert.fail('needs Customize Application');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('Customize Application'),
+          e.getMessage()
+        );
+      }
+      try {
+        ODSetupController.addActionToLayouts(
+          new List<String>{ 'Account-Account Layout' }
+        );
+        Assert.fail('needs Customize Application');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('Customize Application'),
+          e.getMessage()
+        );
+      }
+    }
+  }
 }
