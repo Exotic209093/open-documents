@@ -187,7 +187,7 @@ The in-browser renderer uses Docify, a Rust HTML and CSS layout engine. It ships
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md). AI tools: [llms.txt](llms.txt) lists the docs worth reading first.
 
 ## Licence
 
