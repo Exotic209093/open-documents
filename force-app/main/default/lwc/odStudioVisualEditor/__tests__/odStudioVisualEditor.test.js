@@ -1,9 +1,11 @@
 import { createElement } from "lwc";
 import OdStudioVisualEditor from "c/odStudioVisualEditor";
 import {
+  breakBlockLines,
   fromVisual,
   isSafeImageUrl,
   isUnsafeUrl,
+  paragraphInWrapper,
   protectTableTags,
   restoreTableTags,
   sanitizeVisualMarkup,
@@ -399,6 +401,107 @@ describe("visualHtml", () => {
     });
   });
 
+  describe("Enter in a wrapper div", () => {
+    const WRAPPED =
+      '<div class="doc" style="color: {{$Brand.TextColor}}">\n' +
+      "  <h1>Quote</h1>\n" +
+      "  <p>Thanks.</p>\n" +
+      "</div>";
+
+    function caretIn(container, offset) {
+      const range = document.createRange();
+      range.setStart(container, offset);
+      range.collapse(true);
+      return range;
+    }
+
+    it("adds a paragraph inside the wrapper at the end of the document", () => {
+      const { div } = roundTrip(WRAPPED);
+      const doc = div.querySelector(".doc");
+      const caret = paragraphInWrapper(
+        div,
+        caretIn(doc, doc.childNodes.length)
+      );
+      expect(caret.startContainer.nodeName).toBe("P");
+      expect(fromVisual(div)).toBe(
+        '<div class="doc" style="color: {{$Brand.TextColor}}">\n' +
+          "  <h1>Quote</h1>\n" +
+          "  <p>Thanks.</p>\n" +
+          "  <p><br></p>\n" +
+          "</div>"
+      );
+    });
+
+    it("moves text after the caret into a new paragraph in the same wrapper", () => {
+      const { div } = roundTrip(
+        '<div class="doc"><table><tbody><tr><td>A</td></tr></tbody></table>Total value: {{currency Amount}} due</div>'
+      );
+      const doc = div.querySelector(".doc");
+      const text = doc.lastChild; // " due"
+      const caret = paragraphInWrapper(div, caretIn(text, 0));
+      expect(caret.startContainer.textContent).toBe(" due");
+      const html = fromVisual(div);
+      expect(html.match(/class="doc"/g)).toHaveLength(1);
+      expect(html).toContain(
+        "</table>Total value: {{currency Amount}}\n  <p> due</p>\n</div>"
+      );
+    });
+
+    it("keeps the line above when Enter is pressed at the start of it", () => {
+      const { div } = roundTrip('<div class="doc"><h1>Quote</h1>Note</div>');
+      const doc = div.querySelector(".doc");
+      paragraphInWrapper(div, caretIn(doc.lastChild, 0));
+      expect(fromVisual(div)).toBe(
+        '<div class="doc"><h1>Quote</h1>\n  <p><br></p>\n  <p>Note</p>\n</div>'
+      );
+    });
+
+    it("leaves Enter in paragraphs and single-line styled divs to the browser", () => {
+      const { div } = roundTrip(
+        '<div class="doc"><p>Para</p><div class="title">Title</div></div>'
+      );
+      expect(
+        paragraphInWrapper(div, caretIn(div.querySelector("p").firstChild, 2))
+      ).toBeNull();
+      expect(
+        paragraphInWrapper(
+          div,
+          caretIn(div.querySelector(".title").firstChild, 2)
+        )
+      ).toBeNull();
+    });
+  });
+
+  it("puts inserted blocks and table loop tags on their own lines", () => {
+    const { div } = roundTrip('<div class="doc">\n  <p>One</p>\n</div>');
+    const doc = div.querySelector(".doc");
+    const table = toVisualFragment(
+      "<table><tbody>{{#each Lines}}<tr><td>{{Name}}</td></tr>{{/each}}</tbody></table>"
+    ).firstChild;
+    doc.insertBefore(table, doc.lastChild);
+    breakBlockLines(div, table);
+    expect(fromVisual(div)).toBe(
+      '<div class="doc">\n' +
+        "  <p>One</p>\n" +
+        "  <table>\n" +
+        "    <tbody>\n" +
+        "      {{#each Lines}}\n" +
+        "      <tr>\n" +
+        "        <td>{{Name}}</td>\n" +
+        "      </tr>\n" +
+        "      {{/each}}\n" +
+        "    </tbody>\n" +
+        "  </table>\n" +
+        "</div>"
+    );
+  });
+
+  it("does not add line breaks inside preformatted text", () => {
+    const { div } = roundTrip("<pre><p>a</p><p>b</p></pre>");
+    breakBlockLines(div, div.querySelector("p"));
+    expect(fromVisual(div)).toBe("<pre><p>a</p><p>b</p></pre>");
+  });
+
   it("accepts only safe image URLs", () => {
     expect(isSafeImageUrl("https://example.com/a.png")).toBe(true);
     expect(isSafeImageUrl("/resource/logo")).toBe(true);
@@ -538,6 +641,79 @@ describe("c-od-studio-visual-editor", () => {
     expect(html).toContain('<div style="page-break-after: always"></div>');
     expect(html).toContain('<div class="od-header">');
     expect(html).toContain('<span class="od-page"></span>');
+  });
+
+  it("adds a paragraph inside the wrapper when Enter is pressed at the end", async () => {
+    const template =
+      '<div class="doc" style="color: red">\n  <h1>Quote {{Name}}</h1>\n  <p>Thanks.</p>\n</div>';
+    const el = mount(template);
+    await flush();
+    const handler = jest.fn();
+    el.addEventListener("edit", handler);
+    const surface = el.shadowRoot.querySelector(".od-surface");
+    const doc = surface.querySelector(".doc");
+    const range = document.createRange();
+    range.setStart(doc, doc.childNodes.length);
+    range.collapse(true);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true
+    });
+    surface.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(surface.querySelectorAll(".doc")).toHaveLength(1);
+    expect(handler.mock.calls[0][0].detail.value).toBe(
+      '<div class="doc" style="color: red">\n  <h1>Quote {{Name}}</h1>\n  <p>Thanks.</p>\n  <p><br></p>\n</div>'
+    );
+  });
+
+  it("puts a paragraph the browser splits with Enter on its own line", async () => {
+    const el = mount('<div class="doc">\n  <p>One</p>\n</div>');
+    await flush();
+    const handler = jest.fn();
+    el.addEventListener("edit", handler);
+    const surface = el.shadowRoot.querySelector(".od-surface");
+    const p = surface.querySelector("p");
+    const range = document.createRange();
+    range.setStart(p.firstChild, 3);
+    range.collapse(true);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true
+    });
+    surface.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(false);
+    // What the browser does: split the paragraph and put the caret in the new one.
+    const next = document.createElement("p");
+    next.appendChild(document.createElement("br"));
+    p.after(next);
+    const caret = document.createRange();
+    caret.setStart(next, 0);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(caret);
+    surface.dispatchEvent(new CustomEvent("input"));
+    expect(handler.mock.calls[0][0].detail.value).toBe(
+      '<div class="doc">\n  <p>One</p>\n  <p><br></p>\n</div>'
+    );
+  });
+
+  it("inserts tables on their own lines", async () => {
+    const el = mount("<p>Hello</p>");
+    await flush();
+    const handler = jest.fn();
+    el.addEventListener("edit", handler);
+    el.shadowRoot
+      .querySelector('[data-cmd="table"]')
+      .dispatchEvent(new CustomEvent("click"));
+    const html = handler.mock.calls[0][0].detail.value;
+    expect(html).toContain("<p>Hello</p>\n<table");
+    expect(html).toContain("\n  <thead>\n    <tr>\n      <th>Column 1</th>");
   });
 
   it("validates image URLs before inserting", async () => {
