@@ -22,6 +22,7 @@ import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx
 import saveTemplateImage from "@salesforce/apex/ODTemplateController.saveTemplateImage";
 import { loadEngine, renderPngPages, engineInfo } from "c/odDocify";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
+import OdStudioWordImportReview from "c/odStudioWordImportReview";
 
 const mockNavigate = jest.fn();
 jest.mock("lightning/navigation", () => {
@@ -830,6 +831,44 @@ describe("c-od-template-studio", () => {
       await drain(20);
       expect(getTemplate).toHaveBeenCalledWith({ templateId: TEMPLATE_ID });
       expect($(el, ".od-title").textContent).toContain("Quote");
+    });
+
+    it("opens the import review for the Word file a new template was started from", async () => {
+      // The LightningModal stub has no static open().
+      const open = jest.fn().mockResolvedValue(undefined);
+      OdStudioWordImportReview.open = open;
+      try {
+        const el = createElement("c-od-template-studio", {
+          is: OdTemplateStudio
+        });
+        document.body.appendChild(el);
+        CurrentPageReference.emit(at(null));
+        await drain();
+        const file = { name: "Quote.docx", size: 2048 };
+        $(el, "c-od-studio-template-list").dispatchEvent(
+          new CustomEvent("select", { detail: { id: TEMPLATE_ID, file } })
+        );
+        await drain();
+        expect(open).not.toHaveBeenCalled();
+        CurrentPageReference.emit(at(TEMPLATE_ID));
+        await drain(20);
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(open).toHaveBeenCalledWith(
+          expect.objectContaining({ file, rootObject: "Opportunity" })
+        );
+
+        // Cancelling the review leaves the new template open, unchanged, and asks once.
+        await drain(20);
+        expect($(el, ".od-title").textContent).toContain("Quote");
+        expect(saveDraft).not.toHaveBeenCalled();
+        CurrentPageReference.emit(at(OTHER_ID));
+        await drain(20);
+        CurrentPageReference.emit(at(TEMPLATE_ID));
+        await drain(20);
+        expect(open).toHaveBeenCalledTimes(1);
+      } finally {
+        delete OdStudioWordImportReview.open;
+      }
     });
 
     it("does not navigate to the template that is already open", async () => {

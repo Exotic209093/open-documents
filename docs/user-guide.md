@@ -330,7 +330,7 @@ In the in-browser renderer, images must come from Salesforce Files, static resou
 
 ## Word import **(next release)**
 
-You can start from a Word document. In Template Studio, create a template and choose the Word import option, then pick your `.docx`. The browser converts it to HTML and CSS. Open Documents finds merge fields in the Word file (Word MERGEFIELDs, and text like `«Name»` or `{{Name}}`) and rewrites them as tags such as `{{Name}}`. Any it cannot match to a field it lists, so you can map each one by hand.
+You can start from a Word document. In Template Studio, click **New**, choose **A Word file** under **Start from**, pick your `.docx`, choose the object and click **Create**. The import review opens, and **Replace draft** fills the new template from the document. To replace the draft of a template you already have, use **Import Word** instead. The browser converts it to HTML and CSS. Open Documents finds merge fields in the Word file (Word MERGEFIELDs, and text like `«Name»` or `{{Name}}`) and rewrites them as tags such as `{{Name}}`. Any it cannot match to a field it lists, so you can map each one by hand.
 
 Check the result in the preview. Complicated Word features (text boxes, floating shapes, columns) may need adjusting in Code mode. The original Word file is kept on the template version.
 
