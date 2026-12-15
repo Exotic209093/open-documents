@@ -456,6 +456,55 @@ describe("visualHtml", () => {
       );
     });
 
+    it("keeps a page count placeholder after the caret", () => {
+      const { div } = roundTrip(
+        '<div class="od-footer">Page <span class="od-page"></span> of <span class="od-pages"></span></div>'
+      );
+      const footer = div.querySelector(".od-footer");
+      const of = footer.querySelector(".od-page").nextSibling; // " of "
+      paragraphInWrapper(div, caretIn(of, of.nodeValue.length));
+      expect(fromVisual(div)).toBe(
+        '<div class="od-footer">Page <span class="od-page"></span> of \n  <p><span class="od-pages"></span></p>\n</div>'
+      );
+    });
+
+    it("keeps an HTML comment after the caret", () => {
+      const { div } = roundTrip(
+        '<div class="doc"><h1>Quote</h1>Text<!-- keep me --></div>'
+      );
+      const text = div.querySelector("h1").nextSibling;
+      paragraphInWrapper(div, caretIn(text, 4));
+      expect(fromVisual(div)).toContain(
+        "Text\n  <p><!-- keep me --><br></p>\n</div>"
+      );
+    });
+
+    it("keeps the template's own indents and its line break after the moved text", () => {
+      const { div } = roundTrip(
+        '<div class="doc">\n\t<h1>Quote</h1>\n\tNote more\n</div>'
+      );
+      const text = div.querySelector("h1").nextSibling; // "\n\tNote more\n"
+      paragraphInWrapper(div, caretIn(text, 6));
+      expect(fromVisual(div)).toBe(
+        '<div class="doc">\n\t<h1>Quote</h1>\n\tNote\n  <p> more</p>\n</div>'
+      );
+    });
+
+    it("adds a paragraph after a single-line styled div at the end of the wrapper", () => {
+      const { div } = roundTrip(
+        '<div class="doc">\n  <p>Body</p>\n  <div class="note muted">Closed cases are not listed.</div>\n</div>'
+      );
+      const note = div.querySelector(".note");
+      const caret = paragraphInWrapper(
+        div,
+        caretIn(note.firstChild, note.firstChild.nodeValue.length)
+      );
+      expect(caret.startContainer.nodeName).toBe("P");
+      expect(fromVisual(div)).toBe(
+        '<div class="doc">\n  <p>Body</p>\n  <div class="note muted">Closed cases are not listed.</div>\n  <p><br></p>\n</div>'
+      );
+    });
+
     it("leaves Enter in paragraphs and single-line styled divs to the browser", () => {
       const { div } = roundTrip(
         '<div class="doc"><p>Para</p><div class="title">Title</div></div>'

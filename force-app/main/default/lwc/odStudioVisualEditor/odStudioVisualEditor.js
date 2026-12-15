@@ -254,6 +254,8 @@ export default class OdStudioVisualEditor extends LightningElement {
   }
 
   handleSurfaceKeydown(event) {
+    // Only the input that follows the browser's own Enter is reformatted.
+    this._formatAfterEnter = false;
     if (event.key === "Enter") {
       this.handleEnter(event);
       return;

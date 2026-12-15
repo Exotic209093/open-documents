@@ -553,22 +553,32 @@ function lineBreak(doc, depth) {
   return doc.createTextNode(`\n${"  ".repeat(Math.max(depth, 0))}`);
 }
 
-/** Starts a new line before `el` unless one already does. */
+/** Whitespace between nodes that already holds a line break, such as the template's own indent. */
+function isLineSpace(node) {
+  return (
+    !!node &&
+    node.nodeType === 3 &&
+    SPACE_ONLY.test(node.nodeValue) &&
+    node.nodeValue.includes("\n")
+  );
+}
+
+/** Starts a new line before `el` unless one already does; existing line breaks are kept as they are. */
 function breakBefore(root, el, depth) {
   const prev = el.previousSibling;
   if (!prev && el.parentNode === root) {
     return; // the start of the document
   }
+  if (
+    isLineSpace(prev) ||
+    (prev && prev.nodeType === 3 && /\n[ \t]*$/.test(prev.nodeValue))
+  ) {
+    return;
+  }
   const text = lineBreak(el.ownerDocument, depth);
   if (prev && prev.nodeType === 3 && SPACE_ONLY.test(prev.nodeValue)) {
-    if (prev.nodeValue !== text.nodeValue) {
-      prev.nodeValue = text.nodeValue;
-    }
-  } else if (!(
-    prev &&
-    prev.nodeType === 3 &&
-    /\n[ \t]*$/.test(prev.nodeValue)
-  )) {
+    prev.nodeValue = text.nodeValue;
+  } else {
     el.parentNode.insertBefore(text, el);
   }
 }
@@ -611,24 +621,93 @@ export function breakBlockLines(root, node) {
 function hasVisibleContent(frag) {
   return (
     !SPACE_ONLY.test(frag.textContent || "") ||
-    !!frag.querySelector("img, hr, table, [data-od-tag]")
+    !!frag.querySelector("img, hr, table, [data-od-tag], .od-page, .od-pages")
+  );
+}
+
+function isStyledDiv(el) {
+  return (
+    el.localName.toLowerCase() === "div" &&
+    Array.from(el.attributes).some((attr) => !attr.name.startsWith("lwc-"))
   );
 }
 
 /** A div with a class or style that wraps other blocks or sits at the top of the document. */
 function isStyledWrapper(root, el) {
   return (
-    el.localName.toLowerCase() === "div" &&
-    Array.from(el.attributes).some((attr) => !attr.name.startsWith("lwc-")) &&
+    isStyledDiv(el) &&
     (el.parentNode === root ||
       Array.from(el.childNodes).some((child) => isBlockElement(child)))
   );
+}
+
+/** Removes the whitespace at the end of a run of moved content and returns it. */
+function takeTrailingSpace(frag) {
+  let space = "";
+  let last = frag.lastChild;
+  while (last && last.nodeType === 3) {
+    const value = last.nodeValue;
+    const trimmed = value.replace(/[ \t\n\r\f]+$/, "");
+    space = value.slice(trimmed.length) + space;
+    if (trimmed) {
+      last.nodeValue = trimmed;
+      break;
+    }
+    const prev = last.previousSibling;
+    last.remove();
+    last = prev;
+  }
+  return space;
+}
+
+function isLineBreakOrSpace(node) {
+  return (
+    (node.nodeType === 3 && SPACE_ONLY.test(node.nodeValue)) ||
+    (node.nodeType === 1 && node.localName.toLowerCase() === "br")
+  );
+}
+
+function caretAt(doc, node) {
+  const caret = doc.createRange();
+  caret.setStart(node, 0);
+  caret.collapse(true);
+  return caret;
+}
+
+/**
+ * Enter at the end of a single-line styled div inside a wrapper (such as
+ * <div class="note muted">) adds a paragraph after it rather than a copy of the div.
+ */
+function paragraphAfterLine(root, block, range) {
+  const parent = block.parentNode;
+  if (
+    !isStyledDiv(block) ||
+    !parent ||
+    parent === root ||
+    !isStyledWrapper(root, parent) ||
+    Array.from(block.childNodes).some((child) => isBlockElement(child))
+  ) {
+    return null;
+  }
+  const doc = block.ownerDocument;
+  const rest = doc.createRange();
+  rest.setStart(range.startContainer, range.startOffset);
+  rest.setEnd(block, block.childNodes.length);
+  if (hasVisibleContent(rest.cloneContents())) {
+    return null;
+  }
+  const para = doc.createElement("p");
+  para.appendChild(doc.createElement("br"));
+  parent.insertBefore(para, block.nextSibling);
+  breakBlockLines(root, para);
+  return caretAt(doc, para);
 }
 
 /**
  * Handles Enter when the caret is in text directly inside a styled wrapper div (such as
  * <div class="doc" style="...">). Browsers split the div there, which copies the wrapper and its
  * styles; instead, the text after the caret moves into a new paragraph inside the same div.
+ * Enter at the end of a single-line styled div inside a wrapper adds a paragraph after that div.
  * @param {Element} root the editor surface
  * @param {Range} range the caret
  * @returns {Range|null} the new caret, or null to let the browser handle Enter
@@ -646,8 +725,11 @@ export function paragraphInWrapper(root, range) {
     }
     n = n.parentNode;
   }
-  if (!n || !block || !isStyledWrapper(root, block)) {
+  if (!n || !block) {
     return null;
+  }
+  if (!isStyledWrapper(root, block)) {
+    return paragraphAfterLine(root, block, range);
   }
   // The run of inline content around the caret, between the block children of the div.
   let before;
@@ -688,10 +770,30 @@ export function paragraphInWrapper(root, range) {
   }
   const moved = tail.extractContents();
   const tailHasContent = hasVisibleContent(moved);
+  // The template's line break after the run stays where it is, after the new paragraph.
+  const trailing = takeTrailingSpace(moved);
+  if (!tailHasContent) {
+    // Nothing visible moves: drop spaces and line breaks, keep comments and empty placeholders.
+    Array.from(moved.childNodes)
+      .filter(isLineBreakOrSpace)
+      .forEach((child) => child.remove());
+  }
 
   const para = doc.createElement("p");
-  para.appendChild(tailHasContent ? moved : doc.createElement("br"));
-  block.insertBefore(para, after);
+  para.appendChild(moved);
+  if (!tailHasContent) {
+    para.appendChild(doc.createElement("br"));
+  }
+  let ref = after;
+  if (trailing.includes("\n")) {
+    ref = block.insertBefore(doc.createTextNode(trailing), after);
+  } else {
+    const prev = after ? after.previousSibling : block.lastChild;
+    if (isLineSpace(prev)) {
+      ref = prev; // the closing tag's indent stays after the new paragraph
+    }
+  }
+  block.insertBefore(para, ref);
   if (!leadHasContent && tailHasContent) {
     // Enter at the start of the line leaves an empty paragraph above it.
     const empty = doc.createElement("p");
@@ -700,8 +802,5 @@ export function paragraphInWrapper(root, range) {
     breakBlockLines(root, empty);
   }
   breakBlockLines(root, para);
-  const caret = doc.createRange();
-  caret.setStart(para, 0);
-  caret.collapse(true);
-  return caret;
+  return caretAt(doc, para);
 }
