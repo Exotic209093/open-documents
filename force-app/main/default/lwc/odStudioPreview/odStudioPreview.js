@@ -1,6 +1,7 @@
 import { LightningElement, api } from "lwc";
 import previewDraft from "@salesforce/apex/ODTemplateController.previewDraft";
 import searchRecords from "@salesforce/apex/ODTemplateController.searchRecords";
+import userId from "@salesforce/user/Id";
 import { loadEngine, renderPngPages, renderPdf, engineInfo } from "c/odDocify";
 import { formatBytes, formatMs, now, reduceError } from "c/odUtils";
 
@@ -12,6 +13,29 @@ export const FIRST_PREVIEW_PAGES = 2;
 /** Longest wait for an idle moment before the remaining pages are drawn anyway. */
 export const REST_IDLE_TIMEOUT_MS = 1000;
 
+const RECORD_KEY_PREFIX = "od.previewRecord.";
+
+/** localStorage key for the user's last preview record of an object. */
+export function rememberedRecordKey(objectApiName) {
+  return `${RECORD_KEY_PREFIX}${userId}.${objectApiName}`;
+}
+
+function readRememberedRecord(objectApiName) {
+  try {
+    return window.localStorage.getItem(rememberedRecordKey(objectApiName));
+  } catch {
+    return null;
+  }
+}
+
+function rememberRecord(objectApiName, recordId) {
+  try {
+    window.localStorage.setItem(rememberedRecordKey(objectApiName), recordId);
+  } catch {
+    // Storage is unavailable (private window, blocked site data): nothing to remember.
+  }
+}
+
 /**
  * Live preview for Template Studio: merges the draft against a chosen record in Apex,
  * draws the first pages with the in-browser engine, then the rest when the browser is idle or
@@ -20,8 +44,13 @@ export const REST_IDLE_TIMEOUT_MS = 1000;
 export default class OdStudioPreview extends LightningElement {
   records = [];
   recordId;
+  recordName = "";
   loadingRecords = false;
   recordsError;
+  searchTerm = "";
+  editing = false;
+  listOpen = false;
+  activeIndex = -1;
 
   status = "idle";
   pages = [];
@@ -45,6 +74,8 @@ export default class OdStudioPreview extends LightningElement {
   _searchTimer;
   _seq = 0;
   _recordSeq = 0;
+  _recordsTerm = "";
+  _scrolledId;
   _lastMerge;
   _rest;
 
@@ -58,7 +89,9 @@ export default class OdStudioPreview extends LightningElement {
     }
     this._rootObject = value;
     this.recordId = null;
+    this.recordName = "";
     this.records = [];
+    this.closeList();
     this.clearOutput();
     if (this._connected) {
       this.loadRecords("");
@@ -155,30 +188,48 @@ export default class OdStudioPreview extends LightningElement {
 
   // ---------- records ----------
 
+  /**
+   * Searches records by name. With nothing chosen yet (and nothing typed) it picks the
+   * user's remembered record for the object, looked up by Id when the list lacks it,
+   * otherwise the first result.
+   */
   async loadRecords(term) {
-    if (!this._rootObject) {
+    const objectApiName = this._rootObject;
+    if (!objectApiName) {
       return;
     }
+    const text = (term || "").trim();
     const seq = ++this._recordSeq;
     this.loadingRecords = true;
     this.recordsError = null;
     try {
-      const rows =
-        (await searchRecords({
-          objectApiName: this._rootObject,
-          term: term || ""
-        })) || [];
+      let rows = (await searchRecords({ objectApiName, term: text })) || [];
+      let pick;
+      if (!this.recordId && !text) {
+        const remembered = readRememberedRecord(objectApiName);
+        pick = remembered && rows.find((r) => r.id === remembered);
+        if (remembered && !pick) {
+          const found =
+            (await searchRecords({ objectApiName, term: remembered })) || [];
+          pick = found.find((r) => r.id === remembered);
+          if (pick) {
+            rows = [pick, ...rows];
+          }
+        }
+        pick = pick || rows[0];
+      }
       if (seq !== this._recordSeq) {
         return;
       }
-      const selected = this.records.find((r) => r.id === this.recordId);
-      this.records =
-        selected && !rows.some((r) => r.id === selected.id)
-          ? [selected, ...rows]
-          : rows;
-      if (!this.recordId && rows.length) {
-        this.recordId = rows[0].id;
-        this.run();
+      // Keep the chosen record in the full list so reopening it shows the tick.
+      if (!text && this.recordId && !rows.some((r) => r.id === this.recordId)) {
+        rows = [{ id: this.recordId, name: this.recordName }, ...rows];
+      }
+      this.records = rows;
+      this._recordsTerm = text;
+      this.activeIndex = -1;
+      if (pick && !this.recordId) {
+        this.chooseRecord(pick, false);
       }
     } catch (error) {
       if (seq === this._recordSeq) {
@@ -191,19 +242,137 @@ export default class OdStudioPreview extends LightningElement {
     }
   }
 
-  handleRecordSearch(event) {
-    const term = event.target.value;
+  chooseRecord(record, remember) {
+    this.recordId = record.id;
+    this.recordName = record.name || record.id;
+    this.closeList();
+    if (remember) {
+      rememberRecord(this._rootObject, record.id);
+    }
+    this.run();
+  }
+
+  openList() {
+    this.listOpen = true;
+    const selected = this.records.findIndex((r) => r.id === this.recordId);
+    this.activeIndex = selected;
+    if (!this.editing && this._recordsTerm) {
+      this.loadRecords("");
+    }
+  }
+
+  /** Closes the list and shows the chosen record's name again. */
+  closeList() {
+    clearTimeout(this._searchTimer);
+    this._searchTimer = null;
+    this.listOpen = false;
+    this.editing = false;
+    this.searchTerm = "";
+    this.activeIndex = -1;
+  }
+
+  handleRecordInput(event) {
+    this.searchTerm = event.target.value;
+    this.editing = true;
+    this.listOpen = true;
+    this.activeIndex = -1;
+    const term = this.searchTerm;
     clearTimeout(this._searchTimer);
     // eslint-disable-next-line @lwc/lwc/no-async-operation
-    this._searchTimer = setTimeout(
-      () => this.loadRecords(term),
-      SEARCH_DEBOUNCE_MS
+    this._searchTimer = setTimeout(() => {
+      this._searchTimer = null;
+      this.loadRecords(term);
+    }, SEARCH_DEBOUNCE_MS);
+  }
+
+  /** True while the shown list is not yet the result for what is typed. */
+  get listStale() {
+    const term = this.editing ? this.searchTerm.trim() : "";
+    return (
+      !!this._searchTimer || this.loadingRecords || this._recordsTerm !== term
     );
   }
 
-  handleRecordChange(event) {
-    this.recordId = event.detail.value;
-    this.run();
+  handleRecordClick() {
+    if (!this.listOpen) {
+      this.openList();
+    }
+  }
+
+  handleRecordBlur() {
+    this.closeList();
+  }
+
+  handleRecordKeyDown(event) {
+    const count = this.records.length;
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        if (!this.listOpen) {
+          this.openList();
+        } else if (count) {
+          this.activeIndex = Math.min(this.activeIndex + 1, count - 1);
+        }
+        break;
+      case "ArrowUp":
+        event.preventDefault();
+        if (!this.listOpen) {
+          this.openList();
+        } else if (count) {
+          this.activeIndex = Math.max(this.activeIndex - 1, 0);
+        }
+        break;
+      case "Enter": {
+        if (!this.listOpen || event.ctrlKey || event.metaKey) {
+          return;
+        }
+        event.preventDefault();
+        if (this.listStale) {
+          // The results for the typed text have not arrived: choose nothing yet.
+          break;
+        }
+        const index =
+          this.activeIndex >= 0 ? this.activeIndex : this.editing ? 0 : -1;
+        if (this.records[index]) {
+          this.chooseRecord(this.records[index], true);
+        }
+        break;
+      }
+      case "Escape":
+        if (this.listOpen || this.editing) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.closeList();
+        }
+        break;
+      default:
+    }
+  }
+
+  // Keeps focus in the input while an option is clicked.
+  handleListMouseDown(event) {
+    event.preventDefault();
+  }
+
+  handleOptionClick(event) {
+    const id = event.currentTarget.dataset.id;
+    const record = this.records.find((r) => r.id === id);
+    if (record) {
+      this.chooseRecord(record, true);
+    }
+  }
+
+  renderedCallback() {
+    const record = this.records[this.activeIndex];
+    if (!record || this._scrolledId === record.id) {
+      this._scrolledId = record ? record.id : null;
+      return;
+    }
+    this._scrolledId = record.id;
+    const option = this.template.querySelector(`[data-id="${record.id}"]`);
+    if (option && option.scrollIntoView) {
+      option.scrollIntoView({ block: "nearest" });
+    }
   }
 
   // ---------- preview ----------
@@ -415,7 +584,48 @@ export default class OdStudioPreview extends LightningElement {
   // ---------- view ----------
 
   get recordOptions() {
-    return this.records.map((r) => ({ label: r.name || r.id, value: r.id }));
+    return this.records.map((r, index) => {
+      const selected = r.id === this.recordId;
+      const active = index === this.activeIndex;
+      return {
+        id: r.id,
+        optionId: `record-option-${index}`,
+        label: r.name || r.id,
+        selected,
+        ariaSelected: selected ? "true" : "false",
+        className: `slds-media slds-listbox__option slds-listbox__option_plain slds-media_small${active ? " slds-has-focus" : ""}${selected ? " slds-is-selected" : ""}`
+      };
+    });
+  }
+
+  get inputValue() {
+    return this.editing ? this.searchTerm : this.recordName;
+  }
+
+  get showList() {
+    return this.listOpen && this.records.length > 0;
+  }
+
+  get ariaExpanded() {
+    return this.showList ? "true" : "false";
+  }
+
+  get comboboxClass() {
+    return `slds-combobox slds-dropdown-trigger slds-dropdown-trigger_click${this.showList ? " slds-is-open" : ""}`;
+  }
+
+  get activeOptionId() {
+    return this.showList && this.activeIndex >= 0
+      ? `record-option-${this.activeIndex}`
+      : null;
+  }
+
+  get resultsStatus() {
+    if (!this.listOpen || this.loadingRecords) {
+      return "";
+    }
+    const n = this.records.length;
+    return `${n} record${n === 1 ? "" : "s"} found`;
   }
 
   get noRecords() {
@@ -423,7 +633,8 @@ export default class OdStudioPreview extends LightningElement {
       !!this._rootObject &&
       !this.loadingRecords &&
       !this.recordsError &&
-      this.records.length === 0
+      this.records.length === 0 &&
+      (this.editing || !this.recordId)
     );
   }
 

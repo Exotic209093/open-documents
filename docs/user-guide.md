@@ -47,7 +47,7 @@ Template authors work in **Template Studio** (the Open Documents app, **Template
 
 1. Press **New**. Give it a **Name**, choose the **Object** it is built from (the "root object": Opportunity, Account, a custom object), a **Page size** (A4, Letter, Legal) and an **Orientation**.
 2. Edit the content (below). The preview refreshes as you type. Press **Refresh preview** or Ctrl+Enter to force it.
-3. Pick a **Preview record** above the preview (search by name) so you see real data.
+3. Pick a **Preview record** above the preview so you see real data: type to search by name, or open the list with the Down arrow. Studio remembers your choice for each object and uses it for that object's other templates.
 4. Press **Publish**. Publishing checks the template, makes it the active version and archives the previous one. Until you publish, users keep generating with the last published version. Edits are saved as a **Draft**.
 
 If the template has a mistake (an unknown helper, a missing `{{/each}}`), Publish stops and shows the line and column.

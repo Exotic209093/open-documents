@@ -1420,6 +1420,7 @@ public with sharing class ODTemplateController {
   /**
    * Up to 20 records of the object whose name matches `term` (most recently changed first).
    * An encrypted name field (Shield Platform Encryption) is searched with SOSL and sorted in Apex.
+   * A `term` that is a record Id of the object returns that record, if the user can read it.
    */
   @AuraEnabled(cacheable=true)
   public static List<RecordOption> searchRecords(
@@ -1431,9 +1432,11 @@ public with sharing class ODTemplateController {
       ODQueryPlanner.ObjectInfo info = ODQueryPlanner.info(objectName);
       String nameField = nameFieldOf(info);
       Boolean sorted = info.field('LastModifiedDate') != null;
+      Id recordId = recordIdOf(term, info);
       List<SObject> rows;
       if (
         String.isNotBlank(term) &&
+        recordId == null &&
         ODRecordSearch.isEncrypted(info.field(nameField))
       ) {
         List<String> fields = new List<String>{ 'Id', nameField };
@@ -1453,7 +1456,10 @@ public with sharing class ODTemplateController {
       } else {
         String soql = 'SELECT Id, ' + nameField + ' FROM ' + info.name;
         Map<String, Object> binds = new Map<String, Object>();
-        if (String.isNotBlank(term)) {
+        if (recordId != null) {
+          soql += ' WHERE Id = :recordId';
+          binds.put('recordId', recordId);
+        } else if (String.isNotBlank(term)) {
           soql += ' WHERE ' + nameField + ' LIKE :term';
           binds.put('term', '%' + term.trim() + '%');
         }
@@ -1601,6 +1607,23 @@ public with sharing class ODTemplateController {
       );
     }
     return info.name;
+  }
+
+  /** `term` as an Id when it is a record Id of the object, otherwise null. */
+  private static Id recordIdOf(String term, ODQueryPlanner.ObjectInfo info) {
+    String t = term == null ? '' : term.trim();
+    if (t.length() != 15 && t.length() != 18) {
+      return null;
+    }
+    try {
+      Id candidate = Id.valueOf(t);
+      return candidate.getSObjectType() == info.describe.getSObjectType()
+        ? candidate
+        : null;
+    } catch (Exception e) {
+      // Not an Id, or a key prefix no object uses: search it as a name.
+      return null;
+    }
   }
 
   private static String nameFieldOf(ODQueryPlanner.ObjectInfo info) {

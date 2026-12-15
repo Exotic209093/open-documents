@@ -669,6 +669,31 @@ private class ODTemplateControllerTest {
       );
       Assert.areEqual(1, cases.size());
       Assert.isNotNull(cases[0].name, 'uses the CaseNumber name field');
+      List<ODTemplateController.RecordOption> byId = ODTemplateController.searchRecords(
+        'Account',
+        String.valueOf(accs[1].Id)
+      );
+      Assert.areEqual(1, byId.size(), 'a record Id finds that record');
+      Assert.areEqual('Beta Two', byId[0].name);
+      Assert.areEqual(
+        1,
+        ODTemplateController.searchRecords(
+            'Account',
+            String.valueOf(accs[1].Id).left(15)
+          )
+          .size(),
+        'a 15-character Id works too'
+      );
+      Assert.areEqual(
+        0,
+        ODTemplateController.searchRecords('Account', cases[0].id).size(),
+        'an Id of another object is searched as a name'
+      );
+      Assert.areEqual(
+        0,
+        ODTemplateController.searchRecords('Account', 'zzzzzzzzzzzzzzz').size(),
+        'a 15-character name that is not an Id is searched as a name'
+      );
       expectError('does not exist', 'searchMissing');
 
       List<ODTemplateController.ObjectOption> objs = ODTemplateController.listObjects();
