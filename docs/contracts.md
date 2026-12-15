@@ -616,17 +616,34 @@ Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 
 ### Word templates
 
-Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. Nothing below exists in the package yet.
+Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. Only `ODDocxPackage` exists so far; the rest is planned.
 
 - `Document_Template__c.Template_Type__c`: picklist `HTML` (default) or `Word`, set when the template is created and never changed. Existing templates are `HTML`. A Word template's source of truth is the `.docx` file on its version (`Document_Template_Version__c.Source_Docx_Id__c`); its `Query_Tree__c` is filled from the file's tags at publish, as for HTML.
 - Apex classes:
 
 | Class              | Job                                                                                                                                                                                                                                                                 |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ODDocxPackage`    | Opens a `.docx` with `Compression.ZipReader`, lists and reads its text parts, refuses unsafe packages (macros, external relationships, parts too large), and writes it back with `Compression.ZipWriter`, copying unchanged parts                                   |
+| `ODDocxPackage`    | Opens a `.docx` with `Compression.ZipReader`, lists and reads its text parts, and writes it back with `Compression.ZipWriter`, copying unchanged parts (shipped, see below). Planned: refuse unsafe packages (macros, external relationships, parts too large)      |
 | `ODDocxNormalizer` | Joins tags that Word split across runs, moves block tags that stand alone in a paragraph out of it, and moves a row's opening and closing block tags outside `<w:tr>` so the row repeats. Scans with `indexOf`; regular expressions only on one paragraph at a time |
 | `ODDocxMerge`      | Normalises the document, header and footer parts, compiles them with `ODTemplateCompiler`, plans and resolves the data as for HTML templates, fills them with `ODMergeEngine` and returns the filled `.docx`                                                        |
 | `ODDocxLint`       | Validation in Word terms: each problem is reported with the tag and the text around it (`tag`, `state`, `near`), not an XML line and column                                                                                                                         |
+
+- `ODDocxPackage` (public, `with sharing`) opens a `.docx` and writes it back:
+
+```apex
+public static ODDocxPackage open(Blob docx);
+// Throws ODException ERR_NOT_ZIP ("The file is not a Word document (.docx): it could not be opened as a zip package.")
+// for bytes that are not a zip (also empty or null), and ERR_NO_DOCUMENT ("The file is not a Word document (.docx):
+// it has no word/document.xml part.") for a zip without word/document.xml.
+public List<String> partNames(); // word/document.xml, then word/header*.xml and word/footer*.xml by name
+public Boolean hasPart(String name);
+public String readText(String name);           // UTF-8; null when there is no such part
+public void putText(String name, String xml);  // replaces or adds a part
+public void putBinary(String name, Blob data); // replaces or adds a part, e.g. word/media/od1.png
+public Blob toBlob();
+// Put parts are compressed again; every other entry is copied unchanged with ZipWriter.addEntry(ZipEntry),
+// in the original order, so parts such as styles.xml never become Apex strings. Added parts come last.
+```
 
 - Error code `PDF_NEEDS_RENDERER` (`ODGenerationService.ERR_PDF_NEEDS_RENDERER`), step `resolveTemplates`: a PDF was requested from a Word template with no user present and no hosted renderer, so no Docify conversion is available. The caller should ask for Word output or set up the hosted renderer. The request fails; it never returns a Word file instead. Word output from a Word template needs no renderer and works in every context.
 - PDF from a Word template is the filled `.docx` converted by Docify: `odDocify` in the browser, the hosted renderer otherwise. The native renderer is never used for a Word template.
