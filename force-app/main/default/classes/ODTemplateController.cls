@@ -492,6 +492,111 @@ public with sharing class ODTemplateController {
     }
   }
 
+  /**
+   * Copies a template: its settings (the copy is inactive and unlocked) and one Draft version
+   * from the source's draft, otherwise its live version, otherwise its latest version. A source
+   * with no versions gives a copy with none. Runs in user mode. Returns the new template Id.
+   */
+  @AuraEnabled
+  public static Id duplicateTemplate(Id templateId, String name) {
+    Savepoint sp = Database.setSavepoint();
+    try {
+      List<Document_Template__c> ts = [
+        SELECT
+          Name,
+          Root_Object__c,
+          Description__c,
+          Page_Size__c,
+          Orientation__c,
+          Margin_mm__c,
+          File_Name_Pattern__c,
+          Preferred_Renderer__c,
+          Output_Format__c,
+          Email_Subject__c,
+          Email_Body__c,
+          Email_From_Address__c,
+          Required_Permission__c,
+          Active_Version__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (ts.isEmpty()) {
+        throw new ODException(
+          'Template not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template__c s = ts[0];
+      String copyName = String.isBlank(name)
+        ? 'Copy of ' + s.Name
+        : name.trim();
+      Document_Template__c t = new Document_Template__c(
+        Name = copyName.left(80),
+        Root_Object__c = s.Root_Object__c,
+        Description__c = s.Description__c,
+        Page_Size__c = s.Page_Size__c,
+        Orientation__c = s.Orientation__c,
+        Margin_mm__c = s.Margin_mm__c,
+        File_Name_Pattern__c = s.File_Name_Pattern__c,
+        Preferred_Renderer__c = s.Preferred_Renderer__c,
+        Output_Format__c = s.Output_Format__c,
+        Email_Subject__c = s.Email_Subject__c,
+        Email_Body__c = s.Email_Body__c,
+        Email_From_Address__c = s.Email_From_Address__c,
+        Required_Permission__c = s.Required_Permission__c,
+        Active__c = false,
+        Locked__c = false
+      );
+      Database.insert(t, AccessLevel.USER_MODE);
+      // Pick the version without loading every body (up to 128 KB each), then load one.
+      Id draftId;
+      Id liveId;
+      Id latestId;
+      for (Document_Template_Version__c v : [
+        SELECT Id, Status__c
+        FROM Document_Template_Version__c
+        WHERE Template__c = :templateId
+        WITH USER_MODE
+        ORDER BY Version_Number__c DESC
+        LIMIT 500
+      ]) {
+        latestId = latestId == null ? v.Id : latestId;
+        if (v.Status__c == 'Draft' && draftId == null) {
+          draftId = v.Id;
+        }
+        if (v.Id == s.Active_Version__c) {
+          liveId = v.Id;
+        }
+      }
+      Id sourceVersionId = draftId != null
+        ? draftId
+        : (liveId != null ? liveId : latestId);
+      if (sourceVersionId != null) {
+        Document_Template_Version__c sv = [
+          SELECT Body_Html__c, Css__c
+          FROM Document_Template_Version__c
+          WHERE Id = :sourceVersionId
+          WITH USER_MODE
+        ];
+        Database.insert(
+          new Document_Template_Version__c(
+            Template__c = t.Id,
+            Version_Number__c = 1,
+            Status__c = 'Draft',
+            Body_Html__c = sv.Body_Html__c,
+            Css__c = sv.Css__c
+          ),
+          AccessLevel.USER_MODE
+        );
+      }
+      return t.Id;
+    } catch (Exception e) {
+      Database.rollback(sp);
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
   /** Saves the draft without a concurrency check. For Apex callers; returns the Draft version Id. */
   public static Id saveDraft(Id templateId, String bodyHtml, String css) {
     return saveDraft(templateId, bodyHtml, css, null).id;

@@ -207,6 +207,38 @@ private class ODTemplateAccessTest {
   }
 
   @IsTest
+  static void duplicatingALockedTemplateGivesAnUnlockedCopy() {
+    User author = authorWithoutLockPermission();
+    Document_Template__c locked;
+    System.runAs(ODTestFactory.adminUser()) {
+      locked = lockedTemplate('Branded Quote');
+    }
+    Id copyId;
+    System.runAs(author) {
+      copyId = ODTemplateController.duplicateTemplate(locked.Id, null);
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        copyId
+      );
+      Assert.areEqual('Copy of Branded Quote', d.template.name);
+      Assert.isFalse(d.template.locked, 'the copy is not locked');
+      Assert.isTrue(d.template.canEdit, 'the author can edit the copy');
+      Assert.isFalse(d.template.active);
+      Assert.areEqual(BODY, d.draft.bodyHtml);
+      // The copy is the author's to change.
+      ODTemplateController.saveDraft(copyId, '<p>mine</p>', null);
+    }
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c source = [
+        SELECT Locked__c, Active__c
+        FROM Document_Template__c
+        WHERE Id = :locked.Id
+      ];
+      Assert.isTrue(source.Locked__c, 'the source stays locked');
+      Assert.isTrue(source.Active__c);
+    }
+  }
+
+  @IsTest
   static void lockedTemplateAllowedWithPermission() {
     System.runAs(ODTestFactory.adminUser()) {
       Assert.isTrue(ODTemplateAccess.canManageLocked());
