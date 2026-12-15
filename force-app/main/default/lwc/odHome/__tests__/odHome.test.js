@@ -1,11 +1,15 @@
 import { createElement } from "lwc";
 import OdHome from "c/odHome";
+import { CurrentPageReference } from "lightning/navigation";
 import getMetrics from "@salesforce/apex/ODGenerateController.getMetrics";
 import getStatus from "@salesforce/apex/ODSetupController.getStatus";
 import { loadEngine, engineInfo } from "c/odDocify";
 
 const mockNavigate = jest.fn();
 jest.mock("lightning/navigation", () => {
+  const {
+    createTestWireAdapter
+  } = require("@salesforce/wire-service-jest-util");
   const Navigate = Symbol("Navigate");
   const GenerateUrl = Symbol("GenerateUrl");
   const NavigationMixin = (Base) =>
@@ -19,7 +23,10 @@ jest.mock("lightning/navigation", () => {
     };
   NavigationMixin.Navigate = Navigate;
   NavigationMixin.GenerateUrl = GenerateUrl;
-  return { NavigationMixin };
+  return {
+    NavigationMixin,
+    CurrentPageReference: createTestWireAdapter(jest.fn())
+  };
 });
 jest.mock(
   "c/odDocify",
@@ -131,6 +138,14 @@ const $$ = (el, sel) => el.shadowRoot.querySelectorAll(sel);
 const wizard = (el) => $(el, "c-od-setup-wizard");
 const inWizard = (el, sel) => wizard(el).shadowRoot.querySelector(sel);
 const inWizardAll = (el, sel) => wizard(el).shadowRoot.querySelectorAll(sel);
+const settings = (el) => $(el, "c-od-settings");
+const inSettings = (el, sel) => settings(el).shadowRoot.querySelector(sel);
+
+const HOME_PAGE = {
+  type: "standard__navItemPage",
+  attributes: { apiName: "OD_Home" }
+};
+const at = (state) => ({ ...HOME_PAGE, state: state || {} });
 
 describe("c-od-home", () => {
   beforeEach(() => {
@@ -202,7 +217,145 @@ describe("c-od-home", () => {
     );
     await flush();
     expect(getMetrics).toHaveBeenCalledTimes(2);
-    expect(getStatus).toHaveBeenCalledTimes(2);
+    // Once more for the setup card (the Settings tab loads its own copy once).
+    expect(getStatus).toHaveBeenCalledTimes(3);
+  });
+
+  describe("tabs", () => {
+    const tabset = (el) => $(el, "lightning-tabset.od-tabs");
+
+    it("opens Overview by default, with Settings as the second tab", async () => {
+      const el = mount();
+      CurrentPageReference.emit(at());
+      await flush();
+      expect(tabset(el).activeTabValue).toBe("overview");
+      expect(
+        Array.from($$(el, "lightning-tab")).map((t) => `${t.value}:${t.label}`)
+      ).toEqual(["overview:Overview", "settings:Settings"]);
+      // The setup card and usage are on Overview.
+      expect($(el, ".od-tab-overview c-od-setup-wizard")).not.toBeNull();
+      expect($(el, ".od-tab-overview lightning-card.od-usage")).not.toBeNull();
+      expect($(el, ".od-tab-settings c-od-settings")).not.toBeNull();
+      expect(settings(el).section).toBe("branding");
+    });
+
+    it("opens a settings section from c__tab and c__section", async () => {
+      const el = mount();
+      CurrentPageReference.emit(
+        at({ c__tab: "settings", c__section: "email" })
+      );
+      await flush();
+      expect(tabset(el).activeTabValue).toBe("settings");
+      expect(settings(el).section).toBe("email");
+      expect(inSettings(el, ".od-settings-section").dataset.section).toBe(
+        "email"
+      );
+      expect(inSettings(el, "lightning-input.od-email-from")).not.toBeNull();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it("opens Settings for a section alone and ignores unknown values", async () => {
+      const el = mount();
+      CurrentPageReference.emit(at({ c__section: "log" }));
+      await flush();
+      expect(tabset(el).activeTabValue).toBe("settings");
+      expect(settings(el).section).toBe("log");
+
+      CurrentPageReference.emit(at({ c__tab: "nope", c__section: "nope" }));
+      await flush();
+      expect(tabset(el).activeTabValue).toBe("overview");
+      expect(settings(el).section).toBe("log");
+    });
+
+    it("keeps the tab and section in the page state", async () => {
+      const el = mount();
+      CurrentPageReference.emit(at({ c__other: "1" }));
+      await flush();
+
+      // The tabset reports the tab already open; nothing changes.
+      $(el, "lightning-tab.od-tab-overview").dispatchEvent(
+        new CustomEvent("active")
+      );
+      expect(mockNavigate).not.toHaveBeenCalled();
+
+      $(el, "lightning-tab.od-tab-settings").dispatchEvent(
+        new CustomEvent("active")
+      );
+      expect(mockNavigate).toHaveBeenLastCalledWith(
+        at({ c__other: "1", c__tab: "settings", c__section: "branding" }),
+        true
+      );
+
+      settings(el).dispatchEvent(
+        new CustomEvent("sectionchange", { detail: { section: "rendering" } })
+      );
+      expect(mockNavigate).toHaveBeenLastCalledWith(
+        at({ c__other: "1", c__tab: "settings", c__section: "rendering" }),
+        true
+      );
+
+      $(el, "lightning-tab.od-tab-overview").dispatchEvent(
+        new CustomEvent("active")
+      );
+      expect(mockNavigate).toHaveBeenLastCalledWith(
+        at({ c__other: "1" }),
+        true
+      );
+    });
+
+    it("opens a setting chosen in the setup card on the Settings tab", async () => {
+      getStatus.mockResolvedValue({
+        ...DONE_STATUS,
+        hasGenerated: false
+      });
+      const el = mount();
+      CurrentPageReference.emit(at());
+      await flush();
+      inWizard(el, "lightning-vertical-navigation").dispatchEvent(
+        new CustomEvent("select", { detail: { name: "email" } })
+      );
+      await flush();
+      expect(tabset(el).activeTabValue).toBe("settings");
+      expect(settings(el).section).toBe("email");
+      // A new history entry, so Back returns to the setup card.
+      expect(mockNavigate).toHaveBeenLastCalledWith(
+        at({ c__tab: "settings", c__section: "email" }),
+        false
+      );
+    });
+
+    it("reaches every setting in two clicks once setup is complete", async () => {
+      const el = mount();
+      CurrentPageReference.emit(at());
+      await flush();
+      // Setup is folded to one line, so its steps are hidden.
+      expect(inWizard(el, "lightning-vertical-navigation")).toBeNull();
+      // Click 1: the Settings tab. Click 2: a section.
+      $(el, "lightning-tab.od-tab-settings").dispatchEvent(
+        new CustomEvent("active")
+      );
+      await flush();
+      for (const name of ["branding", "rendering", "email", "log"]) {
+        inSettings(el, "lightning-vertical-navigation").dispatchEvent(
+          new CustomEvent("select", { detail: { name } })
+        );
+        // eslint-disable-next-line no-await-in-loop
+        await flush();
+        expect(inSettings(el, ".od-settings-section").dataset.section).toBe(
+          name
+        );
+      }
+    });
+
+    it("checks setup again after a setting is saved", async () => {
+      const el = mount();
+      CurrentPageReference.emit(at());
+      await flush();
+      const calls = getStatus.mock.calls.length;
+      settings(el).dispatchEvent(new CustomEvent("saved"));
+      await flush();
+      expect(getStatus).toHaveBeenCalledTimes(calls + 1);
+    });
   });
 
   it("shows usage metrics, breakdowns and the slowest documents", async () => {

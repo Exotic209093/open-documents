@@ -70,22 +70,25 @@ Template Studio is not filtered: authors still see and edit restricted templates
 
 ## Setup wizard
 
-Open the **Open Documents** app and look at the **Home** page. The **Set up Open Documents** card at the top is the only setup checklist, and it covers the one-time settings, so you do not need to edit metadata by hand. Below it, **Usage** shows numbers for the last 30 days (documents, average, median, p95 time).
+Open the **Open Documents** app and look at the **Home** page. It has two tabs. **Overview** starts with the **Set up Open Documents** card, the only setup checklist, so you do not need to edit metadata by hand. Below it, **Usage** shows numbers for the last 30 days (documents, average, median, p95 time). **Settings** holds the settings you come back to: Branding, Rendering, Email and Generation log.
 
 The card's header shows whether the render engine loaded in this browser and how many **Required steps** are left. Once they are done it folds to one line, **Setup complete**, with a **Review** button that opens the steps again. The required steps are:
 
 - **Permissions.** Search users and assign **Open Documents Admin** or **Open Documents User**. You need the Manage Users or Assign Permission Sets permission to do this.
 - **Templates.** Install the sample templates, or create your own in Template Studio.
 - **Generate action.** Links to each object's page layouts. Salesforce code can't check layouts, so this step shows **Check by hand** and is not counted (see [Add the Generate Document action to your layouts](#add-the-generate-document-action-to-your-layouts)).
-- **Generation log.** How many days to keep Document Generation records, when to mark unfinished generations failed, and a **Schedule daily** button for the maintenance job (see [Data retention and privacy](#data-retention-and-privacy)).
+- **Generation log.** A **Schedule daily** button for the maintenance job, and a link to the retention settings on the Settings tab (see [Data retention and privacy](#data-retention-and-privacy)).
 - **First document.** Done once a document has been generated and saved in the org.
 - **Render engine.** Appears only when the in-browser engine fails to load, with the reason. Until it loads, documents use the basic server renderer.
 
-The **Settings** group is optional. Each shows **Default** or **Customised**, and the defaults are fine for most orgs:
+The card's **Settings** group lists the optional settings as **Default** or **Customised**; choosing one opens it on the **Settings** tab. The defaults are fine for most orgs. The Settings tab has one section each, reachable whether or not setup is complete:
 
 - **Branding.** Overrides for company name, logo URL and primary colour (see Branding below). Without them, templates use your org's Lightning theme.
 - **Rendering.** Turn on the hosted renderer, enter the Named Credential API name, and press **Test connection** (see below). The same step has **Publish an event when a document finishes** (on by default; see Generation events).
 - **Email.** It tells you whether your org can send email, and sets the default From address, the allowed recipient domains, whether automation may send email, and activity logging (see Email deliverability).
+- **Generation log.** How many days to keep Document Generation records, and when to mark unfinished generations failed.
+
+To link straight to a section, add `c__tab=settings&c__section=` and `branding`, `rendering`, `email` or `log` to the Home URL, for example `/lightning/n/OD_Home?c__tab=settings&c__section=email`.
 
 Settings are saved to the `Document_Settings.Default` custom metadata record through a metadata deployment, so they take a few seconds to apply. The page shows when the save succeeded or failed.
 
@@ -200,7 +203,7 @@ A template looks the same from a button and from a Flow only when both use the s
 
 The hosted renderer is optional and off by default. It receives the merged HTML (and any images already inlined in it) over HTTPS, renders it in memory and returns the file. It stores nothing.
 
-Follow [hosted.md](hosted.md): run the container, create the External Credential and Named Credential, then in Document Settings turn on **Hosted Renderer** and enter the Named Credential API name. Press **Test connection** in the setup wizard to call the service's health endpoint.
+Follow [hosted.md](hosted.md): run the container, create the External Credential and Named Credential, then in Document Settings turn on **Hosted Renderer** and enter the Named Credential API name. Press **Test connection** in Home, **Settings**, **Rendering** to call the service's health endpoint.
 
 ## Email deliverability
 
@@ -217,7 +220,7 @@ Open Documents sends one email per request with the file attached, and logs the 
 Without a From address, an email comes from the user who sends it. For automation that is whoever started the Flow, batch or agent session, which is rarely what customers should see. To send quotes and statements from a shared address such as billing@ or sales@:
 
 1. Setup, **Organization-Wide Addresses**. Add the address, choose which profiles may use it (or allow all profiles), and click the link in the verification email Salesforce sends to it.
-2. Enter the address as the default **From address** in the setup wizard's **Email** step, or per template in Template Studio, **Settings**, **Email from**. A template's address wins over the default.
+2. Enter the address as the default **From address** in Home, **Settings**, **Email**, or per template in Template Studio, **Settings**, **Email from**. A template's address wins over the default.
 3. In Template Studio, press **Send test email**. It sends a short message to you from the address in the form, so you can check it before saving.
 
 If the address is not an Org-Wide Email Address, is not verified yet, or the sender's profile may not use it, the email still goes out, from the sender, and the result message says why (for example `The org-wide address "billing@example.com" is not verified yet, so the email was sent from your own address.`). The email panel shows the From address before a user sends, or `From: you (...)` with the reason when the configured address can't be used.
@@ -399,7 +402,7 @@ The event is published after the generation is committed. Queued generations pub
 4. Add the action you need: **Send Email**, **Post to Chatter** on `{!$Record.Record_Id__c}`, or a DocuSign or Adobe Sign action with `{!$Record.Content_Document_Id__c}`.
 5. Save and activate.
 
-Platform-event-triggered flows run as the Automated Process user. To stop publishing (for example to save platform event allocations), clear **Publish an event when a document finishes** in the setup wizard's rendering step, or `Publish_Events__c` on the Default Document Settings record.
+Platform-event-triggered flows run as the Automated Process user. To stop publishing (for example to save platform event allocations), clear **Publish an event when a document finishes** in Home, **Settings**, **Rendering**, or `Publish_Events__c` on the Default Document Settings record.
 
 ## Limits
 
@@ -519,7 +522,7 @@ What Open Documents stores:
 
 Document Generation records are private: users see their own, and Open Documents Admin sees all of them. The stored request is cleared as soon as a generation succeeds.
 
-**Retention.** Set **Keep generations for (days)** in the setup wizard's **Generation log** step (`Generation_Retention_Days__c` in Document Settings), then press **Schedule daily**. The maintenance job (`ODMaintenanceJob`) then runs every day at 02:00 as you, and:
+**Retention.** Set **Keep generations for (days)** in Home, **Settings**, **Generation log** (`Generation_Retention_Days__c` in Document Settings), then press **Schedule daily** in the setup card's **Generation log** step. The maintenance job (`ODMaintenanceJob`) then runs every day at 02:00 as you, and:
 
 - deletes Document Generation records created more than that many days ago, whatever their status. They go to the Recycle Bin, which Salesforce empties after 15 days;
 - marks generations still **Running** after **Abandoned after (minutes)** (default 60) as Failed, with an error that starts `Abandoned:`. These are in-browser generations whose tab was closed or lost its connection. Queued generations with no background job are marked the same way, and keep their request so you can still retry them.

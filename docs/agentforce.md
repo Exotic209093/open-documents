@@ -75,7 +75,7 @@ The search uses SOQL in user mode: the user only finds records they can see. It 
 
 Every input and output carries an Agentforce-ready description, so the planner can fill them without extra prompting.
 
-An agent that reads text written by outsiders could be talked into emailing a document to the wrong address. Limit recipients to your own domains, or turn off email from automation, in the setup wizard's Email step (see [Safeguards](admin-guide.md#safeguards-allowed-domains-and-email-from-automation)).
+An agent that reads text written by outsiders could be talked into emailing a document to the wrong address. Limit recipients to your own domains, or turn off email from automation, in Home, Settings, Email (see [Safeguards](admin-guide.md#safeguards-allowed-domains-and-email-from-automation)).
 
 ## Deploy the Document Assistant agent
 

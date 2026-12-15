@@ -4,7 +4,7 @@
     <isExposed>true</isExposed>
     <masterLabel>Open Documents Home</masterLabel>
     <description
-  >Getting started checklist, engine health check and usage metrics for Open Documents.</description>
+  >Open Documents home: setup card and usage metrics on Overview, and the Settings tab.</description>
     <targets>
         <target>lightning__AppPage</target>
         <target>lightning__HomePage</target>
