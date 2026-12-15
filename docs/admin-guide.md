@@ -72,7 +72,7 @@ Template Studio is not filtered: authors still see and edit restricted templates
 
 Open the **Open Documents** app and look at the **Home** page. The **Getting started** panel shows four checks: permission set assigned, render engine loads, templates exist, a document generated. It also shows usage numbers for the last 30 days (documents, average, median, p95 time).
 
-The setup wizard on the same page covers the one-time settings, so you do not need to edit metadata by hand. Its **Required steps** are counted in the header, which reads **Setup complete** once they are done:
+The setup wizard on the same page covers the one-time settings, so you do not need to edit metadata by hand. Its **Required steps** are counted in the header, which reads, for example, **2 steps to do, 1 to check by hand** and then **Setup complete, 1 to check by hand** once they are done:
 
 - **Permissions.** Search users and assign **Open Documents Admin** or **Open Documents User**. You need the Manage Users or Assign Permission Sets permission to do this.
 - **Templates.** Install the sample templates, or create your own in Template Studio.

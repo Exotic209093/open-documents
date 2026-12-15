@@ -654,9 +654,19 @@ export default class OdSetupWizard extends LightningElement {
     return this.stepStates.filter((s) => s.state === "todo").length;
   }
 
+  /** Required steps that can't be detected (the Generate action). */
+  get manualCount() {
+    return this.stepStates.filter((s) => s.state === "manual").length;
+  }
+
+  /** "3 steps to do, 1 to check by hand"; the hand-checked step is never counted as done. */
   get progressLabel() {
     const n = this.todoCount;
-    return n ? `${n} step${n === 1 ? "" : "s"} to do` : "Setup complete";
+    const m = this.manualCount;
+    const checked = n
+      ? `${n} step${n === 1 ? "" : "s"} to do`
+      : "Setup complete";
+    return m ? `${checked}, ${m} to check by hand` : checked;
   }
 
   get currentStep() {

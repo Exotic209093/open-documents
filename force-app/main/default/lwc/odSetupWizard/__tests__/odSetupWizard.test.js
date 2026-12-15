@@ -173,7 +173,9 @@ describe("c-od-setup-wizard", () => {
       "Rendering",
       "Email"
     ]);
-    expect($(el, ".od-setup-progress").textContent).toBe("3 steps to do");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "3 steps to do, 1 to check by hand"
+    );
     expect($(el, ".od-setup-step").dataset.step).toBe("permissions");
     expect($(el, ".od-access-summary").textContent).toBe(
       "1 admin and 0 users have Open Documents access."
@@ -183,7 +185,9 @@ describe("c-od-setup-wizard", () => {
   it("reads Setup complete and collapses when the required steps are done", async () => {
     getStatus.mockResolvedValue(DONE_STATUS);
     const el = await mount();
-    expect($(el, ".od-setup-progress").textContent).toBe("Setup complete");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "Setup complete, 1 to check by hand"
+    );
     expect($(el, "lightning-vertical-navigation")).toBeNull();
     click(el, "lightning-button-icon.od-setup-toggle");
     await settle(1);
@@ -202,7 +206,9 @@ describe("c-od-setup-wizard", () => {
     ]);
     await goTo(el, "action");
     expect($(el, ".od-step-state").textContent).toBe("Check by hand");
-    expect($(el, ".od-setup-progress").textContent).toBe("Setup complete");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "Setup complete, 1 to check by hand"
+    );
   });
 
   it("counts one step left in the singular", async () => {
@@ -211,7 +217,9 @@ describe("c-od-setup-wizard", () => {
       maintenance: { scheduled: false, nextRun: null, state: null }
     });
     const el = await mount();
-    expect($(el, ".od-setup-progress").textContent).toBe("1 step to do");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "1 step to do, 1 to check by hand"
+    );
     expect($(el, ".od-setup-step").dataset.step).toBe("maintenance");
   });
 
@@ -232,7 +240,9 @@ describe("c-od-setup-wizard", () => {
       "rendering:custom",
       "email:custom"
     ]);
-    expect($(el, ".od-setup-progress").textContent).toBe("3 steps to do");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "3 steps to do, 1 to check by hand"
+    );
     await goTo(el, "rendering");
     expect($(el, ".od-step-state").textContent).toBe("Customised");
     expect($(el, ".od-setup-step h3").textContent).toBe("Rendering");
