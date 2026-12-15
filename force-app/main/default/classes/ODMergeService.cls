@@ -196,6 +196,7 @@ public with sharing class ODMergeService {
     ODTemplateCompiler.Template fileTpl;
     List<String> warnings = new List<String>();
     String head;
+    Boolean usesBlocks = false;
   }
 
   /**
@@ -275,6 +276,7 @@ public with sharing class ODMergeService {
       srcs[0].plan != null &&
       plainTpls.isEmpty() &&
       htmlTpls.isEmpty() &&
+      !compiled[0].usesBlocks &&
       planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl);
     ODQueryPlanner.Plan plan = storedPlan
       ? srcs[0].plan
@@ -384,6 +386,30 @@ public with sharing class ODMergeService {
         prefix + 'The template has errors. ' + c.body.errors[0].toString()
       );
     }
+    if (!c.body.includes.isEmpty()) {
+      // Content blocks: merge the template with each block's published markup in place. A block
+      // can change after this version was published, so problems are warnings here.
+      ODContentBlocks.Expansion ex = ODContentBlocks.expand(
+        src.bodyHtml,
+        c.body,
+        null
+      );
+      for (ODTemplateCompiler.TemplateError e : ex.errors) {
+        c.warnings.add(prefix + e.toString());
+      }
+      c.body = ODTemplateCompiler.compileCached(
+        hashKey('bk', src.cacheKey, ex.key),
+        ex.body
+      );
+      if (!c.body.isValid()) {
+        throw new ODException(
+          prefix +
+            'The template has errors with its content blocks. ' +
+            c.body.errors[0].toString()
+        );
+      }
+      c.usesBlocks = true;
+    }
     String pattern = String.isBlank(src.fileNamePattern)
       ? DEFAULT_FILE_NAME_PATTERN
       : src.fileNamePattern;
@@ -408,14 +434,19 @@ public with sharing class ODMergeService {
    */
   @TestVisible
   private static String fileNameCacheKey(String versionKey, String pattern) {
+    return hashKey('fn', versionKey, pattern);
+  }
+
+  /** `prefix` plus 40 hex characters of SHA-256 of the version's key and `text`; null without a key. */
+  private static String hashKey(String prefix, String versionKey, String text) {
     if (versionKey == null) {
       return null;
     }
-    return 'fn' +
+    return prefix +
       EncodingUtil.convertToHex(
           Crypto.generateDigest(
             'SHA-256',
-            Blob.valueOf(versionKey + '\n' + (pattern == null ? '' : pattern))
+            Blob.valueOf(versionKey + '\n' + (text == null ? '' : text))
           )
         )
         .left(40);

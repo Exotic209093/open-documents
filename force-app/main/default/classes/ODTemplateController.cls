@@ -730,6 +730,7 @@ public with sharing class ODTemplateController {
           Template__r.Name,
           Template__r.Locked__c,
           Template__r.Root_Object__c,
+          Template__r.Template_Type__c,
           Template__r.File_Name_Pattern__c
         FROM Document_Template_Version__c
         WHERE Id = :versionId
@@ -754,6 +755,10 @@ public with sharing class ODTemplateController {
         body.errors
       );
       problems.addAll(body.lint);
+      problems.addAll(
+        ODContentBlocks.expand(v.Body_Html__c, body, blockName(v.Template__r))
+          .errors
+      );
       if (!problems.isEmpty()) {
         List<String> msgs = new List<String>();
         for (Integer i = 0; i < Math.min(5, problems.size()); i++) {
@@ -773,10 +778,10 @@ public with sharing class ODTemplateController {
       if (fileTpl.isValid()) {
         paths.get('').addAll(fileTpl.collectFieldPaths().get(''));
       }
-      ODQueryPlanner.Plan plan = ODQueryPlanner.plan(
-        v.Template__r.Root_Object__c,
-        paths
-      );
+      // A content block has no root object and no query plan of its own.
+      ODQueryPlanner.Plan plan = String.isBlank(v.Template__r.Root_Object__c)
+        ? null
+        : ODQueryPlanner.plan(v.Template__r.Root_Object__c, paths);
 
       List<Document_Template_Version__c> changes = new List<Document_Template_Version__c>();
       for (Document_Template_Version__c old : [
@@ -797,7 +802,7 @@ public with sharing class ODTemplateController {
           Id = v.Id,
           Status__c = 'Published',
           Published_Date__c = Datetime.now(),
-          Query_Tree__c = JSON.serialize(plan)
+          Query_Tree__c = plan == null ? null : JSON.serialize(plan)
         )
       );
       Database.update(changes, AccessLevel.USER_MODE);
@@ -1403,6 +1408,7 @@ public with sharing class ODTemplateController {
     ValidationResult r = new ValidationResult();
     r.errors = new List<ODTemplateCompiler.TemplateError>(t.errors);
     r.errors.addAll(t.lint);
+    r.errors.addAll(ODContentBlocks.expand(bodyHtml, t, blockName(tpl)).errors);
     r.valid = r.errors.isEmpty();
     if (String.isBlank(rootObject) && tpl != null) {
       rootObject = tpl.Root_Object__c;
@@ -1434,6 +1440,13 @@ public with sharing class ODTemplateController {
     return r;
   }
 
+  /** The template's name when it is a content block, else null (ODContentBlocks.expand). */
+  private static String blockName(Document_Template__c tpl) {
+    return tpl != null && ODContentBlocks.isBlock(tpl.Template_Type__c)
+      ? tpl.Name
+      : null;
+  }
+
   /** Drops warnings at the position of an error: the error already explains that tag. */
   private static List<ODNativeCompat.Warning> withoutErrorPositions(
     List<ODNativeCompat.Warning> warnings,
@@ -1452,13 +1465,13 @@ public with sharing class ODTemplateController {
     return out;
   }
 
-  /** The template's Preferred_Renderer__c and Root_Object__c in user mode; null when not found. */
+  /** The template's Name, type, Preferred_Renderer__c and Root_Object__c in user mode; null when not found. */
   public static Document_Template__c templateFor(Id templateId) {
     if (templateId == null) {
       return null;
     }
     List<Document_Template__c> ts = [
-      SELECT Preferred_Renderer__c, Root_Object__c
+      SELECT Name, Template_Type__c, Preferred_Renderer__c, Root_Object__c
       FROM Document_Template__c
       WHERE Id = :templateId
       WITH USER_MODE

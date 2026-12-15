@@ -235,6 +235,9 @@ public with sharing class ODTemplateCompiler {
     'script',
     'style'
   };
+  private static final Pattern BLOCK_NAME = Pattern.compile(
+    '[A-Za-z][A-Za-z0-9_]*'
+  );
   private static final Map<String, Template> STATIC_CACHE = new Map<String, Template>();
 
   /** One compiled node. */
@@ -297,6 +300,8 @@ public with sharing class ODTemplateCompiler {
     public Set<String> globals = new Set<String>();
     public Boolean usesQr = false;
     public Boolean usesBarcode = false;
+    /** The {{> Name}} content block tags, in source order (docs/contracts.md, Content blocks). */
+    public List<Include> includes = new List<Include>();
 
     public Boolean isValid() {
       return errors.isEmpty();
@@ -361,6 +366,13 @@ public with sharing class ODTemplateCompiler {
       this.key = key;
       this.isGroup = isGroup;
     }
+  }
+
+  /** A {{> Name}} tag: the block name and the tag's start and end offsets in the source. */
+  public class Include {
+    public String name;
+    public Integer offset;
+    public Integer endOffset;
   }
 
   /** A template error with a 1-based line and column. */
@@ -436,11 +448,11 @@ public with sharing class ODTemplateCompiler {
 
   /**
    * Platform Cache key for a compile cache key: alphanumeric, and at most 50 characters for keys up
-   * to 44. odtpl3: nodes (text too) carry their HTML attribute context.
+   * to 44. odtpl4: nodes (text too) carry their HTML attribute context; templates list includes.
    */
   @TestVisible
   private static String orgCacheKey(String key) {
-    return ('odtpl3' + key.replaceAll('[^A-Za-z0-9]', '')).left(250);
+    return ('odtpl4' + key.replaceAll('[^A-Za-z0-9]', '')).left(250);
   }
 
   @TestVisible
@@ -985,7 +997,11 @@ public with sharing class ODTemplateCompiler {
         if (innerText.endsWith('~')) {
           innerText = innerText.left(innerText.length() - 1).trim();
         }
-        handleTag(innerText, open, innerStart);
+        if (innerText.startsWith('>')) {
+          handleInclude(innerText.substring(1).trim(), open, endT + 2);
+        } else {
+          handleTag(innerText, open, innerStart);
+        }
         pos = endT + 2;
       }
       for (Integer i = stack.size() - 1; i >= 0; i--) {
@@ -1010,6 +1026,25 @@ public with sharing class ODTemplateCompiler {
       current.add(n);
       html.scan(text);
       html.noteText(n);
+    }
+
+    /**
+     * A content block tag {{> Name}} from `offset` to `endOffset`. Renders nothing here;
+     * ODContentBlocks replaces it with the block's markup before the merge.
+     */
+    private void handleInclude(String name, Integer offset, Integer endOffset) {
+      if (!BLOCK_NAME.matcher(name).matches()) {
+        error(
+          'Write a block name after {{>, for example {{> Standard_Terms}}',
+          offset
+        );
+        return;
+      }
+      Include inc = new Include();
+      inc.name = name;
+      inc.offset = offset;
+      inc.endOffset = endOffset;
+      tpl.includes.add(inc);
     }
 
     /** `offset` is the tag's opening braces; `start` is where `innerText` begins in the source. */

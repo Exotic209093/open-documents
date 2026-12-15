@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<ValidationRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Block_Has_No_Root_Object</fullName>
+    <active>true</active>
+    <description
+  >A content block is merged in the context of the template that includes it, so it has no root object of its own.</description>
+    <errorConditionFormula>AND(
+  ISPICKVAL(Template_Type__c, &apos;Block&apos;),
+  NOT(ISBLANK(Root_Object__c))
+)</errorConditionFormula>
+    <errorDisplayField>Root_Object__c</errorDisplayField>
+    <errorMessage
+  >A content block has no root object. It uses the record of the template that includes it.</errorMessage>
+</ValidationRule>

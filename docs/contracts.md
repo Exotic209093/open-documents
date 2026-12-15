@@ -49,6 +49,7 @@ HTML templates are HTML plus CSS; Word templates are a `.docx` file with the sam
 | `{{$Today}}`, `{{$Now}}`                                                                                         | Current date and datetime (use with `date`, `addDays`, `daysBetween`)                                                                                                                                                                                                                      |
 | `{{$Locale}}`, `{{$Language}}`                                                                                   | The request's locale (`de_DE`) and language (`de`). Choose static text with `{{#if (eq $Language "de")}}…{{else}}…{{/if}}`; see [Locale and language](#locale-and-language)                                                                                                                |
 | `<span class="od-page"></span>`, `<span class="od-pages"></span>`                                                | Page number and page count inside a running header or footer                                                                                                                                                                                                                               |
+| `{{> Standard_Terms}}`                                                                                           | The published markup of a content block, merged in the current context. See [Content blocks](#content-blocks)                                                                                                                                                                              |
 | `{{!-- comment --}}`                                                                                             | Removed                                                                                                                                                                                                                                                                                    |
 
 Running headers and footers: a template may contain one `<div class="od-header">…</div>` and one `<div class="od-footer">…</div>` anywhere in the body. Renderers lift them out and repeat them on every page. Inside them, `<span class="od-page"></span>` and `<span class="od-pages"></span>` become the page number and page count. The in-browser renderer maps them to Docify page chrome. `ODMergeService` adds CSS for the native renderer (`position: running(odHeader)` / `running(odFooter)` with `@page { @top-center { content: element(odHeader) } @bottom-center { content: element(odFooter) } }` and `counter(page)` / `counter(pages)`). Use `<div style="page-break-after: always"></div>` for a manual page break.
@@ -126,6 +127,34 @@ Rules:
 | `date`                       | second (the pattern) | a pattern in quotes, or a subexpression                                 | Put the date pattern in quotes: `{{date CloseDate "yyyy"}}`                |
 
 Text in quotes, `true`, `false` and `null` are never a field path or a number. In a subexpression the suggested fix is written with parentheses: `(sum OpportunityLineItems "TotalPrice")`.
+
+### Content blocks
+
+A content block is a named, versioned piece of HTML template markup (HTML plus tags) that other HTML templates include with `{{> Name}}`, so a standard header, terms or footer is written once. Issue #29 ships the tag, storage, validation and merge. Still to do: Template Studio lists blocks and inserts the tag (#377), the generation log records the block versions used (#378), and a sample block (#379).
+
+- **Storage.** A block is a `Document_Template__c` with `Template_Type__c = 'Block'` (`ODContentBlocks.TEMPLATE_TYPE_BLOCK`) and a blank `Root_Object__c` (validation rule `Block_Has_No_Root_Object`), so it can't generate a document on its own. Its versions are ordinary `Document_Template_Version__c` rows: drafts, publish, archive and restore work as for templates. The block's content is the `Body_Html__c` of its `Active_Version__c` (the published version); its `Css__c` is not used. `Active__c` does not matter for a block.
+- **Name.** `{{> Standard_Terms}}` names the block whose `Name`, trimmed and with each white-space character written as `_`, equals `Standard_Terms`, ignoring case: it matches a block named `Standard Terms` or `standard_terms`. The name after `>` is letters, digits and `_`, starting with a letter; anything else is a template error (`Write a block name after {{>, for example {{> Standard_Terms}}`).
+- **Include.** At merge time `ODMergeService` replaces each `{{> Name}}` in the template body with the block's published markup, then compiles, plans and merges the result, so the block's tags see the including template's record context at the point of the tag (the root record, or the current row inside `#each`). The query plan collects the fields used inside blocks like any others. Blocks may include blocks, at most 5 deep. A block must be valid on its own: an `{{#if}}` opened in a block is closed in the same block.
+- **Publishing a block** takes effect for every template that includes it, from the next generation; the including templates are not published again. Publishing a block stores no `Query_Tree__c`. A template that includes a block never uses its stored plan (`Query_Tree__c`): the plan is made at merge time, so it follows the block's current version. Compiled results are cached under a key of the template version and every included block version.
+- **Errors.** In `ODTemplateController.validate`, `lint` and `publishVersion`, these are template errors at the line and column of the `{{> }}` tag in the source being checked: no published block has the name (`No published block is named "X".`), two blocks have the name, the included block has template errors, blocks are nested more than 5 deep, and a cycle: a block that includes itself, directly or through other blocks (`Block "A" includes itself: A > B > A.`). When the source is a block, its own name starts the chain, so a draft of block `A` that includes `A` is an error before it is published.
+- **At merge time** none of these stops a generation (a block can be renamed or unpublished after the template was published): the include renders nothing and the merge result gets the error as a warning.
+- `ODContentBlocks` (public, `with sharing`; reads blocks in user mode, cached for the transaction):
+
+```apex
+public static final String TEMPLATE_TYPE_BLOCK = 'Block';
+public static final Integer MAX_DEPTH = 5;
+public static Boolean isBlock(String templateType);
+// Expands the {{> }} tags of `source` (compiled as `tpl`). `selfName` is the block being checked, or null.
+public static Expansion expand(String source, ODTemplateCompiler.Template tpl, String selfName);
+public class Expansion {
+  public String body;                                    // the source with every include replaced
+  public List<ODTemplateCompiler.TemplateError> errors;  // positions in `source`
+  public Map<String, Id> versions;                       // block Name => published version Id used
+  public String key;                                     // version Ids and stamps of the blocks used, for cache keys
+}
+```
+
+- `ODTemplateCompiler.Template.includes` lists the `{{> }}` tags (`Include`: `name`, `offset`, `endOffset` in the source). The compiler itself renders an include as nothing; only `ODContentBlocks` fills it in.
 
 ## Data resolution
 
@@ -695,7 +724,7 @@ Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 
 Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. Only `ODDocxPackage` and `Template_Type__c` exist so far; the rest is planned.
 
-- `Document_Template__c.Template_Type__c` (shipped): restricted picklist `HTML` (default) or `Word`, set when the template is created and never changed (`ODTemplateController.saveSettings` refuses it). Existing templates are `HTML`: a blank value reads as `HTML` (`ODMergeService.normaliseTemplateType`; constants `TEMPLATE_TYPE_HTML`, `TEMPLATE_TYPE_WORD`). `ODGenerateController.TemplateOption.templateType` and `ODTemplateController.TemplateDetail.template.templateType` carry it. Open Documents Admin can edit it; Open Documents User can read it. Nothing yet behaves differently for a Word template. A Word template's source of truth is the `.docx` file on its version (`Document_Template_Version__c.Source_Docx_Id__c`); its `Query_Tree__c` is filled from the file's tags at publish, as for HTML.
+- `Document_Template__c.Template_Type__c` (shipped): restricted picklist `HTML` (default), `Word` or `Block` (a content block, see [Content blocks](#content-blocks)), set when the template is created and never changed (`ODTemplateController.saveSettings` refuses it). Existing templates are `HTML`: a blank value reads as `HTML` (`ODMergeService.normaliseTemplateType`; constants `TEMPLATE_TYPE_HTML`, `TEMPLATE_TYPE_WORD`). `ODGenerateController.TemplateOption.templateType` and `ODTemplateController.TemplateDetail.template.templateType` carry it. Open Documents Admin can edit it; Open Documents User can read it. Nothing yet behaves differently for a Word template. A Word template's source of truth is the `.docx` file on its version (`Document_Template_Version__c.Source_Docx_Id__c`); its `Query_Tree__c` is filled from the file's tags at publish, as for HTML.
 - Apex classes:
 
 | Class              | Job                                                                                                                                                                                                                                                                 |
