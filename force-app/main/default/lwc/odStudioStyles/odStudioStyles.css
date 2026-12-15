@@ -1,0 +1,51 @@
+/*
+ * Template Studio colour roles. Each role maps an SLDS 2 global styling hook
+ * to an SLDS 1 fallback, so the Studio follows the org's theme and dark mode.
+ * Import into a Studio stylesheet with: @import "c/odStudioStyles";
+ * Custom properties inherit, so child components can use the roles too.
+ * The roles are listed in docs/contracts.md (Lightning web components).
+ */
+:host {
+  /* Recessed surface behind pages and code */
+  --od-desk: var(
+    --slds-g-color-surface-container-2,
+    var(--lwc-colorBackground)
+  );
+  /* Page sheets and panels */
+  --od-paper: var(--slds-g-color-surface-1, var(--lwc-colorBackgroundAlt));
+  /* Text */
+  --od-ink: var(--slds-g-color-on-surface-2, var(--lwc-colorTextDefault));
+  --od-ink-weak: var(--slds-g-color-on-surface-1, var(--lwc-colorTextWeak));
+  /* Hairlines between regions */
+  --od-line: var(--slds-g-color-border-1, var(--lwc-colorBorder));
+  /* Focus ring, selected state, the primary action */
+  --od-action: var(--slds-g-color-accent-1, var(--lwc-brandAccessible));
+  /* Merge-field chips: background and the text on it */
+  --od-tag: var(--slds-g-color-accent-container-1, var(--lwc-brandAccessible));
+  --od-on-tag: var(--slds-g-color-on-accent-1, var(--lwc-colorTextInverse));
+  /*
+   * Added and deleted diff rows. The container hooks are tinted with the
+   * paper colour so text in --od-ink stays readable whichever theme defines
+   * them; without the hooks the rows rely on the + and - signs.
+   */
+  --od-add: color-mix(
+    in srgb,
+    var(--slds-g-color-success-container-1, transparent) 50%,
+    var(--od-paper)
+  );
+  --od-del: color-mix(
+    in srgb,
+    var(--slds-g-color-error-container-1, transparent) 50%,
+    var(--od-paper)
+  );
+  /* Page sheets only; nothing else in the Studio has a shadow */
+  --od-shadow-page: var(--slds-g-shadow-2, var(--lwc-shadowDrag));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
+}
