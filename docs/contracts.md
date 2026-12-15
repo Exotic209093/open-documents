@@ -753,7 +753,7 @@ Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 
 ### Word templates
 
-Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. `ODDocxPackage`, `ODDocxNormalizer`, `ODDocxMerge` and `Template_Type__c` exist so far; the rest is planned.
+Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. `ODDocxPackage`, `ODDocxNormalizer`, `ODDocxMerge`, `ODDocxLint` and `Template_Type__c` exist so far; the rest is planned.
 
 - `Document_Template__c.Template_Type__c` (shipped): restricted picklist `HTML` (default) or `Word`, set when the template is created and never changed (`ODTemplateController.saveSettings` refuses it). Existing templates are `HTML`: a blank value reads as `HTML` (`ODMergeService.normaliseTemplateType`; constants `TEMPLATE_TYPE_HTML`, `TEMPLATE_TYPE_WORD`). `ODGenerateController.TemplateOption.templateType` and `ODTemplateController.TemplateDetail.template.templateType` carry it. Open Documents Admin can edit it; Open Documents User can read it. Nothing yet behaves differently for a Word template. A Word template's source of truth is the `.docx` file on its version (`Document_Template_Version__c.Source_Docx_Id__c`); its `Query_Tree__c` is filled from the file's tags at publish, as for HTML.
 - Apex classes:
@@ -763,7 +763,7 @@ Planned (decision of 15 December 2026, see [architecture.md](architecture.md#tem
 | `ODDocxPackage`    | Opens a `.docx` with `Compression.ZipReader`, lists and reads its text parts, and writes it back with `Compression.ZipWriter`, copying unchanged parts, and checks it for macros, external relationships and oversized parts (shipped, see below)                                                                                               |
 | `ODDocxNormalizer` | Joins tags that Word split across runs, moves block tags that stand alone in a paragraph out of it, and moves a row's opening and closing block tags outside `<w:tr>` so the row repeats, and keeps and reports tags in text boxes, deleted text, notes and comments. Scans with `indexOf`; regular expressions only on one paragraph at a time |
 | `ODDocxMerge`      | Normalises the document, header and footer parts, compiles them with `ODTemplateCompiler`, plans and resolves the data as for HTML templates, fills them with `ODMergeEngine` and returns the filled `.docx` (shipped, see below)                                                                                                               |
-| `ODDocxLint`       | Validation in Word terms: each problem is reported with the tag and the text around it (`tag`, `state`, `near`), not an XML line and column                                                                                                                                                                                                     |
+| `ODDocxLint`       | Validation in Word terms: each problem is reported with the tag, the text before it and the part (`tag`, `near`, `part`), not an XML line and column (shipped, see below)                                                                                                                                                                       |
 
 - `ODDocxPackage` (public, `with sharing`) opens a `.docx` and writes it back:
 
@@ -873,13 +873,48 @@ public static ODDocxMerge.Result fill(Blob docx, String rootObject, Id recordId)
 // footer) is closed in another and the parts no longer split.
 ```
 
+`ODDocxLint` (public, `with sharing`; shipped: checks a Word template without filling it):
+
+```apex
+public static List<ODDocxLint.Finding> validate(Blob docx, String rootObject);
+// Finding { severity, code, tag, near, part, message }, all @AuraEnabled. Empty list = the template is valid.
+// severity: 'error' (the merge fails or the filled file breaks) or 'warning' (ODDocxPackage.SEVERITY_*).
+// tag: the tag as it stands in the file, at most 60 characters (longer ones end with "…"); null when none.
+// near: up to 60 characters of document text just before the tag (<w:t> text and block tags moved out of
+//   their paragraphs; a space for each paragraph end, tab and line break; white space collapsed; XML escapes
+//   decoded); null when there is none or for UNSUPPORTED_PLACE.
+// part: 'Body', 'Header' or 'Footer' (any header or footer part); 'Footnotes', 'Endnotes' or 'Comments' for
+//   UNSUPPORTED_PLACE in those parts; null for a field warning no tag explains.
+// message: short, worded for the author; it does not repeat the tag.
+// 1. ODDocxPackage.open, then ODDocxNormalizer.normalise on each part of partNames(), as ODDocxMerge does.
+// 2. Each part is compiled on its own with ODTemplateCompiler.compile, so a block opened in one part and
+//    closed in another is reported in both (BLOCK_NOT_CLOSED and BLOCK_NOT_OPENED).
+// 3. The field paths of all parts are planned once with ODQueryPlanner.plan (describes only, no records);
+//    each planner warning is reported at every tag that uses the path. Skipped when rootObject is blank.
+// Order: per part (body, then headers and footers by name) by position, then the part's text box and
+// deleted-text tags; then tags in notes and comments (ODDocxNormalizer.noteFindings); then field warnings
+// no tag explains. Throws ODException: ODDocxPackage.ERR_NOT_ZIP / ERR_NO_DOCUMENT, and the planner's
+// error when rootObject does not exist. The JSON of 10 findings is under 2,000 characters.
+```
+
+| `code`              | Severity | When                                                                                                                                                                                                                            |
+| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UNKNOWN_FIELD`     | warning  | The planner can't load a field or child list the tag uses (missing, not readable, not a lookup, too deep); the message is the planner warning without its leading tag and "It will be blank." The merge leaves it blank         |
+| `BLOCK_NOT_CLOSED`  | error    | `{{#if}}`, `{{#unless}}` or `{{#each}}` without its end tag in the same part (message "Not closed. Add {{/if}}."), or an end tag that closes an outer block while an inner one is open ("Expected {{/each}} but found {{/if}}") |
+| `BLOCK_NOT_OPENED`  | error    | `{{/if}}`, `{{/unless}}` or `{{/each}}` with no opening tag before it in the same part                                                                                                                                          |
+| `BLOCK_SPANS_CELLS` | error    | A block whose opening tag, `{{else}}` and end tag are not in the same table cell, or that opens in a table row and closes outside it, after rows were moved (see `hoistBlocks`). Reported once, at the opening tag              |
+| `UNSUPPORTED_PLACE` | warning  | A tag in a text box, tracked deletion, footnote, endnote or comment (`ODDocxNormalizer` findings); one per tag. It stays in the filled file as typed                                                                            |
+| `RAW_TAG`           | error    | A `{{{ }}}` tag, which writes its value unescaped into the XML                                                                                                                                                                  |
+| `HTML_HELPER`       | error    | A tag that calls `image` (except in markup such as a picture's alt text), `qr`, `barcode` or `lines`, which produce HTML                                                                                                        |
+| `SYNTAX`            | error    | Any other compiler error; the message is the compiler's                                                                                                                                                                         |
+
 Tag placement rules (the language is the one in [Template language](#template-language); these say where tags go in a Word file):
 
 - A tag may mix formatting (for example half bold); the filled value takes the formatting of the tag's first character. Word's curly quotes and non-breaking spaces inside a tag are read as plain ones.
 - Block tags on their own line: a paragraph whose only text is `{{#if …}}`, `{{else}}`, `{{/if}}`, `{{#unless …}}`, `{{/unless}}`, `{{#each …}}` or `{{/each}}` is removed and leaves no empty line, so the paragraphs between show, hide or repeat whole. A block tag inside a paragraph with other text works on that text only.
 - Row repeat: put `{{#each Children}}` at the start of the first cell of a table row and `{{/each}}` at the end of the last cell (or both around the content of a one-cell row); the whole row repeats once per child record, keeping the table's style. `{{#if}}` and `{{#unless}}` placed the same way show or hide the row. A block with `{{else}}` works inside the row's cells, not on the whole row. In a nested table this works on the inner table's rows. A block tag that is a cell's only paragraph stays in place, because a cell must keep a paragraph.
 - Pictures: set a picture's alt text to `{{image Field}}` (or `{{image "068…"}}`) to replace it with that image, in the same box and position.
-- Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked deletions are not supported, and `ODDocxLint` reports them. Tags in text boxes and deleted text stay in the filled file as typed instead of failing the merge; inserted text (tracked insertions) is filled like normal text. `{{{raw}}}`, `qr` and `barcode` produce HTML and are not supported in Word templates.
+- Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked deletions are not supported, and `ODDocxLint` reports them. Tags in text boxes and deleted text stay in the filled file as typed instead of failing the merge; inserted text (tracked insertions) is filled like normal text. `{{{raw}}}`, `image` (outside a picture's alt text), `qr`, `barcode` and `lines` produce HTML and are not supported in Word templates; `ODDocxLint` reports them as `RAW_TAG` and `HTML_HELPER`.
 - Limits: the file is at most 3 MB; the merged `word/document.xml` at most about 2.5 million characters in a synchronous transaction.
 
 ### Bulk parallel jobs
