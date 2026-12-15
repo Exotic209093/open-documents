@@ -179,7 +179,6 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   activeTab = "visual";
   mode = "visual";
-  leftTab = "templates";
 
   saveState = "idle";
   savedAt;
@@ -212,6 +211,10 @@ export default class OdTemplateStudio extends NavigationMixin(
   _hostKey;
   /** True while the New template dialog that a link (c__new) asked for is open. */
   _newFromLink = false;
+  /** Set once the gallery has been shown; it then stays mounted (hidden while a template is open). */
+  _galleryMounted = false;
+  /** Set when a template changed (publish, settings, new), so the gallery reloads when shown again. */
+  _galleryStale = false;
 
   @wire(CurrentPageReference)
   wiredPageRef(ref) {
@@ -263,6 +266,9 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   renderedCallback() {
+    if (!this._galleryMounted && !this.templateId) {
+      this._galleryMounted = true;
+    }
     if (this._pendingInsert && EDITOR_TABS.has(this.activeTab)) {
       const snippet = this._pendingInsert;
       this._pendingInsert = null;
@@ -322,10 +328,7 @@ export default class OdTemplateStudio extends NavigationMixin(
         objectApiName: objectApiName || undefined
       });
       if (id) {
-        const list = this.refs.list;
-        if (list) {
-          list.refresh();
-        }
+        this._galleryStale = true;
         this.handleTemplateSelect({ detail: { id } });
       }
     } finally {
@@ -356,7 +359,6 @@ export default class OdTemplateStudio extends NavigationMixin(
         return;
       }
       this.applyDetail(detail, id);
-      this.leftTab = "fields";
       this.validateNow();
     } catch (error) {
       if (seq === this._loadSeq) {
@@ -370,8 +372,21 @@ export default class OdTemplateStudio extends NavigationMixin(
     }
   }
 
+  /** The toolbar's Templates button: back to the gallery through the URL, so Forward reopens. */
+  handleBack() {
+    if (!this._pageRef) {
+      this.closeTemplate();
+      return;
+    }
+    this[NavigationMixin.Navigate](templateStudioPageRef());
+  }
+
+  handleRetryLoad() {
+    this.selectTemplate(this.templateId);
+  }
+
   /**
-   * Back to the template list (the URL lost c__templateId), saving pending edits first. If they
+   * Back to the gallery (the URL lost c__templateId), saving pending edits first. If they
    * cannot be saved (error or conflict), the template stays open and the URL names it again.
    */
   async closeTemplate() {
@@ -431,7 +446,11 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.errors = [];
     this.validationWarnings = [];
     this.pageSettings = {};
-    this.leftTab = "templates";
+    const gallery = this.refs.gallery;
+    if (this._galleryStale && gallery) {
+      gallery.refresh();
+    }
+    this._galleryStale = false;
   }
 
   applyDetail(detail, id) {
@@ -647,10 +666,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       }
       this.applyDetail(detail, this.templateId);
       this.validateNow();
-      const list = this.refs.list;
-      if (list) {
-        list.refresh();
-      }
+      this._galleryStale = true;
     } catch (error) {
       this.toast("Not loaded", reduceError(error), "error");
     }
@@ -766,10 +782,6 @@ export default class OdTemplateStudio extends NavigationMixin(
     }
   }
 
-  handleLeftTab(event) {
-    this.leftTab = event.target.value;
-  }
-
   // ---------- settings ----------
 
   handleSettingsChange(event) {
@@ -791,10 +803,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     };
     // The preferred renderer sets the severity of native renderer warnings.
     this.validateNow();
-    const list = this.refs.list;
-    if (list) {
-      list.refresh();
-    }
+    this._galleryStale = true;
   }
 
   // ---------- Word import ----------
@@ -991,10 +1000,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       await this.reloadDetail(true);
       this._versionCache = new Map();
       this.saveState = "saved";
-      const list = this.refs.list;
-      if (list) {
-        list.refresh();
-      }
+      this._galleryStale = true;
       const live = number
         ? `Version ${number} of ${this.template.name} is live.`
         : `${this.template.name} is live.`;
@@ -1056,8 +1062,13 @@ export default class OdTemplateStudio extends NavigationMixin(
     return !!this.template && !this.loadingTemplate;
   }
 
-  get showPlaceholder() {
-    return !this.templateId && !this.loadingTemplate;
+  /** The gallery shows when no template is open and, once shown, stays mounted to keep its search. */
+  get galleryShown() {
+    return this._galleryMounted || !this.templateId;
+  }
+
+  get galleryClass() {
+    return this.templateId ? "od-gallery-view slds-hide" : "od-gallery-view";
   }
 
   get title() {
