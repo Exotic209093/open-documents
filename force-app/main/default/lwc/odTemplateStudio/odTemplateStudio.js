@@ -183,7 +183,6 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   activeTab = "visual";
   mode = "visual";
-  leftTab = "templates";
 
   saveState = "idle";
   savedAt;
@@ -222,6 +221,12 @@ export default class OdTemplateStudio extends NavigationMixin(
   _hostKey;
   /** True while the New template dialog that a link (c__new) asked for is open. */
   _newFromLink = false;
+  /** Set once the gallery has been shown; it then stays mounted (hidden while a template is open). */
+  _galleryMounted = false;
+  /** Set when a template changed (draft save, publish, settings, new), so the gallery reloads when shown again. */
+  _galleryStale = false;
+  /** Where focus goes after the next render: "back" (a template opened) or "gallery" (one closed). */
+  _focusAfterRender;
 
   @wire(CurrentPageReference)
   wiredPageRef(ref) {
@@ -273,6 +278,10 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   renderedCallback() {
+    if (!this._galleryMounted && !this.templateId) {
+      this._galleryMounted = true;
+    }
+    this.moveFocus();
     this.startPendingImport();
     if (this._pendingInsert && EDITOR_TABS.has(this.activeTab)) {
       const snippet = this._pendingInsert;
@@ -309,11 +318,31 @@ export default class OdTemplateStudio extends NavigationMixin(
       }
       return;
     }
+    // The opened card is hidden next, so focus moves to the toolbar's Templates button.
+    this._focusAfterRender = "back";
     if (!this._pageRef) {
       this.selectTemplate(id);
       return;
     }
     this[NavigationMixin.Navigate](templateStudioPageRef(id));
+  }
+
+  /** Moves focus once the view it targets has rendered (see _focusAfterRender). */
+  moveFocus() {
+    const target = this._focusAfterRender;
+    if (target === "back" && this.templateId) {
+      const back = this.refs.back;
+      if (back) {
+        this._focusAfterRender = null;
+        back.focus();
+      }
+    } else if (target === "gallery" && !this.templateId) {
+      const gallery = this.refs.gallery;
+      if (gallery) {
+        this._focusAfterRender = null;
+        gallery.focus();
+      }
+    }
   }
 
   /**
@@ -337,10 +366,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       // The dialog closes with an Id, or with { id, file } when started from a Word file.
       const id = result && typeof result === "object" ? result.id : result;
       if (id) {
-        const list = this.refs.list;
-        if (list) {
-          list.refresh();
-        }
+        this._galleryStale = true;
         const file =
           result && typeof result === "object" ? result.file : undefined;
         this.handleTemplateSelect({ detail: file ? { id, file } : { id } });
@@ -397,7 +423,6 @@ export default class OdTemplateStudio extends NavigationMixin(
         return;
       }
       this.applyDetail(detail, id);
-      this.leftTab = "fields";
       this.validateNow();
     } catch (error) {
       if (seq === this._loadSeq) {
@@ -411,8 +436,21 @@ export default class OdTemplateStudio extends NavigationMixin(
     }
   }
 
+  /** The toolbar's Templates button: back to the gallery through the URL, so Forward reopens. */
+  handleBack() {
+    if (!this._pageRef) {
+      this.closeTemplate();
+      return;
+    }
+    this[NavigationMixin.Navigate](templateStudioPageRef());
+  }
+
+  handleRetryLoad() {
+    this.selectTemplate(this.templateId);
+  }
+
   /**
-   * Back to the template list (the URL lost c__templateId), saving pending edits first. If they
+   * Back to the gallery (the URL lost c__templateId), saving pending edits first. If they
    * cannot be saved (error or conflict), the template stays open and the URL names it again.
    */
   async closeTemplate() {
@@ -450,6 +488,10 @@ export default class OdTemplateStudio extends NavigationMixin(
     clearTimeout(this._validateTimer);
     this._validateSeq++;
     this._panelSeq++;
+    if (this.templateId) {
+      // The Templates button goes away with the toolbar, so focus moves to the gallery search.
+      this._focusAfterRender = "gallery";
+    }
     this.templateId = null;
     this.template = null;
     this.loadingTemplate = false;
@@ -472,7 +514,11 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.errors = [];
     this.validationWarnings = [];
     this.pageSettings = {};
-    this.leftTab = "templates";
+    const gallery = this.refs.gallery;
+    if (this._galleryStale && gallery) {
+      gallery.refresh();
+    }
+    this._galleryStale = false;
   }
 
   applyDetail(detail, id) {
@@ -608,6 +654,8 @@ export default class OdTemplateStudio extends NavigationMixin(
         }
         this.savedAt = new Date();
         this.saveError = null;
+        // The gallery card shows the draft state and last edit.
+        this._galleryStale = true;
         const changed = body !== this.bodyHtml || css !== this.css;
         this.saveState = changed ? "dirty" : "saved";
         if (changed) {
@@ -688,10 +736,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       }
       this.applyDetail(detail, this.templateId);
       this.validateNow();
-      const list = this.refs.list;
-      if (list) {
-        list.refresh();
-      }
+      this._galleryStale = true;
     } catch (error) {
       this.toast("Not loaded", reduceError(error), "error");
     }
@@ -807,10 +852,6 @@ export default class OdTemplateStudio extends NavigationMixin(
     }
   }
 
-  handleLeftTab(event) {
-    this.leftTab = event.target.value;
-  }
-
   // ---------- settings ----------
 
   handleSettingsChange(event) {
@@ -832,10 +873,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     };
     // The preferred renderer sets the severity of native renderer warnings.
     this.validateNow();
-    const list = this.refs.list;
-    if (list) {
-      list.refresh();
-    }
+    this._galleryStale = true;
   }
 
   // ---------- Word import ----------
@@ -1032,10 +1070,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       await this.reloadDetail(true);
       this._versionCache = new Map();
       this.saveState = "saved";
-      const list = this.refs.list;
-      if (list) {
-        list.refresh();
-      }
+      this._galleryStale = true;
       const live = number
         ? `Version ${number} of ${this.template.name} is live.`
         : `${this.template.name} is live.`;
@@ -1113,7 +1148,8 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   handleKeydown(event) {
     const mod = event.ctrlKey || event.metaKey;
-    if (!mod) {
+    // The shortcuts act on an open template; in the gallery the browser keeps them.
+    if (!mod || !this.templateId) {
       return;
     }
     if (event.key === "s" || event.key === "S") {
@@ -1144,8 +1180,20 @@ export default class OdTemplateStudio extends NavigationMixin(
     return !!this.template && !this.loadingTemplate;
   }
 
-  get showPlaceholder() {
-    return !this.templateId && !this.loadingTemplate;
+  /** The gallery shows when no template is open and, once shown, stays mounted to keep its search. */
+  get galleryShown() {
+    return this._galleryMounted || !this.templateId;
+  }
+
+  /** Stands in for the preview while the template loads or after it failed to load. */
+  get previewNote() {
+    return this.loadingTemplate
+      ? "Loading the template…"
+      : "No preview: the template is not open.";
+  }
+
+  get galleryClass() {
+    return this.templateId ? "od-gallery-view slds-hide" : "od-gallery-view";
   }
 
   get title() {

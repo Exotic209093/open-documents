@@ -220,6 +220,15 @@ describe("c-od-studio-gallery", () => {
     expect(names(el)).toEqual(["Quote"]);
   });
 
+  it("focuses the search on focus()", async () => {
+    const el = mount();
+    await flush();
+    const input = el.shadowRoot.querySelector(".od-search");
+    const focus = jest.spyOn(input, "focus");
+    el.focus();
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
   it("fires open from a card", async () => {
     const el = mount();
     await flush();
@@ -248,6 +257,26 @@ describe("c-od-studio-gallery", () => {
     expect(handler).toHaveBeenCalledTimes(1);
     expect(handler.mock.calls[0][0].detail).toEqual({
       id: "a00000000000009AAA"
+    });
+  });
+
+  it("passes on the Word file a new template was started from", async () => {
+    const file = { name: "Quote.docx", size: 2048 };
+    OdStudioNewTemplate.open.mockResolvedValue({
+      id: "a00000000000009AAA",
+      file
+    });
+    const el = mount();
+    await flush();
+    const handler = jest.fn();
+    el.addEventListener("open", handler);
+    el.shadowRoot
+      .querySelector(".od-new")
+      .dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(handler.mock.calls[0][0].detail).toEqual({
+      id: "a00000000000009AAA",
+      file
     });
   });
 

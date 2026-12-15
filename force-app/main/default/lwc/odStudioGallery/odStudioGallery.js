@@ -12,8 +12,10 @@ const STENCILS = Array.from({ length: STENCIL_COUNT }, (_, i) => ({
 /**
  * Template Studio gallery: every template as its first page in a grid, with
  * search and New template. Loads `listTemplates` and nothing else (no
- * rendering engine). `@api refresh()` reloads; fires `open` with { id } when a
- * card is opened or a new template is created.
+ * rendering engine). `@api refresh()` reloads; `@api focus()` focuses the
+ * search; fires `open` with { id } (plus `file` for a template started from a
+ * Word file) when a card is opened or a new template is
+ * created.
  */
 export default class OdStudioGallery extends LightningElement {
   templates = [];
@@ -31,6 +33,15 @@ export default class OdStudioGallery extends LightningElement {
   @api
   async refresh() {
     await this.load();
+  }
+
+  /** Focuses the search box (the Studio calls it when a template is closed). */
+  @api
+  focus() {
+    const search = this.template.querySelector(".od-search");
+    if (search) {
+      search.focus();
+    }
   }
 
   async load() {
@@ -119,18 +130,24 @@ export default class OdStudioGallery extends LightningElement {
   }
 
   async handleNew() {
-    const id = await OdStudioNewTemplate.open({
+    const result = await OdStudioNewTemplate.open({
       size: "small",
       label: "New template",
       description: "Create a document template"
     });
+    // The dialog closes with an Id, or with { id, file } when started from a Word file.
+    const id = result && typeof result === "object" ? result.id : result;
     if (id) {
       await this.load();
-      this.fireOpen(id);
+      this.fireOpen(
+        id,
+        result && typeof result === "object" ? result.file : null
+      );
     }
   }
 
-  fireOpen(id) {
-    this.dispatchEvent(new CustomEvent("open", { detail: { id } }));
+  fireOpen(id, file) {
+    const detail = file ? { id, file } : { id };
+    this.dispatchEvent(new CustomEvent("open", { detail }));
   }
 }
