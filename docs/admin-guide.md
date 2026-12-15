@@ -89,7 +89,7 @@ The **Settings** group is optional. Each shows **Default** or **Customised**, an
 
 Settings are saved to the `Document_Settings.Default` custom metadata record through a metadata deployment, so they take a few seconds to apply. The page shows when the save succeeded or failed.
 
-**Install sample templates.** Press the button in the setup card's **Templates** step to create five ready-made templates (Opportunity Quote, Opportunity Proposal, Account Statement, Contact Letter, Case Summary) and publish them. Running it again creates only the ones that are missing. Delete or edit them freely.
+**Install sample templates.** Press the button in the setup card's **Templates** step to create seven ready-made templates (Opportunity Quote, Opportunity Proposal, Order Confirmation, Opportunity Invoice, Account Statement, Contact Letter, Case Summary) and publish them. Running it again creates only the ones that are missing. Delete or edit them freely.
 
 ## Add the Generate Document action to your layouts
 
