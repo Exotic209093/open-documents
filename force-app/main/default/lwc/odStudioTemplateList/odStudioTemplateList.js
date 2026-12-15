@@ -4,8 +4,8 @@ import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import { reduceError } from "c/odUtils";
 
 /**
- * Template list with search and "New template". Fires `select` with { id }
- * and `loaded` with { templates }.
+ * Template list with search and "New template". Fires `select` with { id } (plus `file`
+ * when a new template was started from a Word file) and `loaded` with { templates }.
  */
 export default class OdStudioTemplateList extends LightningElement {
   @api selectedId;
@@ -54,14 +54,17 @@ export default class OdStudioTemplateList extends LightningElement {
   }
 
   async handleNew() {
-    const id = await OdStudioNewTemplate.open({
+    const result = await OdStudioNewTemplate.open({
       size: "small",
       label: "New template",
       description: "Create a document template"
     });
+    // The dialog closes with an Id, or with { id, file } when started from a Word file.
+    const id = result && typeof result === "object" ? result.id : result;
     if (id) {
       await this.load();
-      this.dispatchEvent(new CustomEvent("select", { detail: { id } }));
+      const detail = result.file ? { id, file: result.file } : { id };
+      this.dispatchEvent(new CustomEvent("select", { detail }));
     }
   }
 

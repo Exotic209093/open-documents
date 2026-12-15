@@ -200,6 +200,8 @@ export default class OdTemplateStudio extends NavigationMixin(
   _validateSeq = 0;
   _pendingInsert;
   _pendingJump;
+  /** { id, file }: a Word file to import once the new template it was chosen for has loaded. */
+  _pendingImport;
   _loadSeq = 0;
   _versionCache = new Map();
   _panelSeq = 0;
@@ -263,6 +265,7 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   renderedCallback() {
+    this.startPendingImport();
     if (this._pendingInsert && EDITOR_TABS.has(this.activeTab)) {
       const snippet = this._pendingInsert;
       this._pendingInsert = null;
@@ -285,10 +288,12 @@ export default class OdTemplateStudio extends NavigationMixin(
    * copied links work; wiredPageRef then loads it. Outside a Lightning page it opens directly.
    */
   handleTemplateSelect(event) {
-    const id = event.detail.id;
+    const { id, file } = event.detail;
     if (!id) {
       return;
     }
+    // A template created from a Word file: run the import review once it has loaded.
+    this._pendingImport = file ? { id, file } : null;
     if (id === this._routeId) {
       if (this.loadError) {
         // The URL already names it: retry the failed load.
@@ -315,21 +320,49 @@ export default class OdTemplateStudio extends NavigationMixin(
     this._newFromLink = true;
     try {
       this[NavigationMixin.Navigate](templateStudioPageRef(), true);
-      const id = await OdStudioNewTemplate.open({
+      const result = await OdStudioNewTemplate.open({
         size: "small",
         label: "New template",
         description: "Create a document template",
         objectApiName: objectApiName || undefined
       });
+      // The dialog closes with an Id, or with { id, file } when started from a Word file.
+      const id = result && typeof result === "object" ? result.id : result;
       if (id) {
         const list = this.refs.list;
         if (list) {
           list.refresh();
         }
-        this.handleTemplateSelect({ detail: { id } });
+        const file =
+          result && typeof result === "object" ? result.file : undefined;
+        this.handleTemplateSelect({ detail: file ? { id, file } : { id } });
       }
     } finally {
       this._newFromLink = false;
+    }
+  }
+
+  /**
+   * Opens the Word import review for the file a new template was started from, once that
+   * template is open and editable. Cancelling the review leaves the blank template open.
+   */
+  startPendingImport() {
+    const pending = this._pendingImport;
+    if (!pending) {
+      return;
+    }
+    if (this.templateId !== pending.id || this.loadingTemplate) {
+      return;
+    }
+    const importer = this.refs.wordImport;
+    if (this.loadError || !this.template || !importer) {
+      // The new template did not load: drop the file rather than import it later.
+      this._pendingImport = null;
+      return;
+    }
+    this._pendingImport = null;
+    if (!this.importDisabled) {
+      importer.importFile(pending.file);
     }
   }
 
