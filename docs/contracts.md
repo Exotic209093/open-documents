@@ -72,6 +72,7 @@ Rules:
   - A merged element name may only hold letters, digits, `_`, `.`, `:` and `-`; anything else renders blank with a warning.
   - In an unquoted attribute value, an element name or an attribute name, whitespace, `=`, `` ` `` and `/` are escaped as well. `{{{ }}}` inside a tag or an HTML comment is escaped like `{{ }}` instead of sanitised as markup.
   - Plain-text merges (subjects, file names) are not HTML and are not checked. Values from `image`, `qr` and `barcode` are built by the engine and are not re-checked.
+- `ODTemplateCompiler.compile(source, false)` and `compileCached(key, source, false)` compile without following the HTML: no node carries an attribute, so every `{{ }}` is escaped and every `{{{ }}}` sanitised as in element text. Their cache entries are separate from the HTML ones (Platform Cache prefix `odtxt3` instead of `odtpl3`). Only Word parts compile this way (`ODDocxMerge`): Word keeps typed text in elements, and escaped `& < > " '` is safe in its quoted attributes too. `compile(source)` and `compileCached(key, source)` track the HTML.
 
 ### Child list helpers
 
@@ -858,7 +859,8 @@ public static ODDocxMerge.Result fill(Blob docx, String rootObject, Id recordId)
 // Result { Blob docx; List<String> warnings; Integer cpuMs; Integer heapBytes }
 // 1. ODDocxPackage.open, then ODDocxNormalizer.normalise on each part of partNames().
 // 2. The parts are joined with U+0001 (not allowed in XML, so never in a part) and compiled once with
-//    ODTemplateCompiler.compile. Errors throw ODException with the first error's message (no line or column).
+//    ODTemplateCompiler.compile(source, false) (no HTML tracking). Errors throw ODException with the first
+//    error's message (no line or column).
 // 3. ODQueryPlanner.plan and ODDataResolver.resolve (user mode, fields the user can't read stripped), as for
 //    an HTML template; $ variables from ODMergeEngine.defaultGlobals, $Record from ODMergeService.recordGlobal.
 // 4. ODMergeEngine.render once with default Options (values escaped & < > " '), then split back into parts

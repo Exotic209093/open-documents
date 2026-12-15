@@ -305,4 +305,163 @@ private class ODDocxMergeTest {
       Assert.areEqual(ODDocxMerge.ERR_PARTS, e.getMessage());
     }
   }
+
+  /** The first {{ }} node in the tree, depth first. */
+  private static ODTemplateCompiler.Node firstVar(
+    List<ODTemplateCompiler.Node> nodes
+  ) {
+    for (ODTemplateCompiler.Node n : nodes) {
+      if (n.kind == ODTemplateCompiler.NODE_VAR) {
+        return n;
+      }
+      if (n.body != null) {
+        ODTemplateCompiler.Node found = firstVar(n.body);
+        if (found != null) {
+          return found;
+        }
+      }
+    }
+    return null;
+  }
+
+  @IsTest
+  static void sameOutputWithAndWithoutHtmlTracking() {
+    String body =
+      '<w:p><w:r><w:drawing><wp:docPr id="1" name="Picture 1" descr="{{Name}}"/></w:drawing></w:r></w:p>' +
+      '<w:p>' +
+      run('', 'Name: {{Na') +
+      run(BOLD, 'me}}') +
+      '</w:p>' +
+      para('Parent: {{Parent.Name}}') +
+      para('{{#if Phone}}') +
+      para('Phone: {{Phone}}') +
+      para('{{/if}}') +
+      '<w:tbl><w:tr>' +
+      cell('{{#each Contacts}}{{LastName}}') +
+      cell('{{Title}}{{/each}}') +
+      '</w:tr></w:tbl>' +
+      para('Notes: {{{Description}}}');
+    String source = ODDocxNormalizer.normalise(document(body));
+    Map<String, Object> data = new Map<String, Object>{
+      'name' => SPECIAL,
+      'parent' => new Map<String, Object>{ 'name' => 'Parent Co' },
+      'phone' => '0123',
+      'description' => '<b>' +
+      SPECIAL +
+      '</b>\nnext',
+      'contacts' => new List<Object>{
+        new Map<String, Object>{ 'lastname' => 'Ada', 'title' => 'CEO' },
+        new Map<String, Object>{ 'lastname' => 'Bea', 'title' => 'CFO' }
+      }
+    };
+
+    ODTemplateCompiler.Template tracked = ODTemplateCompiler.compile(source);
+    ODTemplateCompiler.Template plain = ODTemplateCompiler.compile(
+      source,
+      false
+    );
+    Assert.isTrue(tracked.isValid(), String.valueOf(tracked.errors));
+    Assert.isTrue(plain.isValid(), String.valueOf(plain.errors));
+    Assert.areEqual('descr', firstVar(tracked.nodes).attr);
+    Assert.isNull(firstVar(plain.nodes).attr, 'no attribute context');
+    Assert.areEqual(tracked.collectFieldPaths(), plain.collectFieldPaths());
+
+    ODMergeEngine.Output withTracking = ODMergeEngine.render(tracked, data);
+    ODMergeEngine.Output withoutTracking = ODMergeEngine.render(plain, data);
+    Assert.areEqual(withTracking.html, withoutTracking.html);
+    Assert.areEqual(withTracking.warnings, withoutTracking.warnings);
+    Assert.isTrue(
+      withoutTracking.html.contains(
+        'descr="A &lt; B &gt; C &amp; &quot;D&quot; &#39;E&#39;"'
+      ),
+      withoutTracking.html
+    );
+    Assert.isTrue(withoutTracking.html.contains('Ada'), withoutTracking.html);
+  }
+
+  @IsTest
+  static void compilesALargeWordPartFasterWithoutHtmlTracking() {
+    String paragraph =
+      '<w:p w:rsidR="00A1B2C3"><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:after="120"/></w:pPr>' +
+      run(BOLD, 'Account {{Name}} ') +
+      run('<w:rPr><w:i/></w:rPr>', 'phone {{Phone}} and ') +
+      run('', 'notes {{Description}}.') +
+      '</w:p>';
+    List<String> paragraphs = new List<String>();
+    Integer size = 0;
+    while (size < 200000) {
+      paragraphs.add(paragraph);
+      size += paragraph.length();
+    }
+    String source = ODDocxNormalizer.normalise(
+      document(String.join(paragraphs, ''))
+    );
+    Assert.isTrue(source.length() >= 200000, String.valueOf(source.length()));
+
+    // Warm both paths so neither measurement pays for first use.
+    String warm = ODDocxNormalizer.normalise(document(paragraph));
+    ODTemplateCompiler.compile(warm, true);
+    ODTemplateCompiler.compile(warm, false);
+
+    Integer cpu0 = Limits.getCpuTime();
+    ODTemplateCompiler.Template tracked = ODTemplateCompiler.compile(
+      source,
+      true
+    );
+    Integer trackedMs = Limits.getCpuTime() - cpu0;
+    cpu0 = Limits.getCpuTime();
+    ODTemplateCompiler.Template plain = ODTemplateCompiler.compile(
+      source,
+      false
+    );
+    Integer plainMs = Limits.getCpuTime() - cpu0;
+
+    Assert.isTrue(tracked.isValid() && plain.isValid());
+    String timings =
+      'tracking on ' +
+      trackedMs +
+      ' ms, off ' +
+      plainMs +
+      ' ms (' +
+      source.length() +
+      ' characters)';
+    System.debug(LoggingLevel.INFO, timings);
+    Assert.isTrue(trackedMs > 0, timings);
+    Assert.isTrue(plainMs <= trackedMs * 0.7, 'at least 30% lower: ' + timings);
+  }
+
+  @IsTest
+  static void cachedCompilesKeepTrackingModesApart() {
+    ODTemplateCompiler.clearStaticCache();
+    String source = '<a href="{{Url}}">{{Name}}</a>';
+    ODTemplateCompiler.Template tracked = ODTemplateCompiler.compileCached(
+      'v1',
+      source
+    );
+    ODTemplateCompiler.Template plain = ODTemplateCompiler.compileCached(
+      'v1',
+      source,
+      false
+    );
+    Assert.areEqual('href', firstVar(tracked.nodes).attr);
+    Assert.isNull(firstVar(plain.nodes).attr);
+    Assert.isTrue(
+      plain === ODTemplateCompiler.compileCached('v1', source, false),
+      'plain entry cached'
+    );
+    Assert.isTrue(
+      tracked === ODTemplateCompiler.compileCached('v1', source, true),
+      'tracked entry cached'
+    );
+    Assert.areEqual(
+      ODTemplateCompiler.orgCacheKey('v1'),
+      ODTemplateCompiler.orgCacheKey('v1', true)
+    );
+    Assert.areEqual('odtxt3v1', ODTemplateCompiler.orgCacheKey('v1', false));
+    Assert.isNull(
+      firstVar(ODTemplateCompiler.compileCached(null, source, false).nodes)
+        .attr,
+      'no key: compiled without tracking, not cached'
+    );
+  }
 }
