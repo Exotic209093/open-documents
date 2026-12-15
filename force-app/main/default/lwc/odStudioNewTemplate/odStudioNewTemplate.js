@@ -2,6 +2,7 @@ import { api } from "lwc";
 import LightningModal from "lightning/modal";
 import listObjects from "@salesforce/apex/ODTemplateController.listObjects";
 import createTemplate from "@salesforce/apex/ODTemplateController.createTemplate";
+import duplicateTemplate from "@salesforce/apex/ODTemplateController.duplicateTemplate";
 import { formatBytes, reduceError } from "c/odUtils";
 import { RECOGNISED_STYLES, docxFileError } from "c/odStudioWordImport";
 
@@ -39,10 +40,15 @@ export function nameFromFileName(fileName) {
  * pattern): typing filters by label or API name, the arrow keys move through the list,
  * Enter picks the highlighted object, and Enter with the list closed creates the template.
  * `objectApiName` preselects the object once the list has loaded, if the user can choose it.
+ *
+ * With `source` ({ id, name, rootObject, objectLabel }) it duplicates that template instead:
+ * Name starts as "Copy of <name>", the object is fixed and shown read-only, and Create calls
+ * duplicateTemplate and closes with the copy's Id.
  */
 export default class OdStudioNewTemplate extends LightningModal {
   @api heading = "New template";
   @api objectApiName;
+  @api source;
 
   objects = [];
   objectsError;
@@ -82,7 +88,33 @@ export default class OdStudioNewTemplate extends LightningModal {
   ];
 
   connectedCallback() {
+    if (this.isDuplicate) {
+      this.name = `Copy of ${this.source.name || ""}`
+        .slice(0, MAX_NAME_LENGTH)
+        .trim();
+      this.loadingObjects = false;
+      return;
+    }
     this.loadObjects();
+  }
+
+  get isDuplicate() {
+    return !!(this.source && this.source.id);
+  }
+
+  get isNew() {
+    return !this.isDuplicate;
+  }
+
+  get createLabel() {
+    return this.isDuplicate ? "Duplicate" : "Create";
+  }
+
+  /** The fixed object of a duplicate: its label, else its API name. */
+  get sourceObject() {
+    return this.isDuplicate
+      ? this.source.objectLabel || this.source.rootObject || ""
+      : "";
   }
 
   renderedCallback() {
@@ -276,11 +308,11 @@ export default class OdStudioNewTemplate extends LightningModal {
   }
 
   get isWordStart() {
-    return this.startFrom === "word";
+    return this.isNew && this.startFrom === "word";
   }
 
   get isBlankStart() {
-    return !this.isWordStart;
+    return this.isNew && !this.isWordStart;
   }
 
   get fileSummary() {
@@ -479,6 +511,10 @@ export default class OdStudioNewTemplate extends LightningModal {
       return;
     }
     const name = String(this.name || "").trim();
+    if (this.isDuplicate) {
+      await this.duplicate(name);
+      return;
+    }
     if (!this.validate(name)) {
       return;
     }
@@ -492,6 +528,30 @@ export default class OdStudioNewTemplate extends LightningModal {
         orientation: this.orientation
       });
       this.close(this.isWordStart ? { id, file: this.file } : id);
+    } catch (error) {
+      this.error = reduceError(error);
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  /** Copies `source` under `name` and closes with the copy's Id. */
+  async duplicate(name) {
+    const nameField = this.template.querySelector(".od-name");
+    nameField.setCustomValidity(name ? "" : NAME_REQUIRED);
+    nameField.reportValidity();
+    if (!name) {
+      nameField.focus();
+      return;
+    }
+    this.saving = true;
+    this.error = null;
+    try {
+      const id = await duplicateTemplate({
+        templateId: this.source.id,
+        name
+      });
+      this.close(id);
     } catch (error) {
       this.error = reduceError(error);
     } finally {

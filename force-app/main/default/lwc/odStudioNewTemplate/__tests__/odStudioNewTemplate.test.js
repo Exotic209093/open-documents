@@ -5,6 +5,7 @@ import OdStudioNewTemplate, {
 } from "c/odStudioNewTemplate";
 import listObjects from "@salesforce/apex/ODTemplateController.listObjects";
 import createTemplate from "@salesforce/apex/ODTemplateController.createTemplate";
+import duplicateTemplate from "@salesforce/apex/ODTemplateController.duplicateTemplate";
 
 const mockClose = jest.fn();
 jest.mock("lightning/modal", () => {
@@ -25,6 +26,11 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODTemplateController.createTemplate",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.duplicateTemplate",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -383,6 +389,90 @@ describe("c-od-studio-new-template", () => {
     await flush();
     $(el, ".od-cancel").dispatchEvent(new CustomEvent("click"));
     expect(mockClose).toHaveBeenCalledWith(undefined);
+  });
+
+  describe("duplicate a template", () => {
+    const SOURCE = {
+      id: "a00000000000001AAA",
+      name: "Quote",
+      rootObject: "Opportunity",
+      objectLabel: "Opportunity"
+    };
+
+    function mountDuplicate(source = SOURCE) {
+      const el = createElement("c-od-studio-new-template", {
+        is: OdStudioNewTemplate
+      });
+      el.source = source;
+      document.body.appendChild(el);
+      return el;
+    }
+
+    it("prefills Copy of <name> and fixes the object", async () => {
+      const el = mountDuplicate();
+      await flush();
+      expect($(el, ".od-name").value).toBe("Copy of Quote");
+      const object = $(el, ".od-source-object");
+      expect(object.value).toBe("Opportunity");
+      expect(object.readOnly).toBe(true);
+      expect($(el, ".od-object")).toBeNull();
+      expect($(el, ".od-start")).toBeNull();
+      expect($(el, ".od-page-size")).toBeNull();
+      expect($(el, ".od-create").label).toBe("Duplicate");
+      expect(listObjects).not.toHaveBeenCalled();
+    });
+
+    it("keeps the prefilled name within 80 characters", async () => {
+      const el = mountDuplicate({ ...SOURCE, name: "x".repeat(80) });
+      await flush();
+      expect($(el, ".od-name").value).toHaveLength(80);
+    });
+
+    it("duplicates with Enter in Name and closes with the copy's Id", async () => {
+      duplicateTemplate.mockResolvedValue("a00000000000009AAA");
+      const el = mountDuplicate();
+      await flush();
+      const name = typeName(el, "  Quote (EU) ");
+      name.setCustomValidity = jest.fn();
+      name.reportValidity = jest.fn();
+      key(name, "Enter");
+      await flush();
+      expect(duplicateTemplate).toHaveBeenCalledWith({
+        templateId: SOURCE.id,
+        name: "Quote (EU)"
+      });
+      expect(createTemplate).not.toHaveBeenCalled();
+      expect(mockClose).toHaveBeenCalledWith("a00000000000009AAA");
+    });
+
+    it("asks for a name before duplicating", async () => {
+      const el = mountDuplicate();
+      await flush();
+      const name = typeName(el, "  ");
+      name.setCustomValidity = jest.fn();
+      name.reportValidity = jest.fn();
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(name.setCustomValidity).toHaveBeenCalledWith(
+        "Give the template a name."
+      );
+      expect(duplicateTemplate).not.toHaveBeenCalled();
+      expect(mockClose).not.toHaveBeenCalled();
+    });
+
+    it("shows server errors and stays open", async () => {
+      duplicateTemplate.mockRejectedValue({
+        body: { message: "Template not found, or you don't have access to it." }
+      });
+      const el = mountDuplicate();
+      await flush();
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect($(el, ".od-create-error").textContent).toContain(
+        "Template not found"
+      );
+      expect(mockClose).not.toHaveBeenCalled();
+    });
   });
 
   describe("start from a Word file", () => {

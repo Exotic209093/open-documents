@@ -393,7 +393,7 @@ Visual mode (`odStudioVisualEditor`, `visualHtml.js` `toVisualFragment`) sanitis
 
 Shapes (all `@AuraEnabled` fields):
 
-- `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, requiredPermission, hasDraft, draftVersionNumber, lastEdited, lastEditedByName, outputFormat, pageSize, orientation, thumbnailVersionId`
+- `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, canEdit, requiredPermission, hasDraft, draftVersionNumber, lastEdited, lastEditedByName, outputFormat, pageSize, orientation, thumbnailVersionId`
   - `lastModified` is the template record's `LastModifiedDate`. `lastEdited` is the later of that and the latest version's `LastModifiedDate` (a draft save moves it), and `lastEditedByName` is who made that edit.
   - `hasDraft` is true when the latest version (highest `Version_Number__c`) is a Draft, as in `saveDraft`; `draftVersionNumber` is its number, otherwise null.
   - `outputFormat` is `PDF` or `DOCX`; `pageSize` and `orientation` are the stored values.
@@ -554,7 +554,8 @@ The module also turns off transitions under `prefers-reduced-motion: reduce`. Th
 `odStudioTemplateCard` is presentational: it loads nothing and takes one `row`, a `TemplateRow` (see `ODTemplateController`) that may also carry `objectLabel` (shown instead of `rootObject`) and `thumbnail` (an image URL or data URI of page 1).
 
 - The sheet has the page's proportions: A4, Letter, Legal or A3 (A4 when blank or unknown), turned for `Landscape`. Every sheet stands on the bottom edge of an A4 portrait stage, so cards in a row share one baseline. Without a thumbnail the sheet shows the template name and three rules, hidden from assistive technology.
-- The sheet and the name are one link, so a card is one tab stop named by the template. A click or Enter fires `open` with `{ id }`.
+- The sheet and the name are one link, named by the template. A click or Enter fires `open` with `{ id }`.
+- Beside the details, a `lightning-button-menu` named `Actions for <name>` (the card's second tab stop) has Open, Duplicate, Activate or Deactivate (from `active`; blank counts as active) and Open record. Open fires `open`; the others fire `action` with `{ id, action }`, `action` being `duplicate`, `activate`, `deactivate` or `record`. When `canEdit` is false (locked, and the user lacks Manage Locked Templates) Activate or Deactivate is disabled, with the reason in its `title`.
 - State is a list of words, each with an icon: the publish state (`Live v2`, `Live v2, draft changes` or `Not published`), then `Inactive` and `Locked` when they apply.
 - `Edited 2 hours ago by Ana` from `lastEdited` and `lastEditedByName` (`odUtils.formatRelativeTime`), with the full date and time in `title` (`odUtils.formatDateTime`); left out when `lastEdited` is blank.
 
@@ -566,6 +567,7 @@ The module also turns off transitions under `prefers-reduced-motion: reduce`. Th
 - Search is client-side and matches the name, `objectLabel`, `rootObject` or description, ignoring case. A polite live region reads the count (`3 templates`, `1 of 3 templates match`). No matches shows a line with **Clear search**, which empties the box and focuses it.
 - While loading it shows page-shaped stencils (no spinner). A failed load shows the reason and **Retry**; no templates shows "No templates yet" with **New template**.
 - Opening a card, or creating a template in the dialog (the list then reloads), fires `open` with `{ id }`. `@api refresh()` reloads the list.
+- Card menu actions: **Duplicate** opens `odStudioNewTemplate` with `source` (`{ id, name, rootObject, objectLabel }`): Name starts as `Copy of <name>` (80 characters at most), the object is shown read-only, there is no Start from or page setup, and **Duplicate** calls `duplicateTemplate(templateId, name)` and closes with the copy's Id; the gallery then toasts, reloads and fires `open` with it. **Activate** and **Deactivate** call `saveSettings` with `Active__c`, update the card and toast the outcome (an error toast gives the reason and leaves the card as it was). **Open record** navigates to the Document Template record page.
 
 ### Template Studio URL state
 
@@ -932,7 +934,7 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
   - Template Studio (`ODTemplateController`) is not filtered: authors manage restricted templates. `saveSettings` normalises the value to `Name1, Name2`, refuses names that are not valid API names, and, when the user can read `CustomPermission`, names that don't exist.
   - The restriction is not record sharing. A user with read access to `Document_Template__c` can still open the record itself; make the object Private and share it if a template's content is confidential.
 - `ODTemplateAccess` (public, `with sharing`): `MANAGE_LOCKED`, `canManageLocked()`, `canEdit(Document_Template__c)`, `checkEditable(Document_Template__c)`, `canUse(Document_Template__c)`, `canUse(String requiredPermission)`, `checkCanUse(Document_Template__c)`, `noAccessMessage(String templateName)`, `permissionNames(String)`. Permission checks are cached per user and name for the transaction.
-- `ODTemplateController.TemplateDetail.template` gains `locked`, `requiredPermission`, `canEdit` (false when locked and the user lacks the custom permission) and `canManageLocked`; `TemplateRow` gains `locked` and `requiredPermission`. Template Studio shows a Locked badge, opens a locked template read-only for users who can't edit it, and has Locked and Required permission settings.
+- `ODTemplateController.TemplateDetail.template` gains `locked`, `requiredPermission`, `canEdit` (false when locked and the user lacks the custom permission) and `canManageLocked`; `TemplateRow` gains `locked`, `canEdit` (as on `TemplateDetail`) and `requiredPermission`. Template Studio shows a Locked badge, opens a locked template read-only for users who can't edit it, and has Locked and Required permission settings.
 
 ### Setup
 

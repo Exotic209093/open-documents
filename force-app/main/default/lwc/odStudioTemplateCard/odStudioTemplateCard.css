@@ -13,7 +13,7 @@
   color: var(--od-ink);
 }
 
-/* The name and the sheet are one link, so there is one tab stop per card. */
+/* The name and the sheet are one link, so a card has one tab stop for opening it. */
 .od-open {
   display: flex;
   flex-direction: column;
@@ -130,4 +130,24 @@
   align-items: center;
   gap: 0.25rem;
   --slds-c-icon-color-foreground-default: var(--od-ink);
+}
+
+/* The menu sits beside the details, never over the page. */
+.od-details {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--slds-g-spacing-2, 0.5rem);
+  min-width: 0;
+}
+
+.od-caption {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.od-menu {
+  flex: none;
 }
