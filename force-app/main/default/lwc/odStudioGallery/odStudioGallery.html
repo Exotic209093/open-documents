@@ -18,6 +18,37 @@
         icon-name="utility:add"
         onclick={handleNew}
       ></lightning-button>
+      <div class="od-filters" role="group" aria-label="Filter and sort">
+        <lightning-combobox
+          class="od-filter-object"
+          label="Object"
+          value={objectValue}
+          options={objectOptions}
+          onchange={handleObjectChange}
+        ></lightning-combobox>
+        <lightning-combobox
+          class="od-filter-status"
+          label="Status"
+          value={statusFilter}
+          options={statusOptions}
+          onchange={handleStatusChange}
+        ></lightning-combobox>
+        <lightning-combobox
+          class="od-sort"
+          label="Sort by"
+          value={sort}
+          options={sortOptions}
+          onchange={handleSortChange}
+        ></lightning-combobox>
+        <template lwc:if={filtersActive}>
+          <lightning-button
+            class="od-clear-filters"
+            variant="base"
+            label="Clear filters"
+            onclick={handleClearFilters}
+          ></lightning-button>
+        </template>
+      </div>
     </header>
     <p class="od-summary slds-assistive-text" aria-live="polite">
       {resultSummary}
@@ -73,13 +104,23 @@
 
       <template lwc:if={noMatches}>
         <p class="od-no-matches">
-          <span>No templates match “{query}”.</span>
-          <lightning-button
-            class="od-clear"
-            variant="base"
-            label="Clear search"
-            onclick={handleClearSearch}
-          ></lightning-button>
+          <span>{noMatchesText}</span>
+          <template lwc:if={term}>
+            <lightning-button
+              class="od-clear"
+              variant="base"
+              label="Clear search"
+              onclick={handleClearSearch}
+            ></lightning-button>
+          </template>
+          <template lwc:if={filtersActive}>
+            <lightning-button
+              class="od-clear-filters-inline"
+              variant="base"
+              label="Clear filters"
+              onclick={handleClearFilters}
+            ></lightning-button>
+          </template>
         </p>
       </template>
 

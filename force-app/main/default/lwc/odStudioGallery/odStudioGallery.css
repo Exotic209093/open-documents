@@ -40,6 +40,27 @@
   margin-left: auto;
 }
 
+/* Second row: filters and sort side by side, wrapping on a phone. */
+.od-filters {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--slds-g-spacing-2, 0.5rem) var(--slds-g-spacing-4, 1rem);
+}
+
+.od-filters lightning-combobox {
+  flex: 0 1 12rem;
+  min-width: 9rem;
+}
+
+/* Two filters per row at 390 px; sort and Clear filters share the next. */
+@media (max-width: 30em) {
+  .od-filters lightning-combobox {
+    flex: 1 1 9rem;
+  }
+}
+
 .od-desk {
   padding: var(--slds-g-spacing-4, 1rem);
   background: var(--od-desk);
