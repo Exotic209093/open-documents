@@ -442,6 +442,138 @@ private class ODMergeServiceTest {
   }
 
   @IsTest
+  static void draftPlanCoversOnlyTheSameObjectAndPaths() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String source = '{{Name}} {{Account.Name}} {{No_Such_Field__c}} {{#each Cases}}{{CaseNumber}}{{/each}} {{#each Nope}}{{X}}{{/each}}';
+      Map<String, Boolean> expected = new Map<String, Boolean>{
+        source => true,
+        '{{name}} {{ACCOUNT.NAME}}' => true,
+        '{{No_Such_Field__c}}' => true, // reported when planned
+        '{{#each Cases}}{{CaseNumber}}{{/each}}' => true,
+        '{{#each Nope}}{{Y}}{{/each}}' => true, // the loop itself was reported
+        '{{Title}}' => false,
+        '{{Account}}' => false, // the planner rewrites it, so plan again
+        '{{Other_Missing__c}}' => false,
+        '{{#each Cases}}{{Subject}}{{/each}}' => false,
+        '{{#each Cases}}{{No_Such_Field__c}}{{/each}}' => false, // reported at the root, not here
+        '{{#each Opportunities}}{{Name}}{{/each}}' => false
+      };
+      for (String draft : expected.keySet()) {
+        Assert.areEqual(
+          expected.get(draft),
+          ODMergeService.draftPlanCovers(
+            draftPlan('Contact', source),
+            'Contact',
+            ODTemplateCompiler.compile(draft).collectFieldPaths()
+          ),
+          draft
+        );
+      }
+      Map<String, Set<String>> nameOnly = ODTemplateCompiler.compile('{{Name}}')
+        .collectFieldPaths();
+      Assert.isFalse(
+        ODMergeService.draftPlanCovers(
+          draftPlan('Account', '{{Name}}'),
+          'Contact',
+          nameOnly
+        ),
+        'plan for another object'
+      );
+      ODQueryPlanner.Plan forged = draftPlan('Contact', '{{Name}}');
+      forged.fields.add('Name FROM Contact');
+      Assert.isFalse(
+        ODMergeService.draftPlanCovers(forged, 'Contact', nameOnly),
+        'names must be plain API names'
+      );
+      ODQueryPlanner.Plan narrowed = draftPlan('Contact', source);
+      Assert.isTrue(
+        ODMergeService.draftPlanCovers(narrowed, 'Contact', nameOnly)
+      );
+      Assert.areEqual(
+        0,
+        narrowed.warnings.size(),
+        'warnings about removed paths are dropped: ' + narrowed.warnings
+      );
+    }
+  }
+
+  @IsTest
+  static void draftPreviewReusesItsPlanWhileItCoversTheDraft() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Reuse Co', Phone = '555');
+      insert a;
+      ODMergeService.MergeResult first = ODMergeService.mergeDraft(
+        '{{Name}} {{Nope__c}}',
+        null,
+        'Account',
+        a.Id,
+        null
+      );
+      ODQueryPlanner.Plan returned = (ODQueryPlanner.Plan) JSON.deserialize(
+        first.plan,
+        ODQueryPlanner.Plan.class
+      );
+      Assert.areEqual('Account', returned.objectName);
+      // Mark the plan, so a result that shows the mark used it.
+      returned.pathWarnings[0].message = 'Marked plan';
+      String marked = JSON.serialize(returned);
+
+      ODMergeService.MergeResult reused = ODMergeService.mergeDraft(
+        '<p>{{Name}}</p> {{Nope__c}}',
+        null,
+        'Account',
+        a.Id,
+        marked
+      );
+      Assert.isTrue(reused.html.contains('<p>Reuse Co</p>'));
+      Assert.isTrue(reused.warnings.contains('Marked plan'), 'plan reused');
+
+      ODMergeService.MergeResult replanned = ODMergeService.mergeDraft(
+        '{{Name}} {{Phone}} {{Nope__c}}',
+        null,
+        'Account',
+        a.Id,
+        marked
+      );
+      Assert.isTrue(replanned.html.contains('Reuse Co 555'));
+      Assert.isFalse(
+        replanned.warnings.contains('Marked plan'),
+        'a plan that no longer covers the draft is planned again'
+      );
+
+      ODMergeService.MergeResult otherObject = ODMergeService.mergeDraft(
+        '{{Name}}',
+        null,
+        'Account',
+        a.Id,
+        JSON.serialize(draftPlan('Contact', '{{Name}}'))
+      );
+      Assert.isTrue(otherObject.html.contains('Reuse Co'));
+      Assert.areEqual(
+        'Account',
+        ((ODQueryPlanner.Plan) JSON.deserialize(
+            otherObject.plan,
+            ODQueryPlanner.Plan.class
+          ))
+          .objectName,
+        'a plan for another object is replaced'
+      );
+
+      Assert.isTrue(
+        ODMergeService.mergeDraft('{{Name}}', null, 'Account', a.Id, 'not json')
+          .html.contains('Reuse Co')
+      );
+    }
+  }
+
+  private static ODQueryPlanner.Plan draftPlan(String rootObject, String body) {
+    return ODQueryPlanner.plan(
+      rootObject,
+      ODTemplateCompiler.compile(body).collectFieldPaths()
+    );
+  }
+
+  @IsTest
   static void bulkMergeSharesOneQuerySet() {
     System.runAs(ODTestFactory.adminUser()) {
       List<Account> accs = ODTestFactory.accounts(50);

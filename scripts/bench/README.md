@@ -40,6 +40,7 @@ The first render in a transaction is slower (about 0.4 s of CPU for a single lin
 ```sh
 node scripts/bench/run-stages.mjs --org od-bench --runs 5                    # all three operations, JSON on stdout
 node scripts/bench/run-stages.mjs --org od-bench --op preview --sizes 1 --runs 7
+node scripts/bench/run-stages.mjs --org od-bench --op preview,reuse --sizes 1 --runs 9   # first and second preview of a draft
 node scripts/bench/run-stages.mjs --org od-bench --op merge --markdown       # a table for docs/benchmarks.md
 ```
 
@@ -50,8 +51,9 @@ Each run is one transaction (`sf apex run`), so a limit error in one size cannot
 | `merge`   | `Opportunity Quote` | `[OD Demo] Quote N lines`: 1, 25, 150, 1,000   | All nine, one document                                                                                                                                                          |
 | `bulk`    | `Contact Letter`    | The first N benchmark Contacts: 20, 200, 1,000 | Load to merge for all N in one query set; `prepareHtml` and `Blob.toPdf` for up to 200; File and log inserts for up to 20 (one `ODBatchGenerate` chunk)                         |
 | `preview` | `Opportunity Quote` | The quote, as a draft: 1, 25, 150, 1,000       | What `ODTemplateController.previewDraft` does (compile with no cache, plan from describes, query, merge), then `previewDraftWarm`: the real call, warm, in the same transaction |
+| `reuse`   | `Opportunity Quote` | The quote, as a draft: 1, 25, 150, 1,000       | `previewDraft`: the Studio's second preview of the draft, cold, passing the query plan the first preview returned (the runner gets it from one `OP = 'plan'` run per size)      |
 
-The JSON has, per operation and size, `median.stages.<stage>.{cpuMs, wallMs, count}` (`count` is how many documents the stage handled, so divide for a per-document cost), `median.totalCpuMs`, `totalWallMs`, `queries`, `recordQueries`, `dmlRows`, `heapBytes`, `htmlBytes`, `pdfBytes`, and every run in `samples`. `planStored` is true when the version's query plan stored at publish was used (then `plan` is about 0).
+The JSON has, per operation and size, `median.stages.<stage>.{cpuMs, wallMs, count}` (`count` is how many documents the stage handled, so divide for a per-document cost), `median.totalCpuMs`, `totalWallMs`, `queries`, `recordQueries`, `dmlRows`, `heapBytes`, `htmlBytes`, `pdfBytes`, and every run in `samples`. `planStored` is true when the version's query plan stored at publish was used (then `plan` is about 0). For `reuse`, `planReused` is true when `previewDraft` used the plan it was given.
 
 - `merge` includes loading `$User`, `$Org` and `$Brand` when the template uses them. The first `Blob.toPdf` in a transaction includes the renderer's warm-up.
 - The Files a run saves are tagged with the description `OD bench-stages`. A File can't be deleted in the transaction that created it, so the runner deletes them and their log rows at the end (`OP = 'cleanup'`). If a run is interrupted, run that operation by hand: set `OP` to `'cleanup'` in a copy of the script.

@@ -1467,15 +1467,26 @@ public with sharing class ODTemplateController {
     return ts.isEmpty() ? null : ts[0];
   }
 
+  /**
+   * Merges an unsaved draft for the preview. `plan` is MergeResult.plan from the previous preview
+   * (or null): it is reused while it covers the draft's field paths, which skips planning.
+   */
   @AuraEnabled
   public static ODMergeService.MergeResult previewDraft(
     String bodyHtml,
     String css,
     String rootObject,
-    Id recordId
+    Id recordId,
+    String plan
   ) {
     try {
-      return ODMergeService.mergeDraft(bodyHtml, css, rootObject, recordId);
+      return ODMergeService.mergeDraft(
+        bodyHtml,
+        css,
+        rootObject,
+        recordId,
+        plan
+      );
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
