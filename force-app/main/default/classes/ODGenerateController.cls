@@ -8,6 +8,8 @@ public with sharing class ODGenerateController {
   public static final Integer MAX_INLINE_PDF_BYTES = 3 * 1024 * 1024;
   @TestVisible
   private static Integer maxInlinePdfBytes = MAX_INLINE_PDF_BYTES;
+  /** DeveloperName of the packaged generations dashboard, in the Open Documents folder. */
+  public static final String DASHBOARD_NAME = 'OD_Generations';
 
   public class TemplateOption {
     @AuraEnabled
@@ -121,6 +123,9 @@ public with sharing class ODGenerateController {
     public Boolean sampled = false;
     @AuraEnabled
     public List<GenerationRow> slowest = new List<GenerationRow>();
+    /** The generations dashboard, or null when the user cannot see it (folder not shared). */
+    @AuraEnabled
+    public Id dashboardId;
   }
 
   // ------------------------------------------------------------------ templates and merge
@@ -387,7 +392,7 @@ public with sharing class ODGenerateController {
     }
   }
 
-  /** Last 30 days: counts by renderer and status, average, p50 and p95 duration, 5 slowest. */
+  /** Last 30 days: counts by renderer and status, average, p50 and p95 duration, 5 slowest, and the dashboard. */
   @AuraEnabled
   public static Metrics getMetrics() {
     try {
@@ -465,6 +470,7 @@ public with sharing class ODGenerateController {
       ]) {
         m.slowest.add(toRow(g));
       }
+      m.dashboardId = dashboardId();
       return m;
     } catch (Exception e) {
       throw auraError(e);
@@ -1211,6 +1217,30 @@ public with sharing class ODGenerateController {
   }
 
   // ------------------------------------------------------------------ helpers
+
+  /**
+   * The generations dashboard when the running user can see it (its folder is shared with them),
+   * otherwise null. The link on the home page is optional, so a failed lookup never fails the metrics.
+   */
+  private static Id dashboardId() {
+    try {
+      for (Dashboard d : [
+        SELECT Id
+        FROM Dashboard
+        WHERE DeveloperName = :DASHBOARD_NAME
+        WITH USER_MODE
+        LIMIT 1
+      ]) {
+        return d.Id;
+      }
+    } catch (Exception e) {
+      System.debug(
+        LoggingLevel.FINE,
+        'Dashboard lookup failed: ' + e.getMessage()
+      );
+    }
+    return null;
+  }
 
   /** Nearest-rank percentile of a sorted list. */
   @TestVisible

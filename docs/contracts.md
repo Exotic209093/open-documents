@@ -238,6 +238,7 @@ public with sharing class ODMergeService {
 @AuraEnabled public static Metrics getMetrics();
 // For the odHome dashboard. Generations the running user can see (sharing applies), created in the last
 // 30 days, at most 2,000 rows. Durations (avg/p50/p95/slowest) use Succeeded rows with Duration_ms__c.
+// dashboardId: the OD_Generations dashboard when the user can see its folder, else null (USER_MODE).
 // Not cacheable: the home page should show fresh numbers.
 ```
 
@@ -410,10 +411,19 @@ Shapes (all `@AuraEnabled` fields):
 - `PrepareResult`: `generationId`, `merge` (`MergeResult`)
 - `CompleteResult`: `generationId, contentVersionId, contentDocumentId, durationMs`
 - `GenerationRow`: `id, name, templateName, renderer, status, durationMs, createdDate, createdByName, contentDocumentId, error`
-- `Metrics`: `orgName` (`UserInfo.getOrganizationName()`, for the odHome heading), `days` (30), `total`, `counts` (list of `CountRow`), `averageMs`, `p50Ms`, `p95Ms`, `sampled` (percentiles from the latest 10,000 rows only), `slowest` (top 5 `GenerationRow` by `durationMs`)
+- `Metrics`: `orgName` (`UserInfo.getOrganizationName()`, for the odHome heading), `days` (30), `total`, `counts` (list of `CountRow`), `averageMs`, `p50Ms`, `p95Ms`, `sampled` (percentiles from the latest 10,000 rows only), `slowest` (top 5 `GenerationRow` by `durationMs`), `dashboardId` (the [generations dashboard](#reports-and-dashboard), null when the user cannot see it)
 - `CountRow`: `renderer`, `status` (picklist API values), `count`; one row per renderer and status pair
 - `InstallResult`: `created`, `createdNames`, `skipped`
 - `SampleInfo`: `name`, `rootObject`, `description`, `pageSize` (default `A4`), `orientation` (default `Portrait`), `available` (false when the root object does not exist in the org)
+
+### Reports and dashboard
+
+The package ships reports and a dashboard over the generation log. Folders are not shared on install; admins share them.
+
+- Report type `Open_Documents_Generations` (Document Generations with Template): `Document_Generation__c` with its template version and template (lookups). FLS on the object's fields applies as usual.
+- Reports, folder `Open_Documents`, all for the last 30 days: `OD_Generations_by_Template` (by template, then status; cancelled left out), `OD_Generations_by_Renderer` (by renderer, then status; cancelled left out), `OD_Failed_Generations` (Failed only, by template, with `Error__c`), `OD_Generation_Duration_p95` (Succeeded with a duration, in duration bands, with a cumulative share; p95 is the first band where the share reaches 95%).
+- Reports have no percentile summary, so the p95 report shows a band, not a number; `getMetrics` computes the exact p95. Report averages count blank durations as 0, so only the p95 report (which leaves blanks out) shows average and maximum.
+- Dashboard `OD_Generations` (Open Documents Generations), folder `Open_Documents`, runs as the user who deployed or installed it (`SpecifiedUser`), so anyone it is shared with sees the counts that user can see. The failure messages stay in the report, which runs as the viewer.
 
 ### Duplicate a template
 
@@ -505,7 +515,7 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 | `odStudioWordImport`       | Inside `odTemplateStudio`             | Import Word button and file input. Takes `root-object`, `disabled`; `@api importFile(file)` lets other entry points pass a File. Opens `odStudioWordImportReview` and fires `import` with the detail it closes with (see [Word import](#word-import)) |
 | `odStudioWordImportReview` | `LightningModal`                      | Word import review: converts the File, lists conversion notes, maps merge fields. Closes with the `import` detail, or undefined when cancelled                                                                                                        |
 | `odGenerationHistory`      | Record page                           | Generated documents for the record with renderer and duration                                                                                                                                                                                         |
-| `odHome`                   | App page (Open Documents home)        | Setup card (`odSetupWizard`, the only setup checklist), usage metrics, link to Template Studio                                                                                                                                                        |
+| `odHome`                   | App page (Open Documents home)        | Setup card (`odSetupWizard`, the only setup checklist), usage metrics, links to Template Studio and the generations dashboard (when `Metrics.dashboardId` is set)                                                                                     |
 | `odStudioFields`           | Service module (no template)          | Template Studio field data: loading, search and merge tag scaffolds. See below                                                                                                                                                                        |
 | `odStudioTagMenu`          | Inside a Studio editor                | Menu that opens at the caret (fields, blocks). Presentational; the editor keeps focus and drives it. See below                                                                                                                                        |
 

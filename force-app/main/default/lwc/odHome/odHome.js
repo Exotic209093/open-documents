@@ -35,6 +35,18 @@ export default class OdHome extends NavigationMixin(LightningElement) {
     this[NavigationMixin.Navigate](templateStudioPageRef());
   }
 
+  /** The Open Documents Generations dashboard (reports on Document_Generation__c). */
+  handleOpenDashboard() {
+    this[NavigationMixin.Navigate]({
+      type: "standard__recordPage",
+      attributes: {
+        recordId: this.dashboardId,
+        objectApiName: "Dashboard",
+        actionName: "view"
+      }
+    });
+  }
+
   /** The setup card checked again; reload the usage numbers with it. */
   handleSetupRefresh() {
     this.loadMetrics();
@@ -51,6 +63,11 @@ export default class OdHome extends NavigationMixin(LightningElement) {
 
   get orgName() {
     return (this.metrics && this.metrics.orgName) || "";
+  }
+
+  /** Set only when the user can see the dashboard; the button is hidden otherwise. */
+  get dashboardId() {
+    return (this.metrics && this.metrics.dashboardId) || null;
   }
 
   get usageTitle() {
