@@ -49,22 +49,18 @@ jest.mock("lightning/navigation", () => {
     CurrentPageReference: createTestWireAdapter(jest.fn())
   };
 });
-jest.mock(
-  "c/odDocify",
-  () => ({
-    loadEngine: jest.fn(),
-    renderPdf: jest.fn(),
-    renderDocx: jest.fn(),
-    mergePdfs: jest.fn(),
-    importDocx: jest.fn(),
-    renderSvgPages: jest.fn(),
-    renderPngPages: jest.fn(),
-    engineInfo: jest.fn(),
-    uploadPdf: jest.fn(),
-    toBase64: jest.fn()
-  }),
-  { virtual: true }
-);
+jest.mock("c/odDocify", () => ({
+  loadEngine: jest.fn(),
+  renderPdf: jest.fn(),
+  renderDocx: jest.fn(),
+  mergePdfs: jest.fn(),
+  importDocx: jest.fn(),
+  renderSvgPages: jest.fn(),
+  renderPngPages: jest.fn(),
+  engineInfo: jest.fn(),
+  uploadPdf: jest.fn(),
+  toBase64: jest.fn()
+}));
 jest.mock(
   "@salesforce/apex/ODTemplateController.getTemplate",
   () => ({ default: jest.fn() }),

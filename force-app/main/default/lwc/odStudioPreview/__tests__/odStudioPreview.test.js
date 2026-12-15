@@ -4,19 +4,15 @@ import previewDraft from "@salesforce/apex/ODTemplateController.previewDraft";
 import searchRecords from "@salesforce/apex/ODTemplateController.searchRecords";
 import { loadEngine, renderPngPages, renderPdf, engineInfo } from "c/odDocify";
 
-jest.mock(
-  "c/odDocify",
-  () => ({
-    loadEngine: jest.fn(),
-    renderPdf: jest.fn(),
-    renderSvgPages: jest.fn(),
-    renderPngPages: jest.fn(),
-    engineInfo: jest.fn(),
-    uploadPdf: jest.fn(),
-    toBase64: jest.fn()
-  }),
-  { virtual: true }
-);
+jest.mock("c/odDocify", () => ({
+  loadEngine: jest.fn(),
+  renderPdf: jest.fn(),
+  renderSvgPages: jest.fn(),
+  renderPngPages: jest.fn(),
+  engineInfo: jest.fn(),
+  uploadPdf: jest.fn(),
+  toBase64: jest.fn()
+}));
 jest.mock(
   "@salesforce/apex/ODTemplateController.previewDraft",
   () => ({ default: jest.fn() }),
