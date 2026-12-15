@@ -1524,6 +1524,43 @@ private class ODTemplateControllerTest {
   }
 
   @IsTest
+  static void ignoresOtherFilesNamedThumbnail() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTestFactory.template('Gallery', 'Account', '<p>{{Name}}</p>')
+        .Id;
+      ContentVersion pdf = new ContentVersion(
+        Title = 'Thumbnail',
+        PathOnClient = 'Thumbnail.pdf',
+        VersionData = Blob.valueOf('%PDF-1.4'),
+        FirstPublishLocationId = tid
+      );
+      insert pdf;
+      Assert.isNull(listedRow(tid).thumbnailVersionId);
+      Assert.isNull(
+        ODTemplateController.getTemplate(tid).template.thumbnailVersionId
+      );
+      // Saving creates a separate image File and leaves the author's File as it was.
+      Id cvId = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      Id pdfDoc = [
+        SELECT ContentDocumentId
+        FROM ContentVersion
+        WHERE Id = :pdf.Id
+      ]
+      .ContentDocumentId;
+      Assert.areNotEqual(
+        pdfDoc,
+        [SELECT ContentDocumentId FROM ContentVersion WHERE Id = :cvId]
+        .ContentDocumentId
+      );
+      Assert.areEqual(String.valueOf(cvId), listedRow(tid).thumbnailVersionId);
+      Assert.areEqual(
+        String.valueOf(cvId),
+        ODTemplateController.getTemplate(tid).template.thumbnailVersionId
+      );
+    }
+  }
+
+  @IsTest
   static void readsThumbnailsSavedInTheField() {
     System.runAs(ODTestFactory.adminUser()) {
       Id tid = ODTestFactory.template('Gallery', 'Account', '<p>{{Name}}</p>')
@@ -1576,6 +1613,10 @@ private class ODTemplateControllerTest {
         Thumbnail_Version_Id__c = ODTestFactory.fakeId(
           ContentVersion.SObjectType
         )
+      );
+      // The Studio then sees no thumbnail and takes a new one.
+      Assert.isNull(
+        ODTemplateController.getTemplate(tid).template.thumbnailVersionId
       );
       Map<String, String> bad = new Map<String, String>{
         'empty' => '',
