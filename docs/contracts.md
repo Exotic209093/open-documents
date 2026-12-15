@@ -390,8 +390,8 @@ Visual mode (`odStudioVisualEditor`, `visualHtml.js` `toVisualFragment`) sanitis
 
 Shapes (all `@AuraEnabled` fields):
 
-- `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, requiredPermission, hasDraft, draftVersionNumber, lastEdited, lastEditedByName, outputFormat, pageSize, orientation, thumbnailVersionId`
-  - `lastModified` is the template record's `LastModifiedDate`. `lastEdited` is the later of that and the latest version's `LastModifiedDate` (a draft save moves it), and `lastEditedByName` is who made that edit.
+- `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, requiredPermission, hasDraft, draftVersionNumber, lastEdited, lastEditedByName, lastEditedById, outputFormat, pageSize, orientation, thumbnailVersionId`
+  - `lastModified` is the template record's `LastModifiedDate`. `lastEdited` is the later of that and the latest version's `LastModifiedDate` (a draft save moves it), and `lastEditedByName` and `lastEditedById` are who made that edit.
   - `hasDraft` is true when the latest version (highest `Version_Number__c`) is a Draft, as in `saveDraft`; `draftVersionNumber` is its number, otherwise null.
   - `outputFormat` is `PDF` or `DOCX`; `pageSize` and `orientation` are the stored values.
   - `thumbnailVersionId` is `Thumbnail_Version_Id__c`, the ContentVersion Id of the first-page image (see Template thumbnails), or null.
@@ -502,7 +502,7 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 | `odStudioWordImport`       | Inside `odTemplateStudio`             | Import Word button and file input. Takes `root-object`, `disabled`; `@api importFile(file)` lets other entry points pass a File. Opens `odStudioWordImportReview` and fires `import` with the detail it closes with (see [Word import](#word-import)) |
 | `odStudioWordImportReview` | `LightningModal`                      | Word import review: converts the File, lists conversion notes, maps merge fields. Closes with the `import` detail, or undefined when cancelled                                                                                                        |
 | `odGenerationHistory`      | Record page                           | Generated documents for the record with renderer and duration                                                                                                                                                                                         |
-| `odHome`                   | App page (Open Documents home)        | Setup card (`odSetupWizard`, the only setup checklist), usage metrics, link to Template Studio                                                                                                                                                        |
+| `odHome`                   | App page (Open Documents home)        | Setup checklist (`odSetupWizard`), usage, Open Template Studio. New template (`c__new=1`) with create access; Continue editing (user's 5 latest by `lastEditedById`) with edit access                                                                 |
 | `odStudioFields`           | Service module (no template)          | Template Studio field data: loading, search and merge tag scaffolds. See below                                                                                                                                                                        |
 | `odStudioTagMenu`          | Inside a Studio editor                | Menu that opens at the caret (fields, blocks). Presentational; the editor keeps focus and drives it. See below                                                                                                                                        |
 

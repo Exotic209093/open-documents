@@ -1,6 +1,10 @@
-import { LightningElement } from "lwc";
+import { LightningElement, wire } from "lwc";
 import { NavigationMixin } from "lightning/navigation";
+import { getObjectInfo } from "lightning/uiObjectInfoApi";
+import TEMPLATE_OBJECT from "@salesforce/schema/Document_Template__c";
+import userId from "@salesforce/user/Id";
 import getMetrics from "@salesforce/apex/ODGenerateController.getMetrics";
+import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
 import {
   filePreviewPageRef,
   formatMs,
@@ -11,11 +15,46 @@ import {
 
 export const DOCS_URL = "https://github.com/Exotic209093/open-documents#readme";
 
+/** How many of the user's recently edited templates Continue editing lists. */
+export const RECENT_LIMIT = 5;
+
+/**
+ * The templates the user edited last, newest first: TemplateRow.lastEditedById is the user,
+ * sorted by lastEdited, at most `limit`.
+ */
+export function recentTemplates(rows, forUserId, limit = RECENT_LIMIT) {
+  // Salesforce Ids compare on their first 15 characters (18-character Ids add a checksum).
+  const mine = (id) =>
+    !!id && !!forUserId && id.slice(0, 15) === forUserId.slice(0, 15);
+  return (rows || [])
+    .filter((r) => mine(r.lastEditedById))
+    .map((r) => ({ row: r, at: Date.parse(r.lastEdited) || 0 }))
+    .sort((a, b) => b.at - a.at)
+    .slice(0, limit)
+    .map(({ row }) => row);
+}
+
 export default class OdHome extends NavigationMixin(LightningElement) {
   docsUrl = DOCS_URL;
 
   metrics;
   metricsError;
+
+  /** Create and edit access to Document_Template__c, from the object info. */
+  canCreateTemplates = false;
+  canEditTemplates = false;
+  recent = [];
+  recentLoaded = false;
+
+  @wire(getObjectInfo, { objectApiName: TEMPLATE_OBJECT })
+  wiredTemplateInfo({ data }) {
+    this.canCreateTemplates = !!(data && data.createable);
+    this.canEditTemplates = !!(data && data.updateable);
+    if (this.canEditTemplates && !this.recentLoaded) {
+      this.recentLoaded = true;
+      this.loadRecent();
+    }
+  }
 
   connectedCallback() {
     this.loadMetrics();
@@ -31,8 +70,30 @@ export default class OdHome extends NavigationMixin(LightningElement) {
     }
   }
 
+  /** Continue editing is a shortcut: when the list can't load, Home simply leaves it out. */
+  async loadRecent() {
+    try {
+      this.recent = recentTemplates(await listTemplates(), userId);
+    } catch {
+      this.recent = [];
+    }
+  }
+
   handleOpenStudio() {
     this[NavigationMixin.Navigate](templateStudioPageRef());
+  }
+
+  handleNewTemplate() {
+    this[NavigationMixin.Navigate](
+      templateStudioPageRef(null, { newTemplate: true })
+    );
+  }
+
+  handleOpenTemplate(event) {
+    const id = event.currentTarget.dataset.id;
+    if (id) {
+      this[NavigationMixin.Navigate](templateStudioPageRef(id));
+    }
   }
 
   /** The setup card checked again; reload the usage numbers with it. */
@@ -48,6 +109,21 @@ export default class OdHome extends NavigationMixin(LightningElement) {
   }
 
   // ---------- view ----------
+
+  get showRecent() {
+    return this.canEditTemplates && this.recent.length > 0;
+  }
+
+  get recentRows() {
+    return this.recent.map((r) => ({
+      id: r.id,
+      name: r.name,
+      objectName: r.rootObject || "",
+      lastEdited: r.lastEdited,
+      hasDraft: r.hasDraft === true,
+      ariaLabel: `Open ${r.name} in Template Studio`
+    }));
+  }
 
   get orgName() {
     return (this.metrics && this.metrics.orgName) || "";

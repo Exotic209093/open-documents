@@ -71,6 +71,9 @@ public with sharing class ODTemplateController {
     public Datetime lastEdited;
     @AuraEnabled
     public String lastEditedByName;
+    /** The user who made the lastEdited change. */
+    @AuraEnabled
+    public Id lastEditedById;
     @AuraEnabled
     public String outputFormat;
     @AuraEnabled
@@ -272,6 +275,7 @@ public with sharing class ODTemplateController {
         'Id',
         'Name',
         'LastModifiedDate',
+        'LastModifiedById',
         'LastModifiedBy.Name'
       };
       for (Schema.SObjectField f : TEMPLATE_ROW_FIELDS) {
@@ -292,7 +296,7 @@ public with sharing class ODTemplateController {
       }
       if (versions) {
         fields.add(
-          '(SELECT Version_Number__c, Status__c, LastModifiedDate, LastModifiedBy.Name' +
+          '(SELECT Version_Number__c, Status__c, LastModifiedDate, LastModifiedById, LastModifiedBy.Name' +
           ' FROM Versions__r ORDER BY Version_Number__c DESC LIMIT 1)'
         );
       }
@@ -313,6 +317,7 @@ public with sharing class ODTemplateController {
         r.lastModified = t.LastModifiedDate;
         r.lastEdited = t.LastModifiedDate;
         r.lastEditedByName = t.LastModifiedBy?.Name;
+        r.lastEditedById = t.LastModifiedById;
         r.rootObject = readable.contains(Document_Template__c.Root_Object__c)
           ? t.Root_Object__c
           : null;
@@ -362,6 +367,7 @@ public with sharing class ODTemplateController {
             if (v.LastModifiedDate >= r.lastEdited) {
               r.lastEdited = v.LastModifiedDate;
               r.lastEditedByName = v.LastModifiedBy?.Name;
+              r.lastEditedById = v.LastModifiedById;
             }
           }
         }

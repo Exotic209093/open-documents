@@ -1772,6 +1772,7 @@ private class ODTemplateControllerTest {
       Assert.areEqual(saved.LastModifiedDate, r.lastModified);
       Assert.areEqual(draft.LastModifiedDate, r.lastEdited);
       Assert.areEqual(editorName, r.lastEditedByName);
+      Assert.areEqual(editor.Id, r.lastEditedById);
       Assert.isTrue(r.hasDraft);
       Assert.areEqual(2, r.draftVersionNumber);
     }
