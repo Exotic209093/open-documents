@@ -242,186 +242,113 @@
                 value="versions"
                 onactive={handleTabActive}
               >
-                <template lwc:if={hasVersions}>
-                  <ul class="od-versions slds-has-dividers_bottom-space">
-                    <template for:each={versionRows} for:item="v">
-                      <li
-                        key={v.id}
-                        class="slds-item slds-grid slds-grid_vertical-align-center"
-                        data-version={v.versionNumber}
-                      >
-                        <span class="slds-col">{v.label}</span>
-                        <template lwc:if={v.isLive}>
-                          <span
-                            class="slds-badge slds-badge_lightest slds-m-right_x-small"
-                            >Live</span
-                          >
-                        </template>
-                        <span class={v.badgeClass}>{v.status}</span>
-                        <span
-                          class="slds-m-left_small slds-text-body_small slds-text-color_weak"
-                        >
-                          <lightning-formatted-date-time
-                            value={v.publishedDate}
-                            year="numeric"
-                            month="short"
-                            day="numeric"
-                            hour="2-digit"
-                            minute="2-digit"
-                          ></lightning-formatted-date-time>
-                        </span>
-                        <span
-                          class="od-version-actions slds-m-left_small slds-grid slds-grid_vertical-align-center"
-                        >
-                          <lightning-button
-                            class="od-version-view"
-                            variant="base"
-                            label="View"
-                            title="Show this version's HTML and CSS"
-                            data-id={v.id}
-                            onclick={handleVersionView}
-                          ></lightning-button>
-                          <lightning-button-menu
-                            class="od-version-compare slds-m-left_x-small"
-                            label="Compare"
-                            alternative-text="Compare this version"
-                            menu-alignment="right"
-                            variant="bare"
-                            data-id={v.id}
-                            onselect={handleVersionCompare}
-                          >
-                            <lightning-menu-item
-                              value="draft"
-                              label="With the current draft"
-                            ></lightning-menu-item>
-                            <lightning-menu-item
-                              value="live"
-                              label="With the live version"
-                              disabled={v.noLive}
-                            ></lightning-menu-item>
-                          </lightning-button-menu>
-                          <template lwc:if={v.canRestore}>
-                            <lightning-button
-                              class="od-version-restore slds-m-left_x-small"
-                              variant="base"
-                              label="Restore as draft"
-                              title="Copy this version into the draft"
-                              disabled={v.restoreDisabled}
-                              data-id={v.id}
-                              onclick={handleVersionRestore}
-                            ></lightning-button>
-                          </template>
-                        </span>
-                      </li>
-                    </template>
-                  </ul>
-                  <template lwc:if={hasVersionPanel}>
-                    <section
-                      class="od-version-panel slds-box slds-box_x-small slds-m-top_small"
-                      aria-label={versionPanel.title}
+                <c-od-studio-versions
+                  versions={versions}
+                  draft-id={draftId}
+                  draft-version-number={draftVersionNumber}
+                  active-version-id={activeVersionId}
+                  read-only={readOnly}
+                  busy={versionsBusy}
+                  onview={handleVersionView}
+                  oncompare={handleVersionCompare}
+                  onrestore={handleVersionRestore}
+                ></c-od-studio-versions>
+                <template lwc:if={hasVersionPanel}>
+                  <section
+                    class="od-version-panel slds-box slds-box_x-small slds-m-top_small"
+                    aria-label={versionPanel.title}
+                  >
+                    <div
+                      class="slds-grid slds-grid_vertical-align-center slds-m-bottom_x-small"
                     >
-                      <div
-                        class="slds-grid slds-grid_vertical-align-center slds-m-bottom_x-small"
+                      <h3
+                        class="od-version-panel-title slds-col slds-text-heading_small"
                       >
-                        <h3
-                          class="od-version-panel-title slds-col slds-text-heading_small"
-                        >
-                          {versionPanel.title}
-                        </h3>
-                        <lightning-button-icon
-                          class="od-version-panel-close"
-                          icon-name="utility:close"
-                          variant="bare"
-                          alternative-text="Close"
-                          onclick={handleCloseVersionPanel}
-                        ></lightning-button-icon>
+                        {versionPanel.title}
+                      </h3>
+                      <lightning-button-icon
+                        class="od-version-panel-close"
+                        icon-name="utility:close"
+                        variant="bare"
+                        alternative-text="Close"
+                        onclick={handleCloseVersionPanel}
+                      ></lightning-button-icon>
+                    </div>
+                    <template lwc:if={versionPanel.loading}>
+                      <div class="slds-is-relative od-version-loading">
+                        <lightning-spinner
+                          alternative-text="Loading version"
+                          size="small"
+                        ></lightning-spinner>
                       </div>
-                      <template lwc:if={versionPanel.loading}>
-                        <div class="slds-is-relative od-version-loading">
-                          <lightning-spinner
-                            alternative-text="Loading version"
-                            size="small"
-                          ></lightning-spinner>
-                        </div>
-                      </template>
-                      <template lwc:if={versionPanel.error}>
-                        <p
-                          class="od-version-error slds-text-color_error"
-                          role="alert"
-                        >
-                          {versionPanel.error}
-                        </p>
-                      </template>
-                      <template lwc:if={versionPanelIsView}>
-                        <c-od-studio-code-editor
-                          class="od-version-html"
-                          label="HTML"
-                          read-only
-                          value={versionPanel.bodyHtml}
-                        ></c-od-studio-code-editor>
-                        <c-od-studio-code-editor
-                          class="od-version-css slds-m-top_small"
-                          label="CSS"
-                          language="css"
-                          read-only
-                          value={versionPanel.css}
-                        ></c-od-studio-code-editor>
-                      </template>
-                      <template for:each={versionPanelSources} for:item="src">
-                        <div
-                          key={src.label}
-                          class="od-diff slds-m-bottom_small"
-                        >
-                          <h4
-                            class="slds-text-title_caps slds-m-bottom_xx-small"
+                    </template>
+                    <template lwc:if={versionPanel.error}>
+                      <p
+                        class="od-version-error slds-text-color_error"
+                        role="alert"
+                      >
+                        {versionPanel.error}
+                      </p>
+                    </template>
+                    <template lwc:if={versionPanelIsView}>
+                      <c-od-studio-code-editor
+                        class="od-version-html"
+                        label="HTML"
+                        read-only
+                        value={versionPanel.bodyHtml}
+                      ></c-od-studio-code-editor>
+                      <c-od-studio-code-editor
+                        class="od-version-css slds-m-top_small"
+                        label="CSS"
+                        language="css"
+                        read-only
+                        value={versionPanel.css}
+                      ></c-od-studio-code-editor>
+                    </template>
+                    <template for:each={versionPanelSources} for:item="src">
+                      <div key={src.label} class="od-diff slds-m-bottom_small">
+                        <h4 class="slds-text-title_caps slds-m-bottom_xx-small">
+                          {src.heading}
+                        </h4>
+                        <template lwc:if={src.changed}>
+                          <div
+                            class="od-diff-lines"
+                            role="table"
+                            aria-label={src.label}
                           >
-                            {src.heading}
-                          </h4>
-                          <template lwc:if={src.changed}>
-                            <div
-                              class="od-diff-lines"
-                              role="table"
-                              aria-label={src.label}
-                            >
-                              <template for:each={src.rows} for:item="row">
-                                <div
-                                  key={row.key}
-                                  class={row.rowClass}
-                                  role="row"
-                                  data-type={row.type}
-                                >
-                                  <template lwc:if={row.isGap}>
-                                    <span class="od-diff-text" role="cell"
-                                      >… {row.text}</span
-                                    >
-                                  </template>
-                                  <template lwc:else>
-                                    <span class="od-diff-num" role="cell"
-                                      >{row.oldLine}</span
-                                    >
-                                    <span class="od-diff-num" role="cell"
-                                      >{row.newLine}</span
-                                    >
-                                    <span class="od-diff-sign" role="cell"
-                                      >{row.sign}</span
-                                    >
-                                    <span class="od-diff-text" role="cell"
-                                      >{row.text}</span
-                                    >
-                                  </template>
-                                </div>
-                              </template>
-                            </div>
-                          </template>
-                        </div>
-                      </template>
-                    </section>
-                  </template>
-                </template>
-                <template lwc:else>
-                  <p class="slds-text-color_weak slds-p-around_small">
-                    No versions yet. Your first edit creates a draft.
-                  </p>
+                            <template for:each={src.rows} for:item="row">
+                              <div
+                                key={row.key}
+                                class={row.rowClass}
+                                role="row"
+                                data-type={row.type}
+                              >
+                                <template lwc:if={row.isGap}>
+                                  <span class="od-diff-text" role="cell"
+                                    >… {row.text}</span
+                                  >
+                                </template>
+                                <template lwc:else>
+                                  <span class="od-diff-num" role="cell"
+                                    >{row.oldLine}</span
+                                  >
+                                  <span class="od-diff-num" role="cell"
+                                    >{row.newLine}</span
+                                  >
+                                  <span class="od-diff-sign" role="cell"
+                                    >{row.sign}</span
+                                  >
+                                  <span class="od-diff-text" role="cell"
+                                    >{row.text}</span
+                                  >
+                                </template>
+                              </div>
+                            </template>
+                          </div>
+                        </template>
+                      </div>
+                    </template>
+                  </section>
                 </template>
               </lightning-tab>
             </lightning-tabset>
