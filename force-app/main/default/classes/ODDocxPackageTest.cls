@@ -163,6 +163,180 @@ private class ODDocxPackageTest {
     }
   }
 
+  private static List<String> codes(List<ODDocxPackage.Problem> problems) {
+    List<String> out = new List<String>();
+    for (ODDocxPackage.Problem p : problems) {
+      out.add(p.severity + ':' + p.code + ':' + p.part);
+    }
+    return out;
+  }
+
+  private static List<ODDocxPackage.Problem> check(Map<String, Blob> parts) {
+    return ODDocxPackage.open(zip(parts)).check();
+  }
+
+  @IsTest
+  static void checkPassesANormalWordFile() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Blob> parts = sampleParts();
+      parts.put(
+        '[Content_Types].xml',
+        Blob.valueOf(
+          '<Types><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+        )
+      );
+      parts.put(
+        'word/_rels/document.xml.rels',
+        Blob.valueOf(
+          '<Relationships>' +
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+            '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/>' +
+            '</Relationships>'
+        )
+      );
+      Assert.areEqual(new List<String>(), codes(check(parts)));
+    }
+  }
+
+  @IsTest
+  static void checkRefusesAVbaProject() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Blob> parts = sampleParts();
+      parts.put('word/vbaProject.bin', PICTURE);
+      Assert.areEqual(
+        new List<String>{ 'error:MACROS:word/vbaProject.bin' },
+        codes(check(parts))
+      );
+    }
+  }
+
+  @IsTest
+  static void checkRefusesMacroEnabledContentTypes() {
+    System.runAs(ODTestFactory.adminUser()) {
+      for (
+        String type : new List<String>{
+          'application/vnd.ms-word.document.macroEnabled.main+xml',
+          'application/vnd.ms-word.template.macroEnabledTemplate.main+xml'
+        }
+      ) {
+        Map<String, Blob> parts = sampleParts();
+        parts.put(
+          '[Content_Types].xml',
+          Blob.valueOf(
+            '<Types><Override PartName="/word/document.xml" ContentType="' +
+              type +
+              '"/></Types>'
+          )
+        );
+        List<ODDocxPackage.Problem> problems = check(parts);
+        Assert.areEqual(
+          new List<String>{ 'error:MACROS:[Content_Types].xml' },
+          codes(problems),
+          type
+        );
+        Assert.isTrue(problems[0].message.contains('macros'));
+      }
+    }
+  }
+
+  @IsTest
+  static void checkRefusesMoreThanTheEntryLimit() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Blob> parts = sampleParts();
+      Blob empty = Blob.valueOf('');
+      for (Integer i = parts.size(); i <= ODDocxPackage.MAX_ENTRIES; i++) {
+        parts.put('word/media/x' + i + '.bin', empty);
+      }
+      Assert.areEqual(ODDocxPackage.MAX_ENTRIES + 1, parts.size());
+      List<ODDocxPackage.Problem> problems = check(parts);
+      Assert.areEqual(
+        new List<String>{ 'error:TOO_MANY_PARTS:null' },
+        codes(problems)
+      );
+      Assert.isTrue(problems[0].message.contains('2001'));
+    }
+  }
+
+  @IsTest
+  static void checkRefusesAMergeablePartOverThePartLimit() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODDocxPackage.maxPartBytes = 1000;
+      Map<String, Blob> parts = sampleParts();
+      // Over the limit but not a mergeable part: only the total counts it.
+      parts.put('word/media/image2.png', Blob.valueOf('x'.repeat(1500)));
+      parts.put(
+        'word/header2.xml',
+        Blob.valueOf('<w:hdr>' + 'y'.repeat(1001) + '</w:hdr>')
+      );
+      Assert.areEqual(
+        new List<String>{ 'error:PART_TOO_LARGE:word/header2.xml' },
+        codes(check(parts))
+      );
+    }
+  }
+
+  @IsTest
+  static void checkRefusesATotalOverTheTotalLimit() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Blob> parts = sampleParts();
+      Integer sampleBytes = 0;
+      for (Blob b : parts.values()) {
+        sampleBytes += b.size();
+      }
+      ODDocxPackage.maxTotalBytes = sampleBytes + 100;
+      Assert.areEqual(new List<String>(), codes(check(parts)));
+
+      parts.put('word/media/image2.png', Blob.valueOf('x'.repeat(101)));
+      List<ODDocxPackage.Problem> problems = check(parts);
+      Assert.areEqual(
+        new List<String>{ 'error:TOO_LARGE:null' },
+        codes(problems)
+      );
+      Assert.isTrue(problems[0].message.contains('when unpacked'));
+    }
+  }
+
+  @IsTest
+  static void checkWarnsAboutExternalRelationshipsOtherThanHyperlinks() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Blob> parts = sampleParts();
+      parts.put(
+        'word/_rels/settings.xml.rels',
+        Blob.valueOf(
+          '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" Target="file:///C:/Templates/Normal.dotm" TargetMode="External"/></Relationships>'
+        )
+      );
+      parts.put(
+        'word/_rels/document.xml.rels',
+        Blob.valueOf(
+          '<Relationships>' +
+            '<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="http://example.com/a.png" TargetMode="External"/>' +
+            '<Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="http://example.com/b.png" TargetMode=\'External\'/>' +
+            '<Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/>' +
+            '<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>' +
+            '</Relationships>'
+        )
+      );
+      List<ODDocxPackage.Problem> problems = check(parts);
+      Set<String> found = new Set<String>(codes(problems));
+      Assert.areEqual(
+        new Set<String>{
+          'warning:EXTERNAL_LINK:word/settings.xml',
+          'warning:EXTERNAL_LINK:word/document.xml'
+        },
+        found
+      );
+      for (ODDocxPackage.Problem p : problems) {
+        Assert.isTrue(
+          p.message.contains(
+            p.part == 'word/settings.xml' ? '(attachedTemplate)' : '(image)'
+          ),
+          p.message
+        );
+      }
+    }
+  }
+
   @IsTest
   static void refusesAZipWithoutDocumentXml() {
     System.runAs(ODTestFactory.adminUser()) {
