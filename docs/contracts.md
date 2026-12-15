@@ -1059,6 +1059,12 @@ Two formula fields make a generation readable without copying Ids ([#242](https:
 - `Document_Generation__c.Template_Name__c` (Formula Text, label Template Name) = `Template_Version__r.Template__r.Name`. Blank when the generation has no template version. As a cross-object formula it shows the template name to anyone who can read the generation row, whether or not they can read the template.
 - `Document_Generation__c.Record_Link__c` (Formula Text, label Record Link) = `HYPERLINK("/" & Record_Id__c, "Open record", "_self")`, only when `Record_Id__c` is Id-shaped: 15 or 18 characters, each `[0-9A-Za-z]` (checked with `LEN`, `MID` and `CONTAINS`, because `REGEX` is not allowed in formula fields). Otherwise blank, so free text such as `/example.org` never becomes a link. It opens the record the document was generated for (the `linkToId` or the running user for consolidated bulk files).
 
+The generation record page reads as an outcome, not a form ([#243](https://github.com/Exotic209093/open-documents/issues/243)):
+
+- Page layout `Document_Generation__c-Document Generation Layout`: every field is `Readonly`, so no log field has an inline edit pencil (the [record integrity](#record-integrity) rules still protect finished rows). Sections: **Outcome** (Status, Template Name, Record Link, Output File, Output Format, Error), **Delivery** (Emailed To, Emailed At), **Performance** (Renderer, Duration, Merge, Render, Page Count, Record Count) and **System** (Generation Number, Template Version, Pack, Record Id, Job Id, Attempts, Created By, Last Modified By). `Request_Json__c` is not on the layout. Record actions: Retry (`OD_Retry`), Delete, Change Owner and Share; Edit and Clone are left off.
+- Compact layout `OD_Generation_Compact` (the object's assignment), so the record header shows Generation Number, Status, Template Name, Record Link and Created By. Compact layouts can't hold `CreatedDate`; Created By shows the creator with the date.
+- The System Administrator profile has Edit Read Only Fields, which overrides `Readonly`, so admins with that profile still see edit pencils.
+
 ### Retry and generation log maintenance
 
 Failed or stuck generations can be restarted, and the generation log can be kept small ([#68](https://github.com/Exotic209093/open-documents/issues/68), [#96](https://github.com/Exotic209093/open-documents/issues/96)).
