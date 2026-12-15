@@ -165,7 +165,7 @@ private class ODTemplateAccessTest {
 
   @IsTest
   static void duplicatingALockedTemplateGivesAnUnlockedCopy() {
-    User author = authorWithoutLockPermission();
+    User author = ODTestFactory.authorWithoutLockPermission();
     Document_Template__c locked;
     System.runAs(ODTestFactory.adminUser()) {
       locked = lockedTemplate('Branded Quote');
