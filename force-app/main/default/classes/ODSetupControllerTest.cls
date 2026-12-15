@@ -708,6 +708,7 @@ private class ODSetupControllerTest {
           null,
           new List<String>(),
           new List<String>{ 'Lead-Lead Layout' },
+          new List<String>{ 'Account' },
           new List<String>{ 'Account-Missing Layout' }
         }
       ) {
@@ -717,6 +718,89 @@ private class ODSetupControllerTest {
         } catch (AuraHandledException e) {
           Assert.isTrue(String.isNotBlank(e.getMessage()), 'rejected: ' + bad);
         }
+      }
+    }
+  }
+
+  private static Metadata.QuickActionList publisher(List<String> names) {
+    Metadata.QuickActionList actions = new Metadata.QuickActionList();
+    if (names != null) {
+      actions.quickActionListItems = new List<Metadata.QuickActionListItem>();
+      for (String n : names) {
+        Metadata.QuickActionListItem q = new Metadata.QuickActionListItem();
+        q.quickActionName = n;
+        actions.quickActionListItems.add(q);
+      }
+    }
+    return actions;
+  }
+
+  @IsTest
+  static void addActionKeepsCustomButtonsAndGlobalPublisherActions() {
+    Metadata.Layout globalLayout = layout('Global-Global Layout', null);
+    globalLayout.quickActionList = publisher(
+      new List<String>{ 'FeedItem.TextPost', 'LogACall' }
+    );
+    // Inherits both its Lightning actions and its publisher actions (from the global layout).
+    Metadata.Layout account = layout('Account-Account Layout', null);
+    account.customButtons = new List<String>{ 'Open_Map' };
+    // Overrides the publisher layout with an empty list.
+    Metadata.Layout contact = layout('Contact-Contact Layout', null);
+    contact.quickActionList = publisher(null);
+    ODSetupController.testLayouts = new List<Metadata.Layout>{
+      globalLayout,
+      account,
+      contact
+    };
+    System.runAs(ODTestFactory.sysAdminUser()) {
+      ODSetupController.fakeDeploymentId = deploymentId('011');
+      ODSetupController.addActionToLayouts(
+        new List<String>{ 'Account-Account Layout', 'Contact-Contact Layout' }
+      );
+      Map<String, Metadata.Layout> deployed = new Map<String, Metadata.Layout>();
+      for (
+        Metadata.Metadata m : ODSetupController.lastContainer.getMetadata()
+      ) {
+        deployed.put(m.fullName, (Metadata.Layout) m);
+      }
+
+      Metadata.Layout acc = deployed.get('Account-Account Layout');
+      List<String> names = actionNames(acc);
+      Assert.areEqual(actionName('Account'), names[0]);
+      Integer button = names.indexOf('Open_Map');
+      Assert.isTrue(button > 0, 'custom button kept: ' + names);
+      Assert.areEqual(
+        Metadata.PlatformActionTypeEnum.CustomButton,
+        acc.platformActionList.platformActionListItems[button].actionType
+      );
+      Assert.areEqual(
+        new List<String>{ 'FeedItem.TextPost', 'LogACall' },
+        new List<String>{ names[names.size() - 2], names[names.size() - 1] },
+        'global publisher actions kept: ' + names
+      );
+
+      List<String> con = actionNames(deployed.get('Contact-Contact Layout'));
+      Assert.areEqual(actionName('Contact'), con[0]);
+      Assert.isFalse(con.contains('LogACall'), 'own empty publisher list');
+    }
+  }
+
+  @IsTest
+  static void addActionRefusesWithoutGlobalPublisherLayout() {
+    ODSetupController.testLayouts = new List<Metadata.Layout>{
+      layout('Account-Account Layout', null)
+    };
+    System.runAs(ODTestFactory.sysAdminUser()) {
+      try {
+        ODSetupController.addActionToLayouts(
+          new List<String>{ 'Account-Account Layout' }
+        );
+        Assert.fail('the global publisher actions would be lost');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('global publisher'),
+          e.getMessage()
+        );
       }
     }
   }

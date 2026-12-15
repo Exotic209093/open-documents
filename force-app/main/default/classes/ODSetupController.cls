@@ -693,6 +693,8 @@ public with sharing class ODSetupController {
   };
   /** Metadata.Operations.retrieve takes at most 10 names per call. */
   private static final Integer RETRIEVE_BATCH = 10;
+  /** The default global publisher layout, whose actions layouts without their own inherit. */
+  private static final String GLOBAL_LAYOUT = 'Global-Global Layout';
 
   /** Test seam: the layouts retrieve returns in tests, where the Metadata API can't run. */
   @TestVisible
@@ -749,8 +751,9 @@ public with sharing class ODSetupController {
    * Adds the Generate Document action to the Lightning actions of the given layouts (Metadata API
    * names, as returned by getActionPlacement) in one deployment, and returns its Id for
    * getDeploymentStatus. Returns null when every layout already has the action. A layout that
-   * still inherits its actions gets an explicit list: the action first, then the standard buttons
-   * and the Classic publisher actions it showed before.
+   * still inherits its actions gets an explicit list: the action first, then the standard buttons,
+   * its custom buttons and the publisher actions it showed before (its own, or the global
+   * publisher layout's when it has none).
    */
   @AuraEnabled
   public static Id addActionToLayouts(List<String> layoutFullNames) {
@@ -763,7 +766,10 @@ public with sharing class ODSetupController {
           : layoutFullNames
       ) {
         String name = n == null ? '' : n.trim();
-        if (!ACTION_OBJECTS.contains(name.substringBefore('-'))) {
+        if (
+          !name.contains('-') ||
+          !ACTION_OBJECTS.contains(name.substringBefore('-'))
+        ) {
           throw new ODException(
             '"' +
               name +
@@ -790,8 +796,16 @@ public with sharing class ODSetupController {
         );
       }
       Metadata.DeployContainer container = new Metadata.DeployContainer();
+      List<Metadata.QuickActionListItem> globalActions;
       for (Metadata.Layout l : layouts) {
-        if (addGenerateAction(l)) {
+        if (
+          globalActions == null &&
+          l.platformActionList == null &&
+          l.quickActionList == null
+        ) {
+          globalActions = globalPublisherActions();
+        }
+        if (addGenerateAction(l, globalActions)) {
           container.addMetadata(l);
         }
       }
@@ -855,6 +869,27 @@ public with sharing class ODSetupController {
     return out;
   }
 
+  /**
+   * The actions of the global publisher layout, which a layout without its own publisher actions
+   * shows. Refuses rather than convert such a layout without them.
+   */
+  private static List<Metadata.QuickActionListItem> globalPublisherActions() {
+    List<Metadata.Layout> found = retrieveLayouts(
+      new List<String>{ GLOBAL_LAYOUT }
+    );
+    if (found.isEmpty()) {
+      throw new ODException(
+        'The global publisher layout could not be read, so a page layout that uses its actions ' +
+        'can\'t be changed without losing them. Add the Generate action in the page layout editor.'
+      );
+    }
+    Metadata.QuickActionList actions = found[0].quickActionList;
+    return actions == null ||
+      actions.quickActionListItems == null
+      ? new List<Metadata.QuickActionListItem>()
+      : actions.quickActionListItems;
+  }
+
   /** The action's name in a layout of the given object, with the package namespace when packaged. */
   private static String generateActionName(String objectName) {
     String ns = namespace();
@@ -883,9 +918,15 @@ public with sharing class ODSetupController {
     return false;
   }
 
-  /** Adds the action to the layout's Lightning actions; false when it is already there. */
+  /**
+   * Adds the action to the layout's Lightning actions; false when it is already there.
+   * `globalActions` are the global publisher layout's actions, used when the layout inherits them.
+   */
   @TestVisible
-  private static Boolean addGenerateAction(Metadata.Layout l) {
+  private static Boolean addGenerateAction(
+    Metadata.Layout l,
+    List<Metadata.QuickActionListItem> globalActions
+  ) {
     if (hasGenerateAction(l)) {
       return false;
     }
@@ -922,10 +963,16 @@ public with sharing class ODSetupController {
         );
       }
     }
-    if (l.quickActionList != null) {
-      for (
-        Metadata.QuickActionListItem q : l.quickActionList.quickActionListItems
-      ) {
+    for (
+      String b : l.customButtons == null ? new List<String>() : l.customButtons
+    ) {
+      items.add(actionItem(b, Metadata.PlatformActionTypeEnum.CustomButton));
+    }
+    List<Metadata.QuickActionListItem> publisher = l.quickActionList == null
+      ? globalActions
+      : l.quickActionList.quickActionListItems;
+    if (publisher != null) {
+      for (Metadata.QuickActionListItem q : publisher) {
         items.add(
           actionItem(
             q.quickActionName,
