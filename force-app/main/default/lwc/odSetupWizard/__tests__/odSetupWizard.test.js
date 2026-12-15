@@ -252,6 +252,32 @@ describe("c-od-setup-wizard", () => {
     }
   });
 
+  // ODBranding.get() sets source to "settings" only when the colour is overridden.
+  it.each([
+    ["a company name", { brandCompanyName: "Contoso" }, "theme"],
+    ["a logo URL", { brandLogoUrl: "/resource/logo" }, "default"]
+  ])(
+    "shows Branding as Customised with only %s saved",
+    async (_what, overrides, source) => {
+      getStatus.mockResolvedValue({
+        ...STATUS,
+        settings: { ...STATUS.settings, ...overrides },
+        branding: { ...STATUS.branding, source }
+      });
+      const el = await mount();
+      expect(states(el, ".od-nav-settings")).toContain("branding:custom");
+    }
+  );
+
+  it("shows Branding as Default when the source is the theme and nothing is saved", async () => {
+    getStatus.mockResolvedValue({
+      ...STATUS,
+      branding: { ...STATUS.branding, source: "theme" }
+    });
+    const el = await mount();
+    expect(states(el, ".od-nav-settings")).toContain("branding:default");
+  });
+
   it("explains when the user can't run setup", async () => {
     getStatus.mockRejectedValue({
       body: { message: "You don't have access to ODSetupController." }
@@ -481,6 +507,19 @@ describe("c-od-setup-wizard", () => {
       await settle(1);
       expect(saveSettings).not.toHaveBeenCalled();
       expect($(el, "[data-deploy]").textContent).toContain("Named Credential");
+      expect($(el, ".od-hosted-warning")).toBeNull();
+    });
+
+    it("warns when the hosted renderer is on without a Named Credential", async () => {
+      getStatus.mockResolvedValue({
+        ...STATUS,
+        settings: { ...STATUS.settings, hostedEnabled: true }
+      });
+      const el = await mount();
+      await goTo(el, "rendering");
+      expect($(el, ".od-hosted-warning").textContent).toContain(
+        "no Named Credential"
+      );
     });
 
     it("saves rendering settings", async () => {

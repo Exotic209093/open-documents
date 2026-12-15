@@ -607,7 +607,8 @@ export default class OdSetupWizard extends LightningElement {
       maintenance: this.maintenance.scheduled
     };
     const custom = {
-      branding: this.branding.source === "settings",
+      // Any saved override; ODBranding sets source to "settings" only for the colour.
+      branding: !!(s.brandPrimaryColor || s.brandLogoUrl || s.brandCompanyName),
       rendering:
         !!s.hostedEnabled ||
         !!s.namedCredential ||
@@ -807,6 +808,11 @@ export default class OdSetupWizard extends LightningElement {
       !this.settings.hostedEnabled ||
       !this.settings.namedCredential
     );
+  }
+
+  /** The hosted renderer is on but has no Named Credential, so automation can't use it. */
+  get hostedMissingCredential() {
+    return !!this.settings.hostedEnabled && !this.settings.namedCredential;
   }
 
   get testHint() {

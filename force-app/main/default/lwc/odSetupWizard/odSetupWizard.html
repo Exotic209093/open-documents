@@ -4,6 +4,7 @@
       <template lwc:if={status}>
         <span
           class="od-setup-progress slds-text-body_small slds-text-color_weak slds-m-right_small"
+          role="status"
           >{progressLabel}</span
         >
       </template>
@@ -296,6 +297,15 @@
                 batches and Agentforce render on the server with the basic
                 renderer, or with a hosted renderer for full fidelity.
               </p>
+              <template lwc:if={hostedMissingCredential}>
+                <p
+                  class="od-hosted-warning slds-text-color_error slds-m-bottom_small"
+                  role="status"
+                >
+                  The hosted renderer is on but has no Named Credential, so
+                  automation can't use it. Enter one and save.
+                </p>
+              </template>
               <lightning-input
                 class="od-hosted"
                 type="toggle"
