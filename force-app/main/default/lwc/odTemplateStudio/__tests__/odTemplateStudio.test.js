@@ -268,7 +268,9 @@ describe("c-od-template-studio", () => {
       css: "p { margin: 0 }",
       templateId: TEMPLATE_ID
     });
-    const versions = el.shadowRoot.querySelectorAll(".od-versions li");
+    const versions = $(el, "c-od-studio-versions").shadowRoot.querySelectorAll(
+      ".od-versions li"
+    );
     expect(versions).toHaveLength(2);
     expect(versions[0].dataset.version).toBe("2");
     expect(versions[1].textContent).toContain("Live");
@@ -1169,8 +1171,9 @@ describe("c-od-template-studio", () => {
       ...DETAIL.draft,
       status: "Draft"
     };
-    const row = (el, number) =>
-      el.shadowRoot.querySelector(`.od-versions li[data-version="${number}"]`);
+    const versionList = (el) => $(el, "c-od-studio-versions");
+    const fire = (el, name, detail) =>
+      versionList(el).dispatchEvent(new CustomEvent(name, { detail }));
 
     beforeEach(() => {
       getVersion.mockImplementation(({ versionId }) =>
@@ -1179,11 +1182,20 @@ describe("c-od-template-studio", () => {
       LightningConfirm.open.mockResolvedValue(true);
     });
 
+    it("passes the versions, the draft and the live version to the list", async () => {
+      const el = await mountOpen();
+      const list = versionList(el);
+      expect(list.versions).toEqual(DETAIL.versions);
+      expect(list.draftId).toBe(DETAIL.draft.id);
+      expect(list.draftVersionNumber).toBe(2);
+      expect(list.activeVersionId).toBe(DETAIL.template.Active_Version__c);
+      expect(list.readOnly).toBe(false);
+      expect(list.busy).toBe(false);
+    });
+
     it("views a version's HTML and CSS read-only", async () => {
       const el = await mountOpen();
-      row(el, 1)
-        .querySelector(".od-version-view")
-        .dispatchEvent(new CustomEvent("click"));
+      fire(el, "view", { versionId: V1.id });
       await drain();
       expect(getVersion).toHaveBeenCalledWith({ versionId: V1.id });
       expect($(el, ".od-version-panel-title").textContent).toContain(
@@ -1200,11 +1212,7 @@ describe("c-od-template-studio", () => {
 
     it("compares a version with the current draft", async () => {
       const el = await mountOpen();
-      row(el, 1)
-        .querySelector(".od-version-compare")
-        .dispatchEvent(
-          new CustomEvent("select", { detail: { value: "draft" } })
-        );
+      fire(el, "compare", { versionId: V1.id, target: "draft" });
       await drain();
       expect($(el, ".od-version-panel-title").textContent).toContain(
         "Version 1 compared with the current draft"
@@ -1220,17 +1228,7 @@ describe("c-od-template-studio", () => {
 
     it("compares the draft with the live version", async () => {
       const el = await mountOpen();
-      const menu = row(el, 2).querySelector(".od-version-compare");
-      expect(menu.querySelectorAll("lightning-menu-item")[1].disabled).toBe(
-        false
-      );
-      // The live row can't be compared with itself.
-      expect(
-        row(el, 1).querySelectorAll("lightning-menu-item")[1].disabled
-      ).toBe(true);
-      menu.dispatchEvent(
-        new CustomEvent("select", { detail: { value: "live" } })
-      );
+      fire(el, "compare", { versionId: V2.id, target: "live" });
       await drain();
       expect(getVersion).toHaveBeenCalledWith({ versionId: V2.id });
       expect(getVersion).toHaveBeenCalledWith({ versionId: V1.id });
@@ -1246,15 +1244,12 @@ describe("c-od-template-studio", () => {
       const toast = jest.fn();
       const el = await mountOpen();
       el.addEventListener("lightning__showtoast", toast);
-      expect(row(el, 2).querySelector(".od-version-restore")).toBeNull();
       saveDraft.mockResolvedValueOnce({
         id: DETAIL.draft.id,
         versionNumber: 2,
         stamp: "2026-12-14T09:01:00.000Z"
       });
-      row(el, 1)
-        .querySelector(".od-version-restore")
-        .dispatchEvent(new CustomEvent("click"));
+      fire(el, "restore", { versionId: V1.id });
       await drain(30);
       expect(LightningConfirm.open).toHaveBeenCalledWith(
         expect.objectContaining({ label: "Restore version 1?" })
@@ -1282,9 +1277,7 @@ describe("c-od-template-studio", () => {
       $(el, "c-od-studio-code-editor").dispatchEvent(
         editEvent("<p>Unsaved</p>")
       );
-      row(el, 1)
-        .querySelector(".od-version-restore")
-        .dispatchEvent(new CustomEvent("click"));
+      fire(el, "restore", { versionId: V1.id });
       await drain(30);
       expect(LightningConfirm.open).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1312,9 +1305,7 @@ describe("c-od-template-studio", () => {
         stamp: "2026-12-14T09:01:00.000Z"
       });
       const el = await mountOpen();
-      row(el, 1)
-        .querySelector(".od-version-restore")
-        .dispatchEvent(new CustomEvent("click"));
+      fire(el, "restore", { versionId: V1.id });
       await drain(30);
       expect(LightningConfirm.open).not.toHaveBeenCalled();
       expect(saveDraft).toHaveBeenCalledWith(
@@ -1368,6 +1359,7 @@ describe("c-od-template-studio", () => {
       expect($(el, "c-od-studio-visual-editor").readOnly).toBe(true);
       expect($(el, "c-od-studio-code-editor").readOnly).toBe(true);
       expect($(el, ".od-css-editor").readOnly).toBe(true);
+      expect($(el, "c-od-studio-versions").readOnly).toBe(true);
 
       jest.useFakeTimers();
       $(el, "c-od-studio-code-editor").dispatchEvent(editEvent("<p>X</p>"));

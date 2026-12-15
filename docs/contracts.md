@@ -385,7 +385,7 @@ Two authors (or two browser tabs) editing one template must not silently overwri
 ### Versions: view, compare, restore
 
 - `getVersion(versionId)` returns one version's `VersionDetail` in user mode. A version that is missing or that the user cannot read throws `Version not found, or you don't have access to it.`
-- The Template Studio Versions tab lists every version with **View** (read-only HTML and CSS), **Compare** (with the current draft, meaning the editor's content, or with the live version) and **Restore as draft** (not on the draft itself).
+- The Template Studio Versions tab (`odStudioVersions`; `odTemplateStudio` loads, caches and restores versions) lists every version with **View** (read-only HTML and CSS), **Compare** (with the current draft, meaning the editor's content, or with the live version) and **Restore as draft** (not on the draft itself).
 - Compare shows a line diff of the HTML and of the CSS from `odUtils.diffLines(oldText, newText)`: a list of `{ type: "same" | "add" | "del", text, oldLine, newLine }` (1-based line numbers; `oldLine` null for `add`, `newLine` null for `del`). It is a longest-common-subsequence diff after trimming the common start and end, with no third-party library; when the changed middle is too large (over 4,000,000 line pairs) it reports the middle as deleted then added.
 - Restore as draft copies the version's HTML and CSS into the draft through `saveDraft` (with the stamp), so history stays linear: publishing it creates a new version number. When there is a draft or unsaved changes, the Studio asks for confirmation first.
 
@@ -438,15 +438,16 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 
 ## Lightning web components
 
-| Component                | Target                                | Purpose                                                                                                                     |
-| ------------------------ | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `odDocify`               | Service module (no template)          | Loads the Docify WebAssembly engine and renders HTML to PDF / SVG pages. See below.                                         |
-| `odGenerateDocument`     | Record page, quick action (screen)    | Pick template, preview first page, generate, save to Files, download; live step timings                                     |
-| `odGenerateDocumentFlow` | Screen flow (`lightning__FlowScreen`) | Wraps `odGenerateDocument` for screen flows: preset template and format, auto-generate, file Ids as flow outputs. See below |
-| `odBulkGenerate`         | URL (list view button)                | Generate one template for the records selected in a list view; batch progress and failures                                  |
-| `odTemplateStudio`       | App page / tab                        | Template list, code + visual editor, field picker, settings, live preview, publish, versions (view, compare, restore)       |
-| `odGenerationHistory`    | Record page                           | Generated documents for the record with renderer and duration                                                               |
-| `odHome`                 | App page (Open Documents home)        | Getting started, health checks, usage metrics, install sample templates                                                     |
+| Component                | Target                                | Purpose                                                                                                                                                                                              |
+| ------------------------ | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `odDocify`               | Service module (no template)          | Loads the Docify WebAssembly engine and renders HTML to PDF / SVG pages. See below.                                                                                                                  |
+| `odGenerateDocument`     | Record page, quick action (screen)    | Pick template, preview first page, generate, save to Files, download; live step timings                                                                                                              |
+| `odGenerateDocumentFlow` | Screen flow (`lightning__FlowScreen`) | Wraps `odGenerateDocument` for screen flows: preset template and format, auto-generate, file Ids as flow outputs. See below                                                                          |
+| `odBulkGenerate`         | URL (list view button)                | Generate one template for the records selected in a list view; batch progress and failures                                                                                                           |
+| `odTemplateStudio`       | App page / tab                        | Template list, code + visual editor, field picker, settings, live preview, publish, versions (view, compare, restore)                                                                                |
+| `odStudioVersions`       | Inside `odTemplateStudio`             | Versions tab list. Takes `versions`, `draft-id`, `draft-version-number`, `active-version-id`, `read-only`, `busy`; fires `view`, `compare` (`{ versionId, target }`) and `restore` (`{ versionId }`) |
+| `odGenerationHistory`    | Record page                           | Generated documents for the record with renderer and duration                                                                                                                                        |
+| `odHome`                 | App page (Open Documents home)        | Getting started, health checks, usage metrics, install sample templates                                                                                                                              |
 
 ### Screen flow component
 

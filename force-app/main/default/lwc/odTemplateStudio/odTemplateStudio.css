@@ -18,10 +18,6 @@
   text-align: left;
 }
 
-.od-version-actions {
-  flex-wrap: wrap;
-}
-
 .od-version-loading {
   min-height: 3rem;
 }

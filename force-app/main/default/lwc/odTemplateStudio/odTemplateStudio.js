@@ -1143,40 +1143,13 @@ export default class OdTemplateStudio extends LightningElement {
     this._pendingJump = target;
   }
 
-  get versionRows() {
-    const activeId = this.template && this.template.activeVersionId;
-    const rows = [...this.versions];
-    // getTemplate lists the draft separately from published and archived versions.
-    if (this.draftId && !rows.some((v) => v.id === this.draftId)) {
-      rows.push({
-        id: this.draftId,
-        versionNumber: this.draftVersionNumber,
-        status: "Draft"
-      });
-    }
-    const panel = this.versionPanel;
-    return rows
-      .sort((a, b) => (b.versionNumber || 0) - (a.versionNumber || 0))
-      .map((v) => ({
-        ...v,
-        label: `Version ${v.versionNumber}`,
-        isLive: v.id === activeId,
-        isDraft: v.status === "Draft",
-        canRestore: v.status !== "Draft" && !this.readOnly,
-        restoreDisabled: this.restoring || this.saveState === "conflict",
-        noLive: !activeId || v.id === activeId,
-        selected: !!panel && panel.versionId === v.id,
-        badgeClass:
-          v.status === "Published"
-            ? "slds-badge slds-theme_success"
-            : v.status === "Draft"
-              ? "slds-badge slds-badge_inverse"
-              : "slds-badge"
-      }));
+  get activeVersionId() {
+    return this.template ? this.template.activeVersionId : null;
   }
 
-  get hasVersions() {
-    return this.versions.length > 0 || !!this.draftId;
+  /** Disables Restore as draft while a restore runs or the draft is in conflict. */
+  get versionsBusy() {
+    return this.restoring || this.saveState === "conflict";
   }
 
   // ---------- versions: view, compare, restore ----------
@@ -1195,8 +1168,11 @@ export default class OdTemplateStudio extends LightningElement {
   }
 
   versionNumberOf(versionId) {
-    const row = this.versionRows.find((r) => r.id === versionId);
-    return row ? row.versionNumber : null;
+    if (versionId && versionId === this.draftId) {
+      return this.draftVersionNumber;
+    }
+    const version = this.versions.find((v) => v.id === versionId);
+    return version ? version.versionNumber : null;
   }
 
   async openVersionPanel(versionId, mode, target) {
@@ -1254,15 +1230,12 @@ export default class OdTemplateStudio extends LightningElement {
   }
 
   handleVersionView(event) {
-    this.openVersionPanel(event.currentTarget.dataset.id, "view");
+    this.openVersionPanel(event.detail.versionId, "view");
   }
 
   handleVersionCompare(event) {
-    this.openVersionPanel(
-      event.currentTarget.dataset.id,
-      "compare",
-      event.detail.value === "live" ? "live" : "draft"
-    );
+    const { versionId, target } = event.detail;
+    this.openVersionPanel(versionId, "compare", target);
   }
 
   handleCloseVersionPanel() {
@@ -1275,7 +1248,7 @@ export default class OdTemplateStudio extends LightningElement {
    * publishing the draft creates a new version number. Asks first when a draft or unsaved changes exist.
    */
   async handleVersionRestore(event) {
-    const versionId = event.currentTarget.dataset.id;
+    const { versionId } = event.detail;
     if (
       !versionId ||
       this.readOnly ||
