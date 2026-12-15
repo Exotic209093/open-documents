@@ -817,13 +817,15 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 
 `hosted/` contains a stateless HTTP service that runs the same Docify WebAssembly build in Node.
 
-| Endpoint          | Request                                                                                                   | Response                                                          |
-| ----------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `POST /v1/render` | JSON `{ html, pageSize, orientation, marginMm, fileName, format }`; `format` is `pdf` (default) or `docx` | the document bytes, with `X-Page-Count` and `X-Render-Ms` headers |
-| `GET /v1/health`  |                                                                                                           | `{ ok, version, engine }`                                         |
+| Endpoint           | Request                                                                                                   | Response                                                          |
+| ------------------ | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `POST /v1/render`  | JSON `{ html, pageSize, orientation, marginMm, fileName, format }`; `format` is `pdf` (default) or `docx` | the document bytes, with `X-Page-Count` and `X-Render-Ms` headers |
+| `GET /v1/health`   |                                                                                                           | `{ ok, version, engine }`                                         |
+| `POST /v1/convert` | JSON `{ docxBase64, fileName }`: a Word package (`.docx`, `.dotx`, `.docm`, `.dotm`) as Base64            | the PDF, with `X-Page-Count` and `X-Render-Ms` headers            |
 
 - Authentication is an `Authorization: Bearer <key>` header, from the Named Credential's External Credential. Keys come from the `OD_API_KEYS` environment variable.
 - Rate limit per key. Request bodies are never logged or written to disk. Errors return a JSON `{ error }`.
+- `/v1/convert` imports the file literally (text is never read as merge tags), maps Word headers, footers and `PAGE` / `NUMPAGES` fields to `.od-header`, `.od-footer`, `.od-page` and `.od-pages`, takes page size, orientation and the smallest margin from the file, and lays it out like `/v1/render`. Pictures come from the package; nothing is downloaded. It shares authentication, rate limit, body limit and worker pool with `/v1/render`. `400` when `docxBase64` is not a Base64 Word package; `501` when the engine build has no Word importer.
 
 ### Command-line tool
 

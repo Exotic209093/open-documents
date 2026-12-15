@@ -52,6 +52,8 @@ To build the image separately, use `docker build -f hosted/Dockerfile -t open-do
 
 `POST /v1/render` accepts JSON with `html`, `pageSize`, `orientation`, `marginMm`, `fileName` and `format`. Omit `format` for PDF. Set `format` to `docx` for a Word file. The bundled Docify `9829e47` supports both formats. The service returns `501` for a DOCX request if the engine build has no DOCX export. Salesforce uses `fileName` when saving the returned bytes.
 
+`POST /v1/convert` turns a filled Word file into a PDF without a browser. Send JSON with `docxBase64` (the `.docx` bytes as Base64) and an optional `fileName`. The service imports the file as written, keeps its page size, orientation, headers, footers, page numbers and embedded pictures, and lays it out with the same engine and fonts as `/v1/render`. Linked pictures are never downloaded, whatever `OD_ALLOW_REMOTE_IMAGES` says. The layout is Docify's, so line breaks, fonts and page counts can differ from Word. A body that is not a Word package returns `400`, and an engine build without the Word importer returns `501`. Authentication, the rate limit, `OD_MAX_BODY_BYTES` (which counts the Base64 text) and the worker pool are shared with `/v1/render`.
+
 The response includes `X-Page-Count` and `X-Render-Ms`. When images are skipped, `X-Warnings` counts them by reason. Errors return JSON with an `error` field. Rate limiting returns `429` with `Retry-After` in seconds. A full queue returns `503`, and a render deadline returns `504`.
 
 ## Connect Salesforce
@@ -83,7 +85,7 @@ Inline data URIs work without Salesforce authentication. Open Documents inlines 
 
 ## Benchmark
 
-From `hosted/`, run `npm run bench` after building. The benchmark generates quotes with 1, 25, 200 and 1,000 line items and running page headers and footers. It measures a direct sequential baseline and HTTP requests at concurrency 1, 4 and 8. Each case is warmed before measurement. The HTTP latency includes sending JSON and receiving the full PDF on loopback. Throughput is completed documents divided by elapsed wall-clock time. Set `OD_WORKERS` or `OD_BENCH_RUNS` to override the benchmark defaults of four workers and 64 measured documents per case.
+From `hosted/`, run `npm run bench` after building. The benchmark generates quotes with 1, 25, 200 and 1,000 line items and running page headers and footers. It measures a direct sequential baseline and HTTP requests at concurrency 1, 4 and 8. Each case is warmed before measurement. The HTTP latency includes sending JSON and receiving the full PDF on loopback. Throughput is completed documents divided by elapsed wall-clock time. It ends with one Word file (a letter with a 200-row table, built in the script) converted directly and through `POST /v1/convert`. Set `OD_WORKERS` or `OD_BENCH_RUNS` to override the benchmark defaults of four workers and 64 measured documents per case.
 
 Measured on Windows with Node 24.19.0, an AMD Ryzen 7 9800X3D, four workers, Docify `9829e47` and 64 measured documents per case. These are local rendering figures. Salesforce callout, merge and Files limits are separate.
 
