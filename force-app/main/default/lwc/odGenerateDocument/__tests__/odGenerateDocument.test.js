@@ -1467,6 +1467,62 @@ describe("c-od-generate-document", () => {
       expect($(el, ".od-root").dataset.odState).toBe("done");
     });
 
+    it("does not merge the remembered template on intent on the picker", async () => {
+      window.localStorage.setItem(KEY, TEMPLATE_2.id);
+      const el = card();
+      await settle();
+      expect(statusText(el)).toBe("");
+      picker(el).dispatchEvent(new CustomEvent("pointerenter"));
+      picker(el).dispatchEvent(new CustomEvent("focusin"));
+      await settle();
+      expect(loadEngine).toHaveBeenCalledTimes(1);
+      expect(prepare).not.toHaveBeenCalled();
+
+      picker(el).dispatchEvent(
+        new CustomEvent("change", { detail: { value: TEMPLATE.id } })
+      );
+      await settle();
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(prepare).toHaveBeenCalledWith({
+        templateId: TEMPLATE.id,
+        recordId: RECORD_ID
+      });
+      expect(fail).not.toHaveBeenCalled();
+      expect(statusText(el)).toBe("Ready");
+    });
+
+    it("preselects a remembered pack as PDF and merges it on intent", async () => {
+      const PACK = { id: "a05000000000001AAA", name: "Onboarding pack" };
+      getTemplates.mockResolvedValue([
+        { ...TEMPLATE, outputFormat: "DOCX" },
+        TEMPLATE_2
+      ]);
+      getPacks.mockResolvedValue([PACK]);
+      preparePack.mockResolvedValue({
+        generationId: "a02000000000005AAA",
+        fileName: "Onboarding-Acme.pdf",
+        parts: [PREPARED.merge]
+      });
+      window.localStorage.setItem(KEY, PACK.id);
+      const el = card();
+      await settle();
+      expect(picker(el).value).toBe(PACK.id);
+      expect($(el, ".od-root").dataset.format).toBe("PDF");
+      expect($(el, "lightning-radio-group.od-format")).toBeNull();
+      expect($(el, "lightning-button.od-generate").label).toBe("Generate pack");
+      expect(preparePack).not.toHaveBeenCalled();
+
+      $(el, ".od-show-preview").dispatchEvent(new CustomEvent("click"));
+      await settle();
+      expect(preparePack).toHaveBeenCalledTimes(1);
+      expect(preparePack).toHaveBeenCalledWith({
+        packId: PACK.id,
+        recordId: RECORD_ID
+      });
+      expect(prepare).not.toHaveBeenCalled();
+      expect(statusText(el)).toBe("Ready");
+    });
+
     it("falls back to the empty picker when the remembered template is no longer available", async () => {
       window.localStorage.setItem(KEY, "a00000000000009AAA");
       const el = card();

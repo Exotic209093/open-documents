@@ -246,6 +246,18 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   /**
+   * Intent on the template picker. It starts the engine but leaves a remembered template waiting:
+   * the user may be about to choose a different one, and merging would add a generation record.
+   */
+  handlePickerIntent() {
+    if (this._waitingTemplateId) {
+      this.startEngine();
+      return;
+    }
+    this.handleIntent();
+  }
+
+  /**
    * Starts the engine once per component; later calls return the same promise. Resolves (never
    * rejects) when the engine is ready or has failed; engineState tells which.
    */
@@ -495,7 +507,10 @@ export default class OdGenerateDocument extends NavigationMixin(
           )
         : await prepare({ templateId, recordId: this._recordId });
       if (seq !== this._prepareSeq || !this._connected) {
-        this.failQuietly(res && res.generationId, "Superseded.");
+        this.failQuietly(
+          res && res.generationId,
+          "Cancelled: superseded by another template."
+        );
         return;
       }
       this.prepared = res;
@@ -1280,7 +1295,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (this.preparing) {
       return { label: "Preparing…" };
     }
-    if (this.canGenerate) {
+    if (this.canGenerate && !this._waitingTemplateId) {
       return { label: "Ready" };
     }
     return { label: "" };
