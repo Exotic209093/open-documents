@@ -651,12 +651,18 @@ private class ODTemplateControllerTest {
   @IsTest
   static void searchRecordsListsRecentlyViewedFirst() {
     User admin = ODTestFactory.adminUser();
-    // Creating a record counts as viewing it, so another user creates them for the admin.
-    List<Account> accs = new List<Account>{
-      new Account(Name = 'Viewed Never A', OwnerId = admin.Id),
-      new Account(Name = 'Viewed Once', OwnerId = admin.Id),
-      new Account(Name = 'Viewed Never B', OwnerId = admin.Id)
-    };
+    // Creating a record counts as viewing it, so another user creates them for the admin. More
+    // than 20 never-viewed records share a LastModifiedDate, so only the recently viewed order
+    // reliably puts the viewed one first.
+    List<Account> accs = new List<Account>();
+    for (Integer i = 0; i < 25; i++) {
+      accs.add(
+        new Account(
+          Name = i == 1 ? 'Viewed Once' : 'Viewed Never ' + i,
+          OwnerId = admin.Id
+        )
+      );
+    }
     insert accs;
     System.runAs(admin) {
       // FOR VIEW stamps LastViewedDate for the running user, as opening the record page does.
@@ -682,18 +688,14 @@ private class ODTemplateControllerTest {
         'Account',
         '  '
       );
-      Assert.areEqual(
-        3,
-        recent.size(),
-        'records never viewed are still listed'
-      );
+      Assert.areEqual(20, recent.size(), 'records never viewed fill the list');
       Assert.areEqual(
         'Viewed Once',
         recent[0].name,
         'a blank term lists the most recently viewed record first'
       );
       Assert.areEqual(
-        3,
+        20,
         ODTemplateController.searchRecords('Account', 'viewed').size(),
         'a typed search is unchanged'
       );
