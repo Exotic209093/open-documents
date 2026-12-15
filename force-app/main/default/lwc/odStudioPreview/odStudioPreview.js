@@ -7,10 +7,15 @@ import { formatBytes, formatMs, now, reduceError } from "c/odUtils";
 export const PREVIEW_DEBOUNCE_MS = 600;
 export const SEARCH_DEBOUNCE_MS = 300;
 export const MAX_PREVIEW_PAGES = 30;
+/** Pages drawn before the preview shows; the rest (up to MAX_PREVIEW_PAGES) follow when idle. */
+export const FIRST_PREVIEW_PAGES = 2;
+/** Longest wait for an idle moment before the remaining pages are drawn anyway. */
+export const REST_IDLE_TIMEOUT_MS = 1000;
 
 /**
  * Live preview for Template Studio: merges the draft against a chosen record in Apex,
- * renders every page with the in-browser engine and shows timings and warnings.
+ * draws the first pages with the in-browser engine, then the rest when the browser is idle or
+ * the author scrolls, and shows timings and warnings.
  */
 export default class OdStudioPreview extends LightningElement {
   records = [];
@@ -41,6 +46,7 @@ export default class OdStudioPreview extends LightningElement {
   _seq = 0;
   _recordSeq = 0;
   _lastMerge;
+  _rest;
 
   @api
   get rootObject() {
@@ -121,12 +127,15 @@ export default class OdStudioPreview extends LightningElement {
     this._connected = false;
     clearTimeout(this._timer);
     clearTimeout(this._searchTimer);
+    this.cancelRest();
   }
 
   schedule() {
     if (!this._connected) {
       return;
     }
+    // A newer edit is coming: drawing the remaining pages of this one would be wasted.
+    this.cancelRest();
     clearTimeout(this._timer);
     // eslint-disable-next-line @lwc/lwc/no-async-operation
     this._timer = setTimeout(() => this.run(), PREVIEW_DEBOUNCE_MS);
@@ -141,6 +150,7 @@ export default class OdStudioPreview extends LightningElement {
     this.status = "idle";
     this._lastMerge = null;
     this.testPdf = null;
+    this.cancelRest();
   }
 
   // ---------- records ----------
@@ -213,6 +223,7 @@ export default class OdStudioPreview extends LightningElement {
 
   async run() {
     clearTimeout(this._timer);
+    this.cancelRest();
     if (!this._rootObject || !this.recordId) {
       return;
     }
@@ -254,18 +265,14 @@ export default class OdStudioPreview extends LightningElement {
             : now() - engineStarted;
         this.engineNote = `Engine loaded in ${formatMs(ms)}`;
       }
-      const out = await renderPngPages(merge.html, this.renderOptions, {
-        maxPages: MAX_PREVIEW_PAGES
+      const options = this.renderOptions;
+      const out = await renderPngPages(merge.html, options, {
+        maxPages: FIRST_PREVIEW_PAGES
       });
       if (seq !== this._seq) {
         return;
       }
-      this.pages = (out.pages || []).map((src, index) => ({
-        key: `p${index}-${seq}`,
-        src,
-        alt: `Page ${index + 1}`,
-        label: `Page ${index + 1}`
-      }));
+      this.pages = this.toPages(out.pages, 0, seq);
       this.pageCount = out.pageCount || this.pages.length;
       this.warnings = [
         ...mergeWarnings,
@@ -279,6 +286,9 @@ export default class OdStudioPreview extends LightningElement {
         roundTripMs
       };
       this.status = "ready";
+      if (Math.min(this.pageCount, MAX_PREVIEW_PAGES) > this.pages.length) {
+        this.scheduleRest(seq, merge.html, options);
+      }
     } catch (error) {
       if (seq !== this._seq) {
         return;
@@ -291,6 +301,76 @@ export default class OdStudioPreview extends LightningElement {
       };
       this.status = "error";
       this.error = `The page could not be rendered: ${reduceError(error)}`;
+    }
+  }
+
+  toPages(sources, start, seq) {
+    return (sources || []).map((src, i) => {
+      const n = start + i + 1;
+      return { key: `p${n}-${seq}`, src, alt: `Page ${n}`, label: `Page ${n}` };
+    });
+  }
+
+  /** Draws the pages after the first ones when the browser is idle, or now if the author scrolls. */
+  scheduleRest(seq, html, options) {
+    this.cancelRest();
+    const rest = { seq, html, options };
+    const draw = () => this.drawRest(rest);
+    if (typeof window !== "undefined" && window.requestIdleCallback) {
+      rest.idle = window.requestIdleCallback(draw, {
+        timeout: REST_IDLE_TIMEOUT_MS
+      });
+    } else {
+      // eslint-disable-next-line @lwc/lwc/no-async-operation
+      rest.timer = setTimeout(draw, 0);
+    }
+    this._rest = rest;
+  }
+
+  cancelRest() {
+    const rest = this._rest;
+    if (!rest) {
+      return;
+    }
+    this._rest = null;
+    if (rest.idle !== undefined && window.cancelIdleCallback) {
+      window.cancelIdleCallback(rest.idle);
+    }
+    clearTimeout(rest.timer);
+  }
+
+  async drawRest(rest) {
+    if (this._rest !== rest) {
+      return;
+    }
+    this.cancelRest();
+    if (rest.seq !== this._seq) {
+      return;
+    }
+    const start = this.pages.length;
+    try {
+      const out = await renderPngPages(rest.html, rest.options, {
+        maxPages: MAX_PREVIEW_PAGES,
+        startPage: start
+      });
+      // A newer preview started while these pages were drawn.
+      if (rest.seq !== this._seq || this.pages.length !== start) {
+        return;
+      }
+      this.pages = [...this.pages, ...this.toPages(out.pages, start, rest.seq)];
+    } catch (error) {
+      if (rest.seq === this._seq) {
+        this.warnings = [
+          ...this.warnings,
+          `Pages after ${start} could not be drawn: ${reduceError(error)}`
+        ];
+      }
+    }
+  }
+
+  handlePagesScroll() {
+    if (this._rest) {
+      this.drawRest(this._rest);
     }
   }
 
@@ -357,6 +437,10 @@ export default class OdStudioPreview extends LightningElement {
 
   get hasPages() {
     return this.pages.length > 0;
+  }
+
+  get pagesDrawn() {
+    return this.pages.length;
   }
 
   get pageStyle() {

@@ -114,7 +114,7 @@ describe("c-od-studio-preview", () => {
     expect(renderPngPages).toHaveBeenCalledWith(
       MERGE.html,
       { pageSize: "Letter", orientation: "Landscape", marginMm: 12 },
-      { maxPages: 30 }
+      { maxPages: 2 }
     );
     await drain();
     const imgs = el.shadowRoot.querySelectorAll("img.od-page");
@@ -131,6 +131,146 @@ describe("c-od-studio-preview", () => {
     expect(warnings.textContent).toContain("3 warnings");
     expect(warnings.textContent).toContain("Secret__c");
     expect(warnings.textContent).toContain("CSS: unsupported: float");
+  });
+
+  describe("draws the first two pages, then the rest", () => {
+    const png = (n) => `data:image/png;base64,P${n}`;
+    const first = {
+      pages: [png(1), png(2)],
+      pageCount: 5,
+      ms: 40,
+      diagnostics: [],
+      warnings: []
+    };
+    const rest = { ...first, pages: [png(3), png(4), png(5)], ms: 90 };
+    const panel = (el) => el.shadowRoot.querySelector(".od-preview-panel");
+    const labels = (el) =>
+      Array.from(el.shadowRoot.querySelectorAll("img.od-page")).map(
+        (img) => img.alt
+      );
+
+    afterEach(() => {
+      delete window.requestIdleCallback;
+      delete window.cancelIdleCallback;
+    });
+
+    it("shows two pages as ready, then draws the rest when idle", async () => {
+      renderPngPages.mockResolvedValueOnce(first).mockResolvedValueOnce(rest);
+      const el = mount();
+      await drain(20);
+
+      expect(renderPngPages).toHaveBeenCalledTimes(1);
+      expect(panel(el).dataset.status).toBe("ready");
+      expect(panel(el).dataset.pagesDrawn).toBe("2");
+      expect(el.shadowRoot.querySelector(".od-page-summary").textContent).toBe(
+        "5 pages (first 2 shown)"
+      );
+
+      jest.runOnlyPendingTimers();
+      await drain(20);
+      expect(renderPngPages).toHaveBeenCalledTimes(2);
+      expect(renderPngPages.mock.calls[1]).toEqual([
+        MERGE.html,
+        { pageSize: "Letter", orientation: "Landscape", marginMm: 12 },
+        { maxPages: 30, startPage: 2 }
+      ]);
+      expect(panel(el).dataset.status).toBe("ready");
+      expect(panel(el).dataset.pagesDrawn).toBe("5");
+      expect(labels(el)).toEqual([
+        "Page 1",
+        "Page 2",
+        "Page 3",
+        "Page 4",
+        "Page 5"
+      ]);
+      expect(el.shadowRoot.querySelector(".od-page-summary").textContent).toBe(
+        "5 pages"
+      );
+      // The shown draw time is the first step's.
+      expect(
+        el.shadowRoot.querySelector('[data-timing="render"]').textContent
+      ).toContain("40 ms");
+    });
+
+    it("waits for an idle moment, or draws at once when the author scrolls", async () => {
+      window.requestIdleCallback = jest.fn(() => 7);
+      window.cancelIdleCallback = jest.fn();
+      renderPngPages.mockResolvedValueOnce(first).mockResolvedValueOnce(rest);
+      const el = mount();
+      await drain(20);
+      expect(window.requestIdleCallback).toHaveBeenCalledWith(
+        expect.any(Function),
+        { timeout: 1000 }
+      );
+      jest.runOnlyPendingTimers();
+      await drain();
+      expect(renderPngPages).toHaveBeenCalledTimes(1);
+
+      el.shadowRoot
+        .querySelector(".od-pages")
+        .dispatchEvent(new CustomEvent("scroll"));
+      await drain(20);
+      expect(window.cancelIdleCallback).toHaveBeenCalledWith(7);
+      expect(renderPngPages).toHaveBeenCalledTimes(2);
+      expect(panel(el).dataset.pagesDrawn).toBe("5");
+
+      // The idle callback firing late does not draw them again.
+      window.requestIdleCallback.mock.calls[0][0]();
+      await drain();
+      expect(renderPngPages).toHaveBeenCalledTimes(2);
+    });
+
+    it("drops the second step when a newer edit starts before it", async () => {
+      renderPngPages.mockResolvedValue(first);
+      const el = mount();
+      await drain(20);
+      expect(renderPngPages).toHaveBeenCalledTimes(1);
+
+      el.bodyHtml = "<p>edited</p>";
+      jest.advanceTimersByTime(599);
+      await drain();
+      expect(renderPngPages).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(1);
+      await drain(20);
+      // The new preview's first step, never the old one's second.
+      expect(renderPngPages).toHaveBeenCalledTimes(2);
+      expect(renderPngPages.mock.calls[1][2]).toEqual({ maxPages: 2 });
+    });
+
+    it("drops second-step pages that finish after a newer preview started", async () => {
+      let finishRest;
+      renderPngPages
+        .mockResolvedValueOnce(first)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishRest = resolve;
+            })
+        )
+        .mockResolvedValue(first);
+      const el = mount();
+      await drain(20);
+      jest.runOnlyPendingTimers();
+      await drain();
+      expect(renderPngPages).toHaveBeenCalledTimes(2);
+
+      el.refresh();
+      await drain(20);
+      expect(renderPngPages).toHaveBeenCalledTimes(3);
+      finishRest(rest);
+      await drain(20);
+      expect(panel(el).dataset.pagesDrawn).toBe("2");
+      expect(labels(el)).toEqual(["Page 1", "Page 2"]);
+    });
+
+    it("does not draw again when every page fits in the first step", async () => {
+      const el = mount();
+      await drain(20);
+      jest.runOnlyPendingTimers();
+      await drain();
+      expect(renderPngPages).toHaveBeenCalledTimes(1);
+      expect(panel(el).dataset.pagesDrawn).toBe("2");
+    });
   });
 
   it("debounces edits by 600 ms", async () => {

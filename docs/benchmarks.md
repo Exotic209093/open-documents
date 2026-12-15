@@ -361,6 +361,19 @@ Issue #166, baseline for issue #48 (preview latency). `scripts/bench/bench-studi
 - Opening the Studio on the template to the first preview: 3.3 to 4.8 s (one sample per script run).
 - An earlier hand-built script on the same day measured 1,001, 2,106 and 4,965 ms (median) for the three quotes in a scratch org that was also running a batch job; read those as upper bounds.
 
+#### First two pages first (issue #171)
+
+The preview now draws the first 2 pages, shows them as `ready`, then draws the rest (up to 30) when the browser is idle or the author scrolls. Same script and settings as above, Code editor, 7 runs, a Developer edition scratch org (API 68.0) with the demo data and sample templates, Chrome 158 (`--channel chrome`) on Windows 11, on a machine running other builds at the same time. **Before** is `main` at b63311e deployed to the same org just before the change. Median / p95 in ms.
+
+| Quote       | Pages shown at `ready` (then drawn) | Keystroke to preview: before | after             | Draw: before  | after         |
+| ----------- | ----------------------------------- | ---------------------------- | ----------------- | ------------- | ------------- |
+| 1 line      | 1 (1)                               |                              | 920 / 1,028       |               | 39 / 93       |
+| 150 lines   | 2 (12)                              | 1,764 / 1,973                | **1,116 / 1,291** | 842 / 1,010   | **126 / 335** |
+| 1,000 lines | 2 (30 of 74)                        | 3,637 / 4,675                | **1,807 / 2,369** | 2,123 / 3,006 | **205 / 342** |
+
+- Draw at 150 lines is 126 ms (target 300 ms or less); the p95 is one run that overlapped other work on the machine. At 1,000 lines the layout of all 74 pages still runs before the first page, so draw stays around 200 ms.
+- The remaining pages are drawn by a second `renderPngPages` call (`startPage: 2`), which lays the document out again. It runs after the first pages are on screen, so the keystroke-to-preview time does not include it; a newer edit cancels it. `pagesAtReady` in the script output is the count at `ready`.
+
 ### Per-stage timings (15 December 2026)
 
 Issue #164. `node scripts/bench/run-stages.mjs --runs 5` (`bench-stages.apex`), Developer Edition scratch org (API 68.0), package source at commit db8b34b, demo data, sample templates and the 1,000 benchmark Contacts. Median of 5 transactions per row, CPU / wall ms; a number in brackets is how many documents the stage handled (one otherwise). `sf apex run` records a debug log, which adds CPU to the Apex-heavy stages, so compare these numbers only with runs of the same script.

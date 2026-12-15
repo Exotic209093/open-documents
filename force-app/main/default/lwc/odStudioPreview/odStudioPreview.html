@@ -1,5 +1,9 @@
 <template>
-  <div class="od-preview-panel" data-status={status}>
+  <div
+    class="od-preview-panel"
+    data-status={status}
+    data-pages-drawn={pagesDrawn}
+  >
     <div
       class="slds-grid slds-wrap slds-gutters_x-small slds-grid_vertical-align-end"
     >
@@ -117,7 +121,10 @@
       </details>
     </template>
 
-    <div class="od-pages slds-is-relative slds-m-top_small">
+    <div
+      class="od-pages slds-is-relative slds-m-top_small"
+      onscroll={handlePagesScroll}
+    >
       <template lwc:if={isBusy}>
         <lightning-spinner
           alternative-text={busyLabel}

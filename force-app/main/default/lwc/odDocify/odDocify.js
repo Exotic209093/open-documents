@@ -901,14 +901,16 @@ export async function renderSvgPages(html, opts = {}, { maxPages } = {}) {
 /**
  * Renders merged HTML to PNG pages for on-screen preview. Unlike SVG, PNG uses the engine's own
  * fonts, so the preview matches the PDF exactly.
- * @param {{maxPages?: number, scale?: number}} preview scale 1 = 96 dpi; defaults to the screen's pixel ratio
+ * @param {{maxPages?: number, startPage?: number, scale?: number}} preview scale 1 = 96 dpi; defaults to
+ *   the screen's pixel ratio. startPage (zero-based, default 0) skips drawing the pages before it, so a
+ *   caller that already shows them can draw the rest; maxPages still counts from the first page.
  * @returns {Promise<{pages: string[], pageCount: number, ms: number, diagnostics: string[], warnings: string[]}>}
- *   pages are data:image/png URLs
+ *   pages are data:image/png URLs, from startPage on
  */
 export async function renderPngPages(
   html,
   opts = {},
-  { maxPages, scale } = {}
+  { maxPages, startPage = 0, scale } = {}
 ) {
   const started = now();
   const { doc, options, warnings } = await buildDocument(html, opts);
@@ -920,7 +922,7 @@ export async function renderPngPages(
     const pageCount = laid.pageCount();
     const limit = maxPages ? Math.min(maxPages, pageCount) : pageCount;
     const pages = [];
-    for (let i = 0; i < limit; i++) {
+    for (let i = Math.max(0, startPage); i < limit; i++) {
       pages.push("data:image/png;base64," + toBase64(laid.toPngPage(i)));
     }
     return {
