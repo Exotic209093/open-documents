@@ -3,21 +3,35 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { OdError, getSession, redact, request, runSf } from "./auth.mjs";
 import { isEmptyDir, starterTemplate, writeTemplateFolder } from "./format.mjs";
+import { DEFAULT_TIMEOUT_SECONDS, generate } from "./generate.mjs";
 
 export const HELP = `od: the Open Documents command-line tool
 
 Usage: od <command> [options]
 
 Commands:
-  whoami        Show the org ID and username of the target org
-  init <dir>    Write a starter template folder (needs --object)
-  help          Show this help
+  whoami               Show the org ID and username of the target org
+  init <dir>           Write a starter template folder (needs --object)
+  generate <template>  Generate a document from a template (by name) for a
+                       record, wait for it if it is queued, and download it
+  help                 Show this help
 
 Options:
   -o, --target-org <alias>  sf CLI alias or username (required for org commands)
       --object <name>       Root object API name for init, such as Opportunity
       --json                Print the result as JSON
   -h, --help                Show this help
+
+generate options:
+  -r, --record <id>         Record to generate for (required)
+      --template-id <id>    Use the template with this Id instead of <template>
+      --out <file>          Save the generated file here
+      --locale <locale>     Format dates and numbers for this locale, e.g. de_DE
+      --language <code>     Language for {{$Language}}, e.g. de
+      --timeout <seconds>   How long to wait for a queued generation (default ${DEFAULT_TIMEOUT_SECONDS})
+
+generate exits 1 when the generation fails, with the errorCode on stdout and
+the message on stderr.
 
 Authentication comes from the Salesforce CLI (sf). Log in first with
 sf org login web --alias <alias>. The access token stays in memory and is
@@ -28,6 +42,12 @@ const OPTIONS = {
   "target-org": { type: "string", short: "o" },
   object: { type: "string" },
   json: { type: "boolean", default: false },
+  record: { type: "string", short: "r" },
+  out: { type: "string" },
+  locale: { type: "string" },
+  language: { type: "string" },
+  timeout: { type: "string" },
+  "template-id": { type: "string" },
   help: { type: "boolean", short: "h", default: false }
 };
 
@@ -49,7 +69,7 @@ async function whoami(values, deps, secrets) {
 }
 
 // Writes template.html, template.css and template.json; refuses a folder that has files.
-async function init(values, deps, secrets, [dir]) {
+async function init(values, deps, secrets, { args: [dir] }) {
   if (!values.object) {
     throw new OdError("Missing --object: init needs the root object.", 2);
   }
@@ -61,11 +81,24 @@ async function init(values, deps, secrets, [dir]) {
   return `Wrote a starter ${values.object} template to ${dir} (template.html, template.css, template.json)\n`;
 }
 
-// args: the number of positional arguments after the command.
+// args: how many positional arguments the command takes; usage: printed when some are
+// missing (a command without usage checks its own arguments); options: the OPTIONS it
+// accepts besides target-org, json and help.
 const COMMANDS = {
-  whoami: { run: whoami, args: 0 },
-  init: { run: init, args: 1, usage: "od init <dir> --object <name>" }
+  whoami: { run: whoami, args: 0, options: [] },
+  init: {
+    run: init,
+    args: 1,
+    usage: "od init <dir> --object <name>",
+    options: ["object"]
+  },
+  generate: {
+    run: generate,
+    args: 1,
+    options: ["record", "out", "locale", "language", "timeout", "template-id"]
+  }
 };
+const COMMON_OPTIONS = ["target-org", "json", "help"];
 
 // Returns the exit code: 0 success, 1 error, 2 usage error.
 export async function main(argv, deps = {}) {
@@ -105,7 +138,7 @@ export async function main(argv, deps = {}) {
     write(io.stderr, `Unknown command: ${command}\nRun od --help for usage.\n`);
     return 2;
   }
-  if (extra.length < spec.args) {
+  if (spec.usage && extra.length < spec.args) {
     write(io.stderr, `Usage: ${spec.usage}\nRun od --help for usage.\n`);
     return 2;
   }
@@ -116,10 +149,31 @@ export async function main(argv, deps = {}) {
     );
     return 2;
   }
+  const allowed = new Set([...COMMON_OPTIONS, ...spec.options]);
+  const stray = Object.keys(values).find(
+    (name) => !allowed.has(name) && values[name] !== undefined
+  );
+  if (stray) {
+    write(
+      io.stderr,
+      `Unknown option for ${command}: --${stray}\nRun od --help for usage.\n`
+    );
+    return 2;
+  }
 
   try {
-    write(io.stdout, await spec.run(values, fullDeps, secrets, extra));
-    return 0;
+    // A command returns its stdout text, or { stdout, stderr, code }.
+    const out = await spec.run(values, fullDeps, secrets, {
+      args: extra,
+      progress: (text) => write(io.stderr, text)
+    });
+    if (typeof out === "string") {
+      write(io.stdout, out);
+      return 0;
+    }
+    write(io.stdout, out.stdout || "");
+    if (out.stderr) write(io.stderr, out.stderr);
+    return out.code;
   } catch (error) {
     const message =
       error instanceof OdError
