@@ -58,6 +58,9 @@ Supported tags (initial set):
 | `{{format Field "pattern"}}`            | Date and number formatting                     |
 | `{{currency Field}}`                    | Currency in the record's or the org's currency |
 
+- Platform Cache is optional. A default install has no org partition (Developer and scratch orgs have none, and an unlocked package's partition gets no capacity until an admin allocates some), so compiled templates live in a static map for the transaction and the first failed cache call turns Platform Cache off for the rest of it. Compiling the sample quote costs 16 to 20 ms of CPU, once per transaction.
+- `{{$User}}` and `{{$Org}}` cost one query each per transaction (per running user), however many merges use them.
+
 ## Renderers
 
 |                     | Native                                                                | In-browser                              | Hosted                                                    |
