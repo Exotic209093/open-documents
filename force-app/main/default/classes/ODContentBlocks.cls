@@ -52,6 +52,7 @@ public with sharing class ODContentBlocks {
     if (String.isNotBlank(selfName)) {
       chain.add(selfName.trim().replaceAll('\\s', '_'));
     }
+    preload(tpl);
     String src = source == null ? '' : source;
     out.body = expandInto(src, tpl, chain, out, src, null);
     return out;
@@ -60,6 +61,39 @@ public with sharing class ODContentBlocks {
   /** True when the template type is Block. */
   public static Boolean isBlock(String templateType) {
     return TEMPLATE_TYPE_BLOCK.equalsIgnoreCase(templateType);
+  }
+
+  /**
+   * Loads the blocks of every nesting level before expanding, one query per level, so an
+   * expansion takes at most MAX_DEPTH + 1 queries however many blocks include other blocks.
+   */
+  private static void preload(ODTemplateCompiler.Template tpl) {
+    Set<String> level = new Set<String>();
+    for (ODTemplateCompiler.Include inc : tpl.includes) {
+      level.add(inc.name.toLowerCase());
+    }
+    for (Integer depth = 0; depth <= MAX_DEPTH && !level.isEmpty(); depth++) {
+      load(level);
+      Set<String> next = new Set<String>();
+      for (String n : level) {
+        for (Block b : BLOCKS.get(n)) {
+          for (ODTemplateCompiler.Include inc : compiled(b).includes) {
+            String key = inc.name.toLowerCase();
+            if (!BLOCKS.containsKey(key)) {
+              next.add(key);
+            }
+          }
+        }
+      }
+      level = next;
+    }
+  }
+
+  private static ODTemplateCompiler.Template compiled(Block b) {
+    return ODTemplateCompiler.compileCached(
+      'blk' + b.versionId + b.stamp,
+      b.body
+    );
   }
 
   private static String expandInto(
@@ -114,10 +148,7 @@ public with sharing class ODContentBlocks {
           '". Rename one of them.';
       } else {
         Block b = found[0];
-        ODTemplateCompiler.Template bt = ODTemplateCompiler.compileCached(
-          'blk' + b.versionId + b.stamp,
-          b.body
-        );
+        ODTemplateCompiler.Template bt = compiled(b);
         if (!bt.isValid()) {
           problem =
             'Block "' +

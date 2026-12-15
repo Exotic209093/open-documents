@@ -197,6 +197,8 @@ public with sharing class ODMergeService {
     List<String> warnings = new List<String>();
     String head;
     Boolean usesBlocks = false;
+    /** The source's body with its content blocks in place (src.bodyHtml when it has none). */
+    String bodyHtml;
   }
 
   /**
@@ -311,7 +313,7 @@ public with sharing class ODMergeService {
     htmlOpts.locale = locale;
     plainOpts.locale = locale;
     for (Compiled c : compiled) {
-      c.head = documentHead(c.src, c.body);
+      c.head = documentHead(c.src, c.bodyHtml);
     }
 
     Shared out = new Shared();
@@ -380,6 +382,7 @@ public with sharing class ODMergeService {
     String prefix = named && String.isNotBlank(src.templateName)
       ? 'Template "' + src.templateName + '": '
       : '';
+    c.bodyHtml = src.bodyHtml;
     c.body = ODTemplateCompiler.compileCached(src.cacheKey, src.bodyHtml);
     if (!c.body.isValid()) {
       throw new ODException(
@@ -409,6 +412,7 @@ public with sharing class ODMergeService {
         );
       }
       c.usesBlocks = true;
+      c.bodyHtml = ex.body;
     }
     String pattern = String.isBlank(src.fileNamePattern)
       ? DEFAULT_FILE_NAME_PATTERN
@@ -614,11 +618,9 @@ public with sharing class ODMergeService {
 
   // ------------------------------------------------------------------ document
 
-  private static String documentHead(
-    Source src,
-    ODTemplateCompiler.Template body
-  ) {
-    String bodyText = src.bodyHtml == null ? '' : src.bodyHtml;
+  /** `bodyHtml` is the body with its content blocks in place, so a header or footer in a block counts. */
+  private static String documentHead(Source src, String bodyHtml) {
+    String bodyText = bodyHtml == null ? '' : bodyHtml;
     // Page setup and running header/footer CSS are for the native renderer only. They go in their
     // own <style data-od-native> element, which the in-browser renderer skips (it sets the page and
     // chrome through its own options).
