@@ -358,6 +358,42 @@ private class ODPermissionMatrixTest {
     }
   }
 
+  @IsTest
+  static void userSeesTemplateNameAndRecordLink() {
+    Document_Template__c t = adminTemplate('Named Template', 'Account');
+    Account a = account('Linked Co');
+    System.runAs(ODTestFactory.basicUser()) {
+      Id generationId = (Id) ODGenerateController.prepare(t.Id, a.Id)
+        .get('generationId');
+      Document_Generation__c g = [
+        SELECT Template_Name__c, Record_Link__c
+        FROM Document_Generation__c
+        WHERE Id = :generationId
+        WITH USER_MODE
+      ];
+      Assert.areEqual('Named Template', g.Template_Name__c);
+      Assert.isTrue(
+        g.Record_Link__c.contains('href="/' + a.Id + '"'),
+        g.Record_Link__c
+      );
+      Assert.isTrue(g.Record_Link__c.contains('Open record'), g.Record_Link__c);
+
+      Document_Generation__c blank = new Document_Generation__c(
+        Status__c = 'Queued'
+      );
+      Database.insert(blank, AccessLevel.USER_MODE);
+      Assert.isNull(
+        [
+          SELECT Record_Link__c
+          FROM Document_Generation__c
+          WHERE Id = :blank.Id
+          WITH USER_MODE
+        ]
+        .Record_Link__c
+      );
+    }
+  }
+
   // ------------------------------------------------------------------ two users, Private generations
 
   @IsTest

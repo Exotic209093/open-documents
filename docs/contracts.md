@@ -939,13 +939,18 @@ Published template versions and finished generations are the record of what was 
 
 The object tabs ship with list views and list columns ([#183](https://github.com/Exotic209093/open-documents/issues/183)). List view API names are stable, so components and docs can link to them (`/lightning/o/<object>/list?filterName=<name>`):
 
-| Object                   | List views (API name)                                                                                            | Columns                                                                                                     |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `Document_Generation__c` | `All`, `Failed` (`Status__c` = Failed), `Running_or_Queued` (Running or Queued), `Created_Today` (created TODAY) | Name, Status, Template Version, Record Id, Output Format, Renderer, Duration (ms), Created By, Created Date |
-| `Document_Template__c`   | `All`, `Active` (`Active__c` true)                                                                               | Name, Root Object, Output Format, Active, Locked, Active Version, Last Modified Date                        |
-| `Document_Pack__c`       | `All`                                                                                                            | Name, Root Object, Active, Description                                                                      |
+| Object                   | List views (API name)                                                                                            | Columns                                                                                                                            |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `Document_Generation__c` | `All`, `Failed` (`Status__c` = Failed), `Running_or_Queued` (Running or Queued), `Created_Today` (created TODAY) | Name, Status, Template Name, Template Version, Record, Record Id, Output Format, Renderer, Duration (ms), Created By, Created Date |
+| `Document_Template__c`   | `All`, `Active` (`Active__c` true)                                                                               | Name, Root Object, Output Format, Active, Locked, Active Version, Last Modified Date                                               |
+| `Document_Pack__c`       | `All`                                                                                                            | Name, Root Object, Active, Description                                                                                             |
 
-All are visible to all users (`filterScope` Everything; record sharing still applies, so users see only the generations they may see). Each object's search layout sets the Recently Viewed list (search results) and tab columns to the same fields without Description, Duration and Created By. Lookup dialogs show a shorter set: Status, Template Version, Record Id and Created Date for generations; Root Object, Output Format and Active for templates; Root Object and Active for packs.
+All are visible to all users (`filterScope` Everything; record sharing still applies, so users see only the generations they may see). Each object's search layout sets the Recently Viewed list (search results) and tab columns to the same fields without Description, Duration and Created By. Lookup dialogs show a shorter set: Status, Template Name, Template Version, Record Id and Created Date for generations; Root Object, Output Format and Active for templates; Root Object and Active for packs.
+
+Two formula fields make a generation readable without copying Ids ([#242](https://github.com/Exotic209093/open-documents/issues/242)). Both are read-only in both permission sets and sit on the generation page layout:
+
+- `Document_Generation__c.Template_Name__c` (Formula Text, label Template Name) = `Template_Version__r.Template__r.Name`. Blank when the generation has no template version.
+- `Document_Generation__c.Record_Link__c` (Formula Text, label Record) = `HYPERLINK("/" & Record_Id__c, "Open record", "_self")`, blank when `Record_Id__c` is blank. It opens the record the document was generated for (the `linkToId` or the running user for consolidated bulk files).
 
 ### Retry and generation log maintenance
 
