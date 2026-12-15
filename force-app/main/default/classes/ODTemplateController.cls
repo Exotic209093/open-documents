@@ -1179,44 +1179,55 @@ public with sharing class ODTemplateController {
     Id templateId
   ) {
     try {
-      ODTemplateCompiler.Template t = ODTemplateCompiler.compile(bodyHtml);
-      ValidationResult r = new ValidationResult();
-      r.errors = new List<ODTemplateCompiler.TemplateError>(t.errors);
-      r.errors.addAll(t.lint);
-      r.valid = r.errors.isEmpty();
-      Document_Template__c tpl = templateFor(templateId);
-      r.warnings = withoutErrorPositions(
-        ODTemplateLint.fieldWarnings(
-          bodyHtml,
-          t,
-          tpl == null ? null : tpl.Root_Object__c
-        ),
-        r.errors
-      );
-      r.warnings.addAll(
-        ODNativeCompat.check(
-          bodyHtml,
-          css,
-          ODNativeCompat.severityFor(
-            tpl == null ? null : tpl.Preferred_Renderer__c
-          )
-        )
-      );
-      if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
-        r.valid = false;
-        r.warnings.add(
-          new ODNativeCompat.Warning(
-            'size',
-            'The template HTML is longer than 131,072 characters and cannot be saved.',
-            ODNativeCompat.SOURCE_HTML,
-            ODNativeCompat.SEVERITY_WARNING
-          )
-        );
-      }
-      return r;
+      return lint(bodyHtml, css, templateFor(templateId), null);
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
+  }
+
+  /**
+   * validate for a template row read with templateFor (or null), used by ODTemplateLintRest.
+   * `rootObject`, when not blank, replaces the template's Root_Object__c for the field warnings.
+   */
+  public static ValidationResult lint(
+    String bodyHtml,
+    String css,
+    Document_Template__c tpl,
+    String rootObject
+  ) {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(bodyHtml);
+    ValidationResult r = new ValidationResult();
+    r.errors = new List<ODTemplateCompiler.TemplateError>(t.errors);
+    r.errors.addAll(t.lint);
+    r.valid = r.errors.isEmpty();
+    if (String.isBlank(rootObject) && tpl != null) {
+      rootObject = tpl.Root_Object__c;
+    }
+    r.warnings = withoutErrorPositions(
+      ODTemplateLint.fieldWarnings(bodyHtml, t, rootObject),
+      r.errors
+    );
+    r.warnings.addAll(
+      ODNativeCompat.check(
+        bodyHtml,
+        css,
+        ODNativeCompat.severityFor(
+          tpl == null ? null : tpl.Preferred_Renderer__c
+        )
+      )
+    );
+    if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
+      r.valid = false;
+      r.warnings.add(
+        new ODNativeCompat.Warning(
+          'size',
+          'The template HTML is longer than 131,072 characters and cannot be saved.',
+          ODNativeCompat.SOURCE_HTML,
+          ODNativeCompat.SEVERITY_WARNING
+        )
+      );
+    }
+    return r;
   }
 
   /** Drops warnings at the position of an error: the error already explains that tag. */
@@ -1237,7 +1248,8 @@ public with sharing class ODTemplateController {
     return out;
   }
 
-  private static Document_Template__c templateFor(Id templateId) {
+  /** The template's Preferred_Renderer__c and Root_Object__c in user mode; null when not found. */
+  public static Document_Template__c templateFor(Id templateId) {
     if (templateId == null) {
       return null;
     }
