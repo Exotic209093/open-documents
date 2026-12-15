@@ -561,6 +561,7 @@ describe("c-od-generate-document", () => {
     const el = mount();
     await settle();
     expect($(el, ".od-root").classList.contains("od-root_action")).toBe(true);
+    expect($(el, "h2").textContent.trim()).toBe("Generate document");
     const handler = jest.fn();
     el.addEventListener("closeactionscreen", handler);
     $(el, "lightning-button.od-close").dispatchEvent(new CustomEvent("click"));
@@ -571,6 +572,9 @@ describe("c-od-generate-document", () => {
     const el = mount({ variant: "card" });
     await settle();
     expect($(el, ".od-root").classList.contains("slds-card")).toBe(true);
+    expect($(el, ".slds-card__header-title").textContent).toBe(
+      "Generate document"
+    );
     expect($(el, "lightning-button.od-close")).toBeNull();
   });
 

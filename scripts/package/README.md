@@ -94,6 +94,8 @@ A managed package prefixes custom metadata, Apex and Visualforce. Check each of 
 
 After the first managed version, later versions use `--code-coverage` and `--installation-key-bypass` the same way, and the package becomes upgradable. Keep `versionNumber` ascending.
 
+**App navigation on upgrade.** The tabs in `Open_Documents.app-meta.xml` are package metadata. An unlocked upgrade replaces them like any other component. Whether a managed upgrade changes the navigation bar of an app already installed in a subscriber org is not tested yet ([#245](https://github.com/Exotic209093/open-documents/issues/245)): before relying on it, install one managed version in a scratch org, then upgrade to a version with a different tab list and open the app. Users who personalised their navigation bar can keep their own list until they reset it.
+
 ## Files
 
 | File                                | What                                                               |

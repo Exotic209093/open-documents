@@ -46,13 +46,7 @@
     <navType>Standard</navType>
     <tabs>OD_Home</tabs>
     <tabs>OD_Template_Studio</tabs>
-    <tabs>Document_Template__c</tabs>
-    <tabs>Document_Pack__c</tabs>
     <tabs>Document_Generation__c</tabs>
-    <tabs>standard-Account</tabs>
-    <tabs>standard-Contact</tabs>
-    <tabs>standard-Opportunity</tabs>
-    <tabs>standard-Case</tabs>
-    <tabs>standard-File</tabs>
+    <tabs>Document_Pack__c</tabs>
     <uiType>Lightning</uiType>
 </CustomApplication>
