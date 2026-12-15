@@ -1,5 +1,5 @@
 import { createElement } from "lwc";
-import OdStudioNewTemplate from "c/odStudioNewTemplate";
+import OdStudioNewTemplate, { MAX_OBJECT_OPTIONS } from "c/odStudioNewTemplate";
 import listObjects from "@salesforce/apex/ODTemplateController.listObjects";
 import createTemplate from "@salesforce/apex/ODTemplateController.createTemplate";
 
@@ -29,10 +29,13 @@ jest.mock(
 // eslint-disable-next-line @lwc/lwc/no-async-operation
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+// Server order: by label.
 const OBJECTS = [
   { apiName: "Account", label: "Account" },
   { apiName: "Invoice__c", label: "Invoice" },
-  { apiName: "Opportunity", label: "Opportunity" }
+  { apiName: "Opportunity", label: "Opportunity" },
+  { apiName: "OpportunityLineItem", label: "Opportunity Product" },
+  { apiName: "Shipment__c", label: "Shipment" }
 ];
 
 function mount() {
@@ -44,6 +47,30 @@ function mount() {
 }
 
 const $ = (el, sel) => el.shadowRoot.querySelector(sel);
+const $$ = (el, sel) => Array.from(el.shadowRoot.querySelectorAll(sel));
+const optionLabels = (el) =>
+  $$(el, ".od-object-option .slds-listbox__option-text").map(
+    (n) => n.textContent
+  );
+
+function key(target, name) {
+  target.dispatchEvent(
+    new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })
+  );
+}
+
+function typeObject(el, text) {
+  const input = $(el, ".od-object");
+  input.value = text;
+  input.dispatchEvent(new CustomEvent("input"));
+}
+
+function typeName(el, text) {
+  const name = $(el, ".od-name");
+  name.value = text;
+  name.dispatchEvent(new CustomEvent("change"));
+  return name;
+}
 
 describe("c-od-studio-new-template", () => {
   beforeEach(() => {
@@ -58,34 +85,134 @@ describe("c-od-studio-new-template", () => {
     jest.clearAllMocks();
   });
 
-  it("offers objects, with shortcuts for common ones, and filters them", async () => {
+  it("has one object control, listing common objects first", async () => {
     const el = mount();
     await flush();
-    expect($(el, ".od-object").options).toHaveLength(3);
-    const common = el.shadowRoot.querySelectorAll(".od-common");
-    expect(Array.from(common).map((b) => b.label)).toEqual([
-      "Account",
-      "Opportunity"
-    ]);
+    expect($$(el, "[role=combobox]")).toHaveLength(1);
+    expect($$(el, "lightning-combobox.od-object")).toHaveLength(0);
+    expect($(el, ".od-object-filter")).toBeNull();
+    expect($$(el, ".od-common")).toHaveLength(0);
 
-    const filter = $(el, ".od-object-filter");
-    filter.value = "invoice";
-    filter.dispatchEvent(new CustomEvent("change"));
+    const input = $(el, ".od-object");
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    input.click();
     await flush();
-    expect($(el, ".od-object").options).toEqual([
-      { label: "Invoice (Invoice__c)", value: "Invoice__c" }
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      $$(el, ".slds-listbox__option-header").map((h) => h.textContent.trim())
+    ).toEqual(["Common", "All objects"]);
+    expect(optionLabels(el)).toEqual([
+      "Account",
+      "Opportunity",
+      "Invoice",
+      "Opportunity Product",
+      "Shipment"
     ]);
   });
 
-  it("creates the template and closes with its Id", async () => {
+  it("filters by label or API name and counts the matches", async () => {
     const el = mount();
     await flush();
-    const name = $(el, ".od-name");
-    name.value = "Quote";
-    name.dispatchEvent(new CustomEvent("change"));
-    el.shadowRoot
-      .querySelectorAll(".od-common")[1]
-      .dispatchEvent(new CustomEvent("click"));
+    typeObject(el, "invoice__");
+    await flush();
+    expect(optionLabels(el)).toEqual(["Invoice"]);
+    expect($(el, ".od-object-count").textContent.trim()).toBe("1 match");
+
+    typeObject(el, "ship");
+    await flush();
+    expect(optionLabels(el)).toEqual(["Shipment"]);
+
+    typeObject(el, "zzz");
+    await flush();
+    expect(optionLabels(el)).toEqual([]);
+    expect($(el, ".od-object-status").textContent.trim()).toBe(
+      "No objects match."
+    );
+    expect($(el, ".od-object-count").textContent.trim()).toBe("0 matches");
+  });
+
+  it(`caps the list at ${MAX_OBJECT_OPTIONS} options and says so`, async () => {
+    const many = Array.from({ length: MAX_OBJECT_OPTIONS + 50 }, (_, i) => ({
+      apiName: `Obj${String(i).padStart(3, "0")}__c`,
+      label: `Obj ${String(i).padStart(3, "0")}`
+    }));
+    listObjects.mockResolvedValue(many);
+    const el = mount();
+    await flush();
+    expect($(el, ".od-object-count").textContent.trim()).toBe(
+      `Showing ${MAX_OBJECT_OPTIONS} of ${MAX_OBJECT_OPTIONS + 50} objects. Type to find others.`
+    );
+    typeObject(el, "obj");
+    await flush();
+    expect($$(el, ".od-object-option")).toHaveLength(MAX_OBJECT_OPTIONS);
+    expect($(el, ".od-object-count").textContent.trim()).toBe(
+      `${MAX_OBJECT_OPTIONS + 50} matches, showing the first ${MAX_OBJECT_OPTIONS}. Keep typing to narrow the list.`
+    );
+  });
+
+  it("creates a template with the keyboard alone: name, type opp, Enter, Enter", async () => {
+    const el = mount();
+    await flush();
+    const name = typeName(el, "Quote");
+    const input = $(el, ".od-object");
+    typeObject(el, "opp");
+    await flush();
+    // Common Opportunity comes before Opportunity Product and is highlighted.
+    expect(optionLabels(el)).toEqual(["Opportunity", "Opportunity Product"]);
+    expect(input.getAttribute("aria-activedescendant")).toBeTruthy();
+    key(input, "Enter");
+    await flush();
+    expect(input.value).toBe("Opportunity");
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(createTemplate).not.toHaveBeenCalled();
+
+    key(input, "Enter");
+    await flush();
+    expect(createTemplate).toHaveBeenCalledWith({
+      name: "Quote",
+      rootObject: "Opportunity",
+      pageSize: "A4",
+      orientation: "Portrait"
+    });
+    expect(mockClose).toHaveBeenCalledWith("a00000000000009AAA");
+    expect(name.value).toBe("Quote");
+  });
+
+  it("moves through options with the arrow keys and closes on Escape", async () => {
+    const el = mount();
+    await flush();
+    typeName(el, "Lines");
+    const input = $(el, ".od-object");
+    typeObject(el, "opp");
+    await flush();
+    key(input, "ArrowDown");
+    await flush();
+    key(input, "Escape");
+    await flush();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(mockClose).not.toHaveBeenCalled();
+
+    key(input, "ArrowDown");
+    await flush();
+    key(input, "ArrowDown");
+    await flush();
+    key(input, "Enter");
+    await flush();
+    expect(input.value).toBe("Opportunity Product");
+    $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(createTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ rootObject: "OpportunityLineItem" })
+    );
+  });
+
+  it("picks an object with the mouse and changes orientation", async () => {
+    const el = mount();
+    await flush();
+    typeName(el, "Quote");
+    $(el, ".od-object").click();
+    await flush();
+    $$(el, ".od-object-option")[1].click();
     $(el, ".od-orientation").dispatchEvent(
       new CustomEvent("change", { detail: { value: "Landscape" } })
     );
@@ -97,34 +224,88 @@ describe("c-od-studio-new-template", () => {
       pageSize: "A4",
       orientation: "Landscape"
     });
-    expect(mockClose).toHaveBeenCalledWith("a00000000000009AAA");
   });
 
-  it("asks for a name and an object before creating", async () => {
+  it("submits from Name with Enter only when the form is valid", async () => {
     const el = mount();
     await flush();
-    $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+    const name = typeName(el, "Quote");
+    name.setCustomValidity = jest.fn();
+    name.reportValidity = jest.fn();
+    key(name, "Enter");
     await flush();
-    expect($(el, ".od-create-error").textContent).toContain("name");
-    const name = $(el, ".od-name");
-    name.value = "Quote";
-    name.dispatchEvent(new CustomEvent("change"));
-    $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
-    await flush();
-    expect($(el, ".od-create-error").textContent).toContain("object");
     expect(createTemplate).not.toHaveBeenCalled();
+    expect($(el, ".od-object-error").textContent).toContain("object");
+
+    $(el, ".od-object").click();
+    await flush();
+    $$(el, ".od-object-option")[0].click();
+    await flush();
+    key(name, "Enter");
+    await flush();
+    expect(createTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Quote", rootObject: "Account" })
+    );
+  });
+
+  it("shows required-field errors on the fields, not at the bottom", async () => {
+    const el = mount();
+    await flush();
+    const name = $(el, ".od-name");
+    name.setCustomValidity = jest.fn();
+    name.reportValidity = jest.fn();
+    $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(name.setCustomValidity).toHaveBeenCalledWith(
+      "Give the template a name."
+    );
+    expect(name.reportValidity).toHaveBeenCalled();
+    const input = $(el, ".od-object");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect($(el, ".od-object-error").textContent.trim()).toBe(
+      "Choose the object the template is for."
+    );
+    expect($(el, ".od-create-error")).toBeNull();
+    expect(createTemplate).not.toHaveBeenCalled();
+
+    typeName(el, "Quote");
+    $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(name.setCustomValidity).toHaveBeenLastCalledWith("");
+    expect($(el, ".od-object-error")).not.toBeNull();
+
+    input.click();
+    await flush();
+    $$(el, ".od-object-option")[0].click();
+    await flush();
+    expect($(el, ".od-object-error")).toBeNull();
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+  });
+
+  it("starts with focus on Name", async () => {
+    const focused = [];
+    const spy = jest
+      .spyOn(HTMLElement.prototype, "focus")
+      .mockImplementation(function record() {
+        focused.push(this);
+      });
+    try {
+      const el = mount();
+      await flush();
+      expect(focused).toEqual([$(el, ".od-name")]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("shows server errors and stays open", async () => {
     createTemplate.mockRejectedValue({ body: { message: "Duplicate name" } });
     const el = mount();
     await flush();
-    const name = $(el, ".od-name");
-    name.value = "Quote";
-    name.dispatchEvent(new CustomEvent("change"));
-    $(el, ".od-object").dispatchEvent(
-      new CustomEvent("change", { detail: { value: "Account" } })
-    );
+    typeName(el, "Quote");
+    typeObject(el, "acc");
+    await flush();
+    key($(el, ".od-object"), "Enter");
     $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
     await flush();
     expect($(el, ".od-create-error").textContent).toContain("Duplicate name");
