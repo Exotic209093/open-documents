@@ -104,6 +104,9 @@ public with sharing class ODTemplateController {
     public Id activeVersionId;
     @AuraEnabled
     public String outputFormat;
+    /** HTML or Word; set when the template is created. */
+    @AuraEnabled
+    public String templateType;
     @AuraEnabled
     public String emailSubject;
     @AuraEnabled
@@ -378,6 +381,7 @@ public with sharing class ODTemplateController {
           Active__c,
           Active_Version__c,
           Output_Format__c,
+          Template_Type__c,
           Email_Subject__c,
           Email_Body__c,
           Email_From_Address__c,
@@ -408,6 +412,7 @@ public with sharing class ODTemplateController {
       i.active = t.Active__c;
       i.activeVersionId = t.Active_Version__c;
       i.outputFormat = ODMergeService.normaliseFormat(t.Output_Format__c);
+      i.templateType = ODMergeService.normaliseTemplateType(t.Template_Type__c);
       i.emailSubject = t.Email_Subject__c;
       i.emailBody = t.Email_Body__c;
       i.emailFromAddress = t.Email_From_Address__c;

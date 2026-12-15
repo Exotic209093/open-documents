@@ -25,6 +25,9 @@ public with sharing class ODGenerateController {
     /** PDF or DOCX. */
     @AuraEnabled
     public String outputFormat;
+    /** HTML or Word. */
+    @AuraEnabled
+    public String templateType;
   }
 
   public class PackOption {
@@ -150,6 +153,7 @@ public with sharing class ODGenerateController {
           Page_Size__c,
           Orientation__c,
           Output_Format__c,
+          Template_Type__c,
           Required_Permission__c
         FROM Document_Template__c
         WHERE
@@ -171,6 +175,9 @@ public with sharing class ODGenerateController {
         o.pageSize = t.Page_Size__c;
         o.orientation = t.Orientation__c;
         o.outputFormat = ODMergeService.normaliseFormat(t.Output_Format__c);
+        o.templateType = ODMergeService.normaliseTemplateType(
+          t.Template_Type__c
+        );
         out.add(o);
       }
       return out;

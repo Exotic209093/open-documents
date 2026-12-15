@@ -387,6 +387,42 @@ private class ODGenerateControllerTest {
   }
 
   @IsTest
+  static void templateOptionsCarryTheTemplateType() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Type Co');
+      insert a;
+      Document_Template__c blank = ODTestFactory.template(
+        'A blank type',
+        'Account',
+        '{{Name}}'
+      );
+      Document_Template__c html = ODTestFactory.template(
+        'B html type',
+        'Account',
+        '{{Name}}'
+      );
+      Document_Template__c word = ODTestFactory.template(
+        'C word type',
+        'Account',
+        '{{Name}}'
+      );
+      update new List<Document_Template__c>{
+        new Document_Template__c(Id = blank.Id, Template_Type__c = null),
+        new Document_Template__c(Id = html.Id, Template_Type__c = 'HTML'),
+        new Document_Template__c(Id = word.Id, Template_Type__c = 'Word')
+      };
+      List<ODGenerateController.TemplateOption> opts = ODGenerateController.getTemplates(
+        a.Id
+      );
+      Assert.areEqual(3, opts.size());
+      Assert.areEqual(blank.Id, opts[0].id);
+      Assert.areEqual('HTML', opts[0].templateType);
+      Assert.areEqual('HTML', opts[1].templateType);
+      Assert.areEqual('Word', opts[2].templateType);
+    }
+  }
+
+  @IsTest
   static void docxFilesKeepTheirTypeAndFormat() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'Docx Co');
