@@ -4,91 +4,28 @@
     <div
       class="od-toolbar slds-grid slds-grid_align-end slds-grid_vertical-align-center slds-m-bottom_small"
     >
-      <div>
-        <lightning-button-group>
-          <lightning-button
-            class="od-open-studio"
-            label="Template Studio"
-            icon-name="utility:edit_form"
-            onclick={handleOpenStudio}
-          ></lightning-button>
-          <lightning-button-icon
-            class="od-refresh"
-            icon-name="utility:refresh"
-            variant="border-filled"
-            alternative-text="Run checks again"
-            title="Run checks again"
-            onclick={handleRefresh}
-          ></lightning-button-icon>
-        </lightning-button-group>
-      </div>
+      <a
+        class="od-docs slds-m-right_medium"
+        href={docsUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        >Documentation on GitHub</a
+      >
+      <lightning-button
+        class="od-open-studio"
+        label="Template Studio"
+        icon-name="utility:edit_form"
+        onclick={handleOpenStudio}
+      ></lightning-button>
+    </div>
+
+    <!-- The only setup checklist on Home; it folds to one line once setup is complete. -->
+    <div class="od-setup slds-m-bottom_medium">
+      <c-od-setup-wizard onrefresh={handleSetupRefresh}></c-od-setup-wizard>
     </div>
 
     <div class="slds-grid slds-wrap slds-gutters">
-      <div
-        class="slds-col slds-size_1-of-1 slds-large-size_5-of-12 slds-m-bottom_medium"
-      >
-        <lightning-card title="Getting started" icon-name="utility:check">
-          <div class="slds-p-horizontal_medium">
-            <p
-              class="od-progress-label slds-text-body_small slds-m-bottom_xx-small"
-            >
-              {progressLabel}
-            </p>
-            <lightning-progress-bar
-              value={progressValue}
-              size="small"
-            ></lightning-progress-bar>
-            <ul class="slds-m-top_small">
-              <template for:each={checklist} for:item="item">
-                <li
-                  key={item.key}
-                  class={item.itemClass}
-                  data-check={item.key}
-                  data-status={item.status}
-                >
-                  <div class="slds-media__figure">
-                    <lightning-icon
-                      icon-name={item.iconName}
-                      variant={item.iconVariant}
-                      alternative-text={item.iconAlt}
-                      size="x-small"
-                    ></lightning-icon>
-                  </div>
-                  <div class="slds-media__body">
-                    <p class="slds-text-heading_small">{item.label}</p>
-                    <p
-                      class="od-check-detail slds-text-body_small slds-text-color_weak"
-                    >
-                      {item.detail}
-                    </p>
-                    <template lwc:if={item.showInstall}>
-                      <lightning-button
-                        class="od-install slds-m-top_x-small"
-                        variant="brand"
-                        label="Install sample templates"
-                        disabled={installing}
-                        onclick={handleInstallSamples}
-                      ></lightning-button>
-                    </template>
-                  </div>
-                </li>
-              </template>
-            </ul>
-          </div>
-          <div slot="footer" class="slds-text-align_left">
-            <a
-              class="od-docs"
-              href={docsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              >Documentation on GitHub</a
-            >
-          </div>
-        </lightning-card>
-      </div>
-
-      <div class="slds-col slds-size_1-of-1 slds-large-size_7-of-12">
+      <div class="slds-col slds-size_1-of-1">
         <lightning-card
           class="od-usage"
           title={usageTitle}
@@ -224,12 +161,6 @@
           </div>
         </lightning-card>
       </div>
-    </div>
-
-    <div class="od-setup slds-m-bottom_medium">
-      <c-od-setup-wizard
-        onsamplesinstalled={handleSamplesInstalled}
-      ></c-od-setup-wizard>
     </div>
   </div>
 </template>
