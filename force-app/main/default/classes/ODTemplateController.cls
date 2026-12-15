@@ -1702,6 +1702,9 @@ public with sharing class ODTemplateController {
 
   /**
    * Up to 20 records of the object whose name matches `term` (most recently changed first).
+   * A blank `term` lists the records the user most recently viewed first (LastViewedDate, when
+   * the object has it), then the most recently changed, so the preview defaults to a record the
+   * author has just looked at.
    * An encrypted name field (Shield Platform Encryption) is searched with SOSL and sorted in Apex.
    * A `term` that is a record Id of the object returns that record, if the user can read it.
    */
@@ -1746,8 +1749,15 @@ public with sharing class ODTemplateController {
           soql += ' WHERE ' + nameField + ' LIKE :term';
           binds.put('term', '%' + term.trim() + '%');
         }
+        List<String> orderBy = new List<String>();
+        if (String.isBlank(term) && info.field('LastViewedDate') != null) {
+          orderBy.add('LastViewedDate DESC NULLS LAST');
+        }
         if (sorted) {
-          soql += ' ORDER BY LastModifiedDate DESC';
+          orderBy.add('LastModifiedDate DESC');
+        }
+        if (!orderBy.isEmpty()) {
+          soql += ' ORDER BY ' + String.join(orderBy, ', ');
         }
         soql += ' LIMIT 20';
         rows = Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE);

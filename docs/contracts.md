@@ -380,7 +380,7 @@ public static DescribeTarget describeTarget(String objectApiName); // the walk d
 // objectApiName may be a path: 'Opportunity.Account.Owner' (lookups add a prefix to `path`: Account.Owner.Email) or
 // 'Opportunity.OpportunityLineItems' (a child relationship starts a loop context: paths restart, e.g. Quantity).
 // Polymorphic lookups (Case.Owner) have referenceTo 'Name'.
-@AuraEnabled(cacheable=true) public static List<RecordOption> searchRecords(String objectApiName, String term); // for the preview record picker; an encrypted name field is searched with SOSL (ODRecordSearch), most recently changed first
+@AuraEnabled(cacheable=true) public static List<RecordOption> searchRecords(String objectApiName, String term); // for the preview record picker; a blank term lists the most recently viewed records first (LastViewedDate, when the object has it), then the most recently changed; an encrypted name field is searched with SOSL (ODRecordSearch), most recently changed first
 // A term that is a record Id of objectApiName returns that record (the picker uses it to restore the remembered record).
 @AuraEnabled public static ODMergeService.MergeResult previewDraft(String bodyHtml, String css, String rootObject, Id recordId, String plan);
 // plan: MergeResult.plan from the previous preview of this draft, or null. Reused while the root object and field paths are unchanged and the plan reported no field warnings (ODMergeService.mergeDraft).
