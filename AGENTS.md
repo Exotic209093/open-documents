@@ -24,6 +24,7 @@ Open Documents: open-source Salesforce document generation (Apache-2.0). Read [d
 | `scripts/shield/`                         | Shield Platform Encryption check (scripts, README); org shape `config/shield-scratch-def.json`                                                                                                                                                                            |
 | `docs/architecture.md`                    | Design: template format, merge, renderers, objects, phases                                                                                                                                                                                                                |
 | `docs/contracts.md`                       | Shared names, tag language, Apex and LWC interfaces. Change a contract here first                                                                                                                                                                                         |
+| `docs/agent-guide.md`                     | Short tag grammar and authoring workflow for agents writing templates; at most 8 KB, lists every compiler helper (`scripts/test/agent-guide.test.mjs`)                                                                                                                    |
 
 ## Commands
 
