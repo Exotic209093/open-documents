@@ -360,6 +360,7 @@ public static DescribeTarget describeTarget(String objectApiName); // the walk d
 // 'Opportunity.OpportunityLineItems' (a child relationship starts a loop context: paths restart, e.g. Quantity).
 // Polymorphic lookups (Case.Owner) have referenceTo 'Name'.
 @AuraEnabled(cacheable=true) public static List<RecordOption> searchRecords(String objectApiName, String term); // for the preview record picker; an encrypted name field is searched with SOSL (ODRecordSearch), most recently changed first
+// A term that is a record Id of objectApiName returns that record (the picker uses it to restore the remembered record).
 @AuraEnabled public static ODMergeService.MergeResult previewDraft(String bodyHtml, String css, String rootObject, Id recordId);
 @AuraEnabled public static void saveSettings(Id templateId, Map<String, Object> settings);  // Name, Description__c, Page_Size__c, Orientation__c, Margin_mm__c, File_Name_Pattern__c, Preferred_Renderer__c, Active__c, Locked__c, Required_Permission__c
 @AuraEnabled(cacheable=true) public static List<ObjectOption> listObjects();      // queryable, non-setup objects the user can read: { apiName, label }, sorted by label

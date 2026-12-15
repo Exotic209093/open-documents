@@ -1,5 +1,5 @@
 import { createElement } from "lwc";
-import OdStudioPreview from "c/odStudioPreview";
+import OdStudioPreview, { rememberedRecordKey } from "c/odStudioPreview";
 import previewDraft from "@salesforce/apex/ODTemplateController.previewDraft";
 import searchRecords from "@salesforce/apex/ODTemplateController.searchRecords";
 import { loadEngine, renderPngPages, renderPdf, engineInfo } from "c/odDocify";
@@ -50,6 +50,26 @@ async function drain(times = 10) {
   }
 }
 
+function picker(el) {
+  return el.shadowRoot.querySelector('[role="combobox"]');
+}
+
+function press(el, key) {
+  picker(el).dispatchEvent(
+    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
+  );
+}
+
+function type(el, text) {
+  const input = picker(el);
+  input.value = text;
+  input.dispatchEvent(new CustomEvent("input"));
+}
+
+function options(el) {
+  return [...el.shadowRoot.querySelectorAll('[role="option"]')];
+}
+
 function mount(props = {}) {
   const el = createElement("c-od-studio-preview", { is: OdStudioPreview });
   Object.assign(
@@ -71,6 +91,7 @@ function mount(props = {}) {
 describe("c-od-studio-preview", () => {
   beforeEach(() => {
     jest.useFakeTimers();
+    window.localStorage.clear();
     searchRecords.mockResolvedValue(RECORDS);
     previewDraft.mockResolvedValue(MERGE);
     loadEngine.mockResolvedValue(undefined);
@@ -318,27 +339,163 @@ describe("c-od-studio-preview", () => {
     expect(slider.max).toBe("150");
   });
 
-  it("searches records with a debounce and previews the chosen one", async () => {
+  it("chooses the record with one searchable picker, by keyboard alone", async () => {
     const el = mount();
     await drain();
+    expect(el.shadowRoot.querySelectorAll('[role="combobox"]')).toHaveLength(1);
+    expect(el.shadowRoot.querySelector("lightning-combobox")).toBeNull();
+    const label = el.shadowRoot.querySelector("label");
+    expect(label.textContent).toBe("Preview record");
+    expect(picker(el).value).toBe("Big deal");
+    expect(picker(el).getAttribute("aria-expanded")).toBe("false");
+
     searchRecords.mockClear();
-    const search = el.shadowRoot.querySelector(".od-record-search");
-    search.value = "Small";
-    search.dispatchEvent(new CustomEvent("change"));
-    jest.advanceTimersByTime(300);
+    searchRecords.mockResolvedValue([RECORDS[1]]);
+    type(el, "Small");
+    jest.advanceTimersByTime(299);
+    expect(searchRecords).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
     await drain();
     expect(searchRecords).toHaveBeenCalledWith({
       objectApiName: "Opportunity",
       term: "Small"
     });
+    expect(picker(el).getAttribute("aria-expanded")).toBe("true");
+    expect(options(el).map((o) => o.textContent.trim())).toEqual([
+      "Small deal"
+    ]);
+
+    press(el, "ArrowDown");
+    await drain();
+    expect(picker(el).getAttribute("aria-activedescendant")).toBe(
+      options(el)[0].getAttribute("id")
+    );
+    expect(options(el)[0].classList).toContain("slds-has-focus");
+
     previewDraft.mockClear();
-    el.shadowRoot
-      .querySelector(".od-record-picker")
-      .dispatchEvent(
-        new CustomEvent("change", { detail: { value: RECORDS[1].id } })
-      );
+    press(el, "Enter");
     await drain();
     expect(previewDraft.mock.calls[0][0].recordId).toBe(RECORDS[1].id);
+    expect(picker(el).value).toBe("Small deal");
+    expect(picker(el).getAttribute("aria-expanded")).toBe("false");
+    expect(
+      window.localStorage.getItem(rememberedRecordKey("Opportunity"))
+    ).toBe(RECORDS[1].id);
+  });
+
+  it("lists the empty search when opened and selects an option by click", async () => {
+    const el = mount();
+    await drain();
+    press(el, "ArrowDown");
+    await drain();
+    const opts = options(el);
+    expect(opts).toHaveLength(2);
+    expect(opts[0].getAttribute("aria-selected")).toBe("true");
+    expect(
+      el.shadowRoot.querySelector('[aria-live="polite"]').textContent
+    ).toBe("2 records found");
+    press(el, "ArrowDown");
+    await drain();
+    expect(options(el)[1].classList).toContain("slds-has-focus");
+
+    previewDraft.mockClear();
+    opts[1].dispatchEvent(new CustomEvent("click"));
+    await drain();
+    expect(previewDraft.mock.calls[0][0].recordId).toBe(RECORDS[1].id);
+    expect(picker(el).value).toBe("Small deal");
+  });
+
+  it("restores the chosen name when the search is cancelled", async () => {
+    const el = mount();
+    await drain();
+    type(el, "Sm");
+    await drain();
+    expect(picker(el).value).toBe("Sm");
+    previewDraft.mockClear();
+    press(el, "Escape");
+    await drain();
+    expect(picker(el).value).toBe("Big deal");
+    jest.advanceTimersByTime(300);
+    await drain();
+    expect(previewDraft).not.toHaveBeenCalled();
+  });
+
+  it("selects the remembered record for the object", async () => {
+    window.localStorage.setItem(
+      rememberedRecordKey("Opportunity"),
+      RECORDS[1].id
+    );
+    const el = mount();
+    await drain();
+    expect(searchRecords).toHaveBeenCalledTimes(1);
+    expect(previewDraft.mock.calls[0][0].recordId).toBe(RECORDS[1].id);
+    expect(picker(el).value).toBe("Small deal");
+  });
+
+  it("finds the remembered record by Id when the list lacks it", async () => {
+    const old = { id: "006000000000009AAA", name: "Old deal" };
+    window.localStorage.setItem(rememberedRecordKey("Opportunity"), old.id);
+    searchRecords.mockImplementation(({ term }) =>
+      Promise.resolve(term === old.id ? [old] : RECORDS)
+    );
+    const el = mount();
+    await drain();
+    expect(searchRecords).toHaveBeenCalledWith({
+      objectApiName: "Opportunity",
+      term: old.id
+    });
+    expect(previewDraft.mock.calls[0][0].recordId).toBe(old.id);
+    expect(picker(el).value).toBe("Old deal");
+  });
+
+  it("falls back to the first result when the remembered record is gone", async () => {
+    const gone = "006000000000008AAA";
+    window.localStorage.setItem(rememberedRecordKey("Opportunity"), gone);
+    searchRecords.mockImplementation(({ term }) =>
+      Promise.resolve(term === gone ? [] : RECORDS)
+    );
+    mount();
+    await drain();
+    expect(previewDraft.mock.calls[0][0].recordId).toBe(RECORDS[0].id);
+  });
+
+  it("falls back to the first result when storage is unavailable", async () => {
+    const getItem = jest
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new Error("blocked");
+      });
+    const setItem = jest
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("blocked");
+      });
+    const el = mount();
+    await drain();
+    expect(previewDraft.mock.calls[0][0].recordId).toBe(RECORDS[0].id);
+    press(el, "ArrowDown");
+    await drain();
+    options(el)[1].dispatchEvent(new CustomEvent("click"));
+    await drain();
+    expect(picker(el).value).toBe("Small deal");
+    getItem.mockRestore();
+    setItem.mockRestore();
+  });
+
+  it("keeps the preview record when another template of the object opens", async () => {
+    const first = mount();
+    await drain();
+    press(first, "ArrowDown");
+    await drain();
+    options(first)[1].dispatchEvent(new CustomEvent("click"));
+    await drain();
+    document.body.removeChild(first);
+
+    previewDraft.mockClear();
+    const second = mount({ bodyHtml: "<p>Other template</p>" });
+    await drain();
+    expect(previewDraft.mock.calls[0][0].recordId).toBe(RECORDS[1].id);
+    expect(picker(second).value).toBe("Small deal");
   });
 
   it("downloads a test PDF", async () => {

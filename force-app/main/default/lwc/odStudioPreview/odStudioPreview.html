@@ -4,29 +4,104 @@
     data-status={status}
     data-pages-drawn={pagesDrawn}
   >
-    <div
-      class="slds-grid slds-wrap slds-gutters_x-small slds-grid_vertical-align-end"
-    >
-      <div class="slds-col slds-size_1-of-1 slds-large-size_1-of-2">
-        <lightning-input
-          class="od-record-search"
-          type="search"
-          label="Find a record"
-          placeholder="Search by name"
-          is-loading={loadingRecords}
-          onchange={handleRecordSearch}
-        ></lightning-input>
+    <div class="slds-form-element od-record-field">
+      <label class="slds-form-element__label" for="record-input"
+        >Preview record</label
+      >
+      <div class="slds-form-element__control">
+        <div class="slds-combobox_container">
+          <div class={comboboxClass}>
+            <div
+              class="slds-combobox__form-element slds-input-has-icon slds-input-has-icon_right"
+              role="none"
+            >
+              <input
+                id="record-input"
+                class="slds-input slds-combobox__input od-record-picker"
+                type="text"
+                role="combobox"
+                autocomplete="off"
+                aria-autocomplete="list"
+                aria-controls="record-listbox"
+                aria-expanded={ariaExpanded}
+                aria-activedescendant={activeOptionId}
+                placeholder="Search by name"
+                value={inputValue}
+                oninput={handleRecordInput}
+                onkeydown={handleRecordKeyDown}
+                onclick={handleRecordClick}
+                onblur={handleRecordBlur}
+              />
+              <div class="slds-input__icon-group slds-input__icon-group_right">
+                <template lwc:if={loadingRecords}>
+                  <div
+                    role="status"
+                    class="od-record-spinner slds-spinner slds-spinner_brand slds-spinner_x-small slds-input__spinner"
+                  >
+                    <span class="slds-assistive-text">Searching records</span>
+                    <div class="slds-spinner__dot-a"></div>
+                    <div class="slds-spinner__dot-b"></div>
+                  </div>
+                </template>
+                <lightning-icon
+                  class="slds-input__icon slds-input__icon_right"
+                  icon-name="utility:search"
+                  size="x-small"
+                ></lightning-icon>
+              </div>
+            </div>
+            <div
+              id="record-listbox"
+              class="slds-dropdown slds-dropdown_length-7 slds-dropdown_fluid"
+              role="listbox"
+              aria-label="Records"
+              onmousedown={handleListMouseDown}
+            >
+              <ul
+                class="slds-listbox slds-listbox_vertical"
+                role="presentation"
+              >
+                <template for:each={recordOptions} for:item="opt">
+                  <li
+                    key={opt.id}
+                    role="presentation"
+                    class="slds-listbox__item"
+                  >
+                    <div
+                      id={opt.optionId}
+                      class={opt.className}
+                      role="option"
+                      aria-selected={opt.ariaSelected}
+                      data-id={opt.id}
+                      onclick={handleOptionClick}
+                    >
+                      <span
+                        class="slds-media__figure slds-listbox__option-icon"
+                      >
+                        <template lwc:if={opt.selected}>
+                          <lightning-icon
+                            class="slds-current-color"
+                            icon-name="utility:check"
+                            size="x-small"
+                          ></lightning-icon>
+                        </template>
+                      </span>
+                      <span class="slds-media__body">
+                        <span class="slds-truncate" title={opt.label}
+                          >{opt.label}</span
+                        >
+                      </span>
+                    </div>
+                  </li>
+                </template>
+              </ul>
+            </div>
+          </div>
+        </div>
       </div>
-      <div class="slds-col slds-size_1-of-1 slds-large-size_1-of-2">
-        <lightning-combobox
-          class="od-record-picker"
-          label="Preview record"
-          placeholder="Choose a record"
-          options={recordOptions}
-          value={recordId}
-          onchange={handleRecordChange}
-        ></lightning-combobox>
-      </div>
+      <span class="slds-assistive-text" aria-live="polite"
+        >{resultsStatus}</span
+      >
     </div>
     <template lwc:if={recordsError}>
       <p
