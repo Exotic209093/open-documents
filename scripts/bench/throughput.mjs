@@ -115,7 +115,16 @@ if (templates.isEmpty()) {
   Integer per = (ids.size() + jobs - 1) / jobs;
   List<Id> jobIds = new List<Id>();
   if ((String) p.get('mode') == 'bulkrun') {
-    jobIds.add(ODBulkRun.start(templates[0].Id, ids));
+    ODBulkRun.start(templates[0].Id, ids);
+    // Every slice's job, not only the first one start returns.
+    for (AsyncApexJob j : [
+      SELECT Id FROM AsyncApexJob
+      WHERE ApexClass.Name IN ('ODBatchGenerate', 'ODGenerationJob')
+        AND CreatedById = :UserInfo.getUserId() AND CreatedDate >= :Datetime.newInstance(sinceMs)
+      WITH USER_MODE ORDER BY CreatedDate
+    ]) {
+      jobIds.add(j.Id);
+    }
     out.put('parallelJobs', ODSettings.bulkParallelJobs());
   } else {
     for (Integer start = 0; start < ids.size(); start += per) {

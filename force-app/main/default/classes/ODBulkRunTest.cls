@@ -37,7 +37,10 @@ private class ODBulkRunTest {
       Assert.areEqual(1, ODBulkRun.sliceCount(49, 10, 50));
       Assert.areEqual(0, ODBulkRun.sliceCount(24, 10, 50));
       Assert.areEqual(1, ODBulkRun.sliceCount(1000, 1, 50));
-      Assert.areEqual(3, ODBulkRun.sliceCount(1000, 10, 3), 'fallback');
+      Assert.areEqual(3, ODBulkRun.sliceCount(500, 10, 3), 'fallback');
+      Assert.areEqual(10, ODBulkRun.sliceCount(2000, 10, 50), '200 a slice');
+      Assert.areEqual(1, ODBulkRun.sliceCount(2001, 10, 50), 'over 200');
+      Assert.areEqual(1, ODBulkRun.sliceCount(1000, 10, 3), 'over 200');
       Assert.areEqual(0, ODBulkRun.sliceCount(1000, 10, 0));
       Assert.areEqual(0, ODBulkRun.sliceCount(1000, 10, -1));
     }
@@ -93,6 +96,10 @@ private class ODBulkRunTest {
     }
   }
 
+  // The records go, so the slice's job runs and saves Failed rows. A job that dies on a governor
+  // limit can't be made in a test (the limit exception fails the test itself); ODBulkRun keeps
+  // slices to MAX_SLICE_RECORDS so they stay well inside the limits, and ODGenerationJobTest
+  // covers the finalizer for a dead job's Queued rows.
   @IsTest
   static void failingSliceDoesNotStopTheOthers() {
     System.runAs(ODTestFactory.adminUser()) {
@@ -200,6 +207,18 @@ private class ODBulkRunTest {
       ODBatchGenerate.Options zip = new ODBatchGenerate.Options();
       zip.zip = true;
       jobId = ODBulkRun.start(template().Id, ids, zip);
+      assertBatchStarted(jobId);
+    }
+    abort(jobId);
+  }
+
+  @IsTest
+  static void startsOneBatchJobWhenSlicesWouldBeTooLarge() {
+    Id jobId;
+    System.runAs(ODTestFactory.adminUser()) {
+      parallelJobs(2);
+      List<Id> ids = accountIds(2 * ODBulkRun.MAX_SLICE_RECORDS + 1);
+      jobId = ODBulkRun.start(template().Id, ids);
       assertBatchStarted(jobId);
     }
     abort(jobId);
