@@ -754,6 +754,20 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 - Authentication is an `Authorization: Bearer <key>` header, from the Named Credential's External Credential. Keys come from the `OD_API_KEYS` environment variable.
 - Rate limit per key. Request bodies are never logged or written to disk. Errors return a JSON `{ error }`.
 
+### Command-line tool
+
+`cli/` is the `od` command (`node cli/bin/od.mjs`, or `npm link` in `cli/`). Node 24, no runtime dependencies.
+
+| Command                          | Output                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| `od --help`, `od help`           | usage, exit 0                                                             |
+| `od whoami --target-org <alias>` | `Org ID:` and `Username:` lines; with `--json`, `{ "orgId", "username" }` |
+
+- Exit codes: 0 success, 1 error (message on stderr as `Error: ...`), 2 usage error.
+- `--target-org` (`-o`) is required for every org command; there is no default org. It accepts an sf CLI alias or username (letters, digits and `. _ @ + -`).
+- Auth: once per process the CLI runs `sf org display --target-org <alias> --json` for the instance URL, and `sf org auth show-access-token --target-org <alias> --json` when `org display` hides the token (sf 2.x). The token is kept in memory only, sent only to the instance URL over https, and redacted from every message; a test asserts it never reaches stdout, stderr or an error.
+- `whoami` reads `/services/oauth2/userinfo` and prints only the org ID and username.
+
 ### Locale and language
 
 Server-side generation takes an optional `locale` and `language` per request: `ODGenerationService.Request`, the body of `ODGenerateRest`, and the `ODGenerateDocumentAction` inputs (Flow and Agentforce).

@@ -158,6 +158,7 @@ The full tag language is in [docs/contracts.md](docs/contracts.md). Agents that 
 | ---------------- | ---------------------------------------------------------------------- |
 | `force-app/`     | The Salesforce package: Apex, Lightning web components, objects, pages |
 | `extension/`     | The Open Documents Companion browser extension                         |
+| `cli/`           | The `od` command-line tool for agents and developers                   |
 | `hosted/`        | The hosted render service                                              |
 | `agentforce/`    | Optional Agentforce agent kit                                          |
 | `samples/`       | Sample templates, `samples.json`, example flows (`docs/recipes.md`)    |
