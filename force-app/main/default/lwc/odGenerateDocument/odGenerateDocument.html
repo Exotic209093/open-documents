@@ -60,15 +60,19 @@
           <p class="slds-text-heading_small slds-m-top_small">
             No document templates for this record yet
           </p>
-          <p class="slds-text-color_weak slds-m-top_xx-small">
-            An admin can create one in Template Studio and mark it active.
-          </p>
-          <lightning-button
-            class="od-open-studio slds-m-top_small"
-            label="Open Template Studio"
-            icon-name="utility:new_window"
-            onclick={handleOpenStudio}
-          ></lightning-button>
+          <template lwc:if={canCreateTemplates}>
+            <lightning-button
+              class="od-open-studio slds-m-top_small"
+              label={createTemplateLabel}
+              icon-name="utility:add"
+              onclick={handleOpenStudio}
+            ></lightning-button>
+          </template>
+          <template lwc:else>
+            <p class="od-ask-admin slds-text-color_weak slds-m-top_xx-small">
+              {askAdminMessage}
+            </p>
+          </template>
         </div>
       </template>
 

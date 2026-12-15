@@ -217,6 +217,12 @@ public with sharing class ODMergeService {
 // leaving out templates the user may not use (Required_Permission__c, see Template access control)
 // TemplateOption: id, name, description, preferredRenderer, pageSize, orientation, outputFormat, templateType
 
+@AuraEnabled(cacheable=true) public static AuthoringInfo getAuthoringInfo(Id recordId);
+// AuthoringInfo: canCreateTemplates (the user can create Document_Template__c and Document_Template_Version__c),
+// objectApiName and objectLabel of the record's sObject type. Schema only, no records. odGenerateDocument calls it
+// only when getTemplates returns none: authors get "Create a template for <object label>", which opens the Studio
+// with c__new=1&c__object=<object>; others read "Ask your Open Documents admin to publish a template for <object label>."
+
 @AuraEnabled public static Map<String, Object> prepare(Id templateId, Id recordId);
 // inserts Document_Generation__c (Status Running, Renderer In_Browser), merges, returns { generationId, merge }.
 // Returned as a Map because `merge` is a reserved word in Apex and can't be a field name; the JSON shape is PrepareResult.
