@@ -9,7 +9,8 @@ const {
   WasmFont,
   WasmLaidOut,
   WasmPageOptions,
-  WasmRenderOptions
+  WasmRenderOptions,
+  WasmWatermarkOptions
 } = glue;
 const engineFile = (name) =>
   readFileSync(new URL(`../engine/${name}`, import.meta.url));
@@ -41,7 +42,11 @@ export function createRenderer(allowRemoteImages) {
     return layout({ ...docxToHtml(imported), format: "pdf" }, started, false);
   };
 
-  async function layout({ html, format, ...opts }, started, allowRemote) {
+  async function layout(
+    { html, format, watermark, ...opts },
+    started,
+    allowRemote
+  ) {
     if (
       format === "docx" &&
       typeof WasmLaidOut.prototype.toDocx !== "function"
@@ -59,6 +64,7 @@ export function createRenderer(allowRemoteImages) {
     let doc = new WasmDocument(parts.html);
     let page;
     let options;
+    let mark;
     let laid;
     try {
       if (parts.css) doc = doc.withCss(parts.css);
@@ -80,16 +86,24 @@ export function createRenderer(allowRemoteImages) {
       options.setPage(page);
       if (parts.header) options.setHeader(chromeBox(parts.header, opts), true);
       if (parts.footer) options.setFooter(chromeBox(parts.footer, opts), true);
+      if (watermark) {
+        // Diagonal, light grey, on every page (the engine's defaults, in the document font).
+        mark = new WasmWatermarkOptions(watermark);
+        mark.setFontFamily(["Outfit"]);
+        options.setWatermark(mark);
+      }
 
       laid = doc.layout(options);
       return {
         bytes: format === "docx" ? laid.toDocx() : laid.toPdf(),
         pageCount: laid.pageCount(),
         ms: Math.round(performance.now() - started),
-        warnings
+        warnings,
+        watermark: Boolean(watermark)
       };
     } finally {
       laid?.free();
+      mark?.free();
       options?.free();
       page?.free();
       doc.free();
