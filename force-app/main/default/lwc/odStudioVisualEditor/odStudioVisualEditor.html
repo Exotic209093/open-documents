@@ -206,8 +206,22 @@
       oninput={handleInput}
       onkeyup={handleSelect}
       onmouseup={handleSelect}
-      onblur={handleSelect}
+      onblur={handleBlur}
       onkeydown={handleSurfaceKeydown}
     ></div>
+
+    <template lwc:if={menuOpen}>
+      <c-od-studio-tag-menu
+        label="Fields"
+        items={menuItems}
+        loading={menuLoading}
+        empty-message={menuEmptyMessage}
+        top={menuTop}
+        left={menuLeft}
+        anchor-height={menuAnchorHeight}
+        onactivechange={handleMenuActiveChange}
+        onchoose={handleMenuChoose}
+      ></c-od-studio-tag-menu>
+    </template>
   </div>
 </template>

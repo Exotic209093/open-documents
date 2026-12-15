@@ -1,4 +1,5 @@
 import { LightningElement, api } from "lwc";
+import { loadFields, searchFields, tagFor } from "c/odStudioFields";
 import {
   PAGE_BREAK_HTML,
   escapeHtml,
@@ -26,6 +27,9 @@ const INLINE_COMMANDS = {
   right: "justifyRight"
 };
 
+/** Most fields the `{{` menu lists at once; typing narrows the list. */
+const MAX_MENU_ITEMS = 50;
+
 const HEADER_HTML =
   '<div class="od-header"><p>{{$Org.Name}}</p></div><p><br></p>';
 const FOOTER_HTML =
@@ -33,12 +37,15 @@ const FOOTER_HTML =
 
 /**
  * WYSIWYG editor for template HTML. Merge tags show as non-editable chips.
- * Fires `edit` with { value } (template HTML) on every edit.
+ * Fires `edit` with { value } (template HTML) on every edit. With a
+ * `root-object`, typing `{{` opens a field menu at the caret.
  */
 export default class OdStudioVisualEditor extends LightningElement {
   @api label = "Visual editor";
   /** Shows the document without letting it be changed (a locked template). */
   @api readOnly = false;
+  /** The template's object; its fields are offered when the author types `{{`. */
+  @api rootObject;
 
   showImageForm = false;
   imageUrl = "";
@@ -52,6 +59,23 @@ export default class OdStudioVisualEditor extends LightningElement {
   _renderedValue;
   _savedRange;
   _rendered = false;
+
+  /** The `{{` menu: open, where it is, and what it lists. */
+  menuOpen = false;
+  menuItems = [];
+  menuLoading = false;
+  menuEmptyMessage = "No matching fields";
+  menuTop = 0;
+  menuLeft = 0;
+  menuAnchorHeight = 0;
+  /** Ids in the menu's shadow tree that the surface points at (syncSurfaceAria). */
+  menuListboxId;
+  menuActiveOptionId;
+  /** { node, offset } of the typed `{{` while the menu is open. */
+  _menuAnchor;
+  _menuQuery;
+  _menuFields;
+  _menuLoad = 0;
 
   @api
   get value() {
@@ -105,6 +129,7 @@ export default class OdStudioVisualEditor extends LightningElement {
     if (!surface) {
       return;
     }
+    this.closeMenu();
     const report = { removed: 0 };
     const frag = toVisualFragment(this._value, surface.ownerDocument, report);
     this.removedMarkup = report.removed;
@@ -181,16 +206,36 @@ export default class OdStudioVisualEditor extends LightningElement {
 
   // ---------- events ----------
 
-  handleInput() {
+  handleInput(event) {
     this.saveSelection();
     this.emitChange();
+    if (this.menuOpen) {
+      this.syncMenu();
+    } else if (
+      event &&
+      event.inputType === "insertText" &&
+      event.data === "{"
+    ) {
+      this.openMenuAfterBraces();
+    }
   }
 
   handleSelect() {
     this.saveSelection();
+    if (this.menuOpen) {
+      this.syncMenu();
+    }
+  }
+
+  handleBlur() {
+    this.saveSelection();
+    this.closeMenu();
   }
 
   handleSurfaceKeydown(event) {
+    if (this.menuOpen && this.handleMenuKey(event)) {
+      return;
+    }
     // Chips are atomic: Backspace/Delete next to one removes the whole tag.
     if (event.key !== "Backspace" && event.key !== "Delete") {
       return;
@@ -226,6 +271,241 @@ export default class OdStudioVisualEditor extends LightningElement {
       sibling.parentNode.removeChild(sibling);
       this.emitChange();
     }
+  }
+
+  // ---------- `{{` field menu ----------
+
+  /**
+   * Points the surface at the open menu (combobox pattern). Set here rather
+   * than bound in the template: LWC would scope a bound id reference to this
+   * component, and the ids live in the menu's shadow tree.
+   */
+  syncSurfaceAria() {
+    // Not this.refs: the menu reports its active option while this component
+    // is still rendering, before refs are set.
+    const surface = this.template.querySelector(".od-surface");
+    if (!surface) {
+      return;
+    }
+    const refs = {
+      "aria-controls": this.menuOpen ? this.menuListboxId : null,
+      "aria-activedescendant": this.menuOpen ? this.menuActiveOptionId : null
+    };
+    for (const [name, value] of Object.entries(refs)) {
+      if (value) {
+        surface.setAttribute(name, value);
+      } else {
+        surface.removeAttribute(name);
+      }
+    }
+  }
+
+  get menu() {
+    return this.template.querySelector("c-od-studio-tag-menu");
+  }
+
+  /** The collapsed caret in the surface, or null. */
+  caret() {
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || !sel.rangeCount || !sel.isCollapsed) {
+      return null;
+    }
+    const range = sel.getRangeAt(0);
+    return this.surface && this.surface.contains(range.startContainer)
+      ? range
+      : null;
+  }
+
+  /** Opens the menu when the brace just typed makes `{{` before the caret. */
+  openMenuAfterBraces() {
+    const range = this.caret();
+    if (!this.rootObject || this.readOnly || !range) {
+      return;
+    }
+    const node = range.startContainer;
+    const offset = range.startOffset;
+    if (
+      node.nodeType !== 3 ||
+      offset < 2 ||
+      node.nodeValue.slice(offset - 2, offset) !== "{{"
+    ) {
+      return;
+    }
+    this._menuAnchor = { node, offset: offset - 2 };
+    this._menuQuery = undefined;
+    this.menuListboxId = undefined;
+    this.menuActiveOptionId = undefined;
+    this.menuOpen = true;
+    this.placeMenu(range);
+    this.loadMenuFields();
+    this.syncMenu();
+  }
+
+  loadMenuFields() {
+    const token = ++this._menuLoad;
+    this._menuFields = null;
+    this.menuLoading = true;
+    this.menuEmptyMessage = "No matching fields";
+    loadFields(this.rootObject)
+      .then((fields) => {
+        if (token !== this._menuLoad) {
+          return;
+        }
+        this._menuFields = (fields || []).filter((field) => !field.isChild);
+        this.menuLoading = false;
+        this.filterMenu();
+      })
+      .catch(() => {
+        if (token !== this._menuLoad) {
+          return;
+        }
+        this._menuFields = [];
+        this.menuLoading = false;
+        this.menuEmptyMessage = "Fields could not be loaded.";
+        this.filterMenu();
+      });
+  }
+
+  /**
+   * The text typed after `{{`, or null when the caret has left it (moved before
+   * it, into another node, or past a brace), which closes the menu.
+   */
+  menuQuery() {
+    const anchor = this._menuAnchor;
+    const range = this.caret();
+    if (!anchor || !range || range.startContainer !== anchor.node) {
+      return null;
+    }
+    const text = anchor.node.nodeValue || "";
+    const end = range.startOffset;
+    if (
+      !anchor.node.isConnected ||
+      end < anchor.offset + 2 ||
+      text.slice(anchor.offset, anchor.offset + 2) !== "{{"
+    ) {
+      return null;
+    }
+    const query = text.slice(anchor.offset + 2, end);
+    return /[{}]/.test(query) ? null : query;
+  }
+
+  syncMenu() {
+    const query = this.menuQuery();
+    if (query === null) {
+      this.closeMenu();
+      return;
+    }
+    if (query !== this._menuQuery) {
+      this._menuQuery = query;
+      this.filterMenu();
+    }
+  }
+
+  filterMenu() {
+    if (!this._menuFields) {
+      this.menuItems = [];
+      return;
+    }
+    this.menuItems = searchFields(this._menuFields, this._menuQuery)
+      .slice(0, MAX_MENU_ITEMS)
+      .map((field) => ({
+        id: field.path,
+        label: field.label,
+        hint: field.path,
+        tag: tagFor(field.path, field.type)
+      }));
+  }
+
+  placeMenu(range) {
+    let rect =
+      typeof range.getBoundingClientRect === "function"
+        ? range.getBoundingClientRect()
+        : null;
+    if (!rect || (!rect.height && !rect.left && !rect.top)) {
+      const parent = range.startContainer.parentElement;
+      rect = parent ? parent.getBoundingClientRect() : null;
+    }
+    if (rect) {
+      this.menuTop = rect.bottom;
+      this.menuLeft = rect.left;
+      this.menuAnchorHeight = rect.height;
+    }
+  }
+
+  closeMenu() {
+    if (!this.menuOpen) {
+      return;
+    }
+    this.menuOpen = false;
+    this.menuItems = [];
+    this._menuAnchor = null;
+    this._menuQuery = undefined;
+    this._menuFields = null;
+    this._menuLoad++;
+    this.menuListboxId = undefined;
+    this.menuActiveOptionId = undefined;
+    this.syncSurfaceAria();
+  }
+
+  /** Handles a key while the menu is open; true when the key was used. */
+  handleMenuKey(event) {
+    const menu = this.menu;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeMenu();
+      return true;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (menu) {
+        menu.moveActive(event.key === "ArrowDown" ? 1 : -1);
+      }
+      return true;
+    }
+    if (event.key === "Enter" || event.key === "Tab") {
+      if (this.menuLoading) {
+        // Nothing to choose yet; keep the typed text as it is.
+        event.preventDefault();
+        return true;
+      }
+      const item = menu ? menu.activeItem() : null;
+      if (!item) {
+        this.closeMenu();
+        return false;
+      }
+      event.preventDefault();
+      this.chooseMenuItem(item);
+      return true;
+    }
+    return false;
+  }
+
+  handleMenuChoose(event) {
+    this.chooseMenuItem(event.detail.item);
+  }
+
+  handleMenuActiveChange(event) {
+    const menu = this.menu;
+    this.menuListboxId = menu ? menu.listboxId : undefined;
+    this.menuActiveOptionId = event.detail.optionId;
+    this.syncSurfaceAria();
+  }
+
+  /** Replaces the typed `{{…` with the item's tag, as a chip. */
+  chooseMenuItem(item) {
+    const anchor = this._menuAnchor;
+    const range = this.caret();
+    const tag = item && item.tag;
+    this.closeMenu();
+    if (!tag || !anchor || !range || range.startContainer !== anchor.node) {
+      return;
+    }
+    const typed = this.surface.ownerDocument.createRange();
+    typed.setStart(anchor.node, anchor.offset);
+    typed.setEnd(range.startContainer, range.startOffset);
+    this._savedRange = typed;
+    this.insertSnippet({ text: tag });
   }
 
   handleToolbarMousedown(event) {
