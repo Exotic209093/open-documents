@@ -115,6 +115,7 @@ import {
   importDocx,
   importedImages,
   docxBodyToTemplate,
+  joinSplitTags,
   mergePdfs,
   needsCjkFonts,
   isOwnVisualforceOrigin,
@@ -122,7 +123,10 @@ import {
   toBase64,
   clearFileCache
 } from "c/odDocify";
-import init, { WasmDocument } from "../docifyGlue";
+import init, {
+  WasmDocument,
+  importDocx as importDocxJson
+} from "../docifyGlue";
 import getFileImage from "@salesforce/apex/ODFileImageController.getImage";
 
 const { __mocks } = jest.requireMock("../docifyGlue");
@@ -479,6 +483,111 @@ describe("c-od-docify", () => {
         images: []
       })
     ).toBe('<img src="">');
+  });
+
+  describe("tags split by Word formatting", () => {
+    it("moves a half-bold tag into its first run", () => {
+      expect(joinSplitTags("<p>{{Quan<strong>tity}}</strong></p>")).toEqual({
+        html: "<p>{{Quantity}}</p>",
+        joined: ["Quantity"]
+      });
+    });
+
+    it("joins a helper tag across two coloured runs and keeps the first run's style", () => {
+      const { html, joined } = joinSplitTags(
+        '<p>worth <span style="color:#1F4E79">{{currency </span><strong><span style="color:#1F4E79">Amount}}</span></strong>.</p>'
+      );
+      expect(html).toBe(
+        '<p>worth <span style="color:#1F4E79">{{currency Amount}}</span>.</p>'
+      );
+      expect(joined).toEqual(["currency Amount"]);
+    });
+
+    it("joins a tag split across three runs and keeps the text around it", () => {
+      expect(
+        joinSplitTags(
+          "<p>To {{Acc<strong>ount.Na</strong><em>me}} Ltd</em>, and {{Name}}</p>"
+        ).html
+      ).toBe("<p>To {{Account.Name}}<em> Ltd</em>, and {{Name}}</p>");
+      expect(
+        joinSplitTags(
+          "<p>Dear <strong>{{Account.Owner.</strong><strong><em>FirstName}}</em></strong>, hi</p>"
+        ).html
+      ).toBe("<p>Dear <strong>{{Account.Owner.FirstName}}</strong>, hi</p>");
+    });
+
+    it("joins every split tag, in document order", () => {
+      expect(
+        joinSplitTags(
+          "<p>{{A<b>a}}</b> and <i>{{B</i>b}}</p><p>{{C<b>c}}</b></p>"
+        )
+      ).toEqual({
+        html: "<p>{{Aa}} and <i>{{Bb}}</i></p><p>{{Cc}}</p>",
+        joined: ["Aa", "Bb", "Cc"]
+      });
+    });
+
+    it("keeps inline elements that were empty before the join", () => {
+      expect(
+        joinSplitTags('<p>{{Na<a id="_Ref1"></a><b>me}}</b></p>').html
+      ).toBe('<p>{{Name}}<a id="_Ref1"></a></p>');
+    });
+
+    it("leaves whole tags, block markup and triple-stash tags alone", () => {
+      const cases = [
+        "<p>{{Name}} and <strong>{{Amount}}</strong></p>",
+        "<p>{{Na</p><p>me}}</p>",
+        "<td>{{Na</td><td>me}}</td>",
+        "<p>{{{Ri<strong>ch}}}</strong></p>",
+        "<p>{{Na<br>me}}</p>",
+        "<p>{{ unclosed <b>bold</b></p>"
+      ];
+      cases.forEach((html) => {
+        expect(joinSplitTags(html)).toEqual({ html, joined: [] });
+      });
+    });
+
+    it("joins tags in the Word body and lists the plain field tags the importer missed", async () => {
+      importDocxJson.mockImplementationOnce(() =>
+        JSON.stringify({
+          body:
+            "<p>{{Quan<strong>tity}}</strong> x {{Quan<em>tity}}</em></p>" +
+            '<p><span style="color:red">{{currency </span><strong>Amount}}</strong></p>' +
+            "<p>{{Na<b>me}}</b> {{#e<b>ach Items}}</b>{{/each}}</p>",
+          tags: [
+            {
+              path: "Name",
+              syntax: "idoc",
+              original: "{{Name}}",
+              occurrences: 1,
+              renamed: false
+            }
+          ]
+        })
+      );
+      const result = await importDocx(new Uint8Array([80, 75, 3, 4]));
+      expect(result.html).toBe(
+        "<p>{{Quantity}} x {{Quantity}}</p>" +
+          '<p><span style="color:red">{{currency Amount}}</span></p>' +
+          "<p>{{Name}} {{#each Items}}{{/each}}</p>"
+      );
+      expect(result.tags).toEqual([
+        {
+          path: "Name",
+          syntax: "idoc",
+          original: "{{Name}}",
+          occurrences: 1,
+          renamed: false
+        },
+        {
+          path: "Quantity",
+          syntax: "idoc",
+          original: "{{Quantity}}",
+          occurrences: 2,
+          renamed: false
+        }
+      ]);
+    });
   });
 
   it("returns a single PDF unchanged and rejects an empty pack", async () => {
