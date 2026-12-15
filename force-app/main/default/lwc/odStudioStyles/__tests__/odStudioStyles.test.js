@@ -22,8 +22,12 @@ function studioStylesheets() {
     .filter(
       (name) => name.startsWith("odStudio") || name === "odTemplateStudio"
     )
-    .map((name) => path.join(LWC_DIR, name, `${name}.css`))
-    .filter((file) => fs.existsSync(file));
+    .flatMap((name) =>
+      fs
+        .readdirSync(path.join(LWC_DIR, name))
+        .filter((file) => file.endsWith(".css"))
+        .map((file) => path.join(LWC_DIR, name, file))
+    );
 }
 
 function withoutComments(css) {
@@ -48,20 +52,32 @@ describe("c-od-studio-styles", () => {
 
   it("removes transitions when reduced motion is requested", () => {
     expect(tokens).toMatch(
-      /@media \(prefers-reduced-motion: reduce\)[\s\S]*transition: none/
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*,\s*\*::before,\s*\*::after\s*\{\s*transition: none !important;/
     );
   });
 
-  it("leaves no hex colour in any Studio stylesheet", () => {
+  it("leaves no literal colour in any Studio stylesheet", () => {
     const sheets = studioStylesheets();
     expect(sheets.length).toBeGreaterThan(1);
     for (const file of sheets) {
       const css = withoutComments(fs.readFileSync(file, "utf8"));
       expect({
         file: path.basename(file),
-        hex: css.match(/#[0-9a-f]{3,8}\b/gi)
-      }).toEqual({ file: path.basename(file), hex: null });
+        colours: css.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi)
+      }).toEqual({ file: path.basename(file), colours: null });
     }
+  });
+
+  it("gives compare view line numbers full-strength ink", () => {
+    const css = withoutComments(
+      fs.readFileSync(
+        path.join(LWC_DIR, "odTemplateStudio", "odTemplateStudio.css"),
+        "utf8"
+      )
+    );
+    const rule = css.match(/\.od-diff-num\s*\{([^}]*)\}/);
+    expect(rule).not.toBeNull();
+    expect(rule[1]).toMatch(/color: var\(--od-ink\);/);
   });
 
   it("is imported by the Template Studio stylesheet", () => {

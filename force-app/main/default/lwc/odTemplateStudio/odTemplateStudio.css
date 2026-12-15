@@ -39,11 +39,12 @@
   min-height: 1.25em;
 }
 
+/* Not --od-ink-weak: in SLDS 1 that is under 4.5:1 on --od-desk and the row tints */
 .od-diff-num {
   flex: 0 0 2.75rem;
   padding-right: 0.5rem;
   text-align: right;
-  color: var(--od-ink-weak);
+  color: var(--od-ink);
   user-select: none;
 }
 

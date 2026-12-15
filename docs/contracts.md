@@ -483,7 +483,7 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 | `--od-del`         | `--slds-g-color-error-container-1`   | none (sign only)           | Deleted diff rows, mixed 50% with `--od-paper`     |
 | `--od-shadow-page` | `--slds-g-shadow-2`                  | `--lwc-shadowDrag`         | Page sheets only                                   |
 
-The module also turns off transitions under `prefers-reduced-motion: reduce`.
+The module also turns off transitions under `prefers-reduced-motion: reduce`. That rule is scoped to the component whose stylesheet imports the module and does not reach child components, so every Studio component imports `c/odStudioStyles` itself. Compare view line numbers use `--od-ink`, because in SLDS 1 `--od-ink-weak` is below 4.5:1 on `--od-desk` and on the added and deleted row tints.
 
 ### Screen flow component
 
