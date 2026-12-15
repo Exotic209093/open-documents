@@ -271,4 +271,309 @@ private class ODDocxNormalizerTest {
       );
     }
   }
+
+  // ------------------------------------------------------------------ hoistBlocks
+
+  private static final String DOC_OPEN =
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"' +
+    ' xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:body>';
+  private static final String EMPTY_PARA = '<w:p w14:paraId="1A2B3C4D"><w:pPr><w:jc w:val="left"/></w:pPr></w:p>';
+
+  private static String doc(String content) {
+    return DOC_OPEN + content + '</w:body></w:document>';
+  }
+
+  private static String p(String text) {
+    return para(run('', text));
+  }
+
+  private static String cell(String content) {
+    return '<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr>' +
+      content +
+      '</w:tc>';
+  }
+
+  private static String row(String cells) {
+    return '<w:tr w:rsidR="00A1B2C3">' + cells + '</w:tr>';
+  }
+
+  private static String table(String rows) {
+    return '<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/></w:tblPr>' +
+      rows +
+      '</w:tbl>';
+  }
+
+  private static Map<String, Object> lines() {
+    List<Object> rows = new List<Object>();
+    for (String n : new List<String>{ 'A', 'B', 'C' }) {
+      rows.add(new Map<String, Object>{ 'name' => n, 'amount' => n + '0' });
+    }
+    return new Map<String, Object>{
+      'lines' => rows,
+      'show' => false,
+      'isvip' => true
+    };
+  }
+
+  // Compiles the normalised part, fills it and checks that the result is well-formed XML.
+  private static String fill(String normalised, Map<String, Object> data) {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(normalised);
+    Assert.isTrue(t.isValid(), String.valueOf(t.errors));
+    String merged = ODMergeEngine.render(t, data).html;
+    new Dom.Document().load(merged); // throws when a block left the XML mis-nested
+    return merged;
+  }
+
+  @IsTest
+  static void conditionalOverTwoParagraphsWithElse() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String xml = doc(
+        para(run('', '{{#if Is') + run(BOLD, 'Vip}}')) +
+          p('Gold customer') +
+          p('Priority support') +
+          p(' {{else}} ') +
+          p('Standard customer') +
+          p('{{/if}}')
+      );
+      String expected = doc(
+        '{{#if IsVip}}' +
+          p('Gold customer') +
+          p('Priority support') +
+          '{{else}}' +
+          p('Standard customer') +
+          '{{/if}}'
+      );
+      String result = ODDocxNormalizer.normalise(xml);
+      Assert.areEqual(expected, result);
+
+      String vip = fill(result, lines());
+      Assert.areEqual(2, vip.countMatches('<w:p '), vip);
+      Assert.isFalse(vip.contains('Standard'));
+      Map<String, Object> data = lines();
+      data.put('isvip', false);
+      String standard = fill(result, data);
+      Assert.areEqual(1, standard.countMatches('<w:p '), standard);
+      Assert.isTrue(standard.contains('Standard customer'));
+    }
+  }
+
+  @IsTest
+  static void paragraphLoop() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String xml = doc(
+        p('Lines:') +
+          p('{{#each Lines}}') +
+          p('{{Name}}: {{Amount}}') +
+          p('{{/each}}') +
+          p('End')
+      );
+      String expected = doc(
+        p('Lines:') +
+          '{{#each Lines}}' +
+          p('{{Name}}: {{Amount}}') +
+          '{{/each}}' +
+          p('End')
+      );
+      String result = ODDocxNormalizer.normalise(xml);
+      Assert.areEqual(expected, result);
+
+      String merged = fill(result, lines());
+      Assert.areEqual(5, merged.countMatches('<w:p '), merged);
+      Assert.isTrue(merged.contains('B: B0'), merged);
+    }
+  }
+
+  @IsTest
+  static void rowLoopWithTagsInFirstAndLastCell() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String header = row(cell(p('Product')) + cell(p('Amount')));
+      String xml = doc(
+        table(
+          header +
+          row(
+            cell(p('{{#each Lines}}{{Name}}')) + cell(p('{{Amount}}{{/each}}'))
+          )
+        ) + p('')
+      );
+      String expected = doc(
+        table(
+          header +
+            '{{#each Lines}}' +
+            row(cell(p('{{Name}}')) + cell(p('{{Amount}}'))) +
+            '{{/each}}'
+        ) + p('')
+      );
+      String result = ODDocxNormalizer.normalise(xml);
+      Assert.areEqual(expected, result);
+
+      String merged = fill(result, lines());
+      Assert.areEqual(4, merged.countMatches('<w:tr '), merged);
+      Assert.areEqual(1, merged.countMatches('<w:tblStyle '), 'table style');
+      Assert.isTrue(merged.contains('<w:t>C</w:t>'), merged);
+    }
+  }
+
+  @IsTest
+  static void rowLoopWrittenInOneCell() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String xml = doc(
+        table(row(cell(p('{{#each Lines}}{{Name}} ({{Amount}}){{/each}}'))))
+      );
+      String expected = doc(
+        table(
+          '{{#each Lines}}' +
+            row(cell(p('{{Name}} ({{Amount}})'))) +
+            '{{/each}}'
+        )
+      );
+      String result = ODDocxNormalizer.normalise(xml);
+      Assert.areEqual(expected, result);
+      Assert.areEqual(3, fill(result, lines()).countMatches('<w:tr '));
+
+      // A list after other text in the row stays a list inside its cell.
+      String inline = doc(
+        table(
+          row(
+            cell(p('Contacts')) + cell(p('{{#each Lines}}{{Name}}, {{/each}}'))
+          )
+        )
+      );
+      Assert.areEqual(inline, ODDocxNormalizer.normalise(inline));
+      Assert.areEqual(1, fill(inline, lines()).countMatches('<w:tr '));
+
+      // Two blocks that each close inside the row do not make a row block.
+      String twoBlocks = doc(
+        table(
+          row(
+            cell(p('{{#if Show}}a{{/if}}')) + cell(p('{{#if IsVip}}b{{/if}}'))
+          )
+        )
+      );
+      Assert.areEqual(twoBlocks, ODDocxNormalizer.normalise(twoBlocks));
+      fill(twoBlocks, lines());
+    }
+  }
+
+  @IsTest
+  static void blockTagAloneInACell() {
+    System.runAs(ODTestFactory.adminUser()) {
+      // Each tag is its cell's only paragraph, so the paragraphs stay and the tags leave the row.
+      String xml = doc(
+        table(
+          row(
+            cell(p('{{#each Lines}}')) +
+              cell(p('{{Name}}')) +
+              cell(p('{{/each}}'))
+          )
+        )
+      );
+      String expected = doc(
+        table(
+          '{{#each Lines}}' +
+            row(cell(p('')) + cell(p('{{Name}}')) + cell(p(''))) +
+            '{{/each}}'
+        )
+      );
+      String result = ODDocxNormalizer.normalise(xml);
+      Assert.areEqual(expected, result);
+      Assert.areEqual(3, fill(result, lines()).countMatches('<w:tr '));
+
+      String sole = doc(table(row(cell(p('{{/if}}')))));
+      Assert.areEqual(sole, ODDocxNormalizer.hoistBlocks(sole));
+
+      // The last of several paragraphs in a cell leaves an empty paragraph after its tag.
+      xml = doc(
+        table(
+          row(
+            cell(p('Name')) + cell(p('{{#if Show}}') + p('Note') + p('{{/if}}'))
+          )
+        )
+      );
+      expected = doc(
+        table(
+          row(
+            cell(p('Name')) +
+            cell('{{#if Show}}' + p('Note') + '{{/if}}' + EMPTY_PARA)
+          )
+        )
+      );
+      result = ODDocxNormalizer.normalise(xml);
+      Assert.areEqual(expected, result);
+      String merged = fill(result, lines());
+      Assert.areEqual(2, merged.countMatches('</w:p></w:tc>'), merged);
+      Assert.isFalse(merged.contains('Note'));
+    }
+  }
+
+  @IsTest
+  static void nestedTableRepeatsTheInnerRow() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String innerRow = row(
+        cell(p('{{#each Lines}}{{Name}}')) + cell(p('{{Amount}}{{/each}}'))
+      );
+      String xml = doc(table(row(cell(table(innerRow) + p('')))));
+      String expected = doc(
+        table(
+          row(
+            cell(
+              table(
+                '{{#each Lines}}' +
+                  row(cell(p('{{Name}}')) + cell(p('{{Amount}}'))) +
+                  '{{/each}}'
+              ) + p('')
+            )
+          )
+        )
+      );
+      String result = ODDocxNormalizer.normalise(xml);
+      Assert.areEqual(expected, result);
+
+      String merged = fill(result, lines());
+      Assert.areEqual(4, merged.countMatches('<w:tr '), merged);
+      Assert.areEqual(2, merged.countMatches('<w:tbl>'), merged);
+    }
+  }
+
+  @IsTest
+  static void paragraphsThatHoldMoreThanTextAreKept() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String empty = '<w:p w14:paraId="0F0F0F0F"/>';
+      String sectionBreak =
+        '<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr>' +
+        '<w:r><w:t>{{/if}}</w:t></w:r></w:p>';
+      String picture = '<w:p><w:r><w:drawing><wp:inline/></w:drawing></w:r><w:r><w:t>{{#if Show}}</w:t></w:r></w:p>';
+      String xml = doc(
+        empty +
+          p('{{#if Show}}') +
+          empty +
+          para(run('', '{{Na') + run(BOLD, 'me}}')) +
+          picture +
+          sectionBreak
+      );
+      String expected = doc(
+        empty +
+          '{{#if Show}}' +
+          empty +
+          para(preserved('', '{{Name}}') + preserved(BOLD, '')) +
+          picture +
+          sectionBreak
+      );
+      Assert.areEqual(expected, ODDocxNormalizer.normalise(xml));
+    }
+  }
+
+  @IsTest
+  static void partsWithoutBlockTagsAreUnchanged() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String xml = doc(
+        p('{{Name}}') +
+          p('{{#if}} is not a block tag here: {{Name}}') +
+          table(row(cell(p('{{Name}}')) + cell(p('{{{Notes}}}'))))
+      );
+      Assert.areEqual(xml, ODDocxNormalizer.hoistBlocks(xml));
+      Assert.isNull(ODDocxNormalizer.hoistBlocks(null));
+      Assert.areEqual('', ODDocxNormalizer.hoistBlocks(''));
+      Assert.isNull(ODDocxNormalizer.normalise(null));
+    }
+  }
 }

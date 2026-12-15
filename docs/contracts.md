@@ -746,9 +746,10 @@ Upload and publish of a Word template refuse a file with any `error` (#158).
 - Error code `PDF_NEEDS_RENDERER` (`ODGenerationService.ERR_PDF_NEEDS_RENDERER`), step `resolveTemplates`: a PDF was requested from a Word template with no user present and no hosted renderer, so no Docify conversion is available. The caller should ask for Word output or set up the hosted renderer. The request fails; it never returns a Word file instead. Word output from a Word template needs no renderer and works in every context.
 - PDF from a Word template is the filled `.docx` converted by Docify: `odDocify` in the browser, the hosted renderer otherwise. The native renderer is never used for a Word template.
 
-`ODDocxNormalizer` (shipped: joining split tags):
+`ODDocxNormalizer` (shipped: joining split tags, moving block tags):
 
 ```apex
+public static String normalise(String partXml); // hoistBlocks(joinTags(partXml)): the compiler's input
 public static String joinTags(String partXml);
 // For each paragraph that contains "{": collects its <w:t> texts, finds {{…}} and {{{…}}} in the joined
 // text, and moves a tag that crosses run boundaries whole into the first of its runs. Inside a tag only,
@@ -758,13 +759,25 @@ public static String joinTags(String partXml);
 // contains another paragraph (text box) is left untouched. Paragraphs are found with indexOf; regular
 // expressions run on one paragraph at a time, so parts of any size avoid "Regex too complicated".
 // The result is compiler input: a decoded "&" or "<" inside a tag is valid XML again only once merged.
+// An empty paragraph written <w:p …/> is skipped.
+public static String hoistBlocks(String partXml);
+// Run after joinTags. Block tags are {{#if …}}, {{#unless …}}, {{#each …}}, {{else}}, {{else if …}},
+// {{/if}}, {{/unless}} and {{/each}}.
+// - A paragraph whose whole <w:t> text (trimmed) is one block tag is replaced by the bare tag. It stays when
+//   it is the only paragraph of a table cell, or holds <w:sectPr>, <w:drawing>, <w:pict> or <w:object>.
+//   When it is the last of several paragraphs in a cell, an empty paragraph with its <w:pPr> follows the
+//   tag, so the cell ends with a paragraph whatever the block does.
+// - A table row whose first tag opens a block and whose last tag closes that same block (counting nested
+//   blocks), with no text before the first or after the last, has both tags moved outside <w:tr>…</w:tr>.
+//   Only innermost rows: a row that holds a nested table is copied unchanged and its inner rows are checked.
+// Everything else is copied unchanged. Paragraphs and rows are found with indexOf.
 ```
 
 Tag placement rules (the language is the one in [Template language](#template-language); these say where tags go in a Word file):
 
 - A tag may mix formatting (for example half bold); the filled value takes the formatting of the tag's first character. Word's curly quotes and non-breaking spaces inside a tag are read as plain ones.
 - Block tags on their own line: a paragraph whose only text is `{{#if …}}`, `{{else}}`, `{{/if}}`, `{{#unless …}}`, `{{/unless}}`, `{{#each …}}` or `{{/each}}` is removed and leaves no empty line, so the paragraphs between show, hide or repeat whole. A block tag inside a paragraph with other text works on that text only.
-- Row repeat: put `{{#each Children}}` in the first cell of a table row and `{{/each}}` in the last cell; the whole row repeats once per child record, keeping the table's style. A block tag that is a cell's only paragraph stays in place, because a cell must keep a paragraph.
+- Row repeat: put `{{#each Children}}` at the start of the first cell of a table row and `{{/each}}` at the end of the last cell (or both around the content of a one-cell row); the whole row repeats once per child record, keeping the table's style. `{{#if}}` and `{{#unless}}` placed the same way show or hide the row. In a nested table this works on the inner table's rows. A block tag that is a cell's only paragraph stays in place, because a cell must keep a paragraph.
 - Pictures: set a picture's alt text to `{{image Field}}` (or `{{image "068…"}}`) to replace it with that image, in the same box and position.
 - Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked changes are not supported, and `ODDocxLint` reports them. `{{{raw}}}`, `qr` and `barcode` produce HTML and are not supported in Word templates.
 - Limits: the file is at most 3 MB; the merged `word/document.xml` at most about 2.5 million characters in a synchronous transaction.
