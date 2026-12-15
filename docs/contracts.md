@@ -465,6 +465,26 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 - `isSystemField(field)`: true for `Id`, `IsDeleted`, the created, last modified, viewed and referenced fields, `SystemModstamp` and `LastActivityDate` (takes a field or an API name).
 - `tagFor(path, type)`: the tag to insert for a field type (`currency`, `date`, `percent`, `{{{…}}}` for rich text, `yesno` for a checkbox, otherwise `{{path}}`). `pickColumns(fields)` and `childTableHtml(relationshipName, columns)` build the `{{#each}}` table for a child relationship. `MAX_DEPTH` (4) is how many lookups deep the picker goes.
 
+### Template Studio style roles
+
+`c/odStudioStyles` is a CSS-only module. A Studio stylesheet imports it with `@import "c/odStudioStyles";` and uses these custom properties instead of colour values; children inherit them. Each maps an SLDS 2 global styling hook to an SLDS 1 fallback, so the Studio follows the org's theme and dark mode. No hex colour belongs in an `odStudio*` or `odTemplateStudio` stylesheet.
+
+| Role               | SLDS 2 hook                          | SLDS 1 fallback            | Used for                                           |
+| ------------------ | ------------------------------------ | -------------------------- | -------------------------------------------------- |
+| `--od-desk`        | `--slds-g-color-surface-container-2` | `--lwc-colorBackground`    | Recessed surface behind pages and code (diff view) |
+| `--od-paper`       | `--slds-g-color-surface-1`           | `--lwc-colorBackgroundAlt` | Page sheets, panels                                |
+| `--od-ink`         | `--slds-g-color-on-surface-2`        | `--lwc-colorTextDefault`   | Text                                               |
+| `--od-ink-weak`    | `--slds-g-color-on-surface-1`        | `--lwc-colorTextWeak`      | Secondary text, line numbers                       |
+| `--od-line`        | `--slds-g-color-border-1`            | `--lwc-colorBorder`        | Hairlines between regions                          |
+| `--od-action`      | `--slds-g-color-accent-1`            | `--lwc-brandAccessible`    | Focus ring, selected state, the primary action     |
+| `--od-tag`         | `--slds-g-color-accent-container-1`  | `--lwc-brandAccessible`    | Merge-field chip background                        |
+| `--od-on-tag`      | `--slds-g-color-on-accent-1`         | `--lwc-colorTextInverse`   | Merge-field chip text                              |
+| `--od-add`         | `--slds-g-color-success-container-1` | none (sign only)           | Added diff rows, mixed 50% with `--od-paper`       |
+| `--od-del`         | `--slds-g-color-error-container-1`   | none (sign only)           | Deleted diff rows, mixed 50% with `--od-paper`     |
+| `--od-shadow-page` | `--slds-g-shadow-2`                  | `--lwc-shadowDrag`         | Page sheets only                                   |
+
+The module also turns off transitions under `prefers-reduced-motion: reduce`.
+
 ### Screen flow component
 
 `odGenerateDocumentFlow` (label **Generate Document** in Flow Builder) renders `odGenerateDocument` with `variant="flow"`, so a screen flow keeps the in-browser engine, the native fallback and the [timing markup](#timing-markup-benchmark-contract) unchanged.

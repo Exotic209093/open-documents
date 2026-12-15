@@ -1,3 +1,5 @@
+@import "c/odStudioStyles";
+
 .od-editor-card {
   min-height: 20rem;
 }
@@ -27,7 +29,8 @@
   overflow: auto;
   font-family: Consolas, Menlo, Monaco, monospace;
   font-size: 0.75rem;
-  background: #f3f3f3;
+  color: var(--od-ink);
+  background: var(--od-desk);
   border-radius: 0.25rem;
 }
 
@@ -40,7 +43,7 @@
   flex: 0 0 2.75rem;
   padding-right: 0.5rem;
   text-align: right;
-  color: #706e6b;
+  color: var(--od-ink-weak);
   user-select: none;
 }
 
@@ -57,16 +60,17 @@
 }
 
 .od-diff-add {
-  background: #ebf7e6;
+  background: var(--od-add);
 }
 
 .od-diff-del {
-  background: #fddde3;
+  background: var(--od-del);
 }
 
 .od-diff-gap {
-  color: #706e6b;
+  color: var(--od-ink-weak);
   font-style: italic;
   padding-left: 0.5rem;
-  background: #ecebea;
+  background: var(--od-paper);
+  border-block: 1px solid var(--od-line);
 }
