@@ -489,6 +489,7 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 | `odGenerationHistory`      | Record page                           | Generated documents for the record with renderer and duration                                                                                                                                                                                         |
 | `odHome`                   | App page (Open Documents home)        | Setup card (`odSetupWizard`, the only setup checklist), usage metrics, link to Template Studio                                                                                                                                                        |
 | `odStudioFields`           | Service module (no template)          | Template Studio field data: loading, search and merge tag scaffolds. See below                                                                                                                                                                        |
+| `odStudioTagMenu`          | Inside a Studio editor                | Menu that opens at the caret (fields, blocks). Presentational; the editor keeps focus and drives it. See below                                                                                                                                        |
 
 ### Template Studio field data
 
@@ -498,6 +499,16 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 - `searchFields(fields, term)`: the fields whose `label`, `apiName` or `path` contains the term, ignoring case. A field where one of them starts with the term comes before one that only contains it, system fields come last, and the order is otherwise kept. A blank term keeps every field.
 - `isSystemField(field)`: true for `Id`, `IsDeleted`, the created, last modified, viewed and referenced fields, `SystemModstamp` and `LastActivityDate` (takes a field or an API name).
 - `tagFor(path, type)`: the tag to insert for a field type (`currency`, `date`, `percent`, `{{{…}}}` for rich text, `yesno` for a checkbox, otherwise `{{path}}`). `pickColumns(fields)` and `childTableHtml(relationshipName, columns)` build the `{{#each}}` table for a child relationship. `MAX_DEPTH` (4) is how many lookups deep the picker goes.
+
+### Template Studio caret menu
+
+`odStudioTagMenu` is the list an editor opens where the author is typing. It never takes focus: the editor keeps focus, handles the keys and drives the menu (combobox pattern).
+
+- Properties: `items` (`{ id, label, hint, icon, group }`; `icon` is an SLDS icon name, groups show under a heading in the order they first appear, items without a group have no heading), `active-id` (the highlighted item; missing or unknown means the first), `label` (the listbox's accessible name, default `Suggestions`), `top` and `left` (viewport pixels of the caret's bottom-left corner), `anchor-height` (the caret's line height), `loading` (shows "Loading…" instead of the options) and `empty-message` (default `No matches`).
+- Placement: the menu is `position: fixed`, opens 4 px below the caret and opens above the caret line instead when it does not fit below and there is more room above (`data-placement` is `below` or `above`); it is moved left to stay inside the viewport. It appears and moves without animation.
+- `@api` methods: `moveActive(delta)` moves the highlight in display order, wrapping at both ends, and returns the new `activeItem()`; `activeItem()` returns a copy of the active item with `optionId`, or null when nothing can be chosen. `listboxId` is the listbox's rendered id for the editor's `aria-controls`.
+- Ids: the listbox has `role="listbox"`; each option has `role="option"`, `aria-selected` and an id built from `option-` and the item id (whitespace becomes `_`), stable across renders. LWC may add a suffix when it renders ids, so editors take ids from `listboxId`, `activeItem().optionId` or the event below, never build them.
+- Events: `activechange` (`{ id, optionId }`) after a render that changes the active option, for `aria-activedescendant`; `choose` (`{ id, item }`) when an option is clicked. Pressing an option does not move focus out of the editor.
 
 ### Template Studio style roles
 
