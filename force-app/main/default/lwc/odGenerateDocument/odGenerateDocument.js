@@ -43,7 +43,9 @@ export const ENGINE_TIMEOUT_MS = 20000;
 
 const STEP_DEFS = [
   { key: "merge", label: "Merge" },
+  { key: "engine", label: "Engine start" },
   { key: "render", label: "Render" },
+  { key: "offer", label: "Prepare file" },
   { key: "save", label: "Save" },
   { key: "total", label: "Total" }
 ];
@@ -59,6 +61,19 @@ const MIME_TYPES = {
   PDF: "application/pdf",
   DOCX: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 };
+
+/**
+ * When the user clicked: the event's timeStamp, which shares performance.now()'s clock, so the
+ * time the handler waited behind other work (such as a preview render) counts too. now() when
+ * there is no usable event (an automatic generation, or a browser with another clock).
+ */
+function clickTime(event) {
+  const current = now();
+  const stamp = event && event.timeStamp;
+  return Number.isFinite(stamp) && stamp > 0 && stamp <= current
+    ? stamp
+    : current;
+}
 
 function freshSteps() {
   return STEP_DEFS.map((s) => ({ ...s, status: "pending", ms: null }));
@@ -158,6 +173,8 @@ export default class OdGenerateDocument extends NavigationMixin(
   _engineTicker;
   _autoStarted = false;
   _localUrl;
+  /** now() when the rendered file was handed to the template; cleared once it is on screen. */
+  _offerStarted;
 
   @api
   get recordId() {
@@ -184,6 +201,15 @@ export default class OdGenerateDocument extends NavigationMixin(
     }
     if (this._recordId) {
       this.loadTemplates();
+    }
+  }
+
+  renderedCallback() {
+    // The first render after the file was offered puts it on screen (state "saving" or "done").
+    if (this._offerStarted !== undefined) {
+      const ms = now() - this._offerStarted;
+      this._offerStarted = undefined;
+      this.setStep("offer", "done", ms);
     }
   }
 
@@ -482,6 +508,7 @@ export default class OdGenerateDocument extends NavigationMixin(
   resetRun() {
     this.releaseLocalFile();
     this.steps = freshSteps();
+    this._offerStarted = undefined;
     this.result = null;
     this.renderer = null;
     this.fallbackReason = null;
@@ -592,7 +619,8 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   // ---------- generate ----------
 
-  async handleGenerate() {
+  async handleGenerate(event) {
+    const clickedAt = clickTime(event);
     if (!this.prepared || this.running || this._completed) {
       return;
     }
@@ -603,12 +631,14 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.generateError = null;
     this.fallbackReason = null;
     this.result = null;
+    this.setStep("engine", "running");
     this.setStep("render", "running");
+    this.setStep("offer", "pending");
     this.setStep("save", "pending");
     this.setStep("total", "running");
-    const clickedAt = now();
 
     await this.startEngine();
+    this.setStep("engine", "done", now() - clickedAt);
 
     if (prepared.pack) {
       await this.generatePack(prepared, clickedAt);
@@ -764,7 +794,11 @@ export default class OdGenerateDocument extends NavigationMixin(
     prepared,
     { bytes, fileName, format, renderMs, pageCount, clickedAt }
   ) {
+    this.setStep("offer", "running");
     this.setStep("save", "running");
+    // The offer step runs from here until the file is on screen (see renderedCallback), so it
+    // also covers the synchronous work below before the first await.
+    this._offerStarted = now();
     // uploadPdf transfers the buffer to the bridge, so read the size and copy the bytes first.
     const sizeBytes = bytes.length;
     this.showLocalFile(bytes, { fileName, format, sizeBytes, pageCount });
@@ -863,6 +897,7 @@ export default class OdGenerateDocument extends NavigationMixin(
       });
       this.setStep("render", "done", now() - started);
       // The server renders and saves in one call.
+      this.setStep("offer", "done", 0);
       this.setStep("save", "done", 0);
       if (wantedDocx) {
         this.fallbackReason = `${this.fallbackReason}; the basic renderer makes PDFs only, so this is a PDF`;
