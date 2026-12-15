@@ -229,6 +229,13 @@ public with sharing class ODMergeService {
 // ODSampleInstaller
 @AuraEnabled public static InstallResult installSamples();
 // Creates the sample templates that don't exist yet (matched by name) and publishes them.
+@AuraEnabled(cacheable=true) public static List<SampleInfo> listSamples();
+// The samples in the odSamples resource, in resource order (samples without a name are left out).
+@AuraEnabled public static Id createFromSample(String sampleName, String name);
+// Creates one template named `name` (blank: the sample's name; duplicates allowed, as with createTemplate)
+// from the sample called `sampleName` (any case), with settings from the sample and a Draft version 1 holding
+// its HTML and CSS, in user mode. Does not publish. Errors: `Sample "<name>" was not found.`,
+// `Object <object> is not available in this org.`, and the user-mode DML error without create access.
 ```
 
 ### `ODGenerationService` (server-side, all automation)
@@ -381,6 +388,7 @@ Shapes (all `@AuraEnabled` fields):
 - `Metrics`: `orgName` (`UserInfo.getOrganizationName()`, for the odHome heading), `days` (30), `total`, `counts` (list of `CountRow`), `averageMs`, `p50Ms`, `p95Ms`, `sampled` (percentiles from the latest 10,000 rows only), `slowest` (top 5 `GenerationRow` by `durationMs`)
 - `CountRow`: `renderer`, `status` (picklist API values), `count`; one row per renderer and status pair
 - `InstallResult`: `created`, `createdNames`, `skipped`
+- `SampleInfo`: `name`, `rootObject`, `description`, `pageSize` (default `A4`), `orientation` (default `Portrait`), `available` (false when the root object does not exist in the org)
 
 ### Concurrent edits
 
