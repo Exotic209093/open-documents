@@ -172,13 +172,13 @@ Two permission sets: **Open Documents Admin** (manage templates, see every gener
 
 ## Phases
 
-| Phase | Scope                                                                                                                                                                               |
-| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0     | **Done.** WebAssembly runs in an LWC under Lightning Web Security; the 4.3 MB zipped engine fits the 5 MB static resource limit; native rendering contexts are listed above         |
-| 1     | **Done.** Template objects, data resolver, merge engine with tests, in-browser rendering with native fallback, Template Studio, output to Files                                     |
-| 2     | **Mostly done.** Flow and Agentforce actions, batch generation, REST resource. Still to do: hosted renderer service and setup wizard, email delivery, Word import                   |
-| 3     | AppExchange: namespace, managed 2GP, Code Analyzer clean, security review                                                                                                           |
-| 4     | DOCX output, images from Files, barcodes and QR codes, document packs. Next: Word templates (Word file merged in Apex, PDF through Docify; see [Template format](#template-format)) |
+| Phase | Scope                                                                                                                                                                                                                                                                                                                                 |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | **Done.** WebAssembly runs in an LWC under Lightning Web Security; the 4.3 MB zipped engine fits the 5 MB static resource limit; native rendering contexts are listed above                                                                                                                                                           |
+| 1     | **Done.** Template objects, data resolver, merge engine with tests, in-browser rendering with native fallback, Template Studio, output to Files                                                                                                                                                                                       |
+| 2     | **Done.** Flow and Agentforce actions, batch generation, REST resource, hosted renderer service, setup wizard, email delivery, Word import                                                                                                                                                                                            |
+| 3     | **Open.** AppExchange. Done: Code Analyzer gate against an accepted baseline (`npm run scan`), security review evidence pack ([security-review.md](security-review.md)). Open: namespace and managed 2GP (#9), global Flow, Agentforce and Apex API (#64), pack refresh for 0.2.0 (#94), then the security review submission          |
+| 4     | **Mostly done.** Done: DOCX output, images from Files, QR codes and barcodes in the browser and hosted renderers, document packs. Open: QR codes and barcodes in the native renderer (#80); Word templates (Word file merged in Apex, PDF through Docify; see [Template format](#template-format)), from `ODDocxMerge` (#153) onwards |
 
 ## Open questions
 
