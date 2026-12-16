@@ -1702,6 +1702,9 @@ public with sharing class ODTemplateController {
 
   /**
    * Up to 20 records of the object whose name matches `term` (most recently changed first).
+   * A blank `term` lists the records the user most recently viewed first (RecentlyViewed, for
+   * objects with LastViewedDate), then the most recently changed, so the preview defaults to a
+   * record the author has just looked at.
    * An encrypted name field (Shield Platform Encryption) is searched with SOSL and sorted in Apex.
    * A `term` that is a record Id of the object returns that record, if the user can read it.
    */
@@ -1739,6 +1742,16 @@ public with sharing class ODTemplateController {
       } else {
         String soql = 'SELECT Id, ' + nameField + ' FROM ' + info.name;
         Map<String, Object> binds = new Map<String, Object>();
+        // A blank term starts with the user's recently viewed records (from RecentlyViewed, a
+        // short per-user list, so large objects are not sorted by LastViewedDate).
+        List<SObject> recent = String.isBlank(term) &&
+          info.field('LastViewedDate') != null
+          ? recentlyViewed(info.name, nameField)
+          : new List<SObject>();
+        if (!recent.isEmpty()) {
+          soql += ' WHERE Id NOT IN :recent';
+          binds.put('recent', recent);
+        }
         if (recordId != null) {
           soql += ' WHERE Id = :recordId';
           binds.put('recordId', recordId);
@@ -1749,8 +1762,13 @@ public with sharing class ODTemplateController {
         if (sorted) {
           soql += ' ORDER BY LastModifiedDate DESC';
         }
-        soql += ' LIMIT 20';
-        rows = Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE);
+        rows = recent;
+        if (recent.size() < 20) {
+          soql += ' LIMIT ' + (20 - recent.size());
+          rows.addAll(
+            Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE)
+          );
+        }
       }
       List<RecordOption> out = new List<RecordOption>();
       for (SObject s : rows) {
@@ -1764,6 +1782,44 @@ public with sharing class ODTemplateController {
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
+  }
+
+  /**
+   * Up to 20 records of the object the user viewed most recently, latest first, read in user mode
+   * (records the user can no longer read are left out).
+   */
+  private static List<SObject> recentlyViewed(
+    String objectName,
+    String nameField
+  ) {
+    List<Id> ids = new List<Id>();
+    for (RecentlyViewed r : [
+      SELECT Id
+      FROM RecentlyViewed
+      WHERE Type = :objectName
+      WITH USER_MODE
+      ORDER BY LastViewedDate DESC
+      LIMIT 20
+    ]) {
+      ids.add(r.Id);
+    }
+    if (ids.isEmpty()) {
+      return new List<SObject>();
+    }
+    Map<Id, SObject> byId = new Map<Id, SObject>(
+      Database.queryWithBinds(
+        'SELECT Id, ' + nameField + ' FROM ' + objectName + ' WHERE Id IN :ids',
+        new Map<String, Object>{ 'ids' => ids },
+        AccessLevel.USER_MODE
+      )
+    );
+    List<SObject> out = new List<SObject>();
+    for (Id i : ids) {
+      if (byId.containsKey(i)) {
+        out.add(byId.get(i));
+      }
+    }
+    return out;
   }
 
   /** Queryable, non-setup objects the user can read, sorted by label. */

@@ -649,6 +649,69 @@ private class ODTemplateControllerTest {
   }
 
   @IsTest
+  static void searchRecordsListsRecentlyViewedFirst() {
+    User admin = ODTestFactory.adminUser();
+    // Creating a record counts as viewing it, so another user creates them for the admin. More
+    // than 20 never-viewed records share a LastModifiedDate, so only the recently viewed order
+    // reliably puts the viewed one first.
+    List<Account> accs = new List<Account>();
+    for (Integer i = 0; i < 25; i++) {
+      accs.add(
+        new Account(
+          Name = i == 1 ? 'Viewed Once' : 'Viewed Never ' + i,
+          OwnerId = admin.Id
+        )
+      );
+    }
+    insert accs;
+    System.runAs(admin) {
+      // FOR VIEW stamps LastViewedDate for the running user, as opening the record page does.
+      List<Account> viewed = [
+        SELECT Id
+        FROM Account
+        WHERE Id = :accs[1].Id
+        WITH USER_MODE
+        FOR VIEW
+      ];
+      Assert.areEqual(1, viewed.size());
+      Assert.areEqual(
+        1,
+        [
+          SELECT COUNT()
+          FROM Account
+          WHERE Id IN :accs AND LastViewedDate != NULL
+        ],
+        'only the viewed record has a LastViewedDate'
+      );
+
+      List<ODTemplateController.RecordOption> recent = ODTemplateController.searchRecords(
+        'Account',
+        '  '
+      );
+      Assert.areEqual(20, recent.size(), 'records never viewed fill the list');
+      Assert.areEqual(
+        'Viewed Once',
+        recent[0].name,
+        'a blank term lists the most recently viewed record first'
+      );
+      Assert.areEqual(
+        20,
+        ODTemplateController.searchRecords('Account', 'viewed').size(),
+        'a typed search is unchanged'
+      );
+
+      // Task has no LastViewedDate, so a blank term keeps the last-modified order.
+      insert new Task(Subject = 'Follow up');
+      List<ODTemplateController.RecordOption> tasks = ODTemplateController.searchRecords(
+        'Task',
+        ''
+      );
+      Assert.areEqual(1, tasks.size());
+      Assert.areEqual('Follow up', tasks[0].name);
+    }
+  }
+
+  @IsTest
   static void searchRecordsAndObjects() {
     System.runAs(ODTestFactory.adminUser()) {
       List<Account> accs = new List<Account>{
