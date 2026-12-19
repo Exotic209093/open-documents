@@ -63,6 +63,9 @@ public with sharing class ODGenerateController {
     public Id contentDocumentId;
     @AuraEnabled
     public Integer durationMs;
+    /** The saved file's name (generateWord only; null from the other methods). */
+    @AuraEnabled
+    public String fileName;
   }
 
   public class GenerationRow {
@@ -428,6 +431,56 @@ public with sharing class ODGenerateController {
       r.contentVersionId = res.contentVersionId;
       r.contentDocumentId = res.contentDocumentId;
       r.durationMs = res.durationMs;
+      return r;
+    } catch (Exception e) {
+      throw auraError(e);
+    }
+  }
+
+  /**
+   * Fills a Word template for the record in Apex and saves the Word file (ODGenerationService with
+   * format DOCX; no renderer), returning the same CompleteResult as generateNative plus the file name.
+   * Throws for a template that is not a Word template, and with the service's message on failure.
+   */
+  @AuraEnabled
+  public static CompleteResult generateWord(Id templateId, Id recordId) {
+    try {
+      List<Document_Template__c> ts = [
+        SELECT Template_Type__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (
+        !ts.isEmpty() &&
+        ODMergeService.normaliseTemplateType(ts[0].Template_Type__c) !=
+        ODMergeService.TEMPLATE_TYPE_WORD
+      ) {
+        throw new ODException(ODTemplateController.NOT_WORD_TEMPLATE);
+      }
+      ODGenerationService.Request req = new ODGenerationService.Request();
+      req.templateId = templateId;
+      req.recordId = recordId;
+      req.format = ODMergeService.FORMAT_DOCX;
+      ODGenerationService.Result res = ODGenerationService.generate(req);
+      if (res.success != true || res.contentDocumentId == null) {
+        throw new ODException(res.message);
+      }
+      CompleteResult r = new CompleteResult();
+      r.generationId = res.generationId;
+      r.contentVersionId = res.contentVersionId;
+      r.contentDocumentId = res.contentDocumentId;
+      r.durationMs = res.durationMs;
+      for (ContentVersion cv : [
+        SELECT PathOnClient
+        FROM ContentVersion
+        WHERE Id = :res.contentVersionId
+        WITH USER_MODE
+        LIMIT 1
+      ]) {
+        r.fileName = cv.PathOnClient;
+      }
       return r;
     } catch (Exception e) {
       throw auraError(e);
