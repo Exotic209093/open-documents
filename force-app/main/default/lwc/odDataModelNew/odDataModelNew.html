@@ -1,0 +1,83 @@
+<template>
+  <lightning-modal-header label="New model"></lightning-modal-header>
+  <lightning-modal-body>
+    <template lwc:if={loading}>
+      <lightning-spinner
+        alternative-text="Loading objects"
+        size="small"
+      ></lightning-spinner>
+    </template>
+    <div class="od-form">
+      <lightning-input
+        class="od-name"
+        label="Name"
+        required
+        max-length="80"
+        value={name}
+        onchange={handleName}
+      ></lightning-input>
+      <template lwc:if={nameError}>
+        <p class="od-field-error" role="alert">{nameError}</p>
+      </template>
+      <lightning-combobox
+        class="od-object"
+        label="Root object"
+        required
+        placeholder="Choose an object"
+        value={rootObject}
+        options={objectOptions}
+        onchange={handleObject}
+      ></lightning-combobox>
+      <template lwc:if={objectError}>
+        <p class="od-field-error" role="alert">{objectError}</p>
+      </template>
+      <lightning-radio-group
+        class="od-start"
+        name="start"
+        label="Start from"
+        type="button"
+        value={start}
+        options={startOptions}
+        onchange={handleStart}
+      ></lightning-radio-group>
+      <p class="od-help">{startHelp}</p>
+      <template lwc:if={fromTemplate}>
+        <template lwc:if={noTemplates}>
+          <p class="od-help">No templates for this object.</p>
+        </template>
+        <template lwc:else>
+          <lightning-combobox
+            class="od-template"
+            label="Template"
+            required
+            placeholder="Choose a template"
+            value={chosenTemplateId}
+            options={templateOptions}
+            onchange={handleTemplate}
+          ></lightning-combobox>
+          <template lwc:if={templateError}>
+            <p class="od-field-error" role="alert">{templateError}</p>
+          </template>
+        </template>
+      </template>
+      <template lwc:if={error}>
+        <p class="od-error" role="alert">{error}</p>
+      </template>
+    </div>
+  </lightning-modal-body>
+  <lightning-modal-footer>
+    <lightning-button
+      class="od-cancel"
+      label="Cancel"
+      onclick={handleCancel}
+      disabled={saving}
+    ></lightning-button>
+    <lightning-button
+      class="od-create slds-m-left_x-small"
+      variant="brand"
+      label="Create"
+      onclick={handleCreate}
+      disabled={createDisabled}
+    ></lightning-button>
+  </lightning-modal-footer>
+</template>

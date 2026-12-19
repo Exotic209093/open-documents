@@ -44,6 +44,7 @@ export const ADMIN_ONLY_PAGES = Object.freeze([]);
 
 // Tabs only administrators see.
 export const ADMIN_ONLY_TABS = Object.freeze([
+  "OD_Data_Models", // Data Models builder (ODDataModelController is admin only)
   "OD_Template_Studio" // Template Studio
 ]);
 
