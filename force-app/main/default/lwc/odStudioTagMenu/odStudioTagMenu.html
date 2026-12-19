@@ -1,0 +1,56 @@
+<template>
+  <div class="od-tag-menu" data-placement="below" onmousedown={handleMouseDown}>
+    <template lwc:if={note}>
+      <p class="od-tag-menu-note" role="status">{note}</p>
+    </template>
+    <div
+      class="od-tag-menu-list"
+      id="listbox"
+      role="listbox"
+      aria-label={label}
+      aria-busy={busy}
+    >
+      <template for:each={groups} for:item="group">
+        <div
+          key={group.key}
+          class="od-tag-menu-group"
+          role={group.role}
+          aria-labelledby={group.labelledBy}
+        >
+          <template lwc:if={group.name}>
+            <div
+              class="od-tag-menu-heading"
+              id={group.headingId}
+              role="presentation"
+            >
+              {group.name}
+            </div>
+          </template>
+          <template for:each={group.options} for:item="option">
+            <div
+              key={option.id}
+              class="od-option"
+              id={option.optionId}
+              role="option"
+              aria-selected={option.selected}
+              data-id={option.id}
+              onclick={handleClick}
+            >
+              <template lwc:if={option.icon}>
+                <lightning-icon
+                  class="od-option-icon"
+                  icon-name={option.icon}
+                  size="x-small"
+                ></lightning-icon>
+              </template>
+              <span class="od-option-label">{option.label}</span>
+              <template lwc:if={option.hint}>
+                <span class="od-option-hint">{option.hint}</span>
+              </template>
+            </div>
+          </template>
+        </div>
+      </template>
+    </div>
+  </div>
+</template>

@@ -144,6 +144,38 @@ private class ODGenerateDocumentActionTest {
     }
   }
   @IsTest
+  static void passesWatermark() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Draft Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Draft Letter',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODTestFactory.FakeRenderer fake = new ODTestFactory.FakeRenderer();
+      ODGenerationService.rendererOverride = fake;
+      ODGenerateDocumentAction.Input ok = new ODGenerateDocumentAction.Input();
+      ok.templateId = t.Id;
+      ok.recordId = a.Id;
+      ok.watermark = ' DRAFT ';
+      ODGenerateDocumentAction.Input tooLong = new ODGenerateDocumentAction.Input();
+      tooLong.templateId = t.Id;
+      tooLong.recordId = a.Id;
+      tooLong.watermark = 'x'
+        .repeat(ODGenerationService.MAX_WATERMARK_CHARS + 1);
+      List<ODGenerateDocumentAction.Output> outs = ODGenerateDocumentAction.generate(
+        new List<ODGenerateDocumentAction.Input>{ ok, tooLong }
+      );
+      Assert.isTrue(outs[0].success, outs[0].message);
+      Assert.areEqual(new List<String>{ 'DRAFT' }, fake.watermarks);
+      Assert.isFalse(outs[1].success);
+      Assert.areEqual('INVALID_REQUEST', outs[1].errorCode);
+      Assert.isTrue(outs[1].message.contains('watermark'), outs[1].message);
+    }
+  }
+
+  @IsTest
   static void overflowIsQueued() {
     System.runAs(ODTestFactory.adminUser()) {
       List<Account> accs = ODTestFactory.accounts(3);

@@ -45,6 +45,12 @@ public with sharing class ODMergeService {
     /** The template this part came from (packs). */
     @AuraEnabled
     public String templateName;
+    /** Drafts only: the query plan used, as JSON, to pass back to mergeDraft on the next preview. */
+    @AuraEnabled
+    public String plan;
+    /** Text the renderer draws diagonally on every page (set by ODGenerationService), or null. */
+    @AuraEnabled
+    public String watermark;
   }
 
   /** Everything needed to merge: template source plus page options. */
@@ -65,6 +71,12 @@ public with sharing class ODMergeService {
     public String preferredRenderer;
     public String emailSubject;
     public String emailBody;
+    /**
+     * The plan came from the caller (a draft preview), not from a published version: it is used
+     * only when it was planned for this root object and covers every field path, and it is
+     * returned on MergeResult.plan.
+     */
+    public Boolean callerPlan = false;
   }
 
   /** Result of mergeShared: per record, one MergeResult per source (in order) and the merged texts. */
@@ -86,10 +98,36 @@ public with sharing class ODMergeService {
     String rootObject,
     Id recordId
   ) {
+    return mergeDraft(bodyHtml, css, rootObject, recordId, null);
+  }
+
+  /**
+   * As above, reusing `plan` (MergeResult.plan from an earlier preview) while it was planned for
+   * the same root object, reported no field warnings and covers the draft's field paths;
+   * otherwise the draft is planned again. The query runs in user mode either way. The result carries the plan used.
+   */
+  public static MergeResult mergeDraft(
+    String bodyHtml,
+    String css,
+    String rootObject,
+    Id recordId,
+    String plan
+  ) {
     Source src = new Source();
     src.bodyHtml = bodyHtml;
     src.css = css;
     src.rootObject = rootObject;
+    src.callerPlan = true;
+    if (String.isNotBlank(plan)) {
+      try {
+        src.plan = (ODQueryPlanner.Plan) JSON.deserialize(
+          plan,
+          ODQueryPlanner.Plan.class
+        );
+      } catch (Exception e) {
+        src.plan = null;
+      }
+    }
     return single(src, recordId);
   }
 
@@ -272,14 +310,18 @@ public with sharing class ODMergeService {
       used
     );
     // The file name pattern is on the template, so it can change after publish: the stored plan
-    // is only used while it still covers the pattern's fields.
+    // is only used while it still covers the pattern's fields. A caller's plan (draft preview)
+    // must cover every field path of the draft.
+    Boolean callerPlan = srcs.size() == 1 && srcs[0].callerPlan == true;
     Boolean storedPlan =
       srcs.size() == 1 &&
       srcs[0].plan != null &&
       plainTpls.isEmpty() &&
       htmlTpls.isEmpty() &&
       !compiled[0].usesBlocks &&
-      planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl);
+      (callerPlan
+        ? draftPlanCovers(srcs[0].plan, rootObject, paths)
+        : planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl));
     ODQueryPlanner.Plan plan = storedPlan
       ? srcs[0].plan
       : ODQueryPlanner.plan(rootObject, paths);
@@ -300,6 +342,7 @@ public with sharing class ODMergeService {
       plan = ODQueryPlanner.plan(rootObject, paths);
       data = ODDataResolver.resolve(plan, ids);
     }
+    String planJson = callerPlan ? JSON.serialize(plan) : null;
     Integer parts = srcs.size();
     Integer n = Math.max(1, data.records.size());
     Long setupMs = System.currentTimeMillis() - t0 - data.queryMs;
@@ -353,6 +396,7 @@ public with sharing class ODMergeService {
         // Record data comes from SObjects, so the engine only reports $ variables and
         // helper problems here; invalid fields were already reported by the planner.
         r.warnings.addAll(o.warnings);
+        r.plan = planJson;
         r.queryMs = data.queryMs / share;
         r.mergeMs = (Integer) ((System.currentTimeMillis() - m0) +
         setupMs / share);
@@ -488,6 +532,129 @@ public with sharing class ODMergeService {
     ODQueryPlanner.Plan fn = ODQueryPlanner.plan(rootObject, fnPaths);
     return known.containsAll(lowerSet(fn.invalidPaths)) &&
       coversFields(stored.fields, stored.children, fn.fields, fn.children);
+  }
+
+  private static final Pattern PLAN_NAME = Pattern.compile(
+    '[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*){0,5}'
+  );
+
+  /**
+   * True when a plan the caller passed back (draft preview) is for `rootObject`, reported no
+   * invalid field paths or loops, and loads every field path in `paths`. A plan with warnings is
+   * never reused: the field or loop it reported may exist, or be readable, by now. Checked by name
+   * only, without describes: a path the planner rewrites (such as {{Account}} to Account.Name) is
+   * not covered, so the draft is planned again. Names in the plan must be plain field and object
+   * names, as the planner writes them; a malformed plan is planned again.
+   */
+  @TestVisible
+  private static Boolean draftPlanCovers(
+    ODQueryPlanner.Plan p,
+    String rootObject,
+    Map<String, Set<String>> paths
+  ) {
+    if (
+      p == null ||
+      String.isBlank(rootObject) ||
+      p.objectName == null ||
+      !p.objectName.equalsIgnoreCase(rootObject) ||
+      (p.warnings != null && !p.warnings.isEmpty()) ||
+      (p.pathWarnings != null && !p.pathWarnings.isEmpty()) ||
+      !plainNames(p.fields, p.children, 0)
+    ) {
+      return false;
+    }
+    for (String ctx : paths.keySet()) {
+      List<String> have = p.fields;
+      if (String.isNotEmpty(ctx)) {
+        ODQueryPlanner.ChildPlan c = childPlan(
+          p.children,
+          ctx.toLowerCase().split('\\.')
+        );
+        if (c == null) {
+          return false;
+        }
+        have = c.fields;
+      }
+      Set<String> loaded = lowerSet(have);
+      for (String path : paths.get(ctx)) {
+        if (String.isNotBlank(path) && !loaded.contains(path.toLowerCase())) {
+          return false;
+        }
+      }
+    }
+    p.warnings = new List<String>();
+    p.invalidPaths = new List<String>();
+    p.pathWarnings = new List<ODQueryPlanner.PathWarning>();
+    return true;
+  }
+
+  private static ODQueryPlanner.ChildPlan childPlan(
+    List<ODQueryPlanner.ChildPlan> children,
+    List<String> segs
+  ) {
+    ODQueryPlanner.ChildPlan found = null;
+    List<ODQueryPlanner.ChildPlan> level = children;
+    for (String seg : segs) {
+      if (level == null) {
+        return null;
+      }
+      found = null;
+      for (ODQueryPlanner.ChildPlan c : level) {
+        if (c.key == seg) {
+          found = c;
+          break;
+        }
+      }
+      if (found == null) {
+        return null;
+      }
+      level = found.children;
+    }
+    return found;
+  }
+
+  /**
+   * True when every name the SOQL is built from is a plain (dotted) API name, at most two loop
+   * levels, with no null lists or entries.
+   */
+  private static Boolean plainNames(
+    List<String> fields,
+    List<ODQueryPlanner.ChildPlan> children,
+    Integer level
+  ) {
+    if (fields == null || fields.isEmpty()) {
+      return false;
+    }
+    for (String f : fields) {
+      if (f == null || !PLAN_NAME.matcher(f).matches()) {
+        return false;
+      }
+    }
+    if (children == null) {
+      return false;
+    }
+    if (children.isEmpty()) {
+      return true;
+    }
+    if (level >= 2) {
+      return false;
+    }
+    for (ODQueryPlanner.ChildPlan c : children) {
+      if (
+        c == null ||
+        c.relationshipName == null ||
+        !c.relationshipName.toLowerCase().equals(c.key) ||
+        !PLAN_NAME.matcher(c.relationshipName).matches() ||
+        c.objectName == null ||
+        !PLAN_NAME.matcher(c.objectName).matches() ||
+        c.parentField == null ||
+        !PLAN_NAME.matcher(c.parentField).matches() ||
+        !plainNames(c.fields, c.children, level + 1)
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static Boolean coversFields(
