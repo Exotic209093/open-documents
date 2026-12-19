@@ -215,6 +215,14 @@ export default class OdStudioCommands extends LightningModal {
 
   handleKeydown(event) {
     const choices = this.choices;
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      String(event.key).toLowerCase() === "k"
+    ) {
+      // The palette is already open: keep the browser's own Ctrl/Cmd+K (address bar search) away.
+      event.preventDefault();
+      return;
+    }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!choices.length) {

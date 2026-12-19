@@ -232,6 +232,19 @@ describe("c-od-studio-commands", () => {
     expect(search(el).getAttribute("aria-activedescendant") || "").toBe("");
   });
 
+  it("keeps Ctrl+K from the browser while it is open", async () => {
+    const el = mount();
+    await flush();
+    const event = new KeyboardEvent("keydown", {
+      key: "k",
+      ctrlKey: true,
+      cancelable: true
+    });
+    search(el).dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(mockClose).not.toHaveBeenCalled();
+  });
+
   it("says when nothing matches", async () => {
     const el = mount();
     await flush();
