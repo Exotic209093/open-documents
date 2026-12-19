@@ -28,6 +28,7 @@ import {
   warningItems,
   warningsFor
 } from "c/odStudioProblems";
+import { fitWorkspace, watchWorkspace } from "c/odStudioLayout";
 import { formatMs, now, reduceError, templateStudioPageRef } from "c/odUtils";
 
 const EDITOR_TABS = new Set(["visual", "code"]);
@@ -113,6 +114,8 @@ export default class OdTemplateStudio extends NavigationMixin(
   _newFromLink = false;
   /** Set once the gallery has been shown; it then stays mounted (hidden while a template is open). */
   _galleryMounted = false;
+  /** Stops the workspace fit watcher (watchWorkspace). */
+  _unwatchWorkspace = () => {};
   /** Set when a template changed (draft save, publish, settings, new), so the gallery reloads when shown again. */
   _galleryStale = false;
   /** Where focus goes after the next render: "back" (a template opened) or "gallery" (one closed). */
@@ -159,15 +162,43 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.validateNow();
   }
 
+  connectedCallback() {
+    this._onResize = () => this.fitWorkspace();
+    window.addEventListener("resize", this._onResize);
+  }
+
   disconnectedCallback() {
+    window.removeEventListener("resize", this._onResize);
+    this._unwatchWorkspace();
     this._validator.stop();
     this._draft.dispose();
+  }
+
+  /**
+   * The workspace fills the viewport below its top edge; only its regions scroll.
+   * Measured when the workspace mounts, on resize, and when content above it moves it
+   * (watchWorkspace), not on every render, so typing never forces a layout read.
+   */
+  fitWorkspace(force = true) {
+    const workspace = this.refs && this.refs.workspace;
+    if (!force && workspace === this._fittedWorkspace) {
+      return;
+    }
+    if (workspace !== this._fittedWorkspace) {
+      this._unwatchWorkspace();
+      this._unwatchWorkspace = watchWorkspace(workspace, () =>
+        this.fitWorkspace()
+      );
+    }
+    this._fittedWorkspace = workspace;
+    fitWorkspace(workspace);
   }
 
   renderedCallback() {
     if (!this._galleryMounted && !this.templateId) {
       this._galleryMounted = true;
     }
+    this.fitWorkspace(false);
     this.moveFocus();
     this.startPendingImport();
     if (this._pendingInsert && EDITOR_TABS.has(this.activeTab)) {
@@ -972,9 +1003,40 @@ export default class OdTemplateStudio extends NavigationMixin(
     return this.activeTab === "css" ? "code" : this.mode;
   }
 
-  get editorColumnClass() {
-    const size = this.previewOpen ? "5-of-12" : "9-of-12";
-    return `slds-col slds-size_1-of-1 slds-large-size_${size} slds-m-bottom_small`;
+  /** Status bar placeholder: the problem count until #202 adds the problems list. */
+  get problemsSummary() {
+    const errors = this.errors.length;
+    const warnings = this.validationWarnings.length;
+    const parts = [];
+    if (errors) {
+      parts.push(`${errors} ${errors === 1 ? "error" : "errors"}`);
+    }
+    if (warnings) {
+      parts.push(`${warnings} ${warnings === 1 ? "warning" : "warnings"}`);
+    }
+    return parts.length ? parts.join(" · ") : "No problems";
+  }
+
+  get problemsIcon() {
+    if (this.errors.length) {
+      return "utility:error";
+    }
+    return this.validationWarnings.length
+      ? "utility:warning"
+      : "utility:success";
+  }
+
+  /** Status bar: page size, orientation and margin, as the preview renders them. */
+  get pageSetupText() {
+    const { pageSize, orientation, marginMm } = this.pageSettings;
+    if (!pageSize) {
+      return "";
+    }
+    const parts = [`${pageSize} ${(orientation || "portrait").toLowerCase()}`];
+    if (marginMm !== undefined && marginMm !== null && marginMm !== "") {
+      parts.push(`${marginMm} mm margins`);
+    }
+    return parts.join(", ");
   }
 
   // Draft state (DraftSession); reading _draftView makes the template re-render on changes.
