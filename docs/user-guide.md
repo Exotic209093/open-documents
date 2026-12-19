@@ -41,7 +41,7 @@ A pack is several templates generated together, for example a cover letter, a qu
 
 Template authors work in **Template Studio** (the Open Documents app, **Template Studio** tab). You need the **Open Documents Admin** permission set.
 
-**The layout.** The Studio opens on a gallery of every template, each shown as its first page, with a search box and **New template**. Choose a template to open it. On the left is the **Fields** list. In the middle is the document: **Visual** at the top switches to the page as it will look, **Code** to the template's **HTML** and **CSS** tabs. On the right is a side panel with three tabs: **Preview** (a live preview), **Details** (the template's settings) and **History** (its versions), so the document stays in view while you change settings or look back. **Preview** at the top shows or hides the panel. **Templates**, at the top left, takes you back to the gallery with your search as you left it; the browser's Back button does the same.
+**The layout.** The Studio opens on a gallery of every template, each shown as its first page, with a search box and **New template**. Choose a template to open it. On the left is the **Fields** list. In the middle is the document: **Visual** at the top switches to the page as it will look, **Code** to the template's **HTML** and **CSS** tabs. On the right is a side panel with three tabs: **Preview** (a live preview), **Details** (the template's settings) and **History** (its versions), so the document stays in view while you change settings or look back. **Preview** at the top shows or hides the panel. Along the bottom, the status bar shows **Problems**, whether your draft is saved, and the page count, cursor position, page setup and version; click the page setup to open **Details** or the version to open **History**. **Templates**, at the top left, takes you back to the gallery with your search as you left it; the browser's Back button does the same.
 
 ### Create a template
 
@@ -50,7 +50,7 @@ Template authors work in **Template Studio** (the Open Documents app, **Template
 3. Pick a **Preview record** above the preview so you see real data: type to search by name, or open the list with the Down arrow. Studio remembers your choice for each object and uses it for that object's other templates.
 4. Press **Publish**. Publishing checks the template, makes it the active version and archives the previous one. Until you publish, users keep generating with the last published version. Edits are saved as a **Draft**.
 
-If the template has a mistake (an unknown helper, a missing `{{/each}}`), Publish stops and shows the line and column.
+If the template has a mistake (an unknown helper, a missing `{{/each}}`), Publish stops and opens **Problems** with the line and column.
 
 ### Visual mode
 
@@ -62,7 +62,11 @@ Visual mode is best for letters and simple layouts. Switch to Code for anything 
 
 ### Code mode
 
-The **Code** tab is the template's HTML with merge tags. The **CSS** tab is its stylesheet. Write ordinary HTML and CSS. The editor shows errors and warnings for the template when you save.
+The **Code** tab is the template's HTML with merge tags. The **CSS** tab is its stylesheet. Write ordinary HTML and CSS. The Studio checks the template half a second after you stop typing.
+
+### Problems
+
+**Problems**, at the left of the status bar, counts the template's errors, warnings and notes; a preview that fails to merge adds its error too. Click it to open the list above the status bar, errors first. **Go to line** takes you to the place in the HTML or CSS. Press Escape to close the list.
 
 To insert a field while you type in the **Code** tab, type `{{`. A list of the object's fields opens at the cursor. Keep typing to narrow it (by label or API name), use the Up and Down arrows to pick one, then press Enter or Tab to insert its tag, formatted for the field type as in the field picker: `{{am` then Enter gives `{{currency Amount}}` on an Opportunity template. Esc closes the list and keeps what you typed. Ctrl+Z undoes the insert in browsers that support it. Tab indents when the list is closed; press Esc, then Tab, to leave the editor.
 
@@ -99,12 +103,13 @@ The **Details** tab in the side panel (also **Template settings** in the templat
 
 ### Two people editing one template
 
-The Studio saves your draft about 1.5 seconds after you stop typing. If someone else (or you, in another browser tab) saved the same draft since you opened it, the Studio does not overwrite their work. It stops saving and shows who changed the draft and when, with two choices:
+The Studio saves your draft about 1.5 seconds after you stop typing. If someone else (or you, in another browser tab) saved the same draft since you opened it, the Studio does not overwrite their work. It stops saving and says so in the status bar, for example "Sam saved a newer draft 2 minutes ago. Autosave paused.", with three choices:
 
-- **Load their version** replaces what is in your editor with theirs. Copy anything you want to keep first.
+- **Review changes** shows your draft and theirs side by side, line by line, without changing either. **Back to editing** returns to your draft.
 - **Keep mine** saves your version over theirs.
+- **Load theirs** replaces what is in your editor with theirs. Copy anything you want to keep first.
 
-Publishing checks the same thing, so you never publish a draft you have not seen.
+**Publish** stays unavailable until you choose Keep mine or Load theirs. Publishing checks the same thing, so you never publish a draft you have not seen.
 
 ## Tags: every one, with an example
 

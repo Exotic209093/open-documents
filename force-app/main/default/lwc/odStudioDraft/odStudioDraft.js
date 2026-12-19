@@ -3,7 +3,12 @@
  * and the version cache, with the Apex methods injected. Plain JS, no DOM. The Studio owns the
  * editor content and reads `state` (replaced, never mutated, on every change) to render.
  */
-import { normalizeFormat, pick, reduceError } from "c/odUtils";
+import {
+  formatRelativeTime,
+  normalizeFormat,
+  pick,
+  reduceError
+} from "c/odUtils";
 
 export const AUTOSAVE_MS = 1500;
 /** Start of saveDraft's and publish's error when the draft changed elsewhere (docs/contracts.md). */
@@ -83,6 +88,27 @@ export function formatWhen(value) {
     : `${d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })} ${time}`;
 }
 
+/**
+ * The status bar's conflict sentence (#202): "Sam saved a newer draft 2 minutes ago. Autosave
+ * paused." While the other version is loading, or when it could not be loaded, the server's
+ * text stands in for the first sentence.
+ * @param {object} conflict DraftSession conflict state ({ text, who, at, published })
+ * @param {Date} [now]
+ */
+export function conflictNotice(conflict, now = new Date()) {
+  if (!conflict) {
+    return "";
+  }
+  if (!conflict.who) {
+    return `${conflict.text} Autosave paused.`.trim();
+  }
+  const when = conflict.at ? ` ${formatRelativeTime(conflict.at, now)}` : "";
+  const what = conflict.published
+    ? "published a newer version"
+    : "saved a newer draft";
+  return `${conflict.who} ${what}${when}. Autosave paused.`;
+}
+
 const EMPTY = Object.freeze({
   templateId: null,
   draftId: null,
@@ -93,7 +119,10 @@ const EMPTY = Object.freeze({
   saveState: "idle",
   savedAt: null,
   saveError: null,
-  /** Set when another tab or author changed the draft: { text, detail, loading }. */
+  /**
+   * Set when another tab or author changed the draft: { text, detail, loading }, plus who, at
+   * (their stamp) and published once their version has loaded.
+   */
   conflict: null
 });
 
@@ -218,7 +247,7 @@ export class DraftSession {
       return;
     }
     if (this.state.saveState === "conflict") {
-      // Autosave stays off until the author chooses a version in the conflict banner.
+      // Autosave stays off until the author chooses a version in the status bar.
       return;
     }
     clearTimeout(this._saveTimer);
@@ -326,7 +355,7 @@ export class DraftSession {
   assertSaved(then) {
     if (this.state.saveState === "conflict") {
       throw new Error(
-        `${this.conflictText} Choose a version in the banner, then ${then}.`
+        `${this.conflictText} Choose a version in the status bar, then ${then}.`
       );
     }
     if (this.state.saveState === "error") {
@@ -337,7 +366,7 @@ export class DraftSession {
   // ---------- concurrent edits ----------
 
   /**
-   * Stops autosaving and loads the other version for the banner.
+   * Stops autosaving and loads the other version for the status bar.
    * @param {string} message the server's "<name> changed this draft at <time>." text
    */
   async startConflict(message) {
@@ -362,6 +391,9 @@ export class DraftSession {
           text: when
             ? `${who} ${verb} this draft at ${when}.`
             : `${who} ${verb} this draft.`,
+          who,
+          at: draft.stamp || null,
+          published: !draft.id,
           detail,
           loading: false
         }
@@ -455,7 +487,7 @@ export class DraftSession {
   // ---------- publishing ----------
 
   /**
-   * Publishes the saved draft with the stamp check. A conflict opens the banner and throws.
+   * Publishes the saved draft with the stamp check. A conflict shows in the status bar and throws.
    * @returns {Promise<object>} PublishResult
    */
   async publish() {
@@ -471,7 +503,7 @@ export class DraftSession {
       }
       this.startConflict(conflict);
       throw new Error(
-        `${conflict} Choose a version in the banner, then publish.`
+        `${conflict} Choose a version in the status bar, then publish.`
       );
     }
   }

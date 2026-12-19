@@ -2,6 +2,7 @@ import {
   AUTOSAVE_MS,
   DraftSession,
   conflictMessage,
+  conflictNotice,
   formatWhen,
   normalizeTemplate
 } from "c/odStudioDraft";
@@ -47,6 +48,23 @@ function session(overrides = {}) {
 }
 
 describe("odStudioDraft helpers", () => {
+  it("writes the status bar's conflict sentence", () => {
+    const now = new Date("2026-12-14T09:07:00.000Z");
+    expect(conflictNotice(null, now)).toBe("");
+    expect(conflictNotice({ text: "x", who: "Sam", at: NEW_STAMP }, now)).toBe(
+      "Sam saved a newer draft 2 minutes ago. Autosave paused."
+    );
+    expect(
+      conflictNotice(
+        { text: "x", who: "Sam", at: NEW_STAMP, published: true },
+        now
+      )
+    ).toBe("Sam published a newer version 2 minutes ago. Autosave paused.");
+    expect(conflictNotice({ text: "Bo changed this draft." }, now)).toBe(
+      "Bo changed this draft. Autosave paused."
+    );
+  });
+
   it("normalises template maps and inner classes", () => {
     expect(
       normalizeTemplate({
@@ -276,7 +294,7 @@ describe("DraftSession", () => {
         /^Bo Other changed this draft at .*2001/
       );
       expect(() => draft.assertSaved("publish")).toThrow(
-        /Choose a version in the banner, then publish\.$/
+        /Choose a version in the status bar, then publish\.$/
       );
       // Edits no longer schedule a save.
       draft.markDirty();
@@ -422,13 +440,13 @@ describe("DraftSession", () => {
       });
     });
 
-    it("opens the conflict banner when the draft changed elsewhere", async () => {
+    it("reports a conflict when the draft changed elsewhere", async () => {
       const { draft } = session({
         publishVersion: jest.fn().mockRejectedValue(conflictError("Bo did.")),
         getTemplate: jest.fn(() => new Promise(() => {}))
       });
       await expect(draft.publish()).rejects.toThrow(
-        "Bo did. Choose a version in the banner, then publish."
+        "Bo did. Choose a version in the status bar, then publish."
       );
       expect(draft.state.saveState).toBe("conflict");
     });

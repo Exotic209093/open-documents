@@ -243,6 +243,7 @@ export default class OdStudioPreview extends LightningElement {
     this._lastPreviewMs = null;
     this._lastInputs = null;
     this.testPdf = null;
+    this.reportProblem();
     this.cancelRest();
   }
 
@@ -510,6 +511,7 @@ export default class OdStudioPreview extends LightningElement {
           this.status = "error";
           this.error = `The merge failed: ${reduceError(error)}`;
           this._lastPreviewMs = null;
+          this.reportProblem();
         }
         return;
       } finally {
@@ -577,7 +579,12 @@ export default class OdStudioPreview extends LightningElement {
       // true for the first preview after the author picked its record.
       const picked = this._picked;
       this._picked = false;
-      this.dispatchEvent(new CustomEvent("rendered", { detail: { picked } }));
+      this.reportProblem();
+      this.dispatchEvent(
+        new CustomEvent("rendered", {
+          detail: { picked, pageCount: this.pageCount }
+        })
+      );
     } catch (error) {
       if (seq !== this._seq) {
         return;
@@ -589,6 +596,7 @@ export default class OdStudioPreview extends LightningElement {
       this._lastPreviewMs = null;
       this.status = "error";
       this.error = `The page could not be rendered: ${reduceError(error)}`;
+      this.reportProblem();
     }
   }
 
@@ -661,6 +669,32 @@ export default class OdStudioPreview extends LightningElement {
     if (this._rest) {
       this.drawRest(this._rest);
     }
+  }
+
+  /**
+   * Tells the Studio when the preview's failure changes, so it lists it in Problems: `problem`
+   * with { error: { message, line, column } } or { error: null } once a preview works again.
+   */
+  reportProblem() {
+    const message = this.error || null;
+    if (message === this._reported) {
+      return;
+    }
+    this._reported = message;
+    const at = this.errorLocation;
+    this.dispatchEvent(
+      new CustomEvent("problem", {
+        detail: {
+          error: message
+            ? {
+                message,
+                line: at ? at.line : null,
+                column: at ? at.column : null
+              }
+            : null
+        }
+      })
+    );
   }
 
   /** Asks the Studio to move the caret to the error's line and column. */

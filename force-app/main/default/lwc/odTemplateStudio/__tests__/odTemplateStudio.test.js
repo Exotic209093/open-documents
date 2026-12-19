@@ -194,15 +194,37 @@ async function mountOpen() {
   return el;
 }
 
-/** Finds in the Studio, then in its header (odStudioHeader renders the name, state and actions). */
+/**
+ * Finds in the Studio, then in its header (name, state and actions), then in its status bar
+ * (problems, save state and the save conflict).
+ */
 const $ = (el, sel) => {
   const hit = el.shadowRoot.querySelector(sel);
   if (hit) {
     return hit;
   }
-  const header = el.shadowRoot.querySelector("c-od-studio-header");
-  return header ? header.shadowRoot.querySelector(sel) : null;
+  for (const host of ["c-od-studio-header", "c-od-studio-status-bar"]) {
+    const child = el.shadowRoot.querySelector(host);
+    const found = child && child.shadowRoot.querySelector(sel);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
 };
+/** All matches in the status bar's shadow root. */
+const $status = (el, sel) => {
+  const bar = el.shadowRoot.querySelector("c-od-studio-status-bar");
+  return bar ? Array.from(bar.shadowRoot.querySelectorAll(sel)) : [];
+};
+/** Opens the status bar's problems list. */
+async function openProblems(el) {
+  const bar = el.shadowRoot.querySelector("c-od-studio-status-bar");
+  if (!bar.shadowRoot.querySelector(".od-problem-list")) {
+    bar.shadowRoot.querySelector(".od-problems").click();
+  }
+  await drain();
+}
 /** True when the gallery is on screen (mounted and not hidden behind an open template). */
 const galleryShown = (el) => {
   const view = $(el, ".od-gallery-view");
@@ -401,16 +423,18 @@ describe("c-od-template-studio", () => {
       css: "p { margin: 0 }",
       templateId: TEMPLATE_ID
     });
-    expect($(el, "c-od-studio-code-editor").errors).toHaveLength(1);
+    expect($(el, ".od-problems").textContent).toContain("2 problems");
     expect($(el, ".od-code-views")).toBeNull();
     $(el, "c-od-studio-header").dispatchEvent(
       new CustomEvent("mode", { detail: { mode: "code" } })
     );
     await drain();
     expect($(el, ".od-code-views").tabs[0].label).toBe("HTML (1)");
-    expect($(el, ".od-validation-warnings").textContent).toContain(
-      "Unknown field Foo"
-    );
+    await openProblems(el);
+    expect($status(el, ".od-problem").map((r) => r.textContent)).toEqual([
+      expect.stringContaining("Line 1, column 4: Unclosed {{#if}}"),
+      expect.stringContaining("Unknown field Foo")
+    ]);
   });
 
   describe("native renderer warnings", () => {
@@ -433,16 +457,16 @@ describe("c-od-template-studio", () => {
       count: 3
     };
 
-    it("shows located warnings under the matching editor and in the summary", async () => {
+    it("lists located warnings in Problems", async () => {
       validate.mockResolvedValue({
         valid: true,
         errors: [],
         warnings: [FLEX, VARS]
       });
       const el = await mountOpen();
-      expect($(el, "c-od-studio-code-editor").warnings).toEqual([FLEX]);
-      expect($(el, ".od-css-editor").warnings).toEqual([VARS]);
-      const items = el.shadowRoot.querySelectorAll(".od-validation-warning");
+      expect($(el, ".od-problems").textContent).toContain("2 problems");
+      await openProblems(el);
+      const items = $status(el, ".od-problem");
       expect(items).toHaveLength(2);
       expect(items[0].textContent).toContain(
         "Line 1, column 15: display: flex is ignored"
@@ -456,7 +480,7 @@ describe("c-od-template-studio", () => {
       expect($(el, ".od-native-info")).toBeNull();
     });
 
-    it("jumps to a CSS warning from the summary", async () => {
+    it("jumps to a CSS warning from Problems", async () => {
       getTemplate.mockResolvedValue({
         ...DETAIL,
         draft: {
@@ -466,7 +490,8 @@ describe("c-od-template-studio", () => {
       });
       validate.mockResolvedValue({ valid: true, errors: [], warnings: [VARS] });
       const el = await mountOpen();
-      const jump = $(el, ".od-warning-jump");
+      await openProblems(el);
+      const jump = $(el, ".od-problem-go");
       expect(jump.dataset.source).toBe("css");
       jump.click();
       await drain();
@@ -478,7 +503,8 @@ describe("c-od-template-studio", () => {
     it("jumps to an HTML warning in the code editor", async () => {
       validate.mockResolvedValue({ valid: true, errors: [], warnings: [FLEX] });
       const el = await mountOpen();
-      $(el, ".od-warning-jump").click();
+      await openProblems(el);
+      $(el, ".od-problem-go").click();
       await drain();
       expect(view(el)).toBe("code");
       const area = $(el, "c-od-studio-code-editor").shadowRoot.querySelector(
@@ -508,16 +534,17 @@ describe("c-od-template-studio", () => {
         warnings: [FLEX, SECOND]
       });
       const el = await mountOpen();
-      const jumps = el.shadowRoot.querySelectorAll(".od-warning-jump");
-      expect(jumps).toHaveLength(2);
-      jumps[0].click();
+      await openProblems(el);
+      expect($status(el, ".od-problem-go")).toHaveLength(2);
+      $status(el, ".od-problem-go")[0].click();
       await drain();
       const area = $(el, "c-od-studio-code-editor").shadowRoot.querySelector(
         "textarea"
       );
       expect(area.selectionStart).toBe(14);
       // The code tab is open now; the second jump must move the caret too.
-      jumps[1].click();
+      await openProblems(el);
+      $status(el, ".od-problem-go")[1].click();
       await drain();
       expect(area.selectionStart).toBe(3);
       // The author types elsewhere; the re-render must not move the caret back.
@@ -538,12 +565,11 @@ describe("c-od-template-studio", () => {
         warnings: [{ ...FLEX, severity: "info" }]
       });
       const el = await mountOpen();
+      await openProblems(el);
       expect($(el, ".od-native-info").textContent).toContain(
         "falls back to the native renderer"
       );
-      expect($(el, ".od-validation-warning lightning-icon").iconName).toBe(
-        "utility:info"
-      );
+      expect($(el, ".od-problem lightning-icon").iconName).toBe("utility:info");
     });
 
     it("revalidates after CSS edits and settings changes", async () => {
@@ -693,6 +719,10 @@ describe("c-od-template-studio", () => {
     expect(toast.mock.calls[0][0].detail.message).toBe(
       "Fix 1 template error before publishing."
     );
+    // The problems list opens with the error in it.
+    expect($status(el, ".od-problem")[0].textContent).toContain(
+      "Unknown helper foo"
+    );
   });
 
   describe("field warnings and helper arguments", () => {
@@ -724,30 +754,28 @@ describe("c-od-template-studio", () => {
         warnings: [UNKNOWN_FIELD]
       });
       const el = await mountOpen();
-      const items = el.shadowRoot.querySelectorAll(".od-validation-warning");
+      await openProblems(el);
+      const items = $status(el, ".od-problem");
       expect(items).toHaveLength(1);
       expect(items[0].textContent).toContain(
         'Line 1, column 12: {{Nmae}}: field "Nmae" doesn\'t exist on Opportunity.'
       );
       const code = $(el, "c-od-studio-code-editor");
-      expect(code.warnings).toEqual([UNKNOWN_FIELD]);
       const visual = $(el, "c-od-studio-visual-editor");
       expect(visual.rootObject).toBe("Opportunity");
       expect(visual.fieldWarnings).toEqual([UNKNOWN_FIELD]);
       expect(
         visual.shadowRoot.querySelector(".od-tag_warning").dataset.odTag
       ).toBe("{{Name}}");
-      expect(code.shadowRoot.querySelector(".od-warnings p").textContent).toBe(
-        "1 warning"
-      );
-      $(el, ".od-warning-jump").click();
+      expect($(el, ".od-problems").title).toBe("1 warning");
+      $(el, ".od-problem-go").click();
       await drain();
       expect(view(el)).toBe("code");
       const area = code.shadowRoot.querySelector("textarea");
       expect(area.selectionStart).toBe(11);
     });
 
-    it("shows helper argument errors in the code editor's error list", async () => {
+    it("lists helper argument errors in Problems", async () => {
       const SUM = {
         message:
           'Put the field name in quotes: {{sum OpportunityLineItems "TotalPrice"}}',
@@ -756,9 +784,8 @@ describe("c-od-template-studio", () => {
       };
       validate.mockResolvedValue({ valid: false, errors: [SUM], warnings: [] });
       const el = await mountOpen();
-      const code = $(el, "c-od-studio-code-editor");
-      expect(code.errors).toEqual([SUM]);
-      const listed = code.shadowRoot.querySelectorAll(".od-error");
+      await openProblems(el);
+      const listed = $status(el, ".od-problem");
       expect(listed).toHaveLength(1);
       expect(listed[0].textContent).toContain(
         'Line 1, column 35: Put the field name in quotes: {{sum OpportunityLineItems "TotalPrice"}}'
@@ -812,7 +839,7 @@ describe("c-od-template-studio", () => {
         })
       );
       expect(toast.mock.calls[0][0].detail.message).toBe(
-        "Version 2 of Quote is live. It has 2 field warnings, listed under the editor."
+        "Version 2 of Quote is live. It has 2 field warnings, listed in Problems."
       );
     });
 
@@ -859,7 +886,6 @@ describe("c-od-template-studio", () => {
       expect(h.saveState).toBe("idle");
       expect(h.mode).toBe("visual");
       expect(h.previewOpen).toBe(true);
-      expect(h.baseVersion).toBeNull();
     });
 
     it("switches Visual and Code from the header", async () => {
@@ -1708,11 +1734,15 @@ describe("c-od-template-studio", () => {
       const el = await openWithConflict();
       const banner = $(el, ".od-conflict");
       expect(banner).not.toBeNull();
-      expect(banner.textContent).toContain("Bo Other changed this draft at");
-      expect($(el, ".od-save-state").textContent).toContain(
-        "Not saved: changed elsewhere"
+      expect($(el, ".od-conflict-text").textContent.trim()).toBe(
+        "Bo Other saved a newer draft just now. Autosave paused."
       );
+      // The conflict takes the save state's place in the status bar.
+      expect($(el, ".od-save-state")).toBeNull();
       expect($(el, ".od-publish").disabled).toBe(true);
+      expect($(el, ".od-publish").title).toMatch(
+        /Choose a version in the status bar first/
+      );
       // The editor keeps the author's text, and nothing autosaves.
       expect($(el, "c-od-studio-code-editor").value).toBe("<p>Mine</p>");
       jest.useFakeTimers();
@@ -1727,8 +1757,30 @@ describe("c-od-template-studio", () => {
     it("says the draft was published when no draft is left", async () => {
       const el = await openWithConflict(theirs({ id: null }));
       expect($(el, ".od-conflict").textContent).toContain(
-        "Bo Other published this draft at"
+        "Bo Other published a newer version"
       );
+    });
+
+    it("reviews the changes side by side without resolving the conflict", async () => {
+      const el = await openWithConflict();
+      $(el, ".od-review-conflict").click();
+      await drain();
+      const diff = $(el, "c-od-studio-diff");
+      expect(diff).not.toBeNull();
+      expect(diff.title).toBe("Your draft compared with Bo Other's draft");
+      expect(diff.sources[0]).toEqual(
+        expect.objectContaining({
+          label: "HTML",
+          oldText: "<p>Mine</p>",
+          newText: "<p>Theirs</p>"
+        })
+      );
+      expect(diff.sources[1].newText).toBe("p { color: red }");
+      $(el, ".od-back-to-editing").click();
+      await drain();
+      expect($(el, "c-od-studio-diff")).toBeNull();
+      expect($(el, ".od-conflict")).not.toBeNull();
+      expect($(el, "c-od-studio-code-editor").value).toBe("<p>Mine</p>");
     });
 
     it("falls back to the server's message when their version can't be loaded", async () => {
@@ -1806,7 +1858,7 @@ describe("c-od-template-studio", () => {
         expect.objectContaining({ title: "Not published", variant: "error" })
       );
       expect($(el, ".od-conflict").textContent).toContain(
-        "Bo Other changed this draft"
+        "Bo Other saved a newer draft"
       );
     });
 
@@ -2426,10 +2478,12 @@ describe("c-od-template-studio", () => {
 
     it("shows the problem count and page setup in the status bar", async () => {
       const el = await mountOpen();
-      expect($(el, ".od-status-problems").textContent).toContain("No problems");
-      expect($(el, ".od-status-page").textContent).toBe(
+      const bar = $(el, "c-od-studio-status-bar");
+      expect($(el, ".od-problems").textContent).toContain("No problems");
+      expect($(el, ".od-page-setup").textContent.trim()).toBe(
         "A4 portrait, 18 mm margins"
       );
+      expect(bar.versionNumber).toBe(2);
       jest.useFakeTimers();
       validate.mockResolvedValue({
         valid: false,
@@ -2441,12 +2495,87 @@ describe("c-od-template-studio", () => {
       );
       jest.advanceTimersByTime(500);
       await drain();
-      expect($(el, ".od-status-problems").textContent).toContain(
-        "1 error · 2 warnings"
-      );
-      expect($(el, ".od-status-problems lightning-icon").iconName).toBe(
+      expect($(el, ".od-problems").title).toBe("1 error, 2 warnings");
+      expect($(el, ".od-problems lightning-icon").iconName).toBe(
         "utility:error"
       );
+    });
+
+    it("lists the preview's merge error in Problems until a preview works", async () => {
+      const el = await mountOpen();
+      const message = "The merge failed: Line 1, column 4: Unknown helper";
+      $(el, "c-od-studio-preview").dispatchEvent(
+        new CustomEvent("problem", {
+          detail: { error: { message, line: 1, column: 4 } }
+        })
+      );
+      await drain();
+      await openProblems(el);
+      expect($status(el, ".od-problem")[0].textContent).toContain(message);
+      $(el, ".od-problem-go").click();
+      await drain();
+      expect(view(el)).toBe("code");
+      $(el, "c-od-studio-preview").dispatchEvent(
+        new CustomEvent("problem", { detail: { error: null } })
+      );
+      await drain();
+      expect($(el, ".od-problems").textContent).toContain("No problems");
+    });
+
+    it("drops the preview's error from Problems while the preview is not showing", async () => {
+      const el = await mountOpen();
+      const message = "The merge failed: Line 1, column 4: Unknown helper";
+      $(el, "c-od-studio-preview").dispatchEvent(
+        new CustomEvent("problem", {
+          detail: { error: { message, line: 1, column: 4 } }
+        })
+      );
+      await drain();
+      expect($(el, ".od-problems").textContent).toContain("1 problem");
+      // On Details the preview is gone, so it can never report that the error was fixed.
+      await showPanel(el, "details");
+      expect($(el, "c-od-studio-preview")).toBeNull();
+      expect($(el, ".od-problems").textContent).toContain("No problems");
+      $(el, "c-od-studio-right-panel").dispatchEvent(new CustomEvent("hide"));
+      await drain();
+      expect($(el, ".od-problems").textContent).toContain("No problems");
+    });
+
+    it("shows the preview's page count and the caret of the code view", async () => {
+      const el = await mountOpen();
+      const bar = $(el, "c-od-studio-status-bar");
+      $(el, "c-od-studio-preview").dispatchEvent(
+        new CustomEvent("rendered", { detail: { picked: false, pageCount: 3 } })
+      );
+      await drain();
+      expect(bar.pageCount).toBe(3);
+      expect(bar.caret).toBeNull();
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        new CustomEvent("caret", { detail: { line: 2, column: 5 } })
+      );
+      $(el, ".od-css-editor").dispatchEvent(
+        new CustomEvent("caret", { detail: { line: 7, column: 1 } })
+      );
+      $(el, "c-od-studio-header").dispatchEvent(
+        new CustomEvent("mode", { detail: { mode: "code" } })
+      );
+      await drain();
+      expect(bar.caret).toEqual({ line: 2, column: 5 });
+      $(el, ".od-code-views").dispatchEvent(
+        new CustomEvent("select", { detail: { value: "css" } })
+      );
+      await drain();
+      expect(bar.caret).toEqual({ line: 7, column: 1 });
+    });
+
+    it("opens Details from page setup and History from the version", async () => {
+      const el = await mountOpen();
+      $(el, ".od-page-setup").click();
+      await drain();
+      expect($(el, "c-od-studio-right-panel").panel).toBe("details");
+      $(el, ".od-version").click();
+      await drain();
+      expect($(el, "c-od-studio-right-panel").panel).toBe("history");
     });
   });
 });
