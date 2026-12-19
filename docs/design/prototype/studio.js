@@ -7,6 +7,7 @@ const topbar = $("#top"),
 const title = (text, extra = "") =>
   '<div class="row between"><strong>' + text + "</strong>" + extra + "</div>";
 const preview = () => mode === "Preview",
+  testing = () => mode === "Test",
   code = () => mode === "HTML" || mode === "CSS";
 const block = () => parse()[selected],
   pageCount = () => 1 + parse().filter((b) => b.kind === "break").length;
@@ -48,19 +49,29 @@ function topNav() {
     "</span></div>" +
     (readOnly
       ? '<strong class="row">' + icon("lock") + "Read-only</strong>"
-      : s.word
-        ? '<strong class="row">' +
-          icon("file-type-docx") +
-          "Word template</strong>"
-        : '<div class="modes">' +
-          button(
-            "mode:Visual",
-            "pencil",
-            "Visual",
-            mode === "Visual" ? "on" : ""
-          ) +
-          button("mode:HTML", "code", "Code", code() ? "on" : "") +
-          "</div>") +
+      : '<div class="modes">' +
+        (s.word
+          ? button(
+              "mode:Visual",
+              "file-type-docx",
+              "Tags",
+              mode === "Visual" ? "on" : ""
+            )
+          : button(
+              "mode:Visual",
+              "pencil",
+              "Visual",
+              mode === "Visual" ? "on" : ""
+            ) + button("mode:HTML", "code", "Code", code() ? "on" : "")) +
+        button(
+          "mode:Test",
+          "checkup-list",
+          "Test",
+          testing() ? "on" : "",
+          "Test template",
+          'aria-pressed="' + testing() + '"'
+        ) +
+        "</div>") +
     '<div class="row actions">' +
     (key === 0
       ? button(
@@ -103,6 +114,7 @@ function topNav() {
     "</div>";
 }
 function toolbar() {
+  if (testing()) return studioTests.toolbar();
   let controls;
   if (preview())
     controls =
@@ -391,6 +403,16 @@ function drawBlock(b) {
     "</div></div>"
   );
 }
+function sheet(content, number, count) {
+  const sizes = {
+    A4: [760, 1075],
+    Letter: [760, 984],
+    Legal: [760, 1252],
+    A3: [850, 1202]
+  }[s.size];
+  if (s.orientation === "Landscape") sizes.reverse();
+  return `<div class="sheet" style="--w:${sizes[0]}px;--h:${sizes[1]}px;--pad:${s.margin * 3.6}px"><div class="paper">${content}<div class="paperFooter"><span>Crestline &nbsp; / &nbsp; ${esc(s.name)}</span><span>${number} &nbsp; / &nbsp; ${count}</span></div></div></div>`;
+}
 function canvas() {
   $("#custom").textContent = safeCSS();
   let scroll = desk.scrollTop;
@@ -410,14 +432,7 @@ function canvas() {
     lineNumbers();
     return;
   }
-  let blocks = parse(),
-    sizes = {
-      A4: [760, 1075],
-      Letter: [760, 984],
-      Legal: [760, 1252],
-      A3: [850, 1202]
-    }[s.size];
-  if (s.orientation === "Landscape") sizes.reverse();
+  let blocks = parse();
   desk.innerHTML = Array.from(
     { length: pageCount() },
     (_, i) =>
@@ -442,31 +457,23 @@ function canvas() {
               "",
               "Page settings"
             )) +
-      '</div><div class="sheet" style="--w:' +
-      sizes[0] +
-      "px;--h:" +
-      sizes[1] +
-      "px;--pad:" +
-      s.margin * 3.6 +
-      'px"><div class="paper">' +
-      blocks
-        .filter(
-          (b) => b.page === i + 1 || ["header", "footer"].includes(b.kind)
-        )
-        .sort(
-          (a, b) =>
-            (({ header: -1, footer: 1 })[a.kind] || 0) -
-            ({ header: -1, footer: 1 }[b.kind] || 0)
-        )
-        .map(drawBlock)
-        .join("") +
-      '<div class="paperFooter"><span>Crestline &nbsp; / &nbsp; ' +
-      esc(s.name) +
-      "</span><span>" +
-      (i + 1) +
-      " &nbsp; / &nbsp; " +
-      pageCount() +
-      "</span></div></div></div></div>"
+      "</div>" +
+      sheet(
+        blocks
+          .filter(
+            (b) => b.page === i + 1 || ["header", "footer"].includes(b.kind)
+          )
+          .sort(
+            (a, b) =>
+              (({ header: -1, footer: 1 })[a.kind] || 0) -
+              ({ header: -1, footer: 1 }[b.kind] || 0)
+          )
+          .map(drawBlock)
+          .join(""),
+        i + 1,
+        pageCount()
+      ) +
+      "</div>"
   ).join("");
   $$(".page").forEach((p, i) => {
     for (let [cl, v] of [
@@ -891,11 +898,13 @@ function status() {
     icon("cloud-check", 16) +
     esc(saved) +
     '</span><span class="grow"></span>' +
-    button(
-      "page:" + activePage,
-      "",
-      "Page " + activePage + " of " + pageCount()
-    ) +
+    (testing()
+      ? studioTests.pageStatus()
+      : button(
+          "page:" + activePage,
+          "",
+          "Page " + activePage + " of " + pageCount()
+        )) +
     sep +
     button("history", "history", "Version " + doc.n) +
     sep +
@@ -935,6 +944,12 @@ function status() {
 }
 function render() {
   topNav();
+  $("#work").classList.toggle("testing", testing());
+  left.setAttribute(
+    "aria-label",
+    testing() ? "Test records and results" : "Template resources"
+  );
+  if (testing()) return studioTests.render();
   toolbar();
   canvas();
   resources();
