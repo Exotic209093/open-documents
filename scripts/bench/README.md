@@ -150,6 +150,28 @@ sf apex run --file scripts/bench/bench-batch-consolidated-result.apex --target-o
 
 `OD_JOB` has the batch job's wall time; each `OD_CONSOLIDATED` line has a file's format, record count, size in bytes, build time and the time from job start to the file being saved. Leave debug logging off for timings: a trace flag makes the `finish` step several times slower.
 
+## Bulk throughput (documents a minute)
+
+`bench-throughput.mjs` measures metric 3. It needs the sample templates (Open Documents home, or `ODSampleInstaller.installSamples()`) and the 1,000 benchmark Contacts (`sf apex run --file scripts/bench/bench-batch-seed.apex --target-org od-bench`). It renders the "Contact Letter" sample with the default renderer (native unless a hosted renderer is set up).
+
+```sh
+node scripts/bench/bench-throughput.mjs --org od-bench --records 1000 --mode batch --jobs 1 --scope 20 --runs 3 --cleanup > batch-1.json
+node scripts/bench/bench-throughput.mjs --org od-bench --mode queueable --jobs 5,10,20,40 --runs 3 --cleanup > queueable.json
+```
+
+For each job count and run it starts the work with anonymous Apex, splitting the records into equal slices:
+
+- `--mode batch` starts one `ODBatchGenerate` job per slice with `--scope` records per transaction (clamped to 1–20, as in the product).
+- `--mode queueable` enqueues one `ODGenerationJob` per slice (at most 50 from one transaction), because the product does not fan out across Queueables by itself yet. `--scope` is not used.
+
+It then polls (`--poll-s`, default 5) until no `ODBatchGenerate` or `ODGenerationJob` job created since the start is pending and no `Document_Generation__c` row of the template is Queued or Running, or `--timeout-s` (default 1,800) passes. The JSON on stdout has, per job count, every run's `documents` (Succeeded rows), `failures` (records without one), `wallSeconds` (the first started job's `CreatedDate` to the last row's `LastModifiedDate`) `documentsPerMinute` and `jobFailures` (why a started job failed, for example a governor limit before any row was saved), and a `summary` with the median, min and max. Progress goes to stderr. `--cleanup` deletes each run's rows and Files after measuring it and empties them from the recycle bin, so runs do not fill the org's file storage. Other options: `--records` (default 1,000), `--template` (default `Contact Letter`).
+
+Read the numbers with care:
+
+- `CreatedDate` and `LastModifiedDate` have 1 s resolution, so a 20 s run carries about 5% error.
+- The result depends on how much asynchronous capacity the org has free. Salesforce runs at most 5 batch jobs at once and does not publish how many Queueables run in parallel; other jobs in the org, and other orgs on the same instance, change the result. Run each case three times and report the spread.
+- Rows from other generations of the same template started during a run are counted with it, so do not generate with that template while the benchmark runs.
+
 ## Measuring the other benchmarks
 
-`docs/benchmarks.md` lists the exact method for each metric, including the ones these scripts do not cover (time to first document, bulk throughput, engine download size).
+`docs/benchmarks.md` lists the exact method for each metric, including the ones these scripts do not cover (time to first document, engine download size).

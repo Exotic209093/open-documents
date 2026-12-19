@@ -29,7 +29,7 @@ Installation takes about a minute. The package is about 5.5 MB of metadata (most
 
 - Three custom objects (`Document_Template__c`, `Document_Template_Version__c`, `Document_Generation__c`), plus packs (`Document_Pack__c`, `Document_Pack_Item__c`) where your version includes them, and a custom metadata type (`Document_Settings__mdt`).
 - Apex classes starting with `OD`, Lightning web components starting with `od`, static resources starting with `od`, Visualforce pages starting with `OD` (`ODUploadBridge` and the `ODListViewGenerate<Object>` pages behind the list button) and one Visualforce component (`ODListViewRedirect`).
-- A Lightning app, **Open Documents**, with tabs for Home, Template Studio, Document Templates and Document Generations.
+- A Lightning app, **Open Documents**, with four tabs: **Home**, **Template Studio**, **Document Generations** (the generation log) and **Document Packs**. Templates are created and edited in Template Studio. The **Document Templates** tab is still installed but not in the app's navigation bar; users can add it, or tabs such as Accounts and Opportunities, with the pencil icon at the end of the navigation bar.
 - Record pages, a **Generate Document** quick action and a **Generate Documents** list button for Account, Contact, Opportunity and Case.
 - Two permission sets.
 
@@ -72,7 +72,7 @@ Template Studio is not filtered: authors still see and edit restricted templates
 
 Open the **Open Documents** app and look at the **Home** page. The **Set up Open Documents** card at the top is the only setup checklist, and it covers the one-time settings, so you do not need to edit metadata by hand. Below it, **Usage** shows numbers for the last 30 days (documents, average, median, p95 time).
 
-The card's header shows whether the render engine loaded in this browser and how many **Required steps** are left. Once they are done it folds to one line, **Setup complete**, with a **Review** button that opens the steps again. The required steps are:
+The card's header shows whether the render engine loaded in this browser and how many **Required steps** are left, for example **2 steps to do, 1 to check by hand** (the Generate action can't be detected, so it is never counted as done). Once they are done it folds to one line, **Setup complete, 1 to check by hand**, with a **Review** button that opens the steps again. The required steps are:
 
 - **Permissions.** Search users and assign **Open Documents Admin** or **Open Documents User**. You need the Manage Users or Assign Permission Sets permission to do this.
 - **Templates.** Install the sample templates, or create your own in Template Studio.
@@ -89,7 +89,7 @@ The **Settings** group is optional. Each shows **Default** or **Customised**, an
 
 Settings are saved to the `Document_Settings.Default` custom metadata record through a metadata deployment, so they take a few seconds to apply. The page shows when the save succeeded or failed.
 
-**Install sample templates.** Press the button in the setup card's **Templates** step to create five ready-made templates (Opportunity Quote, Opportunity Proposal, Account Statement, Contact Letter, Case Summary) and publish them. Running it again creates only the ones that are missing. Delete or edit them freely.
+**Install sample templates.** Press the button in the setup card's **Templates** step to create seven ready-made templates (Opportunity Quote, Opportunity Proposal, Order Confirmation, Opportunity Invoice, Account Statement, Contact Letter, Case Summary) and publish them. Running it again creates only the ones that are missing. Delete or edit them freely.
 
 ## Add the Generate Document action to your layouts
 
@@ -130,7 +130,7 @@ The **Generate Document** component can also sit on the page. It shows the templ
 2. Drag **Generate Document** into a region. Optionally add **Generation History**, which lists the documents already generated for this record.
 3. Save and **Activate**.
 
-The app ships record pages for Account, Contact, Opportunity and Case (`OD_*_Record_Page`). They apply inside the Open Documents app only.
+The app ships record pages for Account, Contact, Opportunity and Case (`OD_*_Record_Page`). They apply inside the Open Documents app only, including to records opened from search or a lookup; the app's navigation bar does not need those objects' tabs.
 
 ### The screen flow component
 
@@ -449,7 +449,7 @@ Checked on 14 December 2026 in a scratch org with probabilistic encryption on Ac
 
 ### "The document engine could not load"
 
-The Home page check **Render engine loads** shows the load time, or the error. The engine is a WebAssembly file in the `odDocify` static resource, about 4 MB.
+On the Home page, the header of the **Set up Open Documents** card shows how long the render engine took to load. If it fails to load, the card adds a required **Render engine** step that shows the error with the reason. Users with only Open Documents User, who see no setup steps, see the error in the card too.
 
 - **Hard refresh** the page. A half-loaded static resource can be cached.
 - Check that **Lightning Web Security** is on (Setup, Session Settings).

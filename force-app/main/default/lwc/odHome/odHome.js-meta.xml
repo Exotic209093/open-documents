@@ -4,7 +4,7 @@
     <isExposed>true</isExposed>
     <masterLabel>Open Documents Home</masterLabel>
     <description
-  >Getting started checklist, engine health check and usage metrics for Open Documents.</description>
+  >Setup card (with the render engine status) and usage metrics for Open Documents.</description>
     <targets>
         <target>lightning__AppPage</target>
         <target>lightning__HomePage</target>
