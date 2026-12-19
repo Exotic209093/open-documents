@@ -290,6 +290,12 @@ To change the template's own text by language, test `$Language` (always lower ca
 
 `{{!-- This note is removed from the document --}}`
 
+### Content blocks **(next release)**
+
+`{{> Standard_Terms}}` puts the published content of the content block named `Standard Terms` (or `Standard_Terms`) here. Write standard terms, a header or a footer once as a block, and every template that includes it uses the block's latest published version, so publishing a change to the block changes them all. The block's tags use the record of the template that includes it: inside `{{#each Contacts}}` they read the contact.
+
+A block is a template with Template Type `Block` and no root object. For now, create it and its versions as records; Template Studio support is coming. A block that doesn't exist, two blocks with the same name, or a block that includes itself are errors when you check or publish the template.
+
 ### Images
 
 See the Images section below: `{{image …}}`.
