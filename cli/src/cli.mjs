@@ -196,6 +196,11 @@ async function preview(values, deps, secrets, { args: [source] }) {
     result.file = values.out ?? "preview.html";
     await writeFile(path.resolve(cwd, result.file), redact(out, secrets), {
       flag: "wx"
+    }).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+      throw new OdError(
+        `${result.file} already exists. Choose another file with --out.`
+      );
     });
     stdout = "Saved: " + result.file + "\n";
   } else result.out = out;

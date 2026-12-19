@@ -225,7 +225,12 @@ test("preview by name uses the published template and saves HTML without clobber
       "POST",
       { templateId: "template", recordId, as: "html" }
     ]);
-    assert.equal((await preview()).code, 1);
+    const again = await preview();
+    assert.equal(again.code, 1);
+    assert.equal(
+      again.stderr,
+      "Error: result.html already exists. Choose another file with --out.\n"
+    );
     assert.equal(
       await readFile(path.join(cwd, "result.html"), "utf8"),
       html.out
