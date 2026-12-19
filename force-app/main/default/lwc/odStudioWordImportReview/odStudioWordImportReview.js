@@ -171,6 +171,16 @@ export async function storeImages(html, images, upload) {
 }
 
 /**
+ * "a" or "an" for an English word: "an Opportunity", "an Order", "a Contact".
+ * A "u" sounding like "you" ("User", "Unit") takes "a"; "Upsell" takes "an".
+ * @param {string} word
+ * @returns {string}
+ */
+export function indefiniteArticle(word) {
+  return /^(?:[aeio]|u(?![a-z][aeiou]))/i.test(String(word || "")) ? "an" : "a";
+}
+
+/**
  * Best Salesforce field for a path the importer guessed, or null.
  * Matches the path, API name or label, ignoring case, spaces and underscores,
  * drops a leading root object name ("Contact.FirstName" on Contact), and maps
@@ -477,8 +487,9 @@ export default class OdStudioWordImportReview extends LightningModal {
 
   get unmatchedNote() {
     const n = this.unmatchedCount;
+    const object = this.rootObject || "record";
     return n
-      ? `${n} field${n === 1 ? " doesn't" : "s don't"} match a ${this.rootObject || "record"} field. They are kept as typed and render blank, with a warning, until you map them.`
+      ? `${n} field${n === 1 ? " doesn't" : "s don't"} match ${indefiniteArticle(object)} ${object} field. They are kept as typed and render blank, with a warning, until you map them.`
       : "";
   }
 

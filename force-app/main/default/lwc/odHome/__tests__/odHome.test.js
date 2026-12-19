@@ -165,7 +165,7 @@ describe("c-od-home", () => {
     await flush();
 
     expect(inWizard(el, ".od-setup-progress").textContent).toBe(
-      "Setup complete"
+      "Setup complete, 1 to check by hand"
     );
     expect(inWizard(el, ".od-engine-status").textContent).toContain("412 ms");
     expect(inWizard(el, "lightning-button.od-setup-review")).not.toBeNull();
