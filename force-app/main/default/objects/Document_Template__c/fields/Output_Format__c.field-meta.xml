@@ -2,9 +2,9 @@
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>Output_Format__c</fullName>
     <description
-  >File format to generate. Word (DOCX) needs the in-browser or hosted renderer; the native renderer always produces PDF.</description>
+  >File format to generate. Word (DOCX) needs the in-browser or hosted renderer; the native renderer always produces PDF. Email only sends the merged template as the body of an email, with no file.</description>
     <inlineHelpText
-  >File format to generate. Word (DOCX) needs the in-browser or hosted renderer; the native renderer always produces PDF.</inlineHelpText>
+  >File format to generate. Word (DOCX) needs the in-browser or hosted renderer; the native renderer always produces PDF. Email only sends the merged template as the body of an email, with no file.</inlineHelpText>
     <label>Output Format</label>
     <required>false</required>
     <type>Picklist</type>
@@ -21,6 +21,11 @@
                 <fullName>DOCX</fullName>
                 <default>false</default>
                 <label>Word (DOCX)</label>
+            </value>
+            <value>
+                <fullName>EMAIL</fullName>
+                <default>false</default>
+                <label>Email only (no file)</label>
             </value>
         </valueSetDefinition>
     </valueSet>

@@ -9,6 +9,8 @@ public with sharing class ODMergeService {
   public static final String DEFAULT_FILE_NAME_PATTERN = '{{Name}}';
   public static final String FORMAT_PDF = 'PDF';
   public static final String FORMAT_DOCX = 'DOCX';
+  /** Email-only output: the merged template is sent as the email body and no File is made. */
+  public static final String FORMAT_EMAIL = 'EMAIL';
   /** Document_Template__c.Template_Type__c values. */
   public static final String TEMPLATE_TYPE_HTML = 'HTML';
   public static final String TEMPLATE_TYPE_WORD = 'Word';
@@ -992,6 +994,13 @@ public with sharing class ODMergeService {
   /** PDF or DOCX; blank and unknown values are PDF. */
   public static String normaliseFormat(String format) {
     return FORMAT_DOCX.equalsIgnoreCase(format) ? FORMAT_DOCX : FORMAT_PDF;
+  }
+
+  /** PDF, DOCX or EMAIL (email-only output); blank and unknown values are PDF. */
+  public static String outputFormatValue(String format) {
+    return format != null && FORMAT_EMAIL.equalsIgnoreCase(format.trim())
+      ? FORMAT_EMAIL
+      : normaliseFormat(format == null ? null : format.trim());
   }
 
   /** HTML or Word; blank and unknown values are HTML (templates created before the field existed). */

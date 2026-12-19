@@ -1,6 +1,7 @@
 import { LightningElement, api } from "lwc";
 import getEmailDefaults from "@salesforce/apex/ODGenerateController.getEmailDefaults";
 import emailDocument from "@salesforce/apex/ODGenerateController.emailDocument";
+import sendEmailOnly from "@salesforce/apex/ODGenerateController.sendEmailOnly";
 import { isValidEmail, reduceError, splitAddresses } from "c/odUtils";
 
 export const MAX_RECIPIENTS = 25;
@@ -8,10 +9,14 @@ export const MAX_RECIPIENTS = 25;
 /**
  * Compact composer that e-mails a generated document (docs/contracts.md, "Email delivery").
  * Loads suggested recipients, subject and body from getEmailDefaults(generationId).
- * Fires `sent` with { to, cc } after emailDocument succeeds, and `cancel` when closed.
+ * Fires `sent` with { to, cc, subject } after emailDocument succeeds, and `cancel` when closed.
+ * With `email-only` (an EMAIL-format template) the merged template is the message: the body
+ * field is hidden and Send calls sendEmailOnly, which merges, sends and logs the generation.
  */
 export default class OdEmailComposer extends LightningElement {
   @api fileName;
+  /** The merged template is the message: no body field, no attachment (sendEmailOnly). */
+  @api emailOnly = false;
 
   to = [];
   cc = [];
@@ -195,17 +200,32 @@ export default class OdEmailComposer extends LightningElement {
     const toAddresses = this.to.map((r) => r.address);
     const ccAddresses = this.cc.map((r) => r.address);
     try {
-      await emailDocument({
-        generationId: this._generationId,
-        toAddresses,
-        ccAddresses,
-        subject: this.subject,
-        body: this.body
-      });
+      let message = null;
+      if (this.emailOnly) {
+        message = await sendEmailOnly({
+          generationId: this._generationId,
+          toAddresses,
+          ccAddresses,
+          subject: this.subject
+        });
+      } else {
+        await emailDocument({
+          generationId: this._generationId,
+          toAddresses,
+          ccAddresses,
+          subject: this.subject,
+          body: this.body
+        });
+      }
       this.sent = true;
       this.dispatchEvent(
         new CustomEvent("sent", {
-          detail: { to: toAddresses, cc: ccAddresses }
+          detail: {
+            to: toAddresses,
+            cc: ccAddresses,
+            subject: this.subject,
+            message
+          }
         })
       );
     } catch (error) {
@@ -313,6 +333,10 @@ export default class OdEmailComposer extends LightningElement {
   }
 
   get attachmentLabel() {
-    return this.fileName ? `Attached: ${this.fileName}` : "";
+    return this.fileName && !this.emailOnly ? `Attached: ${this.fileName}` : "";
+  }
+
+  get showBody() {
+    return !this.emailOnly;
   }
 }

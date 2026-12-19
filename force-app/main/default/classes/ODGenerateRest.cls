@@ -6,8 +6,9 @@
  *       "emailTo" (an array, or one string of addresses separated by commas or semicolons),
  *       "emailSubject" and "emailBody" email the file; optional "locale" ("de_DE") formats dates,
  *       numbers and currency; optional "language" ("de") sets {{$Language}}; optional "watermark"
- *       ("DRAFT", at most 50 characters) is drawn diagonally on every page; optional "format" ("PDF" or
- *       "DOCX"; blank: the template's output format). A Word template makes DOCX with no renderer;
+ *       ("DRAFT", at most 50 characters) is drawn diagonally on every page; optional "format" ("PDF",
+ *       "DOCX" or "EMAIL"; blank: the template's output format). EMAIL sends the merged template as
+ *       the email body with no file and needs "emailTo". A Word template makes DOCX with no renderer;
  *       PDF from a Word template fails with errorCode PDF_NEEDS_RENDERER (422).
  * Response: the generation result as JSON. 200 Succeeded, 202 Queued (read it later with
  * GET /opendocs/v1/generations/{generationId}), 400 for bad input (the message names the field),
@@ -111,7 +112,7 @@ global with sharing class ODGenerateRest {
     );
   }
 
-  /** "PDF" or "DOCX" in any case, as the constant; null when missing or blank. */
+  /** "PDF", "DOCX" or "EMAIL" in any case, as the constant; null when missing or blank. */
   private static String formatField(Map<String, Object> body, String key) {
     String v = ODRest.textField(body, key);
     if (String.isBlank(v)) {
@@ -120,14 +121,17 @@ global with sharing class ODGenerateRest {
     for (
       String allowed : new List<String>{
         ODMergeService.FORMAT_PDF,
-        ODMergeService.FORMAT_DOCX
+        ODMergeService.FORMAT_DOCX,
+        ODMergeService.FORMAT_EMAIL
       }
     ) {
       if (allowed.equalsIgnoreCase(v.trim())) {
         return allowed;
       }
     }
-    throw new ODRest.FieldException('"' + key + '" must be "PDF" or "DOCX".');
+    throw new ODRest.FieldException(
+      '"' + key + '" must be "PDF", "DOCX" or "EMAIL".'
+    );
   }
 
   /** An array of strings, or one string of addresses separated by commas or semicolons. */

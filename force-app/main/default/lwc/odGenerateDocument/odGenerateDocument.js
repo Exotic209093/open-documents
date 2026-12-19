@@ -170,6 +170,8 @@ export default class OdGenerateDocument extends NavigationMixin(
   /** Per-part render timings while a pack is generated: { index, label, status, ms, pageCount }. */
   parts = [];
   emailOpen = false;
+  /** Email-only template: the composer that sends the merged template is open. */
+  emailOnlyOpen = false;
   emailSent = false;
   /** Who the last e-mail went to, for the marker on the file row. */
   emailedTo = [];
@@ -710,6 +712,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.renderNotes = [];
     this.parts = [];
     this.emailOpen = false;
+    this.emailOnlyOpen = false;
     this.emailSent = false;
     this.emailedTo = [];
     this.pendingFocus = null;
@@ -836,6 +839,14 @@ export default class OdGenerateDocument extends NavigationMixin(
     const prepared = this.prepared;
     if (prepared.word) {
       await this.generateWordFile(clickedAt);
+      return;
+    }
+    if (this.isEmailOnly) {
+      // The email is the output: write it, and the server merges and sends it (sendEmailOnly).
+      this.emailOnlyOpen = true;
+      this.pendingFocus = "composer";
+      // Clicked with no earlier intent: the preview is the message, so show it beside the composer.
+      this.handleIntent();
       return;
     }
     const merge = prepared.merge || {};
@@ -1290,15 +1301,61 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.pendingFocus = "email";
   }
 
+  handleEmailOnlyCancel() {
+    // The generation stays Prepared, so Write email opens the composer again.
+    this.emailOnlyOpen = false;
+    this.pendingFocus = "generate";
+  }
+
+  /** The email-only template was merged and sent on the server: the email is the result. */
+  handleEmailOnlySent(event) {
+    const detail = (event && event.detail) || {};
+    const generationId = this.prepared && this.prepared.generationId;
+    this.emailOnlyOpen = false;
+    this._completed = true;
+    rememberLastTemplate(this.objectApiName, this.selectedTemplateId);
+    this.emailSent = true;
+    this.emailedTo = [...(detail.to || []), ...(detail.cc || [])];
+    this.result = {
+      fileName: detail.subject || "Email",
+      format: "EMAIL",
+      generationId: generationId || null
+    };
+    this.odState = "done";
+    this.pendingFocus = "again";
+    this.dispatchEvent(new RefreshEvent());
+    this.dispatchEvent(
+      new CustomEvent("generated", {
+        detail: {
+          generationId: generationId || null,
+          contentDocumentId: null,
+          contentVersionId: null,
+          renderer: null,
+          format: "EMAIL"
+        }
+      })
+    );
+    this.refreshRecent();
+    this.dispatchEvent(
+      new ShowToastEvent({
+        title: "Email sent",
+        message: this.emailSentLabel,
+        variant: "success"
+      })
+    );
+  }
+
   /** Moves focus to the composer or the Email button once it has rendered (renderedCallback). */
   focusPending() {
     if (!this.pendingFocus) {
       return;
     }
     const selector =
-      this.pendingFocus === "composer"
-        ? "c-od-email-composer"
-        : "lightning-button.od-email";
+      {
+        composer: "c-od-email-composer",
+        generate: "lightning-button.od-generate",
+        again: "lightning-button.od-again"
+      }[this.pendingFocus] || "lightning-button.od-email";
     const target = this.template.querySelector(selector);
     if (target) {
       this.pendingFocus = null;
@@ -1426,10 +1483,30 @@ export default class OdGenerateDocument extends NavigationMixin(
     return !!this.selectedTemplateId && this.isPack(this.selectedTemplateId);
   }
 
+  /**
+   * An email-only template (Output_Format__c EMAIL): the merged template is the email body and no
+   * file is made. A preset PDF or DOCX format (defaultFormat) makes a file from it instead.
+   */
+  get isEmailOnly() {
+    const t = this.selectedTemplate;
+    return (
+      !!t &&
+      !this.isPackSelected &&
+      !this.isWordTemplate(this.selectedTemplateId) &&
+      !this.defaultFormat &&
+      String(t.outputFormat || "").toUpperCase() === "EMAIL"
+    );
+  }
+
+  get preparedGenerationId() {
+    return this.prepared ? this.prepared.generationId : null;
+  }
+
   get showFormatPicker() {
     return (
       !!this.selectedTemplateId &&
       !this.isPackSelected &&
+      !this.isEmailOnly &&
       !this.isWordTemplate(this.selectedTemplateId) &&
       !this.defaultFormat &&
       !this.prepareError &&
@@ -1446,6 +1523,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     return (
       !!this.selectedTemplateId &&
       !this.isWordTemplate(this.selectedTemplateId) &&
+      !this.isEmailOnly &&
       !this.prepareError &&
       !this.result
     );
@@ -1456,6 +1534,9 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   get formatAttr() {
+    if (this.isEmailOnly) {
+      return "EMAIL";
+    }
     return this.isPackSelected ? "PDF" : this.format;
   }
 
@@ -1581,6 +1662,13 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (this.odState === "error" || this.generateError) {
       return { label: "Failed", icon: "utility:error", variant: "error" };
     }
+    if (this.odState === "done" && this.isEmailResult) {
+      return {
+        label: "Email sent",
+        icon: "utility:success",
+        variant: "success"
+      };
+    }
     if (this.odState === "done") {
       return {
         label: "Saved to Files",
@@ -1635,15 +1723,23 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (this.isPackSelected) {
       return "Generate pack";
     }
+    if (this.isEmailOnly) {
+      return "Write email";
+    }
     return this.format === "DOCX" ? "Generate Word file" : "Generate PDF";
   }
 
+  get generateIcon() {
+    return this.isEmailOnly ? "utility:email" : "utility:download";
+  }
+
   get showGenerateButton() {
-    return !this.result && !this.generateError;
+    return !this.result && !this.generateError && !this.emailOnlyOpen;
   }
 
   get showTimeline() {
-    return !!this.selectedTemplateId && !this.prepareError;
+    // Email-only templates render nothing, so the render and save steps don't apply.
+    return !!this.selectedTemplateId && !this.prepareError && !this.isEmailOnly;
   }
 
   get timeline() {
@@ -1739,9 +1835,17 @@ export default class OdGenerateDocument extends NavigationMixin(
     return !!this.result;
   }
 
+  /** The result is a sent email (email-only template), not a file. */
+  get isEmailResult() {
+    return !!this.result && this.result.format === "EMAIL";
+  }
+
   get resultMeta() {
     if (!this.result) {
       return "";
+    }
+    if (this.isEmailResult) {
+      return "Email only · no file saved";
     }
     const parts = [];
     if (this.result.sizeBytes) {
@@ -1780,12 +1884,18 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   get resultIcon() {
+    if (this.isEmailResult) {
+      return "standard:email";
+    }
     return this.result && this.result.format === "DOCX"
       ? "doctype:word"
       : "doctype:pdf";
   }
 
   get resultIconAlt() {
+    if (this.isEmailResult) {
+      return "Email";
+    }
     return this.result && this.result.format === "DOCX" ? "Word file" : "PDF";
   }
 
@@ -1814,7 +1924,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (this.emailSent) {
       return "sent";
     }
-    return this.emailOpen ? "open" : null;
+    return this.emailOpen || this.emailOnlyOpen ? "open" : null;
   }
 
   get fallbackMessage() {

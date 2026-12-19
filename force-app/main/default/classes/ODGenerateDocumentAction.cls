@@ -85,7 +85,7 @@ public with sharing class ODGenerateDocumentAction {
 
     @InvocableVariable(
       label='Format'
-      description='Optional output format: "PDF" or "DOCX" (a Word file). Leave blank to use the template\'s output format. A Word template makes DOCX with no renderer; a PDF from a Word template needs the hosted renderer and otherwise fails with Error Code PDF_NEEDS_RENDERER. An HTML template makes DOCX only with the hosted renderer, otherwise a PDF with a warning. Find a template\'s type and format with Find Document Templates.'
+      description='Optional output format: "PDF", "DOCX" (a Word file) or "EMAIL" (the merged template is sent as the email body with no file; Email To is required). Leave blank to use the template\'s output format. A Word template makes DOCX with no renderer; a PDF from a Word template needs the hosted renderer and otherwise fails with Error Code PDF_NEEDS_RENDERER. An HTML template makes DOCX only with the hosted renderer, otherwise a PDF with a warning. Find a template\'s type and format with Find Document Templates.'
     )
     public String format;
   }
@@ -105,7 +105,7 @@ public with sharing class ODGenerateDocumentAction {
 
     @InvocableVariable(
       label='Error Code'
-      description='Why generation failed, as a fixed code, blank unless Status is "Failed". Fix the request: INVALID_REQUEST, INVALID_LOCALE, TEMPLATE_NOT_FOUND, WRONG_OBJECT, RECORD_NOT_FOUND, PDF_NEEDS_RENDERER (a PDF was asked for from a Word template: ask for DOCX). Fix the setup or access: TEMPLATE_NO_ACCESS, TEMPLATE_INACTIVE, NO_PUBLISHED_VERSION, HOSTED_NOT_CONFIGURED, MERGE_FAILED (the template has errors). Try again later: RENDER_FAILED, SAVE_FAILED, QUEUE_FAILED.'
+      description='Why generation failed, as a fixed code, blank unless Status is "Failed". Fix the request: INVALID_REQUEST, INVALID_LOCALE, TEMPLATE_NOT_FOUND, WRONG_OBJECT, RECORD_NOT_FOUND, PDF_NEEDS_RENDERER (a PDF was asked for from a Word template: ask for DOCX). Fix the setup or access: TEMPLATE_NO_ACCESS, TEMPLATE_INACTIVE, NO_PUBLISHED_VERSION, HOSTED_NOT_CONFIGURED, MERGE_FAILED (the template has errors). Try again later: RENDER_FAILED, SAVE_FAILED, QUEUE_FAILED, EMAIL_FAILED (the email of an email-only template was not sent; Message says why).'
     )
     public String errorCode;
 

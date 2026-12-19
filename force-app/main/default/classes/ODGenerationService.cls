@@ -53,9 +53,15 @@ public with sharing class ODGenerationService {
   public static final String ERR_QUEUE_FAILED = 'QUEUE_FAILED';
   /** A PDF was asked for from a Word template, and no Docify conversion is available here. */
   public static final String ERR_PDF_NEEDS_RENDERER = 'PDF_NEEDS_RENDERER';
+  /** Email-only output: the email could not be sent, so nothing was delivered. */
+  public static final String ERR_EMAIL_FAILED = 'EMAIL_FAILED';
+  public static final String EMAIL_ONLY_NEEDS_RECIPIENT = 'Email-only templates need at least one recipient in emailTo.';
+  public static final String FILES_IMAGES_WARNING = 'This email shows images from Salesforce Files, which mail clients outside Salesforce can\'t load. Use images from a public URL instead.';
 
   @TestVisible
   private static ODRenderer rendererOverride;
+  /** True while generateInteractive runs: the user sends the email, not automation. */
+  private static Boolean interactive = false;
   @TestVisible
   private static Decimal cpuBudgetRatio = 0.7;
   @TestVisible
@@ -101,7 +107,10 @@ public with sharing class ODGenerationService {
     public String language;
     /** Optional text drawn diagonally on every page, for example DRAFT. Blank = none. */
     public String watermark;
-    /** Optional output format: PDF or DOCX (any case). Blank = the template's Output_Format__c. */
+    /**
+     * Optional output format: PDF, DOCX or EMAIL (any case). Blank = the template's Output_Format__c.
+     * EMAIL sends the merged template as the email body (emailTo required) and saves no File.
+     */
     public String format;
   }
 
@@ -173,6 +182,8 @@ public with sharing class ODGenerationService {
     WordGroup wordGroup;
     /** Warnings of a Word item (HTML items keep theirs on `merged`). */
     List<String> warnings = new List<String>();
+    /** Email-only output: the merged HTML is the email body; nothing is rendered or saved. */
+    Boolean emailOnly = false;
   }
 
   /** One Word template version compiled once, with the records of every item that uses it. */
@@ -184,6 +195,19 @@ public with sharing class ODGenerationService {
 
   public static Result generate(Request req) {
     return generateAll(new List<Request>{ req })[0];
+  }
+
+  /**
+   * generate() for a person at the Generate card: the email is the user's own, so the
+   * Email_From_Automation__c switch does not apply (as for ODGenerateController.emailDocument).
+   */
+  public static Result generateInteractive(Request req) {
+    interactive = true;
+    try {
+      return generate(req);
+    } finally {
+      interactive = false;
+    }
   }
 
   public static List<Result> generateAll(List<Request> reqs) {
@@ -431,9 +455,34 @@ public with sharing class ODGenerationService {
         it.error == null &&
         String.isNotBlank(r.format) &&
         !ODMergeService.FORMAT_PDF.equalsIgnoreCase(r.format.trim()) &&
-        !ODMergeService.FORMAT_DOCX.equalsIgnoreCase(r.format.trim())
+        !ODMergeService.FORMAT_DOCX.equalsIgnoreCase(r.format.trim()) &&
+        !ODMergeService.FORMAT_EMAIL.equalsIgnoreCase(r.format.trim())
       ) {
-        fail(it, ERR_INVALID_REQUEST, 'The format must be PDF or DOCX.');
+        fail(
+          it,
+          ERR_INVALID_REQUEST,
+          'The format must be PDF, DOCX or EMAIL (PDF or DOCX for a file).'
+        );
+      }
+      // Pack parts are always files; email-only applies to single templates.
+      if (it.error == null && r.packId == null) {
+        it.emailOnly =
+          ODMergeService.outputFormatValue(
+            String.isNotBlank(r.format) ? r.format : it.tpl.Output_Format__c
+          ) == ODMergeService.FORMAT_EMAIL;
+      }
+      if (it.emailOnly && !wantsEmail(r)) {
+        fail(it, ERR_INVALID_REQUEST, EMAIL_ONLY_NEEDS_RECIPIENT);
+      } else if (
+        it.emailOnly &&
+        ODMergeService.normaliseTemplateType(it.tpl.Template_Type__c) ==
+        ODMergeService.TEMPLATE_TYPE_WORD
+      ) {
+        fail(
+          it,
+          ERR_INVALID_REQUEST,
+          'Word templates make files; they can\'t be sent as email-only. Ask for PDF or DOCX.'
+        );
       }
       if (it.error == null) {
         try {
@@ -448,6 +497,9 @@ public with sharing class ODGenerationService {
         ODMergeService.TEMPLATE_TYPE_WORD
       ) {
         resolveWord(it);
+      } else if (it.error == null && it.emailOnly) {
+        // Nothing to render.
+        it.renderer = null;
       } else if (it.error == null) {
         it.renderer = chooseRenderer(r.renderer, it.tpl.Preferred_Renderer__c);
         if (
@@ -829,9 +881,25 @@ public with sharing class ODGenerationService {
   private static void applyMerge(Item it, ODMergeService.MergeResult m) {
     it.merged = m;
     it.mergeMs = m.queryMs + m.mergeMs;
-    it.format = ODMergeService.normaliseFormat(
-      String.isNotBlank(it.req.format) ? it.req.format.trim() : m.outputFormat
-    );
+    it.format = it.emailOnly
+      ? ODMergeService.FORMAT_EMAIL
+      : ODMergeService.normaliseFormat(
+          String.isNotBlank(it.req.format)
+            ? it.req.format.trim()
+            : m.outputFormat
+        );
+    if (it.emailOnly) {
+      // The subject falls back to the file name's title; there is no file.
+      it.fileName = m.fileName;
+      if (
+        m.html != null &&
+        (m.html.contains('/sfc/servlet.shepherd/') ||
+        m.html.contains('/sfc/p/'))
+      ) {
+        m.warnings.add(FILES_IMAGES_WARNING);
+      }
+      return;
+    }
     it.fileName = String.isNotBlank(it.req.fileName)
       ? ODMergeService.safeFileName(it.req.fileName, it.format)
       : (it.format == ODMergeService.normaliseFormat(m.outputFormat)
@@ -895,7 +963,7 @@ public with sharing class ODGenerationService {
     // Size of the last filled Word file; the next one is estimated at twice this in the heap.
     Integer lastWordBytes = 0;
     for (Item it : items) {
-      if (it.error != null) {
+      if (it.error != null || it.emailOnly) {
         continue;
       }
       if (it.word) {
@@ -1155,7 +1223,9 @@ public with sharing class ODGenerationService {
         Record_Id__c = it.req.recordId == null
           ? null
           : String.valueOf(it.req.recordId),
-        Renderer__c = it.renderer == null ? RENDERER_NATIVE : it.renderer,
+        Renderer__c = it.emailOnly
+          ? null
+          : (it.renderer == null ? RENDERER_NATIVE : it.renderer),
         Merge_ms__c = it.mergeMs,
         Render_ms__c = it.renderMs,
         Duration_ms__c = it.mergeMs + it.renderMs + it.saveMs,
@@ -1172,10 +1242,13 @@ public with sharing class ODGenerationService {
       } else if (it.queued) {
         g.Status__c = STATUS_QUEUED;
         g.Duration_ms__c = null;
+      } else if (it.emailOnly) {
+        // Running until the email is sent (emailAll): a finished log can't change afterwards.
+        g.Status__c = STATUS_RUNNING;
       } else {
         g.Status__c = STATUS_SUCCEEDED;
         g.Output_File_Id__c = it.cv == null ? null : it.cv.ContentDocumentId;
-        if (it.merged != null && it.merged.timeBased != true) {
+        if (it.merged != null && it.merged.timeBased != true && !it.emailOnly) {
           g.Content_Hash__c = contentHash(
             it.merged.html,
             it.format,
@@ -1211,24 +1284,25 @@ public with sharing class ODGenerationService {
       if (
         it.error != null ||
         it.queued ||
-        it.cv == null ||
+        (it.cv == null && !it.emailOnly) ||
         it.gen == null ||
         !wantsEmail(it.req)
       ) {
         continue;
       }
       ODEmailService.Message m = new ODEmailService.Message();
-      m.contentVersionId = it.cv.Id;
+      m.contentVersionId = it.cv == null ? null : it.cv.Id;
       m.toAddresses = it.req.emailTo;
       m.ccAddresses = it.req.emailCc;
       m.bccAddresses = it.req.emailBcc;
-      // Every caller of this service is automation; the Generate card emails through
-      // ODGenerateController.emailDocument instead.
-      m.fromAutomation = true;
+      // Callers of this service are automation, except the Generate card's email-only send
+      // (generateInteractive); the card emails files through ODGenerateController.emailDocument.
+      m.fromAutomation = !interactive;
       m.subject = String.isBlank(it.emailSubject)
         ? fileTitle(it.fileName)
         : it.emailSubject;
-      m.htmlBody = it.emailBody;
+      m.htmlBody = it.emailOnly ? it.merged.html : it.emailBody;
+      m.bodyIsDocument = it.emailOnly;
       m.whatId = it.req.recordId;
       m.generationId = it.gen.Id;
       msgs.add(m);
@@ -1238,9 +1312,32 @@ public with sharing class ODGenerationService {
       return;
     }
     List<ODEmailService.Result> sent = ODEmailService.sendAll(msgs);
+    List<Document_Generation__c> emailOnlyRows = new List<Document_Generation__c>();
     for (Integer i = 0; i < sent.size(); i++) {
-      emailing[i].emailed = sent[i].success;
-      emailing[i].emailMessage = sent[i].message;
+      Item it = emailing[i];
+      it.emailed = sent[i].success;
+      it.emailMessage = sent[i].message;
+      if (!it.emailOnly) {
+        continue;
+      }
+      // The email is the output: sent means Succeeded, not sent means a failed generation.
+      Document_Generation__c row = new Document_Generation__c(
+        Id = it.gen.Id,
+        Status__c = STATUS_SUCCEEDED
+      );
+      if (!sent[i].success) {
+        fail(it, ERR_EMAIL_FAILED, sent[i].message);
+        it.retryable = true;
+        it.emailMessage = null;
+        row.Status__c = STATUS_FAILED;
+        row.Error__c = it.error.left(32000);
+        it.gen.Error__c = row.Error__c;
+      }
+      it.gen.Status__c = row.Status__c;
+      emailOnlyRows.add(row);
+    }
+    if (!emailOnlyRows.isEmpty()) {
+      Database.update(emailOnlyRows, AccessLevel.USER_MODE);
     }
   }
 
@@ -1582,12 +1679,12 @@ public with sharing class ODGenerationService {
     if (it.emailMessage != null && !it.emailed) {
       r.warnings.add(it.emailMessage);
     }
+    String made = it.emailOnly
+      ? 'Generated the email ' + fileTitle(it.fileName)
+      : 'Generated ' + it.fileName;
     r.message = warnings.isEmpty()
-      ? 'Generated ' + it.fileName + '.'
-      : 'Generated ' +
-        it.fileName +
-        ' with warnings: ' +
-        String.join(warnings, ' ').left(2000);
+      ? made + '.'
+      : made + ' with warnings: ' + String.join(warnings, ' ').left(2000);
     r.emailed = it.emailed;
     if (it.emailMessage != null) {
       r.message += ' ' + it.emailMessage;

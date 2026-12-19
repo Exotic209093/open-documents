@@ -2,6 +2,7 @@ import { createElement } from "lwc";
 import OdEmailComposer from "c/odEmailComposer";
 import getEmailDefaults from "@salesforce/apex/ODGenerateController.getEmailDefaults";
 import emailDocument from "@salesforce/apex/ODGenerateController.emailDocument";
+import sendEmailOnly from "@salesforce/apex/ODGenerateController.sendEmailOnly";
 
 jest.mock(
   "@salesforce/apex/ODGenerateController.getEmailDefaults",
@@ -10,6 +11,12 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODGenerateController.emailDocument",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+
+jest.mock(
+  "@salesforce/apex/ODGenerateController.sendEmailOnly",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -171,7 +178,9 @@ describe("c-od-email-composer", () => {
     expect(sent).toHaveBeenCalledTimes(1);
     expect(sent.mock.calls[0][0].detail).toEqual({
       to: ["ada@example.com"],
-      cc: ["boss@example.com"]
+      cc: ["boss@example.com"],
+      subject: "Quote for Acme",
+      message: null
     });
     const done = $(el, "[data-email-state='sent']");
     expect(done).not.toBeNull();
@@ -282,5 +291,65 @@ describe("c-od-email-composer", () => {
       new CustomEvent("click")
     );
     expect(cancel).toHaveBeenCalled();
+  });
+
+  describe("email only", () => {
+    function mountEmailOnly() {
+      const el = createElement("c-od-email-composer", { is: OdEmailComposer });
+      el.emailOnly = true;
+      el.generationId = GEN_ID;
+      el.fileName = "Reminder.pdf";
+      document.body.appendChild(el);
+      return el;
+    }
+
+    it("hides the message field and the attachment, and says the template is the message", async () => {
+      const el = mountEmailOnly();
+      await settle();
+      expect($(el, "lightning-input-rich-text.od-body")).toBeNull();
+      expect($(el, ".od-attachment")).toBeNull();
+      expect($(el, ".od-email-only-note").textContent).toContain(
+        "The message is the template"
+      );
+    });
+
+    it("sends with sendEmailOnly, not emailDocument, and reports the subject", async () => {
+      sendEmailOnly.mockResolvedValue("Generated the email Reminder.");
+      const el = mountEmailOnly();
+      const sent = jest.fn();
+      el.addEventListener("sent", sent);
+      await settle();
+      $(el, "lightning-button.od-send").dispatchEvent(new CustomEvent("click"));
+      await settle();
+      expect(emailDocument).not.toHaveBeenCalled();
+      expect(sendEmailOnly).toHaveBeenCalledWith({
+        generationId: GEN_ID,
+        toAddresses: ["ada@example.com"],
+        ccAddresses: [],
+        subject: "Your quote"
+      });
+      expect(sent.mock.calls[0][0].detail).toEqual({
+        to: ["ada@example.com"],
+        cc: [],
+        subject: "Your quote",
+        message: "Generated the email Reminder."
+      });
+    });
+
+    it("shows the server's reason when the email can't be sent", async () => {
+      sendEmailOnly.mockRejectedValue({
+        body: { message: "Email is turned off in this org." }
+      });
+      const el = mountEmailOnly();
+      const sent = jest.fn();
+      el.addEventListener("sent", sent);
+      await settle();
+      $(el, "lightning-button.od-send").dispatchEvent(new CustomEvent("click"));
+      await settle();
+      expect(sent).not.toHaveBeenCalled();
+      expect($(el, ".od-send-error").textContent).toBe(
+        "The e-mail was not sent: Email is turned off in this org."
+      );
+    });
   });
 });
