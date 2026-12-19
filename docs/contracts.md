@@ -200,13 +200,13 @@ The file name pattern lives on `Document_Template__c` and can be edited after pu
 
 ### Query steps
 
-- **Plan v2.** `ODQueryPlanner.Plan` has `v` (`ODQueryGraph.PLAN_FORMAT`, `2`) and `steps`. The node tree stays as it is: `objectName` and `fields` for the root, and `reroots` (`RerootPlan`: `path`, `key`, `objectName`, `fields`, `reroots`; the root's and every `ChildPlan`'s long lookup paths, each `path` 5 relationship names, or 4 for the first re-root of a node fetched as a subquery), `children` (`ChildPlan`: `relationshipName`, `key`, `via`, `reroots`, `objectName`, `parentField`, `fields`, `children`) for each child list. A plan stored in `Query_Tree__c` before Plan v2 (no `v`, no `steps`) reads as the same tree and runs the same queries.
+- **Plan v2.** `ODQueryPlanner.Plan` has `v` (`ODQueryGraph.PLAN_FORMAT`, `2`) and `steps`. The node tree stays as it is: `objectName` and `fields` for the root, and `reroots` (`RerootPlan`: `path`, `key`, `objectName`, `fields`, `reroots`; the root's and every `ChildPlan`'s long lookup paths, each `path` 5 relationship names, or 4 for the first re-root of a node fetched as a subquery), `children` (`ChildPlan`: `relationshipName`, `key`, `via`, `reroots`, `objectName`, `parentField`, `fields`, `children`, and from a data model `alias`, `filter`, `sortBy`, `rowLimit`; see [Data models](#data-models)) for each child list. A plan stored in `Query_Tree__c` before Plan v2 (no `v`, no `steps`) reads as the same tree and runs the same queries.
 - **Steps.** `ODQueryGraph.compile(plan)` turns the tree into an ordered list of steps. Each step is one SOQL statement that runs once for every record in the run: `Step { id, level, kind, node, keyNode, subqueries }`.
   - `kind` is `root` (level 0), `keyed` or `reroot`.
   - `node` is the step's node path: `''` for the root, otherwise lowercase relationship keys joined with `.` (`contacts.cases`).
   - `keyNode` (keyed and re-root steps) is the node whose loaded maps give the bind keys. A re-root step's `node` is that node too, and its `via` is the lowercase lookup path (5, 10, … hops) to the records it queries again by Id. A node's re-root steps follow the step that loads it and come before its children's steps; a re-root gets a step only while the lookups to its records are fewer than `MAX_PARENT_HOPS` (`ODQueryGraph.rerootInRange`), and at most `ODQueryGraph.MAX_REROOT_DEPTH` (10) are chained. A path of 50 lookups needs 9 on the root or a keyed node (5, 10, … 45) and 10 on a node fetched as a subquery (4, 9, … 49), so a stored plan can't start a query past 50 lookups.
   - `via` (keyed steps for a list on a looked-up record) is the lowercase lookup path from each `keyNode` map to the record that owns the list (`account`); the Ids of those records are the bind keys. The node's `ChildPlan.via` holds the lookup path as relationship names (`Account`, `Account.Parent`), and its `key` is that path, a dot and the lowercase relationship name (`account.contacts`), so a node path is always the lowercase context key. The planner loads `<via>.Id` on the parent node. Such a list is never a subquery, so it always has a keyed step.
-  - `subqueries` lists the child nodes fetched as subqueries of the step, in plan order: the first level for the root step, the level below `node` for a keyed step. At most 20 (`ODQueryGraph.MAX_SUBQUERIES`, the SOQL limit); further child lists of the same node get keyed steps of their own.
+  - `subqueries` lists the child nodes fetched as subqueries of the step, in plan order: the first level for the root step, the level below `node` for a keyed step. At most 20 (`ODQueryGraph.MAX_SUBQUERIES`, the SOQL limit); further child lists of the same node get keyed steps of their own. SOQL follows a child relationship once per query, so a second list on the same relationship (two data model aliases) gets a keyed step too.
   - **Folding.** A node fetched as a subquery gets one keyed step per child list. A node fetched by a keyed step has its child lists fetched as subqueries of that step. So a chain of n levels costs 1 + ⌊n ÷ 2⌋ steps: root (levels 0–1), keyed level 2 with level 3, level 4 with level 5, and so on. Steps run breadth first, then in tree order, so a step's key node is always loaded by an earlier step.
   - `ODQueryGraph.MAX_LEVELS` (10, the planner's `MAX_LOOP_DEPTH`) is the deepest level compiled. A stored tree deeper than that is not queried below it.
   - Steps name nodes only; they hold no SOQL text and no field names. The resolver always compiles the steps again from the tree, so stored steps are for inspection only and can't change what is queried. A plan without `v` gives the same steps.
@@ -244,9 +244,129 @@ The file name pattern lives on `Document_Template__c` and can be edited after pu
 - **Batch scope.** `ODBatchGenerate.scopeFor(Id templateId)` is the estimate of the template's published plan for 20 records in an asynchronous transaction, `recordsPerTransaction` clamped to 1 to `DEFAULT_SCOPE` (10); `DEFAULT_SCOPE` when it can't be estimated. `run(templateId, recordIds, null)` and `run(templateId, recordIds, null, options)` use it (except for a combined PDF only, see [Consolidated bulk output](#consolidated-bulk-output)). An explicit scope is honoured as before.
 - **Generate card.** When `prepare` is stopped by the guard, it returns `{ generationId: null, background: true, message }` and inserts no generation. The card shows the message in place of the preview (no engine is loaded for it), and Generate reads **Generate in background** and calls `ODGenerateController.generateInBackground(templateId, recordId, watermark)` (`watermark` is the card's Draft watermark text, blank for none, kept by a queued document), which runs `ODGenerationService` with the default renderer: the document is `Queued` (or saved at once when it fits after all).
 
+### Data models
+
+A data model is a named, versioned description of the data templates on one root object can use. It is stored, parsed and validated (PR 10), and a template version bound to one is planned with it (PR 11). A template without a model plans and generates exactly as before.
+
+**Storage.** `Document_Data_Model__c` (Data Model; Name, `Root_Object__c` Text 255, `Description__c` long text 32,768, `Active_Version__c` lookup to the published version new bindings use, set null on delete) and its master-detail child `Document_Data_Model_Version__c` (Data Model Version, `DMV-000001`; `Data_Model__c`, `Version_Number__c` Number(6,0), `Status__c` Draft (default) | Published | Archived, `Definition__c` long text 131,072, `Published_Date__c`, `Published_By__c` lookup to User). `Document_Template_Version__c.Data_Model_Version__c` (lookup, **restrict delete**) is the binding: a model version a template version uses can't be deleted. There is no `Locked__c` on models. Models are Public Read/Write; versions are controlled by their model. Open Documents Admin has create, edit, delete, View All and Modify All on both objects and edits every field; Open Documents User reads both objects and every field, including the binding. Each validation rule `Published_Version_Read_Only` keeps a published or archived version as it was: on a template version the binding joins the fields that can't change, and a model version's `Definition__c`, `Version_Number__c` and `Published_Date__c` can't change once it leaves Draft, nor can it go back to Draft, and `Published_By__c` can be set only once, to the running user. The `Document_Data_Model__c` tab is in both permission sets (Available for User); the Data Models app tab comes with its UI.
+
+**Definition** (`Definition__c`, JSON, format 1). `ODDataModel.parse(String json)` returns `ODDataModel.Definition` (`format`, `root`, `strict`, `notes`, `nodes`, `stats`, and `raw`, the whole JSON object) with each node an `ODDataModel.Node` (`id`, `kind`, `path`, `alias`, `required`, `filter`, `sortBy` for `sort`, `rowLimit` for `limit`, `fields`, `objectName` for `object`, `single`, `direction`, `maxDepth`, `types`, `rowAs`, `distinct`, `fn`, `ofNode` for `of`, `field`, `limited`, `expr`, `nodes`, `raw`). Unknown keys stay in `raw`. It throws `ODDataModel.ModelException` with `code` `INVALID_MODEL_JSON` (not a JSON object, or `nodes` not a list of objects) or `UNSUPPORTED_MODEL_FORMAT` (`format` newer than `ODDataModel.FORMAT`, 1).
+
+```json
+{
+  "format": 1,
+  "root": "Opportunity",
+  "nodes": [
+    {
+      "id": "n1",
+      "kind": "children",
+      "path": "OpportunityLineItems",
+      "alias": "HardwareLines",
+      "filter": {
+        "all": [{ "field": "Product2.Family", "op": "eq", "value": "Hardware" }]
+      },
+      "sort": [{ "field": "SortOrder", "dir": "asc" }],
+      "limit": 200
+    },
+    {
+      "id": "n2",
+      "kind": "parent",
+      "path": "Account",
+      "nodes": [
+        {
+          "id": "n3",
+          "kind": "recursive",
+          "path": "Parent",
+          "direction": "up",
+          "alias": "Ancestors",
+          "maxDepth": 20
+        }
+      ]
+    },
+    {
+      "id": "n4",
+      "kind": "query",
+      "alias": "Terms",
+      "object": "Standard_Terms__c",
+      "single": true,
+      "filter": {
+        "all": [
+          { "field": "Region__c", "op": "eq", "ref": "Account.Region__c" }
+        ]
+      },
+      "limit": 1
+    }
+  ],
+  "stats": {
+    "n1": {
+      "p50": 6,
+      "p95": 40,
+      "max": 212,
+      "measured": "2026-12-19",
+      "records": 25
+    }
+  }
+}
+```
+
+- Node kinds: `parent`, `poly`, `children`, `junction`, `recursive`, `query`, `rollup` and `computed`.
+- `id` is unique and stable across versions. `path` is relative to the enclosing node. An `alias` must not equal a field or relationship on the node it attaches to. A node with no alias **overrides** the relationship its `path` names.
+- Filters are structured (`all` / `any`, conditions `{ field, op, value | ref }`) and always run with bind variables.
+- `limit` is per parent row, at most `Max_Child_Rows__c`.
+- `stats` holds row counts only, never record values.
+- Caps: 100 nodes, 10 levels of `children`, 50 lookups in a path, `recursive.maxDepth` 1–100.
+- Strict models (`"strict": true`, only declared nodes and fields resolve) come in a later release.
+
+**Validation.** `ODDataModel.validate(String json)` (or `validate(Definition)`) returns `List<ODDataModel.Issue>`, each `{ nodeId, path, severity, code, message }` (`@AuraEnabled`): `nodeId` is null for the definition itself, `path` is where in the definition (`nodes[0].filter.all[1].op`), `severity` is `error` or `warning`. `ODDataModel.hasErrors(issues)` is true when one is an error; errors will block publishing a model, warnings won't. Names are checked against describes as the running user sees them, and validation never queries records.
+
+| Code                                                                      | Severity | When                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INVALID_MODEL_JSON`, `UNSUPPORTED_MODEL_FORMAT`                          | error    | The definition can't be read (see above); the only issue                                                                                                                                                                                                                                                               |
+| `INVALID_FORMAT`                                                          | error    | No `format`                                                                                                                                                                                                                                                                                                            |
+| `UNKNOWN_OBJECT`                                                          | error    | The root, a query node's `object`, or the object a lookup leads to doesn't exist, isn't queryable or the user can't read it                                                                                                                                                                                            |
+| `TOO_MANY_NODES`                                                          | error    | More than 100 nodes in all (`ODDataModel.MAX_NODES`)                                                                                                                                                                                                                                                                   |
+| `MISSING_ID`, `DUPLICATE_ID`                                              | error    | A node without an `id`, or an `id` used twice anywhere in the model                                                                                                                                                                                                                                                    |
+| `UNKNOWN_KIND`                                                            | error    | `kind` is not one of the eight                                                                                                                                                                                                                                                                                         |
+| `MISSING_ALIAS`                                                           | error    | A `rollup`, `computed` or `query` node with no `alias`                                                                                                                                                                                                                                                                 |
+| `INVALID_ALIAS`, `DUPLICATE_ALIAS`, `ALIAS_COLLIDES`                      | error    | An alias that isn't a name (a letter, then letters, digits and `_`); used twice on one object (query aliases, the `$Data` names, anywhere); or equal to a field or relationship on the object it attaches to                                                                                                           |
+| `MISSING_PATH`, `UNKNOWN_RELATIONSHIP`, `TOO_MANY_LOOKUPS`                | error    | No `path`; a segment that isn't a lookup (or, last in a list path, a child relationship) there; more than 50 lookups                                                                                                                                                                                                   |
+| `POLYMORPHIC_PATH`, `NOT_POLYMORPHIC`                                     | error    | A `parent` path, a list path, or a field, filter or sort path through a polymorphic lookup; a `poly` path whose last lookup isn't polymorphic                                                                                                                                                                          |
+| `UNKNOWN_TYPE`                                                            | error    | A `poly` type the lookup can't point to                                                                                                                                                                                                                                                                                |
+| `NODES_NOT_ALLOWED`                                                       | error    | Nodes inside a `poly`, `rollup` or `computed` node                                                                                                                                                                                                                                                                     |
+| `TOO_DEEP`                                                                | error    | Lists (`children`, `junction`, a `recursive` node going down, a `query` node that isn't `single`) nested more than 10 levels                                                                                                                                                                                           |
+| `INVALID_LIMIT`                                                           | error    | `limit` not a whole number from 1 to `Max_Child_Rows__c`                                                                                                                                                                                                                                                               |
+| `MISSING_ROW_AS`                                                          | error    | A `junction` node with no `rowAs` (a lookup on the junction object, checked like a path)                                                                                                                                                                                                                               |
+| `INVALID_DIRECTION`, `INVALID_DEPTH`, `NOT_SELF_RELATIONSHIP`             | error    | A `recursive` node whose `direction` isn't `up` or `down`, whose `maxDepth` isn't 1–100 (default 10), or whose `path` isn't a lookup (up) or child relationship (down) from the object to itself                                                                                                                       |
+| `QUERY_NOT_TOP_LEVEL`                                                     | error    | A `query` node inside another node                                                                                                                                                                                                                                                                                     |
+| `INVALID_FUNCTION`, `UNKNOWN_NODE`, `MISSING_FIELD`, `INVALID_FIELD_TYPE` | error    | A rollup `fn` that isn't `count`, `sum`, `avg`, `min` or `max`; `of` not a `children` node at or below the node holding the rollup; no `field` (except `count`); `sum` and `avg` on a non-number field, `min` and `max` on a field that isn't a number or date                                                         |
+| `INVALID_EXPRESSION`                                                      | error    | A `computed` `expr` that is blank, uses `$Data`, contains `{{` or `}}`, or doesn't compile as one tag                                                                                                                                                                                                                  |
+| `INVALID_FILTER`, `INVALID_CONDITION`                                     | error    | A filter that isn't exactly `{ "all": [...] }` or `{ "any": [...] }`; an entry that is neither a condition nor a nested filter; a condition with both or neither of `value` and `ref` (none for `isNull` and `notNull`); a `ref` outside a `query` node                                                                |
+| `UNKNOWN_OPERATOR`, `OPERATOR_TYPE`                                       | error    | `op` not one of `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `like`, `isNull`, `notNull`; or one that doesn't suit the field: `like` needs text, `gt`/`gte`/`lt`/`lte` a number, date, time or plain text field, `in`/`notIn` not a checkbox or multi-select, nothing but `isNull`/`notNull` on a multi-select |
+| `INVALID_VALUE`                                                           | error    | `in`/`notIn` without a list; a value that is a list or object; a `$` value other than `$Today`, `$Now`, `$User.Id`                                                                                                                                                                                                     |
+| `UNKNOWN_FIELD`, `FIELD_NOT_FILTERABLE`, `FIELD_NOT_SORTABLE`             | error    | A field, filter, sort or `ref` path (from the root record) that doesn't resolve; a filter on a field SOQL can't filter (long text); a sort on one it can't sort                                                                                                                                                        |
+| `INVALID_SORT`, `INVALID_FIELDS`                                          | error    | `sort` not a list of at most 3 `{ field, dir }` with `dir` `asc` or `desc`; `fields` not a list of paths                                                                                                                                                                                                               |
+| `INVALID_STATS`                                                           | error    | `stats` other than row counts: each entry `{ p50, p95, max, records }` (whole numbers, 0 or more) and `measured` (`yyyy-mm-dd`), so it can never hold record values                                                                                                                                                    |
+| `NO_LIMIT`                                                                | warning  | A list or query node with no `limit`                                                                                                                                                                                                                                                                                   |
+| `POLY_NO_TYPES`                                                           | warning  | A `poly` node with no `types`: every object that has the fields a template uses is loaded                                                                                                                                                                                                                              |
+| `MAX_DEPTH`                                                               | warning  | `maxDepth` 100                                                                                                                                                                                                                                                                                                         |
+| `ENCRYPTED_FILTER`                                                        | warning  | A filter on an encrypted field (applied after the query, so the limit applies first)                                                                                                                                                                                                                                   |
+| `FIELD_NOT_READABLE`                                                      | warning  | A field path whose field the author can't read                                                                                                                                                                                                                                                                         |
+| `UNKNOWN_STATS_NODE`                                                      | warning  | `stats` for a node id not in the model                                                                                                                                                                                                                                                                                 |
+
+**Runtime** (PR 11). `ODQueryPlanner.plan(rootObject, paths, model)` plans a template with an `ODDataModel.Definition` (`plan(rootObject, paths)` is `plan(rootObject, paths, null)`). Generation uses the model a template version is pinned to (below); the Studio preview and lint plan without a model until the Studio integration (PR 21).
+
+- **Names.** A loop segment or a bare name (`{{#each HardwareLines}}`, `{{count HardwareLines}}`) matches a `children` node in scope by `alias`, and loads the node's relationship under that name (the rows are under the lowercase alias, which the plan's `ChildPlan.key` ends with). A `children` node without an alias matches its own relationship (`{{#each OpportunityLineItems}}`) and changes that list. The root's top-level nodes are in scope on the root record; a `parent` node's nodes are in scope on the record its `path` leads to (`{{#each Account.KeyContacts}}`), and a `children` node's nodes on its rows. In this release a list node's `path` is one child relationship: lookups before a list go in `parent` nodes, and a list node whose path has lookups is not used. Names the model doesn't define plan as before. A model for another root object is not used, with the warning `The data model is for <Object> records, not <Root>, so it is not used.`
+- **Filter, sort and limit** are built into the list's SOQL when its step runs (`WHERE`, `ORDER BY` and, in a subquery, `LIMIT`), from the plan's `ChildPlan.filter` and `sortBy` (the node's JSON as text) and `rowLimit`. Field paths (at most 4 lookups to single objects) and field names come from describe: a filter field must be readable and filterable, a sort field readable and sortable. Every value is a bind variable, typed for the field: dates as `yyyy-mm-dd`, date-times as ISO 8601, numbers, true and false; `$Today` (the start of today for a date-time), `$Now` and `$User.Id` are run-time values. A list fetched by a keyed step applies its filter and sort to the whole query and keeps its first `rowLimit` rows per parent; a limit stops a list without a warning. Rows per parent count towards the [Data budget](#data-budget) as the node's limit, when it is below 20.
+- **Failures.** A filter that can't be built (an unknown or unfilterable field, an unknown operator, a value that doesn't suit the field, an empty group, more than 100 conditions or 10 levels of groups, or a `ref`) leaves the list empty: its SOQL condition is `Id = null`, with the warning `The filter on <list> can't run (<reason>), so the list is empty.` A sort that can't be built is left out: `The sort on <list> can't run (<reason>), so it is left unsorted.` The planner gives the same warnings, so lint and preview show them.
+- **Stored plans.** A stored plan's list may have an `alias` (a plain name, with `key` ending in it) and model settings; they are checked again when the query is built, so a stored plan can't widen what is queried. A caller's plan (draft preview) with any of them is planned again.
+- **Binding and pinning.** `Document_Template_Version__c.Data_Model_Version__c` binds a draft to a data model version (set on the draft; a published version's binding can't change). Publishing a bound draft (`ODTemplateController.publishReviewed`, HTML and Word) pins that version: it must be readable, `Published`, for the template's root object and free of validation errors (`ODDataModel.forPublish`, `ODException` otherwise, and the draft stays a draft), and `Query_Tree__c` stores the plan compiled from the body (or Word file), the file name pattern and that version. Field warnings at publish use the same plan, so the model's names raise none. Publishing a new model version never changes a published template.
+- **Generation** reads only the stored plan. When it must plan again (the stored plan no longer queries, doesn't cover the file name pattern, or is missing), it plans from the pinned version (`ODDataModel.pinned`, user mode: one more query, only then). Templates merged in one query set (packs, combined output) share the pinned version only when all are pinned to the same one; otherwise they plan without a model. A Word template plans from its file at every run, so a bound one reads its pinned definition each time.
+- **`ODTemplateController.getTemplate`** returns `dataModel` (`ODDataModel.Binding`: `modelId`, `name`, `versionId`, `versionNumber`, `latestVersionNumber`, the model's highest published version) for the draft, or the latest version when there is no draft; null when unbound or unreadable.
+- **`ref`** is for `query` nodes only (records found by criteria, PR 12). In a list's filter it is the validation error `INVALID_CONDITION`, since the list's query runs for every parent row at once.
+
 ### Upcoming: deeper data and data models
 
-Draft contracts for the [Data Models](architecture.md#data-models) work. **Nothing left in this section is built yet** (loops to 10 levels, PR 3, lists on looked-up records, PR 4, lookup paths to 50 hops, PR 5, the data budget, PR 6, and polymorphic lookups, PR 7, moved into Data resolution and Template language). Each part names the pull request in the architecture's phased plan that builds it, and its text moves into the sections above when that pull request lands. Until then, [Data resolution](#data-resolution) above describes what runs.
+Draft contracts for the [Data Models](architecture.md#data-models) work. **Nothing left in this section is built yet** (loops to 10 levels, PR 3, lists on looked-up records, PR 4, lookup paths to 50 hops, PR 5, the data budget, PR 6, polymorphic lookups, PR 7, moved into Data resolution and Template language; data model storage and validation, PR 10, and the model runtime, PR 11, into Data models). Each part names the pull request in the architecture's phased plan that builds it, and its text moves into the sections above when that pull request lands. Until then, [Data resolution](#data-resolution) above describes what runs.
 
 #### Deeper paths (PR 8)
 
@@ -254,82 +374,13 @@ Draft contracts for the [Data Models](architecture.md#data-models) work. **Nothi
 
 #### Budget, with data models (PR 11, PR 21)
 
-- Rows per parent come from the model's `stats`, else the node's `limit`, else 20 (`ODBudget.DEFAULT_ROWS_PER_LIST`, as now).
+- Rows per parent come from the model's `stats`, else the node's `limit` (built, PR 11), else 20 (`ODBudget.DEFAULT_ROWS_PER_LIST`, as now).
 - Studio preview shows the first 25 rows of each list, with a banner, when a document is too large for a click.
 
-#### Data models (PR 10 onwards)
+#### Data models (PR 11 onwards)
 
-- **Storage.** `Document_Data_Model__c` (Name, `Root_Object__c`, `Description__c`, `Active_Version__c`) and its child `Document_Data_Model_Version__c` (`Data_Model__c`, `Version_Number__c`, `Status__c` Draft | Published | Archived, `Definition__c`, `Published_Date__c`, `Published_By__c`). A model has at most one Draft version. `Document_Template_Version__c.Data_Model_Version__c` is the binding. Open Documents Admin can create and edit models; Open Documents User can read them.
-- **Binding and pinning.** A template binds only to a model with the same root object. The binding is set on the draft. At publish it keeps the bound model version, and `Query_Tree__c` stores the plan compiled from the body, the file name pattern and that version. Generation reads only `Query_Tree__c`. A stored plan that fails to query is planned again from the same pinned model version. `ODTemplateController.getTemplate` returns `dataModel: { modelId, name, versionId, versionNumber, latestVersionNumber }` (null when unbound).
-- **Definition** (`Definition__c`, JSON, `"format": 1`). Unknown keys are kept. A newer `format` is refused with `UNSUPPORTED_MODEL_FORMAT`.
-
-  ```json
-  {
-    "format": 1,
-    "root": "Opportunity",
-    "nodes": [
-      {
-        "id": "n1",
-        "kind": "children",
-        "path": "OpportunityLineItems",
-        "alias": "HardwareLines",
-        "filter": {
-          "all": [
-            { "field": "Product2.Family", "op": "eq", "value": "Hardware" }
-          ]
-        },
-        "sort": [{ "field": "SortOrder", "dir": "asc" }],
-        "limit": 200
-      },
-      {
-        "id": "n2",
-        "kind": "parent",
-        "path": "Account",
-        "nodes": [
-          {
-            "id": "n3",
-            "kind": "recursive",
-            "path": "Parent",
-            "direction": "up",
-            "alias": "Ancestors",
-            "maxDepth": 20
-          }
-        ]
-      },
-      {
-        "id": "n4",
-        "kind": "query",
-        "alias": "Terms",
-        "object": "Standard_Terms__c",
-        "single": true,
-        "filter": {
-          "all": [
-            { "field": "Region__c", "op": "eq", "ref": "Account.Region__c" }
-          ]
-        },
-        "limit": 1
-      }
-    ],
-    "stats": {
-      "n1": {
-        "p50": 6,
-        "p95": 40,
-        "max": 212,
-        "measured": "2026-12-19",
-        "records": 25
-      }
-    }
-  }
-  ```
-
-  - Node kinds: `parent`, `poly`, `children`, `junction`, `recursive`, `query`, `rollup` and `computed`.
-  - `id` is unique and stable across versions. `path` is relative to the enclosing node. An `alias` must not equal a field or relationship on the node it attaches to. A node with no alias **overrides** the relationship its `path` names.
-  - Filters are structured (`all` / `any`, conditions `{ field, op, value | ref }`) and always run with bind variables.
-  - `limit` is per parent row, at most `Max_Child_Rows__c`.
-  - `stats` holds row counts only, never record values.
-  - Caps: 100 nodes, 10 levels of `children`, 50 lookups in a path, `recursive.maxDepth` 1–100.
-  - Strict models (`"strict": true`, only declared nodes and fields resolve) come in a later release.
-
+- **Storage** is built (see [Data models](#data-models)). A model has at most one Draft version (enforced by the controller, PR 15).
+- **Binding** from the Studio and the controller (`bindTemplate`, PR 15), and Update to a newer model version in Template Studio (PR 21).
 - **Tags.** These names are added where their node attaches:
   - named lists, rollups and computed values: `{{#each HardwareLines}}`, `{{Account.OpenCaseCount}}`;
   - records found by criteria: `{{$Data.Terms.Body__c}}`, `{{#each $Data.Promotions}}`;
@@ -339,7 +390,7 @@ Draft contracts for the [Data Models](architecture.md#data-models) work. **Nothi
   A name the model doesn't define resolves as a field or relationship, as before. A template without a model plans its data from its tags alone.
 
 - **Security.** Every node runs in user mode. A node whose object the user can't read is empty, with the warning `You don't have access to <Object> records, so <alias or path> is empty.` If the node is marked `"required": true`, generation fails instead with `DATA_NO_ACCESS`. A required `single` query node that finds no record fails with `DATA_REQUIRED_MISSING`. Rollups count only the rows the user can see.
-- **Validation and lint.** `ODDataModel.validate(definition)` returns `issues: [{ nodeId, path, severity, code, message }]`. Errors block publishing a model; warnings don't. Field warnings gain the `feature` `model`, for a model name that no longer exists in the pinned version. Publishing a model lists every template bound to it, each with its field warnings against the new version. Publishing a model never blocks.
+- **Lint (PR 11, PR 15).** Field warnings gain the `feature` `model`, for a model name that no longer exists in the pinned version. Publishing a model lists every template bound to it, each with its field warnings against the new version, and refuses a definition with errors ([Validation](#data-models)). Publishing a model never blocks on warnings.
 - **Controller and REST (PR 15).** `ODDataModelController` (list, get, create, save draft with `DRAFT_CONFLICT`, publish, validate, preview data, estimate, schema search, suggest records, bind a template). REST `/opendocs/v1/models/*` mirrors the templates resource, with the error codes `MODEL_NOT_FOUND`, `MODEL_ERRORS` and `UNSUPPORTED_MODEL_FORMAT`.
 
 ## Branding
@@ -729,6 +780,64 @@ The package ships reports and a dashboard over the generation log. Folders are n
 - `name` is trimmed and cut to 80 characters; blank gives `Copy of <source name>`.
 - It creates one Draft version (number 1) with the HTML and CSS of the source's Draft, otherwise of its live version (`Active_Version__c`), otherwise of its latest version. A source with no versions gives a copy with none. Other versions, the stored Word file and published fields are not copied.
 - User mode throughout: the user needs read access to the source and its versions and create access to templates and versions (Open Documents Admin). A source that is missing or not shared with the user throws `Template not found, or you don't have access to it.`; without object access, user mode refuses the query. On any error nothing is created.
+
+### Export and import templates
+
+Templates are records, so deploys and change sets don't move them. A template file moves them between orgs (sandbox to production, or the unlocked package to the managed one). `ODTemplateTransfer` reads and writes it; the sample templates in `odSamples` use the same entry shape and parser.
+
+The file is one JSON object:
+
+```json
+{
+  "format": "open-documents-templates",
+  "formatVersion": 1,
+  "exportedAt": "2026-12-19T10:00:00.000Z",
+  "templates": [
+    {
+      "name": "Opportunity Quote",
+      "templateType": "HTML",
+      "rootObject": "Opportunity",
+      "description": null,
+      "pageSize": "A4",
+      "orientation": "Portrait",
+      "marginMm": 20,
+      "fileNamePattern": "Quote - {{Name}}",
+      "preferredRenderer": "Auto",
+      "outputFormat": "PDF",
+      "emailSubject": null,
+      "emailBody": null,
+      "bodyHtml": "<h1>{{Name}}</h1>",
+      "css": "h1 { color: #0176d3; }"
+    }
+  ]
+}
+```
+
+- Each entry holds the `Document_Template__c` settings above (`templateType` is `HTML` or `Block`) and one version's `bodyHtml` and `css`. Record Ids, `Active__c`, `Locked__c`, `Required_Permission__c` and `Email_From_Address__c` are left out: they belong to the org.
+- `ODTemplateTransfer.parse(json)` also reads a bare JSON array of entries, the `odSamples` form. Samples may add `docxBase64` (a Word sample's file); exports never have it.
+- `formatVersion` is 1. A file without `format` and `formatVersion`, with another `format`, or with a newer version is refused (`This file was made by a newer version of Open Documents (format version 2). Update Open Documents, then import it again.`).
+
+`ODTemplateController.exportTemplates(List<Id> templateIds)` returns the file as a JSON string.
+
+- Each template's body and CSS come from its live version (`Active_Version__c`), otherwise its Draft, otherwise its latest version. A template with no versions exports an empty body.
+- Templates come out in the order asked, each once. Reads run in user mode and honour `Required_Permission__c`. A template that is missing or that the user can't use throws `Template not found, or you don't have access to it: <Id>`. A Word template throws `Word templates can't be exported yet: <name>`, because the Word file lives in Files.
+- At most 50 templates per export (`ODTemplateTransfer.MAX_TEMPLATES`).
+
+`ODTemplateController.importTemplates(String json)` returns an `ImportResult`.
+
+- Every importable entry becomes a new template, active and unlocked, with one Draft version (number 1) holding its `bodyHtml` and `css`. Nothing is published and existing templates are never changed. Content blocks are created before documents.
+- A name that a template the user can see already has gets the first free suffix ` (2)`, ` (3)` and so on, cut so the whole name fits in 80 characters; two entries with the same name are suffixed the same way. Content blocks are the exception: templates include blocks by name, so a block whose name another content block already has is skipped and the existing block is kept.
+- An entry is skipped, with its reasons, when it has no name, no `bodyHtml`, a root object that doesn't exist in this org or that the user can't read, a `templateType` other than `HTML` or `Block`, a setting value that isn't one of its picklist's values (or a margin outside 0 to 999.9), or template errors (the compiler's first three, as `Line <n>, column <n>: <message>`). A failed insert skips the entry with the database's message; nothing of it is kept.
+- Warnings, which don't stop the import: a reference to a File by Id (`068…`) in the body or CSS (the File doesn't exist in this org, so upload it again and update the reference), and an include of a content block that has no published version in this org (publish the block before the template).
+- User mode throughout. A user without create access to templates and versions throws `Importing templates needs create access to templates and their versions, which the Open Documents Admin permission set grants.`; invalid JSON throws `The file is not a valid Open Documents template file.`; an empty `templates` list throws `The file has no templates.`; more than 50 entries throws.
+- `ImportResult`: `created` (list of `ImportedTemplate`: `name` as created, `originalName` from the file, `templateId`, `versionId`, `warnings`), `skipped` (list of `SkippedTemplate`: `name`, `reasons`).
+
+REST, both `POST`, errors `{ errorCode, message }`:
+
+- `/services/apexrest/opendocs/v1/transfer/export` with `{ "templates": ["<Id or name>", …] }` → 200 with the file. A name picks the template as `GET /templates/{name}` does. 400 `INVALID_REQUEST` for a missing or empty list, a Word template or more than 50; 404 `TEMPLATE_NOT_FOUND`; 403 `NO_ACCESS` without read access to templates.
+- `/services/apexrest/opendocs/v1/transfer/import` with the file as the body → 200 with the `ImportResult` (also when every entry was skipped). 400 `INVALID_FILE` for invalid JSON, a wrong or newer format, no templates or more than 50; 403 `NO_ACCESS` without create access.
+
+The CLI wraps them as `od export` and `od import` (see [Command-line tool](#command-line-tool)). `od pull` and `od push` stay the way to edit one template as files; export and import move whole templates, in bulk, between orgs.
 
 ### Concurrent edits
 
@@ -1518,6 +1627,8 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 | `od describe <path> -o <alias>`                                                                                                                                                         | the compact field list of an object or path (`GET /opendocs/v1/describe`)                                                                                                                                                               |
 | `od lint <dir> -o <alias>`                                                                                                                                                              | checks a template folder (`POST /opendocs/v1/lint`); exit 1 on errors                                                                                                                                                                   |
 | `od grammar -o <alias>`                                                                                                                                                                 | the tag grammar (`GET /opendocs/v1/grammar`)                                                                                                                                                                                            |
+| `od export <name>... -o <alias> [--out <file>]`                                                                                                                                         | writes a [template file](#export-and-import-templates) (`POST /opendocs/v1/transfer/export`) to a new file, default `templates.json`                                                                                                    |
+| `od import <file> -o <alias>`                                                                                                                                                           | creates draft templates from a template file (`POST /opendocs/v1/transfer/import`); exit 1 when none was created                                                                                                                        |
 
 - Exit codes: 0 success, 1 error (message on stderr as `Error: ...`), 2 usage error.
 - `--target-org` (`-o`) is required for every org command; there is no default org. It accepts an sf CLI alias or username (letters, digits and `. _ @ + -`, starting with a letter or digit).
@@ -1534,6 +1645,8 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 - `pull <name> [--dir <dir>]` reads the draft or latest HTML version into an empty folder (default the template name) and writes the version stamp to `.od-stamp`.
 - `push <dir> [--force]` lints first. Errors stop the save. PUT sends the folder settings and the last stamp, then updates `.od-stamp`. A missing stamp only allows creation. `--force` omits the stamp check. A conflict reports the server's editor and time and leaves the folder alone.
 - `publish <dir>` sends the stored stamp, prints the published version and field warnings and refreshes the stamp only if the same version is still current. With `--json`, pull prints the directory and stamp, push and publish print the REST response (a failed lint prints the lint report).
+- `export <name>...` takes one or more template names or Ids and writes the response, indented, to `--out` (default `templates.json`). It refuses a file that already exists (exit 1), so it never overwrites one. With `--json` it prints `{ file, templates }` (the count).
+- `import <file>` reads the file, refusing one that is missing or not JSON before calling the org, and posts it as is. It prints `Created: <name>` (with `(renamed from <original>)` after a name clash) and its `  Warning:` lines, `Skipped: <name>: <reasons>`, then a count line. Exit 1 when nothing was created. With `--json` it prints the `ImportResult`.
 
 - `preview <dir or name> --record <id> [--html [--out <file>]]` merges the local folder if it exists, otherwise looks up the named template and previews the published version by Id. Text goes to stdout. HTML goes to a new file (default `preview.html`). Warnings go to stderr. `--json` prints the preview result, replacing `out` with `file` for HTML.
 

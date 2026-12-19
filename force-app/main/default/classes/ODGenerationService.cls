@@ -1165,6 +1165,7 @@ public with sharing class ODGenerationService {
           SELECT
             Id,
             Source_Docx_Id__c,
+            Data_Model_Version__c,
             Template__r.Root_Object__c,
             Template__r.File_Name_Pattern__c,
             Template__r.Email_Subject__c,
@@ -1226,7 +1227,8 @@ public with sharing class ODGenerationService {
             ? ''
             : v.Template__r.File_Name_Pattern__c,
           plain,
-          html
+          html,
+          ODDataModel.pinned(v.Data_Model_Version__c)
         );
         inChunks(grp, new WordChunk(wg));
       } catch (Exception e) {

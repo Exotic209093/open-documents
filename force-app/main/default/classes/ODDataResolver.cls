@@ -73,9 +73,12 @@ public with sharing class ODDataResolver {
   ) {
     List<ODQueryPlanner.ChildPlan> subs = subqueries(step, run);
     run.guard.beforeQuery('', null, recordIds.size());
+    Map<String, Object> binds = new Map<String, Object>{ 'ids' => recordIds };
+    String soql = ODQueryPlanner.rootSoql(plan, subs, binds);
+    addProblems(run);
     List<SObject> rows = query(
-      ODQueryPlanner.rootSoql(plan, subs),
-      new Map<String, Object>{ 'ids' => recordIds },
+      soql,
+      binds,
       plan.objectName,
       run.res,
       run.warned
@@ -132,6 +135,8 @@ public with sharing class ODDataResolver {
     for (Integer si = 0; si < subs.size(); si++) {
       ODQueryPlanner.ChildPlan c = subs[si];
       String key = ODQueryGraph.listKey(c);
+      // toMap(row) keys a subquery by its relationship name; a data model alias renames it.
+      String relKey = c.relationshipName.toLowerCase();
       List<Object> kids = new List<Object>();
       // Large subquery results arrive in batches as they are iterated. Only a for loop
       // directly over row.getSObjects() fetches every batch: the list inside
@@ -139,7 +144,7 @@ public with sharing class ODDataResolver {
       // dropping the rest), and assigning getSObjects() to a variable throws "Aggregate query
       // has too many rows for direct assignment". toMap(row) has the key only when the
       // relationship has rows.
-      if (m.containsKey(key)) {
+      if (m.containsKey(relKey)) {
         Integer i = 0;
         Map<Id, List<Map<String, Object>>> index = run.index.get(paths[si]);
         for (SObject child : row.getSObjects(c.relationshipName)) {
@@ -168,7 +173,17 @@ public with sharing class ODDataResolver {
           i++;
         }
       }
+      if (key != relKey) {
+        m.remove(relKey);
+      }
       m.put(key, kids);
+    }
+  }
+
+  /** Data model filter and sort problems met building the last query, as warnings. */
+  private static void addProblems(Run run) {
+    for (String p : ODQueryPlanner.takeProblems()) {
+      addWarning(run.res, run.warned, p);
     }
   }
 
@@ -213,13 +228,13 @@ public with sharing class ODDataResolver {
       }
       lim = fit + 1;
     }
-    List<SObject> rows = query(
-      ODQueryPlanner.keyedSoql(g, subs),
-      new Map<String, Object>{ 'parentIds' => parents.keySet(), 'lim' => lim },
-      g.objectName,
-      run.res,
-      run.warned
-    );
+    Map<String, Object> binds = new Map<String, Object>{
+      'parentIds' => parents.keySet(),
+      'lim' => lim
+    };
+    String soql = ODQueryPlanner.keyedSoql(g, subs, binds);
+    addProblems(run);
+    List<SObject> rows = query(soql, binds, g.objectName, run.res, run.warned);
     if (budgetBound && rows.size() > fit) {
       throw ODBudget.over(
         run.guard.bindingReason(g.fields.size()),
@@ -237,6 +252,8 @@ public with sharing class ODDataResolver {
       );
     }
     String parentKey = g.parentField.toLowerCase();
+    // A data model limit keeps the first rows of each parent's list, without a warning.
+    Integer perParent = ODQueryPlanner.rowsPerParent(g);
     for (SObject row : rows) {
       Map<String, Object> m = toMap(row);
       copyNames(m, g.polys);
@@ -250,6 +267,9 @@ public with sharing class ODDataResolver {
       Boolean attached = false;
       for (Map<String, Object> parent : pms) {
         List<Object> kids = (List<Object>) parent.get(key);
+        if (kids.size() >= perParent && perParent < cap) {
+          continue;
+        }
         if (kids.size() >= cap) {
           addWarning(
             run.res,
