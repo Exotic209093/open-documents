@@ -353,5 +353,8 @@ describe("c-od-studio-test", () => {
       expect.objectContaining({ watermark: "DRAFT / TEST" })
     );
     expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+    // Lightning Web Security refuses a Blob of the Word MIME type.
+    const types = URL.createObjectURL.mock.calls.map(([blob]) => blob.type);
+    expect(types).toEqual(["application/pdf", "application/octet-stream"]);
   });
 });
