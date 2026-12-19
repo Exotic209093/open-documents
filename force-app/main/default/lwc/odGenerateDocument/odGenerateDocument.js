@@ -2,6 +2,7 @@ import { LightningElement, api } from "lwc";
 import { NavigationMixin } from "lightning/navigation";
 import { CloseActionScreenEvent } from "lightning/actions";
 import { RefreshEvent } from "lightning/refresh";
+import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import getTemplates from "@salesforce/apex/ODGenerateController.getTemplates";
 import prepare from "@salesforce/apex/ODGenerateController.prepare";
 import complete from "@salesforce/apex/ODGenerateController.complete";
@@ -59,6 +60,32 @@ const MIME_TYPES = {
   PDF: "application/pdf",
   DOCX: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 };
+
+/** localStorage key prefix for the template or pack last generated, per object API name. */
+export const LAST_TEMPLATE_KEY = "od.generate.lastTemplate.";
+
+/** The template or pack Id last generated on this object, or null. Storage may be missing or blocked. */
+function readLastTemplate(objectApiName) {
+  if (!objectApiName) {
+    return null;
+  }
+  try {
+    return window.localStorage.getItem(LAST_TEMPLATE_KEY + objectApiName);
+  } catch {
+    return null;
+  }
+}
+
+function rememberLastTemplate(objectApiName, templateId) {
+  if (!objectApiName || !templateId) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(LAST_TEMPLATE_KEY + objectApiName, templateId);
+  } catch {
+    // The card works without storage; it just won't remember.
+  }
+}
 
 function freshSteps() {
   return STEP_DEFS.map((s) => ({ ...s, status: "pending", ms: null }));
@@ -120,6 +147,10 @@ export default class OdGenerateDocument extends NavigationMixin(
   parts = [];
   emailOpen = false;
   emailSent = false;
+  /** Who the last e-mail went to, for the marker on the file row. */
+  emailedTo = [];
+  /** Where focus goes after the next render: "composer" or "email" (the Email button). */
+  pendingFocus;
   joinMs = 0;
 
   prepared;
@@ -158,6 +189,11 @@ export default class OdGenerateDocument extends NavigationMixin(
   _engineTicker;
   _autoStarted = false;
   _localUrl;
+  /** A remembered template shown as selected but not merged until a signal of intent. */
+  _waitingTemplateId;
+  /** Generate as soon as the selected template is merged (Generate clicked while it waited). */
+  _generateWhenPrepared = false;
+  _generateQueueable = false;
 
   @api
   get recordId() {
@@ -202,11 +238,28 @@ export default class OdGenerateDocument extends NavigationMixin(
    */
   handleIntent() {
     this.startEngine();
+    if (this._waitingTemplateId) {
+      // The remembered template merges now; its preview renders when the merge is done.
+      this.selectTemplate(this._waitingTemplateId);
+      return;
+    }
     // A preview waiting for intent renders now, unless a generation is using the engine: the
     // engine is single-threaded, and the click must not wait for a preview.
     if (this.previewState === "deferred" && !this.running) {
       this.renderPreview();
     }
+  }
+
+  /**
+   * Intent on the template picker. It starts the engine but leaves a remembered template waiting:
+   * the user may be about to choose a different one, and merging would add a generation record.
+   */
+  handlePickerIntent() {
+    if (this._waitingTemplateId) {
+      this.startEngine();
+      return;
+    }
+    this.handleIntent();
   }
 
   /**
@@ -271,6 +324,7 @@ export default class OdGenerateDocument extends NavigationMixin(
   // ---------- templates ----------
 
   async loadTemplates() {
+    this._waitingTemplateId = null;
     this.templatesLoaded = false;
     this.templatesError = null;
     this.presetError = null;
@@ -311,7 +365,30 @@ export default class OdGenerateDocument extends NavigationMixin(
     }
     if (this.templates.length === 1 && !this.packs.length) {
       this.selectTemplate(this.templates[0].id);
+      return;
     }
+    this.preselectLastTemplate();
+  }
+
+  /**
+   * Preselects the template or pack last generated on this object while the record can still
+   * use it. Without intent yet it only shows as selected; the merge waits for a signal of intent
+   * (handleIntent or Generate), so remembering it costs no server work.
+   */
+  preselectLastTemplate() {
+    const id = readLastTemplate(this.objectApiName);
+    if (!id || ![...this.templates, ...this.packs].some((t) => t.id === id)) {
+      return;
+    }
+    if (this._enginePromise) {
+      // Intent already shown (quick action, or the engine is already loaded).
+      this.selectTemplate(id);
+      return;
+    }
+    this.format = this.formatFor(id);
+    this.selectedTemplateId = id;
+    this._waitingTemplateId = id;
+    this.previewState = "deferred";
   }
 
   get hasPreset() {
@@ -343,6 +420,17 @@ export default class OdGenerateDocument extends NavigationMixin(
       new CustomEvent("failed", {
         detail: { message, generationId: generationId || null }
       })
+    );
+  }
+
+  /** The output format a template starts with: the preset format, else the template's own. Packs are PDF. */
+  formatFor(templateId) {
+    if (this.isPack(templateId)) {
+      return "PDF";
+    }
+    const template = this.templates.find((t) => t.id === templateId);
+    return normalizeFormat(
+      this.defaultFormat || (template && template.outputFormat)
     );
   }
 
@@ -396,6 +484,10 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (!templateId) {
       return;
     }
+    // Generate stays enabled while a remembered template merges, so a click on it is queued.
+    this._generateQueueable = templateId === this._waitingTemplateId;
+    this._waitingTemplateId = null;
+    this._generateWhenPrepared = false;
     if (templateId === this.selectedTemplateId && this.prepared) {
       return;
     }
@@ -403,12 +495,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.resetRun();
     const pack = this.isPack(templateId);
     if (templateId !== this.selectedTemplateId) {
-      const template = this.templates.find((t) => t.id === templateId);
-      this.format = pack
-        ? "PDF"
-        : normalizeFormat(
-            this.defaultFormat || (template && template.outputFormat)
-          );
+      this.format = this.formatFor(templateId);
     }
     this.selectedTemplateId = templateId;
     this.preparing = true;
@@ -425,7 +512,10 @@ export default class OdGenerateDocument extends NavigationMixin(
           )
         : await prepare({ templateId, recordId: this._recordId });
       if (seq !== this._prepareSeq || !this._connected) {
-        this.failQuietly(res && res.generationId, "Superseded.");
+        this.failQuietly(
+          res && res.generationId,
+          "Cancelled: superseded by another template."
+        );
         return;
       }
       this.prepared = res;
@@ -444,6 +534,10 @@ export default class OdGenerateDocument extends NavigationMixin(
       this.renderPreview();
       if (this.autoGenerate && !this._autoStarted) {
         this._autoStarted = true;
+        this._generateWhenPrepared = true;
+      }
+      if (this._generateWhenPrepared) {
+        this._generateWhenPrepared = false;
         this.handleGenerate();
       }
     } catch (error) {
@@ -492,6 +586,8 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.parts = [];
     this.emailOpen = false;
     this.emailSent = false;
+    this.emailedTo = [];
+    this.pendingFocus = null;
   }
 
   // ---------- preview ----------
@@ -593,6 +689,17 @@ export default class OdGenerateDocument extends NavigationMixin(
   // ---------- generate ----------
 
   async handleGenerate() {
+    if (!this.prepared && !this.running && !this._completed) {
+      if (this._waitingTemplateId) {
+        // A remembered template merges on this click.
+        this.handleIntent();
+      }
+      if (this.preparing) {
+        // Generate once the merge (started by this click or by pointer over Generate) is done.
+        this._generateWhenPrepared = true;
+      }
+      return;
+    }
     if (!this.prepared || this.running || this._completed) {
       return;
     }
@@ -888,6 +995,7 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   finish(res, info) {
     this._completed = true;
+    rememberLastTemplate(this.objectApiName, this.selectedTemplateId);
     this.setStep(
       "total",
       "done",
@@ -956,16 +1064,49 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.warningsOpen = !this.warningsOpen;
   }
 
+  // The composer takes the place of the preview and status area, so the card stays about the
+  // same height. Focus moves into it on open and back to the Email button when it closes.
   handleOpenEmail() {
     this.emailOpen = true;
+    this.pendingFocus = "composer";
   }
 
   handleEmailCancel() {
-    this.emailOpen = false;
+    this.closeEmail();
   }
 
-  handleEmailSent() {
+  handleEmailSent(event) {
+    const detail = (event && event.detail) || {};
     this.emailSent = true;
+    this.emailedTo = [...(detail.to || []), ...(detail.cc || [])];
+    this.closeEmail();
+    this.dispatchEvent(
+      new ShowToastEvent({
+        title: "Email sent",
+        message: this.emailSentLabel,
+        variant: "success"
+      })
+    );
+  }
+
+  closeEmail() {
+    this.emailOpen = false;
+    this.pendingFocus = "email";
+  }
+
+  renderedCallback() {
+    if (!this.pendingFocus) {
+      return;
+    }
+    const selector =
+      this.pendingFocus === "composer"
+        ? "c-od-email-composer"
+        : "lightning-button.od-email";
+    const target = this.template.querySelector(selector);
+    if (target) {
+      this.pendingFocus = null;
+      target.focus();
+    }
   }
 
   // ---------- view getters ----------
@@ -1097,6 +1238,11 @@ export default class OdGenerateDocument extends NavigationMixin(
       : "od-footer slds-card__footer slds-text-align_right";
   }
 
+  /** Preview, status, details and notes; hidden while the e-mail composer takes their place. */
+  get workAreaClass() {
+    return this.emailOpen ? "od-work-area slds-hide" : "od-work-area";
+  }
+
   get previewSectionClass() {
     return this.selectedTemplateId && !this.prepareError
       ? "od-preview-area slds-m-top_small"
@@ -1194,7 +1340,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (this.preparing) {
       return { label: "Preparing…" };
     }
-    if (this.canGenerate) {
+    if (this.canGenerate && !this._waitingTemplateId) {
       return { label: "Ready" };
     }
     return { label: "" };
@@ -1213,7 +1359,12 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   get canGenerate() {
-    return !!this.prepared && !this.running && !this._completed;
+    // A remembered template waiting for intent, or merging after it, accepts the click too.
+    const ready =
+      this.prepared ||
+      this._waitingTemplateId ||
+      (this.preparing && this._generateQueueable);
+    return !!ready && !this.running && !this._completed;
   }
 
   get generateDisabled() {
@@ -1381,6 +1532,19 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   get canEmail() {
     return this.hasFile && !!this.result.generationId && !this.emailOpen;
+  }
+
+  get showFileActions() {
+    return this.hasFile && !this.emailOpen;
+  }
+
+  get emailSentLabel() {
+    if (!this.emailSent) {
+      return "";
+    }
+    return this.emailedTo.length
+      ? `Emailed to ${this.emailedTo.join(", ")}`
+      : "Emailed";
   }
 
   get emailButtonLabel() {

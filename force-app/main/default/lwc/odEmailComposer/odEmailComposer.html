@@ -159,7 +159,10 @@
             {sendError}
           </p>
         </template>
-        <div class="slds-m-top_small slds-text-align_right">
+        <div
+          class="slds-m-top_small slds-text-align_right"
+          onmousedown={handleActionMousedown}
+        >
           <lightning-button
             class="od-cancel-email"
             label="Cancel"

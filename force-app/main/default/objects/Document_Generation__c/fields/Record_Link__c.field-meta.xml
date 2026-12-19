@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Record_Link__c</fullName>
+    <description
+  >Link that opens the record the document was generated for (Record Id). Blank when the Record Id is blank or is not a 15- or 18-character Id.</description>
+    <externalId>false</externalId>
+    <formula>IF(
+ AND(
+  OR(LEN(Record_Id__c) = 15, LEN(Record_Id__c) = 18),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 1, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 2, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 3, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 4, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 5, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 6, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 7, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 8, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 9, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 10, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 11, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 12, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 13, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 14, 1)),
+  CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 15, 1)),
+  OR(LEN(Record_Id__c) = 15, AND(CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 16, 1)), CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 17, 1)), CONTAINS("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", MID(Record_Id__c, 18, 1))))
+ ),
+ HYPERLINK("/" &amp; Record_Id__c, "Open record", "_self"),
+ NULL
+)</formula>
+    <formulaTreatBlanksAs>BlankAsBlank</formulaTreatBlanksAs>
+    <inlineHelpText
+  >Opens the record the document was generated for.</inlineHelpText>
+    <label>Record Link</label>
+    <required>false</required>
+    <type>Text</type>
+    <unique>false</unique>
+</CustomField>

@@ -58,6 +58,32 @@ private class ODRestTest {
   }
 
   @IsTest
+  static void readsDatetimes() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Datetime stamp = Datetime.newInstanceGmt(2026, 12, 15, 9, 30, 5);
+      Map<String, Object> b = body(
+        '{"s":' + JSON.serialize(stamp) + ',"z":"2026-12-15T09:30:05Z"}'
+      );
+      Assert.areEqual(
+        stamp,
+        ODRest.datetimeField(b, 's'),
+        'a stamp round-trips'
+      );
+      Assert.areEqual(stamp, ODRest.datetimeField(b, 'z'));
+      Assert.isNull(ODRest.datetimeField(b, 'missing'));
+      String message = '"f" must be a date and time, as an ISO 8601 string.';
+      for (String bad : new List<String>{ '{"f":1}', '{"f":"yesterday"}' }) {
+        try {
+          ODRest.datetimeField(body(bad), 'f');
+          Assert.fail('Expected a FieldException for ' + bad);
+        } catch (ODRest.FieldException e) {
+          Assert.areEqual(message, e.getMessage());
+        }
+      }
+    }
+  }
+
+  @IsTest
   static void parsesTheBody() {
     System.runAs(ODTestFactory.adminUser()) {
       RestRequest req = new RestRequest();
