@@ -188,6 +188,135 @@ Limits: child lists are capped per relationship at `Document_Settings__mdt.Max_C
 
 The file name pattern lives on `Document_Template__c` and can be edited after publish. `ODMergeService.mergeShared` uses the stored plan only while it covers every field the current pattern uses (or already reported it as invalid); otherwise it plans the body and pattern again for that merge. Plain root fields are checked by name without describes, so a template whose pattern has not changed stays on the stored plan. A stored plan that fails to query (schema changed since publish) is also planned again.
 
+### Upcoming: deeper data and data models
+
+Draft contracts for the [Data Models](architecture.md#data-models) work. **Nothing in this section is built yet.** Each part names the pull request in the architecture's phased plan that builds it, and its text moves into the sections above when that pull request lands. Until then, [Data resolution](#data-resolution) above describes what runs.
+
+#### Query steps (PR 1)
+
+- **Plan v2.** `ODQueryPlanner.Plan` gains `v` (`2`) and `steps`. The node tree stays as it is: `objectName` and `fields` for the root, and `children` (`ChildPlan`: `relationshipName`, `key`, `objectName`, `parentField`, `fields`, `children`) for each child list. So a plan stored in `Query_Tree__c` before this change (no `v`) still reads as the same tree.
+- **Steps.** `ODQueryGraph.compile(plan)` turns the tree into an ordered list of steps. Each step is one SOQL statement that runs once for every record in the run: `Step { id, level, kind, node, keyNode, subqueries }`.
+  - `kind` is `root` (level 0) or `keyed`.
+  - `node` is the step's node path: `''` for the root, otherwise lowercase relationship keys joined with `.` (`contacts.cases`).
+  - `keyNode` (keyed steps) is the node whose loaded Ids are the bind keys.
+  - `subqueries` (root step) lists the first-level child nodes fetched as subqueries.
+  - Steps name nodes only; they hold no SOQL text and no field names. The resolver always compiles the steps again from the tree, so stored steps are for inspection only and can't change what is queried. A plan without `v` gives the same steps.
+- **Execution.** `ODDataResolver.resolve(plan, ids)` runs the steps level by level. The root step runs today's root query: fields, parent paths and one subquery per first-level child list, `LIMIT` of the row cap + 1 per parent row. Each keyed step runs `SELECT … FROM <child> WHERE <parentField> IN :keys LIMIT :lim`. Its keys are the Ids of every row loaded for `keyNode`, across all records in the run. `:lim` is the rows left in the transaction, at most row cap × keys + 1. Rows are attached to their parent maps in query order, and the row cap is applied per parent. A step with no keys runs no query; its parents get empty lists.
+- **No behaviour change.** The limits (2 loop levels, 5 lookups), the data trees, the warnings (text and order) and user mode with the `stripInaccessible` retry are all the same as before. The number of queries is equal or lower for every template: 1 for the root, plus 1 per second-level child list that has parent rows. It never grows with the number of records.
+
+#### Deeper paths (PRs 3–5)
+
+- Loops nest up to 10 levels (`ODQueryPlanner.MAX_LOOP_DEPTH`). Each further level is a keyed step, or a parent query with subqueries when a per-parent limit or sort must apply in SOQL. A keyed step may carry one more level as a subquery, so a branch costs about 1 + ⌈levels ÷ 2⌉ queries.
+- A context key may contain lookups before a child list: `{{#each Account.Contacts}}` from an Opportunity. The list sits in the looked-up record's map. A record shared by many rows (the same Account under 30 Opportunities) is fetched once, and its list is attached to every map of it. Inside the loop, `../` is the context where the `{{#each}}` is written (the Opportunity), not the looked-up record.
+- Paths follow up to 50 lookups (`ODQueryPlanner.MAX_PARENT_HOPS`). Every 5 lookups after the first 5 cost one query per transaction, re-queried from the fifth lookup's Ids, never per record.
+- The field warnings "Loops can be nested at most two levels deep" and "goes through more than five lookups" become "at most ten levels deep" and "more than 50 lookups".
+- `ODTemplateCompiler.grammar()` gains `limits: { maxParentHops, maxLoopDepth, maxModelNodes }`, and the Studio field picker reads `maxParentHops` instead of its own depth.
+
+#### Polymorphic lookups (PR 7)
+
+- `{{What.Amount}}` loads for every object the lookup can point to that has the field, through `TYPEOF` in the owning query (or one query per type for paths that continue past the lookup). On a row whose lookup points to another object it is blank, with no warning.
+- `{{typeOf What}}` is the API name of the object the lookup points to (`Opportunity`), or of the current row with no argument. It is blank when the lookup is empty. `grammar()` lists `typeOf` with 0 or 1 arguments.
+
+#### Budget (PR 6)
+
+- `ODBudget.estimate(plan, recordCount, isAsync)` returns `{ queries, rowsLikely, rowsWorst, heapBytes, cpuMs, verdict, recordsPerTransaction, notes }`. `verdict` is `SYNC`, `ASYNC`, `BATCH` or `TOO_LARGE`. The data's share of each limit:
+  - queries: the limit minus 15;
+  - rows: 80% of the limit;
+  - heap: 40% of the limit;
+  - CPU: 70% of the limit, shared with merging.
+
+  Rows per parent come from the model's `stats`, else the node's `limit`, else 20.
+
+- Before each step, the resolver checks the remaining queries, rows and heap. A step that might not fit throws `ODBudget.OverBudgetException`. The generation is then queued, or in an asynchronous transaction retried with fewer records. Resolution never fails with a governor limit exception.
+- `ODGenerationService` resolves each version group in chunks of `recordsPerTransaction` records. Each chunk runs the plan's queries once, and its data is released after its merge. Records beyond the chunks that fit are saved as `Queued`. New `errorCode` `DATA_TOO_LARGE` (`mergeAll`): one record's data exceeds the asynchronous budget. The message names the heaviest list and its estimate.
+- `ODBatchGenerate.run(templateId, recordIds, null)` uses `ODBatchGenerate.scopeFor(templateId)`, the estimate clamped to 1–20. An explicit scope is honoured as before.
+- When a document is too large for a click (`ASYNC`), the Generate card offers **Generate in background**, and Studio preview shows the first 25 rows of each list with a banner.
+
+#### Data models (PR 10 onwards)
+
+- **Storage.** `Document_Data_Model__c` (Name, `Root_Object__c`, `Description__c`, `Active_Version__c`) and its child `Document_Data_Model_Version__c` (`Data_Model__c`, `Version_Number__c`, `Status__c` Draft | Published | Archived, `Definition__c`, `Published_Date__c`, `Published_By__c`). A model has at most one Draft version. `Document_Template_Version__c.Data_Model_Version__c` is the binding. Open Documents Admin can create and edit models; Open Documents User can read them.
+- **Binding and pinning.** A template binds only to a model with the same root object. The binding is set on the draft. At publish it keeps the bound model version, and `Query_Tree__c` stores the plan compiled from the body, the file name pattern and that version. Generation reads only `Query_Tree__c`. A stored plan that fails to query is planned again from the same pinned model version. `ODTemplateController.getTemplate` returns `dataModel: { modelId, name, versionId, versionNumber, latestVersionNumber }` (null when unbound).
+- **Definition** (`Definition__c`, JSON, `"format": 1`). Unknown keys are kept. A newer `format` is refused with `UNSUPPORTED_MODEL_FORMAT`.
+
+  ```json
+  {
+    "format": 1,
+    "root": "Opportunity",
+    "nodes": [
+      {
+        "id": "n1",
+        "kind": "children",
+        "path": "OpportunityLineItems",
+        "alias": "HardwareLines",
+        "filter": {
+          "all": [
+            { "field": "Product2.Family", "op": "eq", "value": "Hardware" }
+          ]
+        },
+        "sort": [{ "field": "SortOrder", "dir": "asc" }],
+        "limit": 200
+      },
+      {
+        "id": "n2",
+        "kind": "parent",
+        "path": "Account",
+        "nodes": [
+          {
+            "id": "n3",
+            "kind": "recursive",
+            "path": "Parent",
+            "direction": "up",
+            "alias": "Ancestors",
+            "maxDepth": 20
+          }
+        ]
+      },
+      {
+        "id": "n4",
+        "kind": "query",
+        "alias": "Terms",
+        "object": "Standard_Terms__c",
+        "single": true,
+        "filter": {
+          "all": [
+            { "field": "Region__c", "op": "eq", "ref": "Account.Region__c" }
+          ]
+        },
+        "limit": 1
+      }
+    ],
+    "stats": {
+      "n1": {
+        "p50": 6,
+        "p95": 40,
+        "max": 212,
+        "measured": "2026-12-19",
+        "records": 25
+      }
+    }
+  }
+  ```
+
+  - Node kinds: `parent`, `poly`, `children`, `junction`, `recursive`, `query`, `rollup` and `computed`.
+  - `id` is unique and stable across versions. `path` is relative to the enclosing node. An `alias` must not equal a field or relationship on the node it attaches to. A node with no alias **overrides** the relationship its `path` names.
+  - Filters are structured (`all` / `any`, conditions `{ field, op, value | ref }`) and always run with bind variables.
+  - `limit` is per parent row, at most `Max_Child_Rows__c`.
+  - `stats` holds row counts only, never record values.
+  - Caps: 100 nodes, 10 levels of `children`, 50 lookups in a path, `recursive.maxDepth` 1–100.
+  - Strict models (`"strict": true`, only declared nodes and fields resolve) come in a later release.
+
+- **Tags.** These names are added where their node attaches:
+  - named lists, rollups and computed values: `{{#each HardwareLines}}`, `{{Account.OpenCaseCount}}`;
+  - records found by criteria: `{{$Data.Terms.Body__c}}`, `{{#each $Data.Promotions}}`;
+  - a recursive row's level: `{{@depth}}` (1 for the direct parent or child);
+  - a junction row: `{{link.Role}}`.
+
+  A name the model doesn't define resolves as a field or relationship, as before. A template without a model plans its data from its tags alone.
+
+- **Security.** Every node runs in user mode. A node whose object the user can't read is empty, with the warning `You don't have access to <Object> records, so <alias or path> is empty.` If the node is marked `"required": true`, generation fails instead with `DATA_NO_ACCESS`. A required `single` query node that finds no record fails with `DATA_REQUIRED_MISSING`. Rollups count only the rows the user can see.
+- **Validation and lint.** `ODDataModel.validate(definition)` returns `issues: [{ nodeId, path, severity, code, message }]`. Errors block publishing a model; warnings don't. Field warnings gain the `feature` `model`, for a model name that no longer exists in the pinned version. Publishing a model lists every template bound to it, each with its field warnings against the new version. Publishing a model never blocks.
+- **Controller and REST (PR 15).** `ODDataModelController` (list, get, create, save draft with `DRAFT_CONFLICT`, publish, validate, preview data, estimate, schema search, suggest records, bind a template). REST `/opendocs/v1/models/*` mirrors the templates resource, with the error codes `MODEL_NOT_FOUND`, `MODEL_ERRORS` and `UNSUPPORTED_MODEL_FORMAT`.
+
 ## Branding
 
 `ODBranding.get()` returns, in this order of precedence:
