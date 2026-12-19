@@ -10,7 +10,10 @@ import { reduceError } from "c/odUtils";
 export const POLL_MS = 3000;
 /** Same cap as ODGenerateController.MAX_BATCH_RECORDS. */
 export const MAX_RECORDS = 2000;
-/** Same cap as ODBatchGenerate.MAX_CONSOLIDATED_RECORDS: most records one ZIP or combined PDF holds. */
+/**
+ * Same cap as ODBatchGenerate.MAX_CONSOLIDATED_RECORDS: most records of a run that makes a ZIP. A
+ * combined PDF without a ZIP takes any run this page can start.
+ */
 export const MAX_CONSOLIDATED_RECORDS = 500;
 /** Consecutive progress errors before polling stops. */
 export const MAX_POLL_ERRORS = 5;
@@ -210,7 +213,7 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
     return this.templates.find((x) => x.id === this.selectedTemplateId);
   }
 
-  get consolidatedTooMany() {
+  get zipTooMany() {
     return this.count > MAX_CONSOLIDATED_RECORDS;
   }
 
@@ -221,32 +224,32 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
   }
 
   get zipDisabled() {
-    return this.starting || this.consolidatedTooMany;
+    return this.starting || this.zipTooMany;
   }
 
   get combinedDisabled() {
-    return this.starting || this.consolidatedTooMany || this.wordTemplate;
+    return this.starting || this.wordTemplate;
   }
 
   get wantsZip() {
-    return this.zipChecked && !this.consolidatedTooMany;
+    return this.zipChecked && !this.zipTooMany;
   }
 
   get wantsCombined() {
-    return (
-      this.combinedChecked && !this.consolidatedTooMany && !this.wordTemplate
-    );
+    return this.combinedChecked && !this.wordTemplate;
   }
 
   /** Why an option can't be ticked, or null. */
   get consolidatedNote() {
-    if (this.consolidatedTooMany) {
-      return `One ZIP or combined PDF holds at most ${MAX_CONSOLIDATED_RECORDS.toLocaleString()} records, and you selected ${this.count.toLocaleString()}. Select fewer records to use these options.`;
-    }
+    const zip = this.zipTooMany
+      ? `One ZIP holds at most ${MAX_CONSOLIDATED_RECORDS.toLocaleString()} records, and you selected ${this.count.toLocaleString()}. Select fewer records to make a ZIP.`
+      : null;
     if (this.wordTemplate) {
-      return "A combined PDF needs an HTML template. This is a Word template, so only the ZIP is available.";
+      return zip
+        ? `${zip} A combined PDF needs an HTML template, and this is a Word template.`
+        : "A combined PDF needs an HTML template. This is a Word template, so only the ZIP is available.";
     }
-    return null;
+    return zip;
   }
 
   get generateLabel() {

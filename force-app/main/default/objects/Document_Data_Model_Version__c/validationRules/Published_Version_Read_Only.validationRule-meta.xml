@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<ValidationRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Published_Version_Read_Only</fullName>
+    <active>true</active>
+    <description
+  >A published or archived data model version is what bound templates were planned from: its definition, number and publish details can't change, and it can't go back to Draft. Published By can be set once, to the running user.</description>
+    <errorConditionFormula>AND(
+  NOT(ISNEW()),
+  OR(
+    AND(
+      NOT(ISPICKVAL(PRIORVALUE(Status__c), &apos;Draft&apos;)),
+      OR(
+        ISCHANGED(Definition__c),
+        ISCHANGED(Version_Number__c),
+        ISCHANGED(Published_Date__c)
+      )
+    ),
+    AND(ISCHANGED(Status__c), ISPICKVAL(Status__c, &apos;Draft&apos;)),
+    AND(
+      ISCHANGED(Published_By__c),
+      OR(
+        NOT(ISBLANK(PRIORVALUE(Published_By__c))),
+        Published_By__c &lt;&gt; $User.Id
+      )
+    )
+  )
+)</errorConditionFormula>
+    <errorMessage
+  >This data model version is published or archived and can&apos;t be changed. Save a new draft instead.</errorMessage>
+</ValidationRule>

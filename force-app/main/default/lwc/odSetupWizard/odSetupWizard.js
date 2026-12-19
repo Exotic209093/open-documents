@@ -285,7 +285,7 @@ export default class OdSetupWizard extends LightningElement {
   handleRefresh() {
     this.loadStatus();
     this.checkEngine();
-    // The home page reloads its usage numbers too.
+    // The home page reloads its Activity card too.
     this.dispatchEvent(new CustomEvent("refresh"));
   }
 
