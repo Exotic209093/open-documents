@@ -252,8 +252,8 @@
             </template>
           </section>
 
-          <template lwc:if={panelOpen}>
-            <aside class="od-panel od-region" aria-label="Side panel">
+          <template lwc:if={hasPanel}>
+            <aside class={panelClass} aria-label="Side panel">
               <c-od-studio-right-panel
                 lwc:ref="panel"
                 panel={panel}
@@ -274,13 +274,13 @@
                       onrendered={handlePreviewRendered}
                     ></c-od-studio-preview>
                   </template>
-                  <template lwc:if={panelShown.details}>
-                    <c-od-studio-settings
-                      template-info={template}
-                      onpagesettings={handleSettingsChange}
-                      onsaved={handleSettingsSaved}
-                    ></c-od-studio-settings>
-                  </template>
+                  <!-- Stays mounted, so unsaved settings survive a tab switch or a hidden panel. -->
+                  <c-od-studio-settings
+                    class={settingsClass}
+                    template-info={template}
+                    onpagesettings={handleSettingsChange}
+                    onsaved={handleSettingsSaved}
+                  ></c-od-studio-settings>
                   <template lwc:if={panelShown.history}>
                     <c-od-studio-versions
                       versions={versions}
