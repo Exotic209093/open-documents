@@ -52,3 +52,20 @@ export function fitWorkspace(element, win = globalThis.window) {
   element.style.setProperty("--od-workspace-height", value);
   return height;
 }
+
+/**
+ * Calls `onChange` whenever the workspace stops (or starts) fitting the viewport.
+ * Content above it can arrive after the first measurement (an org banner, a page
+ * header), pushing the status bar out of view; resize events do not report that.
+ * Returns a function that stops watching.
+ */
+export function watchWorkspace(element, onChange, win = globalThis.window) {
+  if (!element || !win || typeof win.IntersectionObserver !== "function") {
+    return () => {};
+  }
+  const observer = new win.IntersectionObserver(() => onChange(), {
+    threshold: [1]
+  });
+  observer.observe(element);
+  return () => observer.disconnect();
+}

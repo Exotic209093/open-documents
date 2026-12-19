@@ -2167,6 +2167,33 @@ describe("c-od-template-studio", () => {
       }
     });
 
+    it("fits again when content above moves the workspace", async () => {
+      const observers = [];
+      window.IntersectionObserver = class {
+        constructor(callback) {
+          this.callback = callback;
+          this.disconnect = jest.fn();
+          observers.push(this);
+        }
+        observe() {}
+      };
+      try {
+        const el = await mountOpen();
+        const workspace = $(el, ".od-workspace");
+        expect(observers).toHaveLength(1);
+        // An org banner arrives and pushes the workspace 48 px down.
+        workspace.getBoundingClientRect = () => ({ top: 48 });
+        observers[0].callback([{ intersectionRatio: 0.9 }]);
+        expect(workspace.style.getPropertyValue("--od-workspace-height")).toBe(
+          `${Math.max(480, window.innerHeight - 48 - 12)}px`
+        );
+        document.body.removeChild(el);
+        expect(observers[0].disconnect).toHaveBeenCalled();
+      } finally {
+        delete window.IntersectionObserver;
+      }
+    });
+
     it("stops listening for resize once removed", async () => {
       const el = await mountOpen();
       const remove = jest.spyOn(window, "removeEventListener");

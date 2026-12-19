@@ -21,6 +21,12 @@
   box-shadow: var(--slds-g-shadow-2, var(--lwc-shadowDrag));
 }
 
+/* The preview panel can be narrow (244 px at 1024 px): timings wrap instead of scrolling. */
+.od-timings {
+  flex-wrap: wrap;
+  row-gap: 0.125rem;
+}
+
 .od-timings strong {
   font-variant-numeric: tabular-nums;
 }

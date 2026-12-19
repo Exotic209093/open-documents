@@ -28,7 +28,7 @@ import {
   warningItems,
   warningsFor
 } from "c/odStudioProblems";
-import { fitWorkspace } from "c/odStudioLayout";
+import { fitWorkspace, watchWorkspace } from "c/odStudioLayout";
 import { formatMs, now, reduceError, templateStudioPageRef } from "c/odUtils";
 
 const EDITOR_TABS = new Set(["visual", "code"]);
@@ -114,6 +114,8 @@ export default class OdTemplateStudio extends NavigationMixin(
   _newFromLink = false;
   /** Set once the gallery has been shown; it then stays mounted (hidden while a template is open). */
   _galleryMounted = false;
+  /** Stops the workspace fit watcher (watchWorkspace). */
+  _unwatchWorkspace = () => {};
   /** Set when a template changed (draft save, publish, settings, new), so the gallery reloads when shown again. */
   _galleryStale = false;
   /** Where focus goes after the next render: "back" (a template opened) or "gallery" (one closed). */
@@ -167,19 +169,26 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   disconnectedCallback() {
     window.removeEventListener("resize", this._onResize);
+    this._unwatchWorkspace();
     this._validator.stop();
     this._draft.dispose();
   }
 
   /**
    * The workspace fills the viewport below its top edge; only its regions scroll.
-   * Measured when the workspace mounts and on resize, not on every render, so typing
-   * never forces a layout read.
+   * Measured when the workspace mounts, on resize, and when content above it moves it
+   * (watchWorkspace), not on every render, so typing never forces a layout read.
    */
   fitWorkspace(force = true) {
     const workspace = this.refs && this.refs.workspace;
     if (!force && workspace === this._fittedWorkspace) {
       return;
+    }
+    if (workspace !== this._fittedWorkspace) {
+      this._unwatchWorkspace();
+      this._unwatchWorkspace = watchWorkspace(workspace, () =>
+        this.fitWorkspace()
+      );
     }
     this._fittedWorkspace = workspace;
     fitWorkspace(workspace);

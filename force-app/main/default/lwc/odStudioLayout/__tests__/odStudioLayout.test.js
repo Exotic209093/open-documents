@@ -2,6 +2,7 @@ import {
   WORKSPACE_GAP_PX,
   WORKSPACE_MIN_PX,
   fitWorkspace,
+  watchWorkspace,
   workspaceHeight
 } from "c/odStudioLayout";
 
@@ -73,5 +74,47 @@ describe("fitWorkspace", () => {
     expect(fitWorkspace(null, { innerHeight: 900 })).toBeNull();
     expect(fitWorkspace(element(0), null)).toBeNull();
     expect(fitWorkspace(element(0), { innerHeight: 0 })).toBeNull();
+  });
+});
+
+describe("watchWorkspace", () => {
+  function fakeWindow() {
+    const observers = [];
+    class IntersectionObserver {
+      constructor(callback, options) {
+        this.callback = callback;
+        this.options = options;
+        this.targets = [];
+        this.disconnect = jest.fn();
+        observers.push(this);
+      }
+      observe(target) {
+        this.targets.push(target);
+      }
+    }
+    return { IntersectionObserver, observers };
+  }
+
+  it("calls back when the workspace stops fitting the viewport", () => {
+    const win = fakeWindow();
+    const el = document.createElement("div");
+    const onChange = jest.fn();
+    const stop = watchWorkspace(el, onChange, win);
+    const [observer] = win.observers;
+    expect(observer.targets).toEqual([el]);
+    expect(observer.options).toEqual({ threshold: [1] });
+    observer.callback([{ intersectionRatio: 0.93 }]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    stop();
+    expect(observer.disconnect).toHaveBeenCalled();
+  });
+
+  it("returns a no-op without IntersectionObserver or an element", () => {
+    const onChange = jest.fn();
+    expect(() =>
+      watchWorkspace(document.createElement("div"), onChange, {})()
+    ).not.toThrow();
+    expect(() => watchWorkspace(null, onChange, fakeWindow())()).not.toThrow();
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
