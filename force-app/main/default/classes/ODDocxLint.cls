@@ -117,6 +117,43 @@ public with sharing class ODDocxLint {
   }
 
   /**
+   * The whole check of a Word template file, for upload, validation and publish: first the package
+   * problems of ODDocxPackage.check() as findings (code MACROS, PART_TOO_LARGE, EXTERNAL_LINK, …; part
+   * is the zip part name or null; tag and near null). When one of them is an error, the tags are not
+   * read and only the package findings are returned; otherwise validate(docx, rootObject) follows.
+   */
+  public static List<Finding> validateFile(Blob docx, String rootObject) {
+    ODDocxPackage pkg = ODDocxPackage.open(docx);
+    List<Finding> out = new List<Finding>();
+    Boolean blocked = false;
+    for (ODDocxPackage.Problem p : pkg.check()) {
+      out.add(finding(p.severity, p.code, null, null, p.part, p.message));
+      blocked = blocked || p.severity == ODDocxPackage.SEVERITY_ERROR;
+    }
+    if (!blocked) {
+      out.addAll(validate(docx, rootObject));
+    }
+    return out;
+  }
+
+  /** True when one of the findings is an error. */
+  public static Boolean hasErrors(List<Finding> findings) {
+    for (Finding f : findings) {
+      if (f.severity == ODDocxPackage.SEVERITY_ERROR) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** A finding as one line of text: "<tag>: <message> (<part>)", leaving out what is null. */
+  public static String describe(Finding f) {
+    return (f.tag == null ? '' : f.tag + ': ') +
+      f.message +
+      (f.part == null ? '' : ' (' + f.part + ')');
+  }
+
+  /**
    * Adds an UNKNOWN_FIELD finding to each tag that uses a path the planner warned about, and
    * returns the warnings no tag explains, without a tag.
    */
