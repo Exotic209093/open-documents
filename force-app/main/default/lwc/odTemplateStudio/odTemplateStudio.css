@@ -37,25 +37,95 @@
   border-right: 1px solid var(--od-line);
 }
 
+/* Focus (#200): the right panel alone; the editors stay mounted, hidden. */
+.od-body_focus > .od-rail,
+.od-body_focus > .od-canvas {
+  display: none;
+}
+
+.od-body_focus > .od-panel {
+  flex: 1 1 auto;
+  width: auto;
+  border-left: 0;
+}
+
+/* Closed rail: the 3 rem icon strip; the canvas takes the panel's width (#201). */
+.od-rail_closed {
+  width: 3rem;
+}
+
 .od-canvas {
+  position: relative;
   flex: 1 1 0;
+}
+
+/* docs/design/prototype/studio.css `#toolbar` with `.tabs`: HTML and CSS in Code mode. */
+.od-canvas-head {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  height: 3.0625rem;
+  padding: 0 0.875rem 0 1.625rem;
+  border-bottom: 1px solid var(--od-line);
+}
+
+/* Editors stay mounted, so switching keeps their caret and scroll position. */
+.od-view_hidden {
+  display: none;
+}
+
+/* History's View and Compare cover the editor until Back to editing (#142). */
+.od-compare {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--od-paper);
+}
+
+.od-compare-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 3.0625rem;
+  padding: 0 0.875rem;
+  border-bottom: 1px solid var(--od-line);
+}
+
+.od-back-to-editing {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2rem;
+  padding: 0 0.5625rem;
+  border-radius: var(--od-radius);
+  color: var(--od-action);
+  font-weight: 600;
+}
+
+.od-back-to-editing:hover {
+  background: var(--od-hover);
+}
+
+.od-back-to-editing:focus-visible {
+  outline: 2px solid var(--od-focus);
+  outline-offset: 1px;
+}
+
+.od-compare-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--slds-g-spacing-3, 0.75rem) var(--slds-g-spacing-4, 1rem);
 }
 
 .od-panel {
   flex: none;
   width: var(--od-panel-width);
   border-left: 1px solid var(--od-line);
-}
-
-.od-region-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  min-height: 3.0625rem;
-  padding: 0 var(--slds-g-spacing-4, 1rem);
-  border-bottom: 1px solid var(--od-line);
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 
 .od-region-body {
@@ -71,20 +141,9 @@
 }
 
 .od-statusbar {
-  display: flex;
-  align-items: center;
-  gap: var(--slds-g-spacing-4, 1rem);
   min-width: 0;
-  padding: 0 var(--slds-g-spacing-4, 1rem);
   border-top: 1px solid var(--od-line);
-  background: var(--od-soft);
-  color: var(--od-ink-weak);
-}
-
-.od-status-problems {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
+  background: var(--od-paper);
 }
 
 .od-locked-note {
@@ -92,17 +151,6 @@
   border-bottom: 1px solid var(--od-line);
   background: var(--od-soft);
   color: var(--od-ink);
-}
-
-.od-warning-jump {
-  text-align: left;
-  white-space: normal;
-}
-
-.od-conflict {
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  text-align: left;
 }
 
 @media (max-width: 1200px) {
@@ -120,6 +168,10 @@
 
   .od-body {
     flex-wrap: wrap;
+  }
+
+  .od-splitter {
+    display: none;
   }
 
   .od-panel {

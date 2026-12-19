@@ -1,0 +1,20 @@
+<template>
+  <div class="od-tabs" role="tablist" aria-label={label}>
+    <template for:each={items} for:item="tab">
+      <button
+        key={tab.key}
+        class={tab.className}
+        role="tab"
+        type="button"
+        data-value={tab.value}
+        aria-selected={tab.selected}
+        tabindex={tab.tabIndex}
+        title={tab.title}
+        onclick={handleClick}
+        onkeydown={handleKeydown}
+      >
+        {tab.label}
+      </button>
+    </template>
+  </div>
+</template>

@@ -1,7 +1,6 @@
 import { createElement } from "lwc";
 import OdStudioHeader, {
   publishBlockedReason,
-  saveStatus,
   stateChip
 } from "c/odStudioHeader";
 
@@ -84,44 +83,6 @@ describe("stateChip", () => {
   });
 });
 
-describe("saveStatus", () => {
-  const now = new Date(2026, 11, 19, 10, 0, 0);
-
-  it("says when it saved, relative and without seconds", () => {
-    const savedAt = new Date(2026, 11, 19, 9, 58, 0);
-    const s = saveStatus({ saveState: "saved", savedAt }, now);
-    expect(s.text).toBe("Saved 2 minutes ago");
-    expect(s.announce).toBe("Saved");
-    expect(s.title).toMatch(/^Draft saved /);
-    expect(saveStatus({ saveState: "saved", savedAt: now }, now).text).toBe(
-      "Saved just now"
-    );
-  });
-
-  it("covers every state", () => {
-    expect(saveStatus({ saveState: "dirty" }).text).toBe("Unsaved changes");
-    expect(saveStatus({ saveState: "saving" }).text).toBe("Saving…");
-    const error = saveStatus({ saveState: "error", saveError: "Row locked" });
-    expect(error.text).toBe("Not saved");
-    expect(error.announce).toBe("Not saved: Row locked");
-    expect(error.tone).toBe("error");
-    expect(saveStatus({ saveState: "conflict" }).text).toBe(
-      "Not saved: changed elsewhere"
-    );
-    expect(saveStatus({ saveState: "idle", hasDraft: true }).text).toBe(
-      "Draft"
-    );
-    expect(saveStatus({ saveState: "idle" }).text).toBe(
-      "No unpublished changes"
-    );
-    const base = saveStatus({ saveState: "idle", baseVersion: 4 });
-    expect(base.text).toBe("Showing v4");
-    expect(base.title).toBe(
-      "Showing version 4. Your first change starts a new draft."
-    );
-  });
-});
-
 describe("publishBlockedReason", () => {
   const ok = {
     ready: true,
@@ -142,7 +103,7 @@ describe("publishBlockedReason", () => {
     [{ ready: false }, /^The template is loading\.$/],
     [{ readOnly: true }, /locked/],
     [{ publishing: true }, /^Publishing…$/],
-    [{ saveState: "conflict" }, /Choose a version in the banner/],
+    [{ saveState: "conflict" }, /Choose a version in the status bar/],
     [{ hasDraft: false }, /^There are no changes to publish\.$/]
   ])("blocks %j", (change, reason) => {
     expect(publishBlockedReason({ ...ok, ...change })).toMatch(reason);
@@ -157,7 +118,7 @@ describe("c-od-studio-header", () => {
     jest.useRealTimers();
   });
 
-  it("shows the name, object, one state chip and the save state in one row", () => {
+  it("shows the name, object and one state chip in one row", () => {
     const el = mount({ hasDraft: true, saveState: "idle" });
     expect($(el, ".od-title").textContent).toContain("Opportunity Quote");
     expect($(el, ".od-object").textContent).toBe("Opportunity");
@@ -167,7 +128,7 @@ describe("c-od-studio-header", () => {
     expect(chips[0].title).toBe(
       "Users get version 2. Your draft has changes that are not published."
     );
-    expect($(el, ".od-save-state").textContent).toContain("Draft");
+    expect($(el, ".od-save-state")).toBeNull();
   });
 
   it("counts unsaved edits as draft changes", async () => {
@@ -176,46 +137,6 @@ describe("c-od-studio-header", () => {
     el.saveState = "dirty";
     await flush();
     expect($(el, ".od-state-chip").textContent).toContain("Draft changes");
-  });
-
-  it("announces save state changes politely, without the ticking time", async () => {
-    const el = mount({ saveState: "saving" });
-    const live = $(el, '[aria-live="polite"]');
-    expect(live.textContent).toBe("Saving");
-    el.saveState = "saved";
-    el.savedAt = new Date();
-    await flush();
-    expect(live.textContent).toBe("Saved");
-    expect($(el, ".od-save-state").textContent).toContain("Saved just now");
-  });
-
-  it("updates the relative save time while open", async () => {
-    jest.useFakeTimers();
-    jest.setSystemTime(new Date(2026, 11, 19, 10, 0, 0));
-    const el = mount({
-      saveState: "saved",
-      savedAt: new Date(2026, 11, 19, 10, 0, 0)
-    });
-    expect($(el, ".od-save-state").textContent).toContain("Saved just now");
-    // The 30 s tick moves the clock too: 10:02:30 + 30 s = 3 minutes after the save.
-    jest.setSystemTime(new Date(2026, 11, 19, 10, 2, 30));
-    jest.advanceTimersByTime(30000);
-    await flush();
-    expect($(el, ".od-save-state").textContent).toContain(
-      "Saved 3 minutes ago"
-    );
-  });
-
-  it("offers Retry after a failed save and fires retry", async () => {
-    const el = mount({ saveState: "error", saveError: "Row locked" });
-    const retry = jest.fn();
-    el.addEventListener("retry", retry);
-    expect($(el, ".od-save-state").title).toBe("Not saved: Row locked");
-    $(el, ".od-retry-save").click();
-    expect(retry).toHaveBeenCalledTimes(1);
-    el.saveState = "saved";
-    await flush();
-    expect($(el, ".od-retry-save")).toBeNull();
   });
 
   it("disables Publish with the reason in its title", async () => {

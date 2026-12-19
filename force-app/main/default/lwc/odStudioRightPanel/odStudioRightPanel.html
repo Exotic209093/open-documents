@@ -1,0 +1,65 @@
+<template>
+  <div class="od-side">
+    <div class="od-side-head">
+      <c-od-studio-tabs
+        class="od-side-tabs"
+        label="Side panel"
+        tabs={tabs}
+        value={active}
+        onselect={handleSelect}
+      ></c-od-studio-tabs>
+      <lightning-button-menu
+        class="od-panel-layout"
+        icon-name={layoutIcon}
+        icon-size="x-small"
+        variant="bare"
+        alternative-text="Panel layout"
+        title="Panel layout"
+        menu-alignment="right"
+        onselect={handleLayout}
+      >
+        <lightning-menu-item
+          value={focusValue}
+          label={focusLabel}
+          prefix-icon-name={layoutIcon}
+        ></lightning-menu-item>
+        <lightning-menu-divider></lightning-menu-divider>
+        <lightning-menu-item
+          value="narrow"
+          label="Narrow panel"
+          disabled={focused}
+        ></lightning-menu-item>
+        <lightning-menu-item
+          value="standard"
+          label="Standard panel"
+          disabled={focused}
+        ></lightning-menu-item>
+        <lightning-menu-item
+          value="wide"
+          label="Wide panel"
+          disabled={focused}
+        ></lightning-menu-item>
+      </lightning-button-menu>
+      <button
+        class="slds-button od-icon-button od-panel-hide"
+        type="button"
+        title="Hide side panel"
+        onclick={handleHide}
+      >
+        <lightning-icon
+          icon-name="utility:toggle_panel_right"
+          size="x-small"
+          alternative-text="Hide side panel"
+        ></lightning-icon>
+      </button>
+    </div>
+    <div
+      class="od-side-body"
+      role="tabpanel"
+      aria-label={activeLabel}
+      data-panel={active}
+    >
+      <slot></slot>
+    </div>
+  </div>
+</template>

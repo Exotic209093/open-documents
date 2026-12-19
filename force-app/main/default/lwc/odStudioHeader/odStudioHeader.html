@@ -107,28 +107,6 @@
     </div>
 
     <div class="od-actions">
-      <span class={saveClass} title={save.title}>
-        <lightning-icon
-          icon-name={save.icon}
-          variant={saveIconVariant}
-          size="xx-small"
-          alternative-text=""
-        ></lightning-icon>
-        <span class="od-save-text slds-truncate">{save.text}</span>
-      </span>
-      <span class="slds-assistive-text" aria-live="polite"
-        >{save.announce}</span
-      >
-      <template lwc:if={isSaveError}>
-        <button
-          class="slds-button od-button od-retry-save"
-          title="Save the draft again"
-          onclick={handleRetry}
-        >
-          Retry
-        </button>
-      </template>
-      <span class="od-divide" aria-hidden="true"></span>
       <button
         class="slds-button od-icon-button od-refresh-preview"
         title="Refresh preview (Ctrl+Enter)"
@@ -153,6 +131,7 @@
       </button>
       <span class="od-divide" aria-hidden="true"></span>
       <button
+        lwc:ref="preview"
         class={previewClass}
         aria-pressed={previewPressed}
         aria-label="Preview"

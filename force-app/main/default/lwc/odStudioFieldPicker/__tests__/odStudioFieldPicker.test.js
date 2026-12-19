@@ -2,7 +2,6 @@ import { createElement } from "lwc";
 import OdStudioFieldPicker from "c/odStudioFieldPicker";
 import { clearFieldCache } from "c/odStudioFields";
 import describeFields from "@salesforce/apex/ODTemplateController.describeFields";
-import { HELPER_GROUPS } from "../helpers";
 
 jest.mock(
   "@salesforce/apex/ODTemplateController.describeFields",
@@ -185,94 +184,6 @@ describe("c-od-studio-field-picker", () => {
       el.shadowRoot.querySelectorAll(".od-field-row")
     ).map((li) => li.dataset.path);
     expect(paths).toEqual(["CloseDate"]);
-  });
-
-  it("offers a snippet for every tag in the template language", async () => {
-    const el = mount();
-    await flush();
-    const all = HELPER_GROUPS.flatMap((g) => g.items.map((i) => i.text)).join(
-      " "
-    );
-    [
-      "{{{",
-      "#each",
-      "{{else}}",
-      "@index",
-      "@number",
-      "@first",
-      "@last",
-      "../",
-      "#if",
-      "#unless",
-      "(eq ",
-      "(ne ",
-      "(gt ",
-      "(gte ",
-      "(lt ",
-      "(lte ",
-      "(and ",
-      "(or ",
-      "(not ",
-      "{{date ",
-      "{{number ",
-      "{{currency ",
-      "{{percent ",
-      "(sum ",
-      "{{count ",
-      "(where ",
-      '"gt" ',
-      "(sortBy ",
-      "(limit ",
-      "(groupBy ",
-      "{{chart ",
-      "{{Key}}",
-      "{{Count}}",
-      "Rows",
-      "{{concat ",
-      "{{default ",
-      "{{upper ",
-      "{{lower ",
-      "(addDays ",
-      "(addMonths ",
-      "{{daysBetween ",
-      "{{truncate ",
-      "{{replace ",
-      "{{trim ",
-      "{{capitalize ",
-      "{{lines ",
-      "{{value ",
-      "{{yesno ",
-      "{{image ",
-      "{{qr ",
-      "$Org.Name",
-      "$Org.Street",
-      "$Org.City",
-      "$Org.PostalCode",
-      "$Org.Country",
-      "$Org.Phone",
-      "$User.Name",
-      "$User.Email",
-      "$User.Title",
-      "$Brand.PrimaryColor",
-      "$Brand.TextColor",
-      "$Brand.LogoUrl",
-      "$Brand.CompanyName",
-      "$Today",
-      "$Now",
-      "$Locale",
-      "(eq $Language ",
-      'class="od-page"',
-      'class="od-pages"',
-      'class="od-header"',
-      'class="od-footer"',
-      "page-break-after",
-      "{{!--"
-    ].forEach((needle) => expect(all).toContain(needle));
-
-    const handler = jest.fn();
-    el.addEventListener("insert", handler);
-    el.shadowRoot.querySelector('.od-helper[data-group="pages"]').click();
-    expect(handler.mock.calls[0][0].detail.isHtml).toBe(true);
   });
 
   it("shows a readable error", async () => {
