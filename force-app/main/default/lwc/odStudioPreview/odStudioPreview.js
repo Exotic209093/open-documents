@@ -4,6 +4,7 @@ import searchRecords from "@salesforce/apex/ODTemplateController.searchRecords";
 import userId from "@salesforce/user/Id";
 import { loadEngine, renderPngPages, renderPdf, engineInfo } from "c/odDocify";
 import { formatBytes, formatMs, now, reduceError } from "c/odUtils";
+import { documentWithCss } from "./mergedDocument";
 
 export const PREVIEW_DEBOUNCE_MS = 600;
 /** Debounce used when the last complete preview took under PREVIEW_FAST_THRESHOLD_MS. */
@@ -54,7 +55,9 @@ const LOCATION = /\bLine (\d+), column (\d+)\b/i;
 /**
  * Live preview for Template Studio: merges the draft against a chosen record in Apex,
  * draws the first pages with the in-browser engine, then the rest when the browser is idle or
- * the author scrolls, and shows timings and warnings.
+ * the author scrolls, and shows timings and warnings. When only the CSS or a page setting
+ * changed since the last merge, the document is rebuilt from that merge without calling Apex
+ * (Refresh always merges again).
  */
 export default class OdStudioPreview extends LightningElement {
   records = [];
@@ -100,6 +103,9 @@ export default class OdStudioPreview extends LightningElement {
   _lastPreviewMs = null;
   _calling = false;
   _rerun = false;
+  _rerunForce = false;
+  // What the last merge was built from: { bodyHtml, css, rootObject, recordId }.
+  _lastInputs;
   /** True from an edit until its debounced preview starts: the shown pages are out of date. */
   _pending = false;
   /** True from the author picking a record until a preview of it is shown. */
@@ -171,10 +177,10 @@ export default class OdStudioPreview extends LightningElement {
     this.schedule();
   }
 
-  /** Refreshes now, skipping the debounce (Ctrl+Enter). */
+  /** Refreshes now, skipping the debounce (Ctrl+Enter), and merges in Apex again. */
   @api
   refresh() {
-    return this.run();
+    return this.run(true);
   }
 
   /**
@@ -235,6 +241,7 @@ export default class OdStudioPreview extends LightningElement {
     this.status = "idle";
     this._lastMerge = null;
     this._lastPreviewMs = null;
+    this._lastInputs = null;
     this.testPdf = null;
     this.cancelRest();
   }
@@ -444,7 +451,26 @@ export default class OdStudioPreview extends LightningElement {
     };
   }
 
-  async run() {
+  /**
+   * The last merge with its document rebuilt for the current CSS, when the body, record and root
+   * object are the ones it was merged from; otherwise null.
+   */
+  reusableMerge() {
+    const last = this._lastInputs;
+    if (
+      !last ||
+      !this._lastMerge ||
+      last.bodyHtml !== this._bodyHtml ||
+      last.rootObject !== this._rootObject ||
+      last.recordId !== this.recordId
+    ) {
+      return null;
+    }
+    const html = documentWithCss(this._lastMerge, last.css, this._css);
+    return html === null ? null : { ...this._lastMerge, html };
+  }
+
+  async run(forceMerge = false) {
     clearTimeout(this._timer);
     this._pending = false;
     this.cancelRest();
@@ -454,44 +480,55 @@ export default class OdStudioPreview extends LightningElement {
     const seq = ++this._seq;
     // Keep the pages and any error notice until this preview finishes, so a
     // refresh does not flash and a stale preview stays labelled.
-    this.status = "merging";
     this.testPdf = null;
-    if (this._calling) {
-      // One previewDraft call at a time: the latest edit runs when the current call returns.
-      this._rerun = true;
-      return;
-    }
-    this._calling = true;
+    let merge = forceMerge ? null : this.reusableMerge();
+    const reused = !!merge;
     const started = now();
-    let merge;
-    try {
-      merge = await previewDraft({
+    let roundTripMs;
+    if (reused) {
+      this._lastMerge = merge;
+      this._lastInputs = { ...this._lastInputs, css: this._css };
+    } else {
+      this.status = "merging";
+      if (this._calling) {
+        // One previewDraft call at a time: the latest edit runs when the current call returns.
+        this._rerun = true;
+        this._rerunForce = this._rerunForce || forceMerge;
+        return;
+      }
+      this._calling = true;
+      const inputs = {
         bodyHtml: this._bodyHtml,
         css: this._css,
         rootObject: this._rootObject,
-        recordId: this.recordId,
-        plan: this._plan
-      });
-    } catch (error) {
-      if (seq === this._seq) {
-        this.status = "error";
-        this.error = `The merge failed: ${reduceError(error)}`;
-        this._lastPreviewMs = null;
+        recordId: this.recordId
+      };
+      try {
+        merge = await previewDraft({ ...inputs, plan: this._plan });
+      } catch (error) {
+        if (seq === this._seq) {
+          this.status = "error";
+          this.error = `The merge failed: ${reduceError(error)}`;
+          this._lastPreviewMs = null;
+        }
+        return;
+      } finally {
+        this._calling = false;
+        if (this._rerun) {
+          const force = this._rerunForce;
+          this._rerun = false;
+          this._rerunForce = false;
+          this.run(force);
+        }
       }
-      return;
-    } finally {
-      this._calling = false;
-      if (this._rerun) {
-        this._rerun = false;
-        this.run();
+      if (seq !== this._seq) {
+        return;
       }
+      this._lastMerge = merge || {};
+      this._lastInputs = inputs;
+      this._plan = (merge && merge.plan) || null;
+      roundTripMs = now() - started;
     }
-    if (seq !== this._seq) {
-      return;
-    }
-    this._lastMerge = merge || {};
-    this._plan = (merge && merge.plan) || null;
-    const roundTripMs = now() - started;
     this.status = "rendering";
     const mergeWarnings = (merge && merge.warnings) || [];
     try {
@@ -519,13 +556,18 @@ export default class OdStudioPreview extends LightningElement {
         ...(out.warnings || []),
         ...(out.diagnostics || []).map((d) => `CSS: ${d}`)
       ];
-      this.timings = {
-        queryMs: merge.queryMs,
-        mergeMs: merge.mergeMs,
-        renderMs: out.ms,
-        roundTripMs
-      };
-      this._lastPreviewMs = now() - started;
+      this.timings = reused
+        ? { renderMs: out.ms }
+        : {
+            queryMs: merge.queryMs,
+            mergeMs: merge.mergeMs,
+            renderMs: out.ms,
+            roundTripMs
+          };
+      if (!reused) {
+        // The debounce follows how long a preview through Apex takes.
+        this._lastPreviewMs = now() - started;
+      }
       this.error = null;
       this.status = "ready";
       if (Math.min(this.pageCount, MAX_PREVIEW_PAGES) > this.pages.length) {
@@ -541,11 +583,9 @@ export default class OdStudioPreview extends LightningElement {
         return;
       }
       this.warnings = mergeWarnings;
-      this.timings = {
-        queryMs: merge.queryMs,
-        mergeMs: merge.mergeMs,
-        roundTripMs
-      };
+      this.timings = reused
+        ? null
+        : { queryMs: merge.queryMs, mergeMs: merge.mergeMs, roundTripMs };
       this._lastPreviewMs = null;
       this.status = "error";
       this.error = `The page could not be rendered: ${reduceError(error)}`;

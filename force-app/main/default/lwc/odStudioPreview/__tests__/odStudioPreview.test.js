@@ -776,6 +776,143 @@ describe("c-od-studio-preview", () => {
     clickSpy.mockRestore();
   });
 
+  describe("redraws without Apex", () => {
+    const HEAD =
+      '<!doctype html><html><head><meta charset="utf-8"><style data-od-native="true">@page { size: A4 portrait; margin: 20mm; }</style><style>';
+    const doc = (css, body) =>
+      `${HEAD}${css}</style></head><body>${body}</body></html>`;
+
+    beforeEach(() => {
+      previewDraft.mockImplementation(async ({ css }) => ({
+        ...MERGE,
+        pageHead: HEAD,
+        html: doc(css, "<p>Big deal</p>")
+      }));
+    });
+
+    async function ready() {
+      const el = mount({ css: "p { color: red }" });
+      await drain(20);
+      expect(previewDraft).toHaveBeenCalledTimes(1);
+      previewDraft.mockClear();
+      renderPngPages.mockClear();
+      return el;
+    }
+
+    it("rebuilds the document from the last merge after a CSS edit", async () => {
+      const el = await ready();
+      el.css = "p { color: </style> blue }";
+      let release;
+      loadEngine.mockReturnValueOnce(
+        new Promise((resolve) => {
+          release = resolve;
+        })
+      );
+      jest.advanceTimersByTime(600);
+      await drain();
+      expect(
+        el.shadowRoot.querySelector(".od-preview-panel").dataset.status
+      ).toBe("rendering");
+      release();
+      await drain(20);
+      expect(previewDraft).not.toHaveBeenCalled();
+      expect(renderPngPages).toHaveBeenCalledWith(
+        doc("p { color: <\\/style> blue }", "<p>Big deal</p>"),
+        { pageSize: "Letter", orientation: "Landscape", marginMm: 12 },
+        { maxPages: 2 }
+      );
+      expect(
+        el.shadowRoot.querySelector(".od-preview-panel").dataset.status
+      ).toBe("ready");
+      expect(el.shadowRoot.querySelector('[data-timing="render"]')).not.toBe(
+        null
+      );
+      expect(el.shadowRoot.querySelector('[data-timing="roundtrip"]')).toBe(
+        null
+      );
+      expect(
+        el.shadowRoot.querySelector(".od-preview-warnings").textContent
+      ).toContain("Secret__c");
+
+      // A second edit builds on the rebuilt document.
+      el.css = "";
+      jest.advanceTimersByTime(600);
+      await drain(20);
+      expect(previewDraft).not.toHaveBeenCalled();
+      expect(renderPngPages).toHaveBeenLastCalledWith(
+        doc("", "<p>Big deal</p>"),
+        expect.anything(),
+        expect.anything()
+      );
+    });
+
+    it("redraws page setting edits without Apex", async () => {
+      const el = await ready();
+      el.pageSize = "A4";
+      el.marginMm = 25;
+      jest.advanceTimersByTime(600);
+      await drain(20);
+      expect(previewDraft).not.toHaveBeenCalled();
+      expect(renderPngPages).toHaveBeenCalledWith(
+        doc("p { color: red }", "<p>Big deal</p>"),
+        { pageSize: "A4", orientation: "Landscape", marginMm: 25 },
+        { maxPages: 2 }
+      );
+    });
+
+    it("merges in Apex again after a body or record change or a refresh", async () => {
+      const el = await ready();
+      el.bodyHtml = "<p>{{Name}}!</p>";
+      jest.advanceTimersByTime(600);
+      await drain(20);
+      expect(previewDraft).toHaveBeenCalledTimes(1);
+
+      press(el, "ArrowDown");
+      await drain();
+      options(el)[1].dispatchEvent(new CustomEvent("click"));
+      await drain(20);
+      expect(previewDraft).toHaveBeenCalledTimes(2);
+      expect(previewDraft.mock.calls[1][0].recordId).toBe(RECORDS[1].id);
+
+      el.refresh();
+      await drain(20);
+      expect(previewDraft).toHaveBeenCalledTimes(3);
+    });
+
+    it("keeps a refresh made while a call is in flight as an Apex merge", async () => {
+      const el = await ready();
+      const pending = deferred();
+      previewDraft.mockReturnValueOnce(pending.promise);
+      el.bodyHtml = "<p>{{Name}}!</p>";
+      jest.advanceTimersByTime(600);
+      await drain();
+      expect(previewDraft).toHaveBeenCalledTimes(1);
+
+      // Back to the merged body: only a refresh should call Apex again.
+      el.bodyHtml = "<p>{{Name}}</p>";
+      el.refresh();
+      await drain();
+      expect(previewDraft).toHaveBeenCalledTimes(1);
+
+      pending.resolve({ ...MERGE, pageHead: HEAD, html: doc("", "stale") });
+      await drain(20);
+      expect(previewDraft).toHaveBeenCalledTimes(2);
+      expect(previewDraft.mock.calls[1][0].bodyHtml).toBe("<p>{{Name}}</p>");
+    });
+
+    it("merges in Apex when the last merge has no pageHead", async () => {
+      const el = await ready();
+      previewDraft.mockResolvedValue(MERGE);
+      el.refresh();
+      await drain(20);
+      previewDraft.mockClear();
+      el.css = "h1 {}";
+      jest.advanceTimersByTime(600);
+      await drain(20);
+      expect(previewDraft).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("shows a readable merge error", async () => {
     previewDraft.mockRejectedValue({ body: { message: "Bad field Foo" } });
     const el = mount();
