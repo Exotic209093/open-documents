@@ -19,6 +19,13 @@
   --od-cm-tag-wash: color-mix(in srgb, var(--od-action) 10%, transparent);
   --od-cm-block: var(--od-condition);
   --od-cm-selection: color-mix(in srgb, var(--od-action) 22%, transparent);
+  --od-cm-match: color-mix(in srgb, var(--od-warning-text) 22%, transparent);
+  --od-cm-match-current: color-mix(
+    in srgb,
+    var(--od-warning-text) 45%,
+    transparent
+  );
+  --od-cm-match-outline: var(--od-warning-text);
 }
 
 .od-cm {

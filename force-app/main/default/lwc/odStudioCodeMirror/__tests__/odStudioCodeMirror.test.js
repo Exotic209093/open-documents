@@ -1,8 +1,12 @@
 import { createElement } from "lwc";
 import OdStudioCodeMirror, {
+  MAX_MATCHES,
   TAG_PATTERN,
   diagnosticsFor,
+  findMatches,
   lineColumnAt,
+  matchAtOrAfter,
+  replaceMatches,
   loadCodeMirror,
   minimalChange,
   offsetOf,
@@ -128,6 +132,35 @@ describe("odStudioCodeMirror text helpers", () => {
     });
     expect(minimalChange("aaaa", "aa")).toEqual({ from: 2, to: 4, insert: "" });
     expect(minimalChange("", "x")).toEqual({ from: 0, to: 0, insert: "x" });
+  });
+
+  it("finds plain text, with or without case, and replaces every match", () => {
+    const text = "{{Account.Name}} and {{account.name}} and {{Account.NameX}}";
+    expect(findMatches(text, "")).toEqual([]);
+    expect(findMatches(text, "Account.Name", true)).toEqual([
+      { from: 2, to: 14 },
+      { from: 44, to: 56 }
+    ]);
+    expect(findMatches(text, "account.name")).toHaveLength(3);
+    expect(findMatches("aaaa", "aa")).toEqual([
+      { from: 0, to: 2 },
+      { from: 2, to: 4 }
+    ]);
+    expect(findMatches("x".repeat(MAX_MATCHES + 5), "x")).toHaveLength(
+      MAX_MATCHES
+    );
+    expect(
+      replaceMatches(
+        text,
+        findMatches(text, "{{Account.Name}}", true),
+        "{{Account.Nickname}}"
+      )
+    ).toBe("{{Account.Nickname}} and {{account.name}} and {{Account.NameX}}");
+    const all = findMatches(text, "Account.Name", true);
+    expect(matchAtOrAfter(all, 0)).toBe(0);
+    expect(matchAtOrAfter(all, 3)).toBe(1);
+    expect(matchAtOrAfter(all, 50)).toBe(0);
+    expect(matchAtOrAfter([], 0)).toBe(-1);
   });
 
   it("turns located problems into marks over the tag or word", () => {
@@ -384,6 +417,35 @@ describe("c-od-studio-code-mirror", () => {
       offsetOf(viewOf(el).state.doc.toString(), 3, 6)
     );
     expect(carets[carets.length - 1]).toEqual({ line: 3, column: 6 });
+  });
+
+  it("selects, marks and replaces ranges for find and replace", async () => {
+    const { el, edits } = await mount("<p>{{Name}}</p><p>{{Name}}</p>");
+    const ranges = [
+      { from: 5, to: 9 },
+      { from: 20, to: 24 }
+    ];
+    el.markMatches(ranges, 1);
+    await wait();
+    const marks = [...el.shadowRoot.querySelectorAll(".od-cm-match")];
+    expect(marks.map((m) => m.textContent)).toEqual(["Name", "Name"]);
+    expect(marks[1].classList).toContain("od-cm-match_current");
+    el.selectRange(20, 24);
+    expect(el.selectedRange).toEqual({ from: 20, to: 24 });
+
+    const seen = [];
+    el.addEventListener("edit", (e) => seen.push(e.detail));
+    el.replaceRanges(ranges, "Title");
+    expect(viewOf(el).state.doc.toString()).toBe(
+      "<p>{{Title}}</p><p>{{Title}}</p>"
+    );
+    expect(seen).toEqual([
+      { value: "<p>{{Title}}</p><p>{{Title}}</p>", step: true }
+    ]);
+    expect(edits).toHaveLength(1);
+    el.markMatches([]);
+    await wait();
+    expect(el.shadowRoot.querySelector(".od-cm-match")).toBeNull();
   });
 
   it("removes the editor when disconnected", async () => {

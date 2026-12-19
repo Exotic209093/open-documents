@@ -330,6 +330,32 @@ describe("c-od-studio-code-editor", () => {
     ).toBe("Fields couldn't load. Type {{ again to try again.");
   });
 
+  it("finds and replaces in the textarea too, each replace one step", async () => {
+    const el = await mount("a {{Name}} b {{Name}}");
+    const details = [];
+    el.addEventListener("edit", (e) => details.push(e.detail));
+    area(el).setSelectionRange(4, 8);
+    key(el, "f", { ctrlKey: true });
+    await flush();
+    const bar = el.shadowRoot.querySelector(".od-find");
+    expect(bar.querySelector(".od-find-query").value).toBe("Name");
+    expect(bar.querySelector(".od-find-count").textContent).toBe("1 of 2");
+    expect([area(el).selectionStart, area(el).selectionEnd]).toEqual([4, 8]);
+    bar.querySelector(".od-find-next").click();
+    await flush();
+    expect([area(el).selectionStart, area(el).selectionEnd]).toEqual([15, 19]);
+    bar
+      .querySelector(".od-find-replace")
+      .dispatchEvent(new CustomEvent("change", { detail: { value: "Title" } }));
+    bar.querySelector(".od-find-replace-all").click();
+    await flush();
+    expect(area(el).value).toBe("a {{Title}} b {{Title}}");
+    expect(details).toEqual([{ value: "a {{Title}} b {{Title}}", step: true }]);
+    bar.querySelector(".od-find-close").click();
+    await flush();
+    expect(el.shadowRoot.querySelector(".od-find")).toBeNull();
+  });
+
   it("has no field menu in CSS, when read-only or without a root object", async () => {
     const css = await mountOpportunity("", 0, { language: "css" });
     await type(css, "{{");
