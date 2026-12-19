@@ -754,4 +754,90 @@ private class ODTemplatesRestTest {
       Assert.areEqual('Draft', latestVersion(t.Id).Status__c);
     }
   }
+
+  /**
+   * Creating an AuraHandledException in a REST request is an uncatchable LimitException in an
+   * org (500 APEX_ERROR), though not in a test. So the controller must raise the conflict as an
+   * ODException there, for the resource to answer 409. Save path.
+   */
+  @IsTest
+  static void saveConflictInARestRequestIsNotAnAuraException() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = byName('Quote');
+      RestContext.request = new RestRequest();
+      Exception thrown;
+      try {
+        ODTemplateController.saveDraft(
+          t.Id,
+          '<h3>stale</h3>',
+          null,
+          Datetime.newInstanceGmt(2000, 1, 1)
+        );
+      } catch (Exception e) {
+        thrown = e;
+      }
+      Assert.isInstanceOfType(thrown, ODException.class);
+      Assert.isTrue(
+        thrown.getMessage().startsWith('DRAFT_CONFLICT: '),
+        thrown.getMessage()
+      );
+      Assert.areEqual('<p>{{Name}}</p>', latestVersion(t.Id).Body_Html__c);
+
+      Map<String, Object> stale = put(
+        'Quote',
+        new Map<String, Object>{
+          'html' => '<h3>stale</h3>',
+          'expectedStamp' => stampOf(Datetime.newInstanceGmt(2000, 1, 1))
+        }
+      );
+      Assert.areEqual(
+        409,
+        RestContext.response.statusCode,
+        String.valueOf(stale)
+      );
+      Assert.areEqual('DRAFT_CONFLICT', stale.get('errorCode'));
+    }
+  }
+
+  /** As saveConflictInARestRequestIsNotAnAuraException, for the publish path. */
+  @IsTest
+  static void publishConflictInARestRequestIsNotAnAuraException() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = byName('Quote');
+      Id draftId = ODTemplateController.saveDraft(
+        t.Id,
+        '<p>{{Name}}</p>',
+        null
+      );
+      RestContext.request = new RestRequest();
+      Exception thrown;
+      try {
+        ODTemplateController.publishVersion(
+          draftId,
+          Datetime.newInstanceGmt(2000, 1, 1)
+        );
+      } catch (Exception e) {
+        thrown = e;
+      }
+      Assert.isInstanceOfType(thrown, ODException.class);
+      Assert.isTrue(
+        thrown.getMessage().startsWith('DRAFT_CONFLICT: '),
+        thrown.getMessage()
+      );
+
+      Map<String, Object> stale = publish(
+        'Quote/publish',
+        new Map<String, Object>{
+          'expectedStamp' => stampOf(Datetime.newInstanceGmt(2000, 1, 1))
+        }
+      );
+      Assert.areEqual(
+        409,
+        RestContext.response.statusCode,
+        String.valueOf(stale)
+      );
+      Assert.areEqual('DRAFT_CONFLICT', stale.get('errorCode'));
+      Assert.areEqual('Draft', latestVersion(t.Id).Status__c);
+    }
+  }
 }
