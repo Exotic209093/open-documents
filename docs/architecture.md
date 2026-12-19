@@ -58,6 +58,9 @@ Supported tags (initial set):
 | `{{format Field "pattern"}}`            | Date and number formatting                     |
 | `{{currency Field}}`                    | Currency in the record's or the org's currency |
 
+- Platform Cache is optional. A default install has no org partition (Developer and scratch orgs have none, and an unlocked package's partition gets no capacity until an admin allocates some), so compiled templates live in a static map for the transaction and the first failed cache call turns Platform Cache off for the rest of it. Compiling the sample quote costs 16 to 20 ms of CPU, once per transaction.
+- `{{$User}}` and `{{$Org}}` cost one query each per transaction (per running user), however many merges use them.
+
 ## Renderers
 
 |                     | Native                                                                | In-browser                              | Hosted                                                    |
@@ -85,6 +88,37 @@ Supported tags (initial set):
 3. Otherwise: **native**. If the template uses CSS the native renderer can't draw, the admin sees a warning.
 
 For a Word template, Word output skips this order (Apex fills the file in every context). PDF follows steps 1 and 2; instead of step 3 the request fails with `PDF_NEEDS_RENDERER`.
+
+### Rendering off the main thread
+
+The Studio preview draws on the page's main thread, so typing stalls while it draws (#278). A spike (15 December 2026) tested three ways to move the draw off that thread.
+
+- **A Worker started by the LWC: blocked.** Lightning Web Security refuses `new Worker(...)` for a static resource script, module or classic ("Cannot create Worker with /resource/…"), and for a `blob:` script ("Unsupported MIME type").
+- **A hidden Visualforce frame that runs the engine: works, but stays on the same thread.** The frame's domain (`…vf.force.com`) is the same site as the Lightning domain (`…lightning.force.com`), so Chromium keeps it in the page's process, even with `--site-per-process`. The draw is faster outside Lightning Web Security, but it still blocks typing.
+- **A hidden Visualforce frame that starts a Worker: works, and runs off the main thread.** Visualforce pages don't run under Lightning Web Security, so the frame can start a module Worker from a static resource on its own domain. The frame only passes messages between the LWC and the Worker, and the Worker loads and runs the engine.
+
+The test used a throwaway LWC and Visualforce page in a scratch org (Chromium 160 headless; prototype not committed). It typed a key every 50 ms while drawing the preview as `odStudioPreview` does: the first 2 pages, then the rest up to 30. Blocked time is the total of long tasks (over 50 ms) on the main thread. Key delay is the longest wait between a key press and its handler. Medians of 5 runs:
+
+| Quote                            | Approach                   | Draw     | Main thread blocked | Longest task | Key delay |
+| -------------------------------- | -------------------------- | -------- | ------------------- | ------------ | --------- |
+| 1,000 lines (74 pages, 30 drawn) | Main thread (today)        | 2,101 ms | 2,102 ms            | 2,102 ms     | 2,101 ms  |
+|                                  | Worker from the LWC        | blocked  |                     |              |           |
+|                                  | Visualforce frame          | 1,678 ms | 1,603 ms            | 1,155 ms     | 1,126 ms  |
+|                                  | Visualforce frame + Worker | 1,547 ms | 321 ms              | 164 ms       | 157 ms    |
+| 150 lines (12 pages)             | Main thread (today)        | 1,202 ms | 1,203 ms            | 1,203 ms     | 1,199 ms  |
+|                                  | Visualforce frame          | 778 ms   | 697 ms              | 550 ms       | 531 ms    |
+|                                  | Visualforce frame + Worker | 410 ms   | 0 ms                | 0 ms         | 27 ms     |
+
+With the Worker, the time left on the main thread is `extractChrome`: parsing the merged HTML with `DOMParser`, about 155 ms on the 1,000-line quote. The prototype parsed it once per call, so twice per preview. Parsing once per preview would halve it.
+
+**Recommendation: go**, for the Studio preview, with a hidden Visualforce frame that starts a Worker. Conditions:
+
+- The frame accepts messages only from the org's Lightning domain, like `ODUploadBridge`. Use a new page, or new message types on that page; a page that only renders doesn't need the session Id the bridge has.
+- The Worker needs the engine's JavaScript glue as a module in a static resource, next to the `.wasm` file. Today the glue is only in the `odDocify` LWC bundle.
+- Images still load on the main thread (Apex or the upload bridge), and their bytes go to the Worker with the request.
+- Keep the main-thread engine as the fallback when the frame doesn't answer in time, for example in Experience Cloud sites or the mobile app, where the frame may not load.
+- The Worker loads a second copy of the engine when the page also renders the PDF on the main thread. Engine load time and memory in the Worker were not measured; check both before shipping.
+- Only Chromium was tested. Safari and Firefox support module Workers, but test both before shipping.
 
 ### Native renderer contexts
 
@@ -138,13 +172,13 @@ Two permission sets: **Open Documents Admin** (manage templates, see every gener
 
 ## Phases
 
-| Phase | Scope                                                                                                                                                                               |
-| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0     | **Done.** WebAssembly runs in an LWC under Lightning Web Security; the 4.3 MB zipped engine fits the 5 MB static resource limit; native rendering contexts are listed above         |
-| 1     | **Done.** Template objects, data resolver, merge engine with tests, in-browser rendering with native fallback, Template Studio, output to Files                                     |
-| 2     | **Mostly done.** Flow and Agentforce actions, batch generation, REST resource. Still to do: hosted renderer service and setup wizard, email delivery, Word import                   |
-| 3     | AppExchange: namespace, managed 2GP, Code Analyzer clean, security review                                                                                                           |
-| 4     | DOCX output, images from Files, barcodes and QR codes, document packs. Next: Word templates (Word file merged in Apex, PDF through Docify; see [Template format](#template-format)) |
+| Phase | Scope                                                                                                                                                                                                                                                                                                                                 |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | **Done.** WebAssembly runs in an LWC under Lightning Web Security; the 4.5 MB zipped engine (December 2026) fits the 5 MB static resource limit; native rendering contexts are listed above                                                                                                                                           |
+| 1     | **Done.** Template objects, data resolver, merge engine with tests, in-browser rendering with native fallback, Template Studio, output to Files                                                                                                                                                                                       |
+| 2     | **Done.** Flow and Agentforce actions, batch generation, REST resource, hosted renderer service, setup wizard, email delivery, Word import                                                                                                                                                                                            |
+| 3     | **Open.** AppExchange. Done: Code Analyzer gate against an accepted baseline (`npm run scan`), security review evidence pack ([security-review.md](security-review.md)). Open: namespace and managed 2GP (#9), global Flow, Agentforce and Apex API (#64), pack refresh for 0.2.0 (#94), then the security review submission          |
+| 4     | **Mostly done.** Done: DOCX output, images from Files, QR codes and barcodes in the browser and hosted renderers, document packs. Open: QR codes and barcodes in the native renderer (#80); Word templates (Word file merged in Apex, PDF through Docify; see [Template format](#template-format)), from `ODDocxMerge` (#153) onwards |
 
 ## Open questions
 

@@ -55,6 +55,8 @@ public with sharing class ODGenerationService {
   private static Integer maxSyncDocuments;
   /** Length of Document_Generation__c.Request_Json__c. */
   public static final Integer REQUEST_JSON_MAX = 131072;
+  /** Longest Request.watermark, after trimming. */
+  public static final Integer MAX_WATERMARK_CHARS = 50;
   /** Hosted callout time after which no more hosted callouts start (Salesforce allows 120 s). */
   @TestVisible
   private static Integer hostedCalloutBudgetMs = 60000;
@@ -90,6 +92,8 @@ public with sharing class ODGenerationService {
     public String locale;
     /** Optional language for {{$Language}} (de or de_DE). Blank = the locale's language. */
     public String language;
+    /** Optional text drawn diagonally on every page, for example DRAFT. Blank = none. */
+    public String watermark;
   }
 
   public class Result {
@@ -388,6 +392,17 @@ public with sharing class ODGenerationService {
       }
       if (it.tpl != null) {
         it.versionId = it.tpl.Active_Version__c;
+      }
+      if (
+        it.error == null &&
+        r.watermark != null &&
+        r.watermark.trim().length() > MAX_WATERMARK_CHARS
+      ) {
+        fail(
+          it,
+          ERR_INVALID_REQUEST,
+          'The watermark can be at most ' + MAX_WATERMARK_CHARS + ' characters.'
+        );
       }
       if (it.error == null) {
         try {
@@ -696,6 +711,9 @@ public with sharing class ODGenerationService {
       }
       it.merged.outputFormat = it.format;
       it.merged.fileName = it.fileName;
+      it.merged.watermark = String.isBlank(it.req.watermark)
+        ? null
+        : it.req.watermark.trim();
       Integer c0 = Limits.getCpuTime();
       Integer q0 = Limits.getQueries();
       Long t0 = System.currentTimeMillis();
@@ -1020,6 +1038,7 @@ public with sharing class ODGenerationService {
     r.packId = it.req.packId;
     r.locale = it.req.locale;
     r.language = it.req.language;
+    r.watermark = it.req.watermark;
     return r;
   }
 

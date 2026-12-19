@@ -72,9 +72,8 @@ global with sharing class ODTemplateLintRest {
     ODRest.respond(res, 200, out, false);
   }
 
-  /** {ok, e: [[line, col, message]], w: [[line, col, feature, message]]}. */
-  @TestVisible
-  private static Map<String, Object> terse(
+  /** {ok, e: [[line, col, message]], w: [[line, col, feature, message]]}. Also used by ODTemplatesRest. */
+  public static Map<String, Object> terse(
     ODTemplateController.ValidationResult r
   ) {
     List<Object> e = new List<Object>();
