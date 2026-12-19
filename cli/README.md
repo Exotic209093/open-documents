@@ -105,6 +105,8 @@ It serves six read-only tools:
 | `od_lint`         | Checks HTML and CSS without saving                                            |
 | `od_preview`      | Merges unsaved HTML or a published template with one record; nothing is saved |
 
+Setup for other clients, where your data goes and sample prompts are in [docs/mcp.md](../docs/mcp.md).
+
 The tools run as your `sf` user, so they see only what you can see. Results go to the MCP client and the model it uses, and `od_template_get` and `od_preview` return template source and record data: connect only a client you trust with that data.
 
 ### Write tools
