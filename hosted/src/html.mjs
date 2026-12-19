@@ -23,6 +23,14 @@ export function chromeBox(html, opts) {
   return `<div style="box-sizing:border-box;width:${width}px;padding:0 ${margin}px">${html}</div>`;
 }
 
+// Match CJK_TEXT in odDocify: Han, kana, hangul, CJK punctuation and full-width forms.
+export const CJK_TEXT =
+  /[\u1100-\u11ff\u3000-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]/;
+
+export function needsCjkFonts(html) {
+  return CJK_TEXT.test(String(html || ""));
+}
+
 // Document queries do not descend into <template>. parse5 keeps its content in a separate tree.
 function* elements(root, includeRoot = false) {
   if (includeRoot && root.tagName) yield root;

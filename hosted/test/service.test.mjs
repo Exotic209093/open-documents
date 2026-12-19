@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { WasmLaidOut } from "../engine/docifyGlue.mjs";
+import { readBuildInfo } from "../src/build-info.mjs";
 import { readConfig } from "../src/config.mjs";
 import { createService } from "../src/server.mjs";
 import { wordFile } from "./word-file.mjs";
@@ -11,6 +13,8 @@ import { wordFile } from "./word-file.mjs";
 const key = "test-token-a";
 const version = "test-version";
 const engine = "docify test-engine";
+const image = "test-version-test-engine";
+const revision = "0123abc";
 const auth = { Authorization: `Bearer ${key}` };
 const sample = {
   html: "<!doctype html><style>h1 { color: #285; }</style><h1>Sample</h1>",
@@ -30,6 +34,8 @@ async function launch(t, env = {}, workerUrl) {
   const service = createService(config, {
     version,
     engine,
+    image,
+    revision,
     log: (line) => lines.push(line),
     workerUrl
   });
@@ -103,11 +109,28 @@ test("requires a valid bearer key for render and health", async (t) => {
   assert.equal(JSON.parse(lines.at(-1)).keyId, "key-1");
 });
 
-test("returns the service and engine versions from authenticated health", async (t) => {
+test("returns the service, engine and image versions from authenticated health", async (t) => {
   const { health } = await launch(t);
   const response = await health();
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, version, engine });
+  assert.deepEqual(await response.json(), {
+    ok: true,
+    version,
+    engine,
+    image,
+    revision
+  });
+});
+
+test("reports the image tag built from the package version and Docify commit", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const { version: packageVersion } = JSON.parse(read("../package.json"));
+  const commit = read("../../vendor/docify/VERSION").trim();
+  const info = readBuildInfo();
+  assert.equal(info.version, packageVersion);
+  assert.equal(info.engine, `docify ${commit}`);
+  assert.equal(info.image, `${packageVersion}-${commit}`);
+  assert.ok(info.revision === null || /^[0-9a-f]{7,40}$/.test(info.revision));
 });
 
 test("limits render requests per key and sets Retry-After", async (t) => {
@@ -211,6 +234,29 @@ test("returns the DOCX MIME type or an explicit 501 for the bundled engine", asy
       "PK"
     );
   }
+});
+
+test("embeds the Noto CJK fallback fonts for Chinese, Japanese and Korean text only", async (t) => {
+  const { render } = await launch(t);
+  const fonts = (pdf) =>
+    pdf.toString("latin1").match(/\/FontName\s*\/[^\s/<>[\]()]+/g) ?? [];
+  const cjk = fonts(
+    await assertPdf(await render({ html: "<p>日本語 中文 한국어</p>" }))
+  );
+  assert.ok(
+    cjk.some((name) => /\+NotoSans(SC|CJK)/.test(name)),
+    cjk.join()
+  );
+  assert.ok(
+    cjk.some((name) => /\+NotoSansKR/.test(name)),
+    cjk.join()
+  );
+  const latin = fonts(await assertPdf(await render({ html: "<p>Latin</p>" })));
+  assert.ok(latin.length > 0);
+  assert.ok(
+    latin.every((name) => !name.includes("NotoSans")),
+    latin.join()
+  );
 });
 
 test("renders QR, Code 128 and inline image assets", async (t) => {

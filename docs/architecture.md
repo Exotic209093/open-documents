@@ -76,7 +76,7 @@ Supported tags (initial set):
 
 **Decided:** the in-browser and hosted renderers both use Docify, a Rust HTML and CSS layout engine by the same author.
 
-- Docify's source is not public. This repository contains only compiled builds: the WebAssembly module for the in-browser renderer and, later, the hosted renderer's container image.
+- Docify's source is not public. This repository contains only compiled builds (the WebAssembly module for the in-browser and hosted renderers). The hosted renderer is published as a container image built from them; see [hosted.md](hosted.md).
 - The binaries live under `vendor/docify/` with their own licence file. They are free to use and redistribute with Open Documents. They are not covered by Apache-2.0.
 - Everything else in this repository, including the code that loads and calls the engine, is Apache-2.0.
 - Because both renderers use the same engine, a template looks the same whether it was generated from a button or from a Flow.
@@ -206,7 +206,7 @@ Costs and limits:
 - The first `Blob.toPdf` call in a transaction costs about 500 ms CPU (engine warm-up). Later calls cost about 10 ms CPU for a one-page document. A 12-page, 150-line quote rendered in about 400 ms CPU; a 1,000-line quote in 400-600 ms CPU.
 - CPU time counts against the transaction. `ODGenerationService` renders while CPU stays under 70% of the limit and heap under 60%, then saves the rest as Queued generations for `ODGenerationJob`.
 - The engine supports running headers and footers (`position: running()`, `@page` margin boxes) and `counter(page)` / `counter(pages)`. Running elements must come before the content, so `ODNativeRenderer` moves `.od-header` and `.od-footer` to the start of the body.
-- No flexbox, grid or web fonts. The default fonts have no glyphs for CJK and some other scripts; those characters are dropped. QR codes are left out with a warning.
+- No flexbox, grid or web fonts. The native renderer's default fonts have no glyphs for CJK and some other scripts; those characters are dropped. (The in-browser and hosted renderers add Noto Sans CJK fallback fonts.) QR codes are left out with a warning.
 - Images from Salesforce Files (PNG, JPEG, GIF, BMP) are left as `/sfc/servlet.shepherd/…/download/<id>` URLs: `Blob.toPdf` loads them itself, as the running user, in synchronous Apex and in a Queueable alike. It ignores `data:` URI images (measured December 2026: a 200 KB PNG drew from a Files URL and not from a data URI). External image URLs need a Remote Site Setting.
 
 ## Package objects

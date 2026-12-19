@@ -372,7 +372,7 @@ The in-browser and hosted renderers (the same engine) draw modern CSS. The nativ
 - Use `page-break-inside: avoid` on table rows, totals and signature blocks.
 - Put QR codes and barcodes only in templates that are generated in the browser or by a hosted renderer. The native renderer leaves them out.
 - Keep the page count in mind: very long tables (thousands of rows) are fine, but each list is capped at 5,000 rows.
-- The bundled fonts have no Chinese, Japanese or Korean characters. Those print as boxes.
+- Chinese, Japanese and Korean text prints in the browser and with a hosted renderer. The native renderer drops those characters.
 
 **How to check both:** set **Preferred renderer** to **Native** in Settings and generate from a record. Compare it with the preview, which uses the in-browser renderer. Fix any difference, then set the renderer back to Auto.
 

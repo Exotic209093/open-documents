@@ -895,7 +895,7 @@ const b64 = toBase64(bytes); // for ODGenerateController.complete
 
 Measured in a scratch org (headless Chromium, December 2026): engine load 300–600 ms once per page; a 1-page PDF 8 ms, 6 pages 27 ms, 28 pages (1,000 table rows) 90 ms; one PNG preview page 60 ms; upload bridge 1.5 s cold.
 
-Known limits of the in-browser engine: no CJK glyphs in the bundled fonts (they render as boxes); page sizes A4, Letter and Legal only (A3 falls back to A4 with a warning); images must be same-origin (Salesforce Files, static resources) or data URIs. The engine embeds every picture as decoded pixels (RGB, Flate), not as the original JPEG, so a picture adds about width × height × 3 bytes to the PDF before compression (a 0.5 MB photo of 1,324 × 1,324 pixels can add 5 MB).
+Known limits of the in-browser engine: page sizes A4, Letter and Legal only (A3 falls back to A4 with a warning); images must be same-origin (Salesforce Files, static resources) or data URIs. The engine embeds every picture as decoded pixels (RGB, Flate), not as the original JPEG, so a picture adds about width × height × 3 bytes to the PDF before compression (a 0.5 MB photo of 1,324 × 1,324 pixels can add 5 MB).
 
 Salesforce Files: `/sfc/servlet.shepherd/version/download/<ContentVersion Id>` redirects to the org's file domain, which a Lightning page cannot read. `odDocify` loads Files images through Apex (below) and reads a ContentVersion that is over the Apex limit of 3 MB through the upload bridge instead:
 
@@ -1301,11 +1301,14 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 | Endpoint           | Request                                                                                                               | Response                                                                                                               |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `POST /v1/render`  | JSON `{ html, pageSize, orientation, marginMm, fileName, format, watermark? }`; `format` is `pdf` (default) or `docx` | the document bytes, with `X-Page-Count` and `X-Render-Ms` headers, and `X-Watermark: applied` when it drew `watermark` |
-| `GET /v1/health`   |                                                                                                                       | `{ ok, version, engine }`                                                                                              |
+| `GET /v1/health`   |                                                                                                                       | `{ ok, version, engine, image, revision }`                                                                             |
 | `POST /v1/convert` | JSON `{ docxBase64, fileName }`: a Word package (`.docx`, `.dotx`, `.docm`, `.dotm`) as Base64                        | the PDF, with `X-Page-Count` and `X-Render-Ms` headers                                                                 |
 
 - Authentication is an `Authorization: Bearer <key>` header, from the Named Credential's External Credential. Keys come from the `OD_API_KEYS` environment variable.
 - Rate limit per key. Request bodies are never logged or written to disk. Errors return a JSON `{ error }`.
+- Health: `version` is `hosted/package.json`, `engine` is `docify <commit>` from `vendor/docify/VERSION`, `image` is the container image tag `<version>-<Docify commit>`, and `revision` is the source commit the image was built from (`null` unless the build passed `OD_REVISION`).
+- Fonts match `odDocify`: Outfit, DejaVu Sans as fallback, and the Noto Sans CJK and KR fallback fonts from `odDocifyFontsCjk` when the HTML matches the same CJK test as `needsCjkFonts`. Each worker loads them once at start (4.3 MiB of WASM memory).
+- The image is `ghcr.io/exotic209093/open-documents-hosted:<version>-<Docify commit>`, built and pushed by `hosted/scripts/publish-image.mjs` (see `docs/hosted.md`).
 - `/v1/convert` imports the file literally (text is never read as merge tags), maps Word headers, footers and `PAGE` / `NUMPAGES` fields to `.od-header`, `.od-footer`, `.od-page` and `.od-pages`, takes page size, orientation and the smallest margin from the file, and lays it out like `/v1/render`. Pictures come from the package; nothing is downloaded. It shares authentication, rate limit, body limit and worker pool with `/v1/render`. `400` when `docxBase64` is not a Base64 Word package; `501` when the engine build has no Word importer.
 
 ### Command-line tool

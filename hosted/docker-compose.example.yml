@@ -1,5 +1,11 @@
+# Uses the pinned published image when it can be pulled, and otherwise builds it from source
+# (Compose pulls first when a service has both `image` and `build`). To always build from the
+# working tree, run from the repository root:
+#   docker compose -f hosted/docker-compose.example.yml up --build
+# To run another image, set OD_IMAGE, for example OD_IMAGE=open-documents-hosted:local.
 services:
   renderer:
+    image: "${OD_IMAGE:-ghcr.io/exotic209093/open-documents-hosted:1.1.0-9829e47}"
     build:
       context: ..
       dockerfile: hosted/Dockerfile
