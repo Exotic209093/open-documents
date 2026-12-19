@@ -529,8 +529,9 @@ private class ODTemplatesRestTest {
   @IsTest
   static void putRefusesALockedTemplateWithoutThePermission() {
     User author = ODTestFactory.authorWithoutLockPermission();
-    Document_Template__c t = byName('Quote');
+    Document_Template__c t;
     System.runAs(ODTestFactory.adminUser()) {
+      t = byName('Quote');
       update new Document_Template__c(Id = t.Id, Locked__c = true);
     }
     System.runAs(author) {
@@ -549,15 +550,15 @@ private class ODTemplatesRestTest {
         out.get('message')
       );
     }
-    Assert.areEqual(
-      1,
-      [
-        SELECT COUNT()
-        FROM Document_Template_Version__c
-        WHERE Template__c = :t.Id
-      ]
-    );
     System.runAs(ODTestFactory.adminUser()) {
+      Assert.areEqual(
+        1,
+        [
+          SELECT COUNT()
+          FROM Document_Template_Version__c
+          WHERE Template__c = :t.Id
+        ]
+      );
       put(t.Id, new Map<String, Object>{ 'html' => '<p>changed</p>' });
       Assert.areEqual(
         200,
@@ -586,18 +587,20 @@ private class ODTemplatesRestTest {
       put('Quote', new Map<String, Object>{ 'html' => '<p></p>' });
       Assert.areEqual(403, RestContext.response.statusCode);
     }
-    Assert.areEqual(
-      0,
-      [SELECT COUNT() FROM Document_Template__c WHERE Name = 'User Quote']
-    );
-    Assert.areEqual(
-      1,
-      [
-        SELECT COUNT()
-        FROM Document_Template_Version__c
-        WHERE Template__c = :byName('Quote').Id
-      ]
-    );
+    System.runAs(ODTestFactory.adminUser()) {
+      Assert.areEqual(
+        0,
+        [SELECT COUNT() FROM Document_Template__c WHERE Name = 'User Quote']
+      );
+      Assert.areEqual(
+        1,
+        [
+          SELECT COUNT()
+          FROM Document_Template_Version__c
+          WHERE Template__c = :byName('Quote').Id
+        ]
+      );
+    }
   }
 
   @IsTest
@@ -727,8 +730,9 @@ private class ODTemplatesRestTest {
   @IsTest
   static void publishNeedsEditAccessAndTheLockPermission() {
     User author = ODTestFactory.authorWithoutLockPermission();
-    Document_Template__c t = byName('Quote');
+    Document_Template__c t;
     System.runAs(ODTestFactory.adminUser()) {
+      t = byName('Quote');
       ODTemplateController.saveDraft(t.Id, '<p>{{Name}}</p>', null);
       update new Document_Template__c(Id = t.Id, Locked__c = true);
     }
@@ -746,6 +750,8 @@ private class ODTemplatesRestTest {
       );
       Assert.areEqual('TEMPLATE_LOCKED', out.get('errorCode'));
     }
-    Assert.areEqual('Draft', latestVersion(t.Id).Status__c);
+    System.runAs(ODTestFactory.adminUser()) {
+      Assert.areEqual('Draft', latestVersion(t.Id).Status__c);
+    }
   }
 }
