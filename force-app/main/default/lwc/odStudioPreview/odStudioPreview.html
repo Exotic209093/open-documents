@@ -167,13 +167,46 @@
       </p>
     </template>
 
-    <template lwc:if={error}>
+    <template lwc:if={downloadError}>
       <p
-        class="od-preview-error slds-text-color_error slds-m-top_x-small"
+        class="od-download-error slds-text-color_error slds-m-top_x-small"
         role="alert"
       >
-        {error}
+        {downloadError}
       </p>
+    </template>
+
+    <p class="od-preview-status slds-assistive-text" aria-live="polite">
+      {statusText}
+    </p>
+
+    <template lwc:if={error}>
+      <div
+        class="od-preview-stale slds-scoped-notification slds-media slds-m-top_x-small"
+      >
+        <div class="slds-media__figure">
+          <lightning-icon
+            icon-name="utility:warning"
+            variant="warning"
+            size="x-small"
+            alternative-text="Warning"
+          ></lightning-icon>
+        </div>
+        <div class="slds-media__body">
+          <p class="od-preview-stale-title slds-text-title_bold">
+            {errorTitle}
+          </p>
+          <p class="od-preview-error slds-text-body_small">{error}</p>
+          <template lwc:if={errorLocation}>
+            <lightning-button
+              class="od-preview-jump"
+              variant="base"
+              label={jumpLabel}
+              onclick={handleJump}
+            ></lightning-button>
+          </template>
+        </div>
+      </div>
     </template>
 
     <template lwc:if={hasWarnings}>
@@ -196,31 +229,43 @@
       </details>
     </template>
 
-    <div
-      class="od-pages slds-is-relative slds-m-top_small"
-      onscroll={handlePagesScroll}
-    >
-      <template lwc:if={isBusy}>
-        <lightning-spinner
-          alternative-text={busyLabel}
-          size="small"
-        ></lightning-spinner>
+    <div class="od-pages-frame slds-is-relative slds-m-top_small">
+      <template lwc:if={showProgress}>
+        <div
+          class="od-preview-progress"
+          role="progressbar"
+          aria-label="Updating the preview"
+        ></div>
       </template>
-      <template for:each={pages} for:item="page">
-        <figure key={page.key} class="od-page-figure slds-m-bottom_small">
-          <img
-            class="od-page"
-            src={page.src}
-            alt={page.alt}
-            style={pageStyle}
-          />
-          <figcaption
-            class="slds-text-body_small slds-text-color_weak slds-text-align_center"
+      <div class="od-pages" aria-busy={pagesBusy} onscroll={handlePagesScroll}>
+        <template lwc:if={showStencil}>
+          <div
+            class="od-preview-stencil"
+            style={stencilStyle}
+            aria-hidden="true"
           >
-            {page.label}
-          </figcaption>
-        </figure>
-      </template>
+            <span class="od-stencil-line od-stencil-line_title"></span>
+            <span class="od-stencil-line"></span>
+            <span class="od-stencil-line"></span>
+            <span class="od-stencil-line od-stencil-line_short"></span>
+          </div>
+        </template>
+        <template for:each={pages} for:item="page">
+          <figure key={page.key} class="od-page-figure slds-m-bottom_small">
+            <img
+              class="od-page"
+              src={page.src}
+              alt={page.alt}
+              style={pageStyle}
+            />
+            <figcaption
+              class="slds-text-body_small slds-text-color_weak slds-text-align_center"
+            >
+              {page.label}
+            </figcaption>
+          </figure>
+        </template>
+      </div>
     </div>
   </div>
 </template>

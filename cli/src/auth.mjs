@@ -143,20 +143,25 @@ export function redact(text, secrets) {
   return out;
 }
 
-// GET a path on the org and return the parsed JSON body.
-export async function request(session, path, { fetchFn = fetch } = {}) {
+// Sends one request to the org and returns { response, url }. Only the org's own host gets the
+// token, and network errors are redacted.
+async function send(session, path, { fetchFn, method, body, accept }) {
   const url = new URL(path, session.instanceUrl);
   if (url.origin !== session.instanceUrl) {
     throw new OdError("Refusing to send the session to another host.");
   }
-  let response;
+  const headers = {
+    Authorization: `Bearer ${session.accessToken}`,
+    Accept: accept
+  };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
   try {
-    response = await fetchFn(url.href, {
-      headers: {
-        Authorization: `Bearer ${session.accessToken}`,
-        Accept: "application/json"
-      }
+    const response = await fetchFn(url.href, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body)
     });
+    return { response, url };
   } catch (error) {
     throw new OdError(
       redact(
@@ -165,37 +170,77 @@ export async function request(session, path, { fetchFn = fetch } = {}) {
       )
     );
   }
-  const text = await response.text();
-  if (!response.ok) {
-    let detail = text;
-    try {
-      const body = JSON.parse(text);
-      const first = Array.isArray(body) ? body[0] : body;
-      detail = [
-        first?.errorCode || first?.error,
-        first?.message || first?.error_description
-      ]
-        .filter(Boolean)
-        .join(": ");
-    } catch {
-      // Plain-text error body.
-    }
-    const hint =
-      response.status === 401 || response.status === 403
-        ? " The session may have expired: run sf org login web for this org."
-        : "";
-    throw new OdError(
-      redact(
-        `Salesforce returned ${response.status} for ${url.pathname}${detail ? ` (${redact(detail, [session.accessToken]).slice(0, 200)})` : ""}.${hint}`,
-        [session.accessToken]
-      )
-    );
-  }
+}
+
+function httpError(session, response, url, text) {
+  let detail = text;
   try {
-    return JSON.parse(text);
+    const body = JSON.parse(text);
+    const first = Array.isArray(body) ? body[0] : body;
+    detail = [
+      first?.errorCode || first?.error,
+      first?.message || first?.error_description
+    ]
+      .filter(Boolean)
+      .join(": ");
   } catch {
+    // Plain-text error body.
+  }
+  const hint =
+    response.status === 401 || response.status === 403
+      ? " The session may have expired: run sf org login web for this org."
+      : "";
+  return new OdError(
+    redact(
+      `Salesforce returned ${response.status} for ${url.pathname}${detail ? ` (${redact(detail, [session.accessToken]).slice(0, 200)})` : ""}.${hint}`,
+      [session.accessToken]
+    )
+  );
+}
+
+// Calls a path on the org (GET, or POST when `body` is given) and returns the parsed JSON body.
+// `acceptError(status, body)` may return true to hand back the JSON body of an error status,
+// for endpoints that answer failures with a result (POST /opendocs/v1/generate).
+export async function request(
+  session,
+  path,
+  { fetchFn = fetch, body, acceptError } = {}
+) {
+  const { response, url } = await send(session, path, {
+    fetchFn,
+    method: body === undefined ? "GET" : "POST",
+    body,
+    accept: "application/json"
+  });
+  const text = await response.text();
+  let parsed;
+  let isJson = true;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    isJson = false;
+  }
+  if (!response.ok) {
+    if (isJson && acceptError?.(response.status, parsed)) return parsed;
+    throw httpError(session, response, url, text);
+  }
+  if (!isJson) {
     throw new OdError(
       `Salesforce returned a response that is not JSON for ${url.pathname}.`
     );
   }
+  return parsed;
+}
+
+// GETs a path on the org and returns the body as bytes (a Uint8Array).
+export async function download(session, path, { fetchFn = fetch } = {}) {
+  const { response, url } = await send(session, path, {
+    fetchFn,
+    method: "GET",
+    accept: "*/*"
+  });
+  if (!response.ok) {
+    throw httpError(session, response, url, await response.text());
+  }
+  return new Uint8Array(await response.arrayBuffer());
 }

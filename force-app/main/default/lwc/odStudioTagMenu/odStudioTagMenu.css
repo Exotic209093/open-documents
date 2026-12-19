@@ -1,0 +1,104 @@
+@import "c/odStudioStyles";
+
+/*
+ * Appears and moves without animation: it follows typing. Viewport-fixed so
+ * the editor can place it from the caret's client rectangle. No shadow (only
+ * page sheets have one); the hairline separates it from the text below.
+ */
+.od-tag-menu {
+  position: fixed;
+  /* SLDS dropdown layer */
+  z-index: 7000;
+  display: flex;
+  flex-direction: column;
+  width: 20rem;
+  max-width: calc(100vw - 0.5rem);
+  max-height: 16rem;
+  background: var(--od-paper);
+  color: var(--od-ink);
+  border: var(--slds-g-sizing-border-1, 1px) solid var(--od-line);
+  border-radius: var(--slds-g-radius-border-2, 0.25rem);
+  line-height: 1.25;
+}
+
+.od-tag-menu-list {
+  overflow-y: auto;
+  padding: var(--slds-g-spacing-1, 0.25rem) 0;
+}
+
+.od-tag-menu-note {
+  padding: var(--slds-g-spacing-2, 0.5rem) var(--slds-g-spacing-3, 0.75rem);
+  color: var(--od-ink-weak);
+}
+
+.od-tag-menu-heading {
+  padding: var(--slds-g-spacing-2, 0.5rem) var(--slds-g-spacing-3, 0.75rem)
+    var(--slds-g-spacing-1, 0.25rem);
+  color: var(--od-ink-weak);
+  font-weight: var(--slds-g-font-weight-bold, 700);
+}
+
+.od-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--slds-g-spacing-2, 0.5rem);
+  min-height: 2rem;
+  padding: var(--slds-g-spacing-1, 0.25rem) var(--slds-g-spacing-3, 0.75rem);
+  cursor: pointer;
+}
+
+.od-option:hover {
+  background: var(--od-desk);
+}
+
+/* The active option: a tint of the action colour and a bar on the leading edge. */
+.od-option[aria-selected="true"] {
+  background: var(--od-desk);
+  background: color-mix(in srgb, var(--od-action) 12%, var(--od-paper));
+}
+
+.od-option[aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 0.1875rem;
+  background: var(--od-action);
+}
+
+.od-option-icon {
+  flex: none;
+  --slds-c-icon-color-foreground-default: var(--od-ink-weak);
+}
+
+.od-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-option-hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--od-ink-weak);
+}
+
+/* --od-ink-weak is below 4.5:1 on tinted rows in SLDS 1; use full ink there. */
+.od-option:hover .od-option-hint,
+.od-option[aria-selected="true"] .od-option-hint {
+  color: var(--od-ink);
+}
+
+@media (forced-colors: active) {
+  .od-option[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
