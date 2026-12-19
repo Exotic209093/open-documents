@@ -429,8 +429,9 @@ On results of `mergeVersion`, `mergeDraft`, `mergeMany` and `mergeShared`, `html
 
 @AuraEnabled public static void fail(Id generationId, String error);
 
-@AuraEnabled public static CompleteResult generateNative(Id templateId, Id recordId);
-// server-side render with the native renderer, saves the file, returns the same CompleteResult
+@AuraEnabled public static CompleteResult generateNative(Id templateId, Id recordId, String watermark);
+// server-side render with the native renderer, saves the file, returns the same CompleteResult.
+// watermark: the card's Draft watermark text (blank: none), passed on as Request.watermark (see Watermark)
 
 @AuraEnabled public static CompleteResult generateWord(Id templateId, Id recordId);
 // Word templates: ODGenerationService with Request.format DOCX (filled in Apex, no renderer), saves the Word
@@ -921,7 +922,8 @@ await loadEngine(); // idempotent; resolves when the wasm module is ready
 const { bytes, pageCount, ms } = await renderPdf(html, {
   pageSize: "A4",
   orientation: "Portrait",
-  marginMm: 20
+  marginMm: 20,
+  watermark: "DRAFT" // optional, any render or preview function; blank or missing: none
 });
 // Preview: use PNG. It is drawn with the engine's own fonts, so it matches the PDF exactly.
 const { pages, pageCount, ms, diagnostics, warnings } = await renderPngPages(
@@ -1510,7 +1512,9 @@ Server-side generation takes an optional `watermark` per request: `ODGenerationS
 - Every page carries it on a 45° diagonal through the centre of the page area: in the native renderer bold, light grey (`#d9d9d9`) and behind the content; in the hosted renderer black at 15% opacity over the content, in the document font.
 - Native renderer: `ODNativeRenderer.watermarkHtml(text, pageSize, orientation, marginMm)` adds a `position: fixed` `<div class="od-watermark">` after `<body>`, which `Blob.toPdf` repeats on every page. It can't rotate text, so each letter is upright and the letters step along the diagonal.
 - Hosted renderer: `ODHostedRenderer` sends `watermark` and the service draws it with the engine's watermark option (rotated text, also in DOCX output as a header text box). When the service does not answer `X-Watermark: applied` (an older service version), the document is saved with the warning `The hosted renderer did not draw the watermark. Update the hosted service.`
-- The in-browser renderer (the Generate card) and a template-level default are not part of this yet.
+- In-browser renderer: `opts.watermark` on `odDocify.renderPdf`, `renderDocx`, `renderPngPages` and `renderSvgPages` (trimmed; blank means none). `odDocify` sets a `WasmWatermarkOptions` on `WasmRenderOptions` with the engine defaults (diagonal, black at 15% opacity, over the content) and the document font (`Outfit` when the font files loaded), as the hosted service does.
+- The Generate card (`odGenerateDocument`) has a **Draft watermark** checkbox (off by default) for HTML templates and packs, not Word templates. When ticked, the preview is redrawn and the PDF or Word file, every pack part and the basic-renderer fallback (`generateNative(templateId, recordId, "DRAFT")`) carry `DRAFT`. The card's root has `data-watermark` (`DRAFT` or `none`). The option is hidden once the file is generated and keeps its value when another template is chosen.
+- A template-level default is not part of this yet.
 
 ### Record integrity
 
