@@ -125,6 +125,10 @@ private class ODQueryPlannerTest {
         '{{Bogus__c}}{{Name.Foo}}{{BillingAddress.Planet}}{{#each Widgets}}{{Name}}{{/each}}' +
           '{{#each Contacts}}{{#each Gadgets}}{{X}}{{/each}}{{/each}}' +
           '{{#each Contacts}}{{#each Cases}}{{#each CaseComments}}{{CommentBody}}{{/each}}{{/each}}{{/each}}' +
+          '{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}' +
+          '{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}' +
+          '{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}{{Name}}' +
+          '{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}' +
           '{{Owner.Manager.Manager.Manager.Manager.Manager.Name}}'
       );
       String all = String.join(p.warnings, '\n');
@@ -145,7 +149,8 @@ private class ODQueryPlannerTest {
         all.contains('"Gadgets" is not a child relationship of Contact'),
         all
       );
-      Assert.isTrue(all.contains('at most two levels deep'), all);
+      Assert.isTrue(all.contains('at most ten levels deep'), all);
+      Assert.isFalse(all.contains('CaseComments'), 'three levels load: ' + all);
       Assert.isTrue(all.contains('more than five lookups'), all);
       Assert.isTrue(p.invalidPaths.contains('bogus__c'));
       Assert.isFalse(

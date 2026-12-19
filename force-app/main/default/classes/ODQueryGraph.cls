@@ -2,9 +2,10 @@
  * Compiles a query plan's node tree into ordered query steps (Plan v2), one level of the data
  * tree at a time. Each step is one SOQL statement that runs once for every record in the run:
  * the root step (root fields, parent paths and one subquery per first-level child list), then
- * one keyed step per child list below the first level, keyed by the Ids loaded for its parent
- * node. Steps name nodes only; the SOQL is built from the node tree when a step runs, so a
- * stored plan's steps can't change what is queried (docs/contracts.md, Data resolution).
+ * keyed steps, each keyed by the Ids loaded for its parent node. A keyed step carries the next
+ * level of child lists as subqueries, so two levels cost one query. Steps name nodes only; the
+ * SOQL is built from the node tree when a step runs, so a stored plan's steps can't change what
+ * is queried (docs/contracts.md, Data resolution).
  */
 public with sharing class ODQueryGraph {
   /** Current plan format (ODQueryPlanner.Plan.v). A stored plan without `v` is format 1. */
@@ -12,11 +13,15 @@ public with sharing class ODQueryGraph {
   public static final String KIND_ROOT = 'root';
   public static final String KIND_KEYED = 'keyed';
   /**
-   * Deepest data level the resolver loads: 2 (a list inside a list), as the planner allows. A
-   * stored plan with deeper nodes (for example an edited Query_Tree__c) still runs exactly the
-   * queries it ran before this engine: levels below this are ignored, not queried.
+   * Deepest data level the resolver loads: ODQueryPlanner.MAX_LOOP_DEPTH. A stored plan with
+   * deeper nodes (for example an edited Query_Tree__c) is not queried below this level.
    */
-  public static final Integer MAX_LEVELS = 2;
+  public static final Integer MAX_LEVELS = ODQueryPlanner.MAX_LOOP_DEPTH;
+  /** Child lists fetched as subqueries in one query, at most (SOQL allows 20). */
+  public static final Integer MAX_SUBQUERIES = 20;
+  /** MAX_SUBQUERIES; tests lower it to reach the keyed steps past the limit with few lists. */
+  @TestVisible
+  private static Integer subqueryLimit = MAX_SUBQUERIES;
 
   /** One query step. */
   public class Step {
@@ -30,19 +35,50 @@ public with sharing class ODQueryGraph {
     public String node;
     /** Keyed steps: the node whose loaded Ids are the bind keys. */
     public String keyNode;
-    /** Root step: the first-level child nodes fetched as subqueries, in plan order. */
+    /**
+     * The child nodes of `node` fetched as subqueries of this step, in plan order: the first
+     * level for the root step, the level below `node` for a keyed step.
+     */
     public List<String> subqueries = new List<String>();
   }
 
+  /** A node loaded by a step, waiting for the steps of its children. */
+  private class Loaded {
+    String path;
+    List<ODQueryPlanner.ChildPlan> children;
+    Integer level;
+    // Child node paths already fetched as subqueries by the step that loaded this node.
+    Set<String> fetched;
+
+    Loaded(
+      String path,
+      List<ODQueryPlanner.ChildPlan> children,
+      Integer level,
+      List<String> fetched
+    ) {
+      this.path = path;
+      this.children = children(children);
+      this.level = level;
+      this.fetched = new Set<String>(fetched);
+    }
+  }
+
   /**
-   * The plan's steps, level by level and, within a level, in tree order, down to MAX_LEVELS.
-   * Works on any plan the planner wrote, with or without `v`.
+   * The plan's steps, down to MAX_LEVELS. Works on any plan the planner wrote, with or without
+   * `v`.
    */
   public static List<Step> compile(ODQueryPlanner.Plan plan) {
     return compile(plan, MAX_LEVELS);
   }
 
-  /** As compile(plan), stopping after data level maxLevel (at least 1). */
+  /**
+   * As compile(plan), stopping after data level maxLevel (at least 1). The root step fetches the
+   * first level as subqueries. Every node fetched as a subquery gets one keyed step per child
+   * list; every node fetched by a keyed step has its own child lists fetched as subqueries of
+   * that step. So a chain of n levels costs 1 + ⌊n ÷ 2⌋ steps. Steps follow the order nodes are
+   * loaded in (breadth first, then tree order), so a step's key node is always loaded by an
+   * earlier step. Child lists beyond MAX_SUBQUERIES of one node get keyed steps of their own.
+   */
   public static List<Step> compile(ODQueryPlanner.Plan plan, Integer maxLevel) {
     List<Step> steps = new List<Step>();
     Step root = new Step();
@@ -50,37 +86,56 @@ public with sharing class ODQueryGraph {
     root.level = 0;
     root.kind = KIND_ROOT;
     root.node = '';
+    root.subqueries = subqueryPaths('', plan.children, 1, maxLevel);
     steps.add(root);
-    // The current level's nodes and their paths (parallel lists), in tree order.
-    List<String> levelPaths = new List<String>();
-    List<ODQueryPlanner.ChildPlan> levelNodes = new List<ODQueryPlanner.ChildPlan>();
-    for (ODQueryPlanner.ChildPlan c : children(plan.children)) {
-      root.subqueries.add(c.key);
-      levelPaths.add(c.key);
-      levelNodes.add(c);
-    }
-    Integer level = 1;
-    while (!levelNodes.isEmpty() && level < maxLevel) {
-      level++;
-      List<String> nextPaths = new List<String>();
-      List<ODQueryPlanner.ChildPlan> nextNodes = new List<ODQueryPlanner.ChildPlan>();
-      for (Integer i = 0; i < levelNodes.size(); i++) {
-        for (ODQueryPlanner.ChildPlan g : children(levelNodes[i].children)) {
-          Step s = new Step();
-          s.id = steps.size();
-          s.level = level;
-          s.kind = KIND_KEYED;
-          s.node = levelPaths[i] + '.' + g.key;
-          s.keyNode = levelPaths[i];
-          steps.add(s);
-          nextPaths.add(s.node);
-          nextNodes.add(g);
-        }
+    List<Loaded> queue = new List<Loaded>{
+      new Loaded('', plan.children, 0, root.subqueries)
+    };
+    for (Integer qi = 0; qi < queue.size(); qi++) {
+      Loaded parent = queue[qi];
+      Integer level = parent.level + 1;
+      if (level > maxLevel) {
+        continue;
       }
-      levelPaths = nextPaths;
-      levelNodes = nextNodes;
+      for (ODQueryPlanner.ChildPlan c : parent.children) {
+        String path = join(parent.path, c.key);
+        if (parent.fetched.contains(path)) {
+          // Fetched as a subquery: its own children need keyed steps.
+          queue.add(new Loaded(path, c.children, level, new List<String>()));
+          continue;
+        }
+        Step s = new Step();
+        s.id = steps.size();
+        s.level = level;
+        s.kind = KIND_KEYED;
+        s.node = path;
+        s.keyNode = parent.path;
+        s.subqueries = subqueryPaths(path, c.children, level + 1, maxLevel);
+        steps.add(s);
+        queue.add(new Loaded(path, c.children, level, s.subqueries));
+      }
     }
     return steps;
+  }
+
+  /** Paths of the first MAX_SUBQUERIES child nodes, or none when `level` is past maxLevel. */
+  private static List<String> subqueryPaths(
+    String prefix,
+    List<ODQueryPlanner.ChildPlan> level,
+    Integer childLevel,
+    Integer maxLevel
+  ) {
+    List<String> out = new List<String>();
+    if (childLevel > maxLevel) {
+      return out;
+    }
+    for (ODQueryPlanner.ChildPlan c : children(level)) {
+      if (out.size() >= subqueryLimit) {
+        break;
+      }
+      out.add(join(prefix, c.key));
+    }
+    return out;
   }
 
   /** Every child node of the plan by its node path (see Step.node). */
@@ -98,10 +153,14 @@ public with sharing class ODQueryGraph {
     List<ODQueryPlanner.ChildPlan> level
   ) {
     for (ODQueryPlanner.ChildPlan c : children(level)) {
-      String path = String.isEmpty(prefix) ? c.key : prefix + '.' + c.key;
+      String path = join(prefix, c.key);
       out.put(path, c);
       addNodes(out, path, c.children);
     }
+  }
+
+  private static String join(String prefix, String key) {
+    return String.isEmpty(prefix) ? key : prefix + '.' + key;
   }
 
   private static List<ODQueryPlanner.ChildPlan> children(

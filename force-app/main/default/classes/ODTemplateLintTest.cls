@@ -8,7 +8,10 @@ private class ODTemplateLintTest {
         '<p>{{Parnt.Name}}</p>\n' +
         '{{#each LineItems}}{{Name}}{{/each}}\n' +
         '{{#each Contacts}}<b>{{Emial}}</b> {{../Nmae}}{{/each}}\n' +
-        '{{#each Contacts}}{{#each Cases}}{{#each CaseComments}}{{CommentBody}}{{/each}}{{/each}}{{/each}}';
+        '{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}' +
+        '{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}' +
+        '{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}{{Name}}' +
+        '{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}';
       List<ODNativeCompat.Warning> ws = ODTemplateLint.fieldWarnings(
         body,
         'Account'
@@ -49,8 +52,8 @@ private class ODTemplateLintTest {
         38,
         'field "Nmae" doesn\'t exist on Account'
       );
-      // A three-level loop, at the third loop's relationship name.
-      assertWarning(ws[5], 'relationship', 5, 42, 'at most two levels deep');
+      // An eleven-level loop, at the eleventh loop's relationship name.
+      assertWarning(ws[5], 'relationship', 5, 239, 'at most ten levels deep');
       for (ODNativeCompat.Warning w : ws) {
         Assert.areEqual('html', w.source);
         Assert.areEqual('warning', w.severity);

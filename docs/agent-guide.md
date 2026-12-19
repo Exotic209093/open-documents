@@ -39,7 +39,7 @@ Every helper works as a subexpression in parentheses: `{{currency (mul (sum Oppo
 
 - Field names in `sum`, `where`, `sortBy` and `groupBy` are quoted: `(sum Lines "Amount")`. The list is not: `{{count Lines}}`, not `{{count "Lines"}}`. Date patterns are quoted; decimal places are not.
 - A picklist prints its label, but `eq`, `#if`, `where`, `sortBy` and `groupBy` use the API value: `(eq StageName "Closed Won")`.
-- Loops nest at most two levels (`#each` inside `#each`; a `groupBy` `Rows` loop does not count).
+- Loops nest at most ten levels (`#each` inside `#each`; a `groupBy` `Rows` loop does not count).
 - The template HTML and the CSS are each at most 131,072 characters. Use Files images (`{{image "068…"}}`), not data URIs.
 - The native renderer (the server-side default without hosted) is CSS 2.1: no flexbox, grid, `var()`, `calc()`, `rem`, `rgba()`, gradients, `border-radius`, shadows, `transform` or `:nth-child()`; `{{qr}}` and `{{barcode}}` are left out. Lay out with tables.
 - A missing field renders blank with a warning; an unknown helper or unclosed block is an error.
