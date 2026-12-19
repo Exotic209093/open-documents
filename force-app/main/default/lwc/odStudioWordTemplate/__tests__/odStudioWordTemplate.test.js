@@ -1,13 +1,21 @@
 import { createElement } from "lwc";
 import OdStudioWordTemplate, {
+  base64ToBytes,
   checkSummary,
   checklist,
-  countFindings
+  countFindings,
+  tagSheetFileName
 } from "c/odStudioWordTemplate";
 import checkWord from "@salesforce/apex/ODTemplateController.checkWord";
+import tagSheet from "@salesforce/apex/ODTemplateController.tagSheet";
 
 jest.mock(
   "@salesforce/apex/ODTemplateController.checkWord",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.tagSheet",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -293,5 +301,90 @@ describe("c-od-studio-word-template", () => {
     expect($(el, "#od-word-fields-title, .od-word-fields h3").textContent).toBe(
       "Copy tags"
     );
+  });
+
+  describe("tag sheet (#222)", () => {
+    let created;
+    let clicked;
+    let realCreate;
+    let realRevoke;
+
+    beforeEach(() => {
+      realCreate = URL.createObjectURL;
+      realRevoke = URL.revokeObjectURL;
+      created = [];
+      clicked = [];
+      URL.createObjectURL = jest.fn((blob) => {
+        created.push(blob);
+        return "blob:sheet";
+      });
+      URL.revokeObjectURL = jest.fn();
+      jest
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(function click() {
+          clicked.push({ href: this.href, download: this.download });
+        });
+    });
+
+    afterEach(() => {
+      URL.createObjectURL = realCreate;
+      URL.revokeObjectURL = realRevoke;
+      jest.restoreAllMocks();
+    });
+
+    it("downloads the tag sheet for the object as a Word file", async () => {
+      checkWord.mockResolvedValue(OK);
+      let finish;
+      tagSheet.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      const el = mount({ rootObject: "Opportunity" });
+      await flush();
+      const button = $(el, ".od-word-tag-sheet");
+      expect(button.label).toBe("Download tag sheet");
+      button.click();
+      await flush();
+      expect(tagSheet).toHaveBeenCalledWith({ rootObject: "Opportunity" });
+      expect(button.label).toBe("Making the tag sheet…");
+      expect(button.disabled).toBe(true);
+      finish(btoa("PK sheet"));
+      await flush();
+      expect(created).toHaveLength(1);
+      // Lightning Web Security refuses the Word MIME type for a Blob.
+      expect(created[0].type).toBe("application/octet-stream");
+      expect(clicked).toEqual([
+        { href: "blob:sheet", download: "Opportunity tags.docx" }
+      ]);
+      expect(button.label).toBe("Download tag sheet");
+      expect(button.disabled).toBe(false);
+      expect($(el, ".od-word-sheet-error")).toBeNull();
+    });
+
+    it("says why when the tag sheet can't be made, and saves nothing", async () => {
+      checkWord.mockResolvedValue(OK);
+      tagSheet.mockRejectedValue({ body: { message: "Choose an object." } });
+      const el = mount({ rootObject: "Opportunity" });
+      await flush();
+      $(el, ".od-word-tag-sheet").click();
+      await flush();
+      expect($(el, ".od-word-sheet-error").textContent).toBe(
+        "The tag sheet could not be made: Choose an object."
+      );
+      expect(created).toHaveLength(0);
+    });
+
+    it("is off without an object", async () => {
+      checkWord.mockResolvedValue(OK);
+      const el = mount();
+      await flush();
+      expect($(el, ".od-word-tag-sheet").disabled).toBe(true);
+    });
+
+    it("names the file and decodes base64 as plain functions", () => {
+      expect(tagSheetFileName("Account")).toBe("Account tags.docx");
+      expect(Array.from(base64ToBytes(btoa("PK")))).toEqual([80, 75]);
+    });
   });
 });

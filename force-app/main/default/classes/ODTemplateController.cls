@@ -1278,6 +1278,225 @@ public with sharing class ODTemplateController {
     }
   }
 
+  // ------------------------------------------------------------------ Word tag sheet (#222)
+
+  /** The static resource holding the tag sheet template (scripts/seed/word-tag-sheet.mjs). */
+  private static final String TAG_SHEET_RESOURCE = 'odWordTagSheet';
+  /** Columns in each list's table on the sheet (word-tag-sheet.mjs LIST_COLUMN_COUNT). */
+  @TestVisible
+  private static final Integer TAG_SHEET_COLUMNS = 5;
+  /** System fields left out of a list's table: they rarely belong in a document. */
+  private static final Set<String> TAG_SHEET_SKIP = new Set<String>{
+    'id',
+    'isdeleted',
+    'createdbyid',
+    'createddate',
+    'lastmodifiedbyid',
+    'lastmodifieddate',
+    'systemmodstamp',
+    'lastactivitydate',
+    'lastvieweddate',
+    'lastreferenceddate'
+  };
+  /** The rules printed on the sheet, in order. */
+  @TestVisible
+  private static final List<String> TAG_SHEET_RULES = new List<String>{
+    'Paste a tag as text, or type it. The value takes the formatting of the tag\'s first character, so a bold {{Name}} prints a bold name.',
+    'Format a value with a helper: {{date CreatedDate "d MMMM yyyy"}}, {{currency Amount}}, {{number Quantity 2}}.',
+    'To repeat a table row once per record in a list, put {{#each List}} at the start of the row\'s first cell and {{/each}} at the end of its last cell. The tables under Lists are ready to copy.',
+    'Block tags such as {{#if Field}}, {{else}} and {{/if}} on a line of their own show or hide the paragraphs between them, and leave no empty line.',
+    'To fill a picture from Files, insert any picture and set its alt text to {{image Field}}. It is replaced in the same box.'
+  };
+
+  /**
+   * A Word file listing the tags for `rootObject` (#222), as base64: every field the user can read
+   * with its tag (and each lookup's name, such as {{Account.Name}}), the child lists the user can
+   * read as ready-made tables of up to five fields, and the rules for tags in Word. The odWordTagSheet
+   * template is filled with ODDocxMerge from describe data; every tag on the sheet is a merged value,
+   * so none is merged itself. Errors: blank, dotted, unknown or unreadable object; resource missing.
+   */
+  @AuraEnabled
+  public static String tagSheet(String rootObject) {
+    try {
+      if (String.isBlank(rootObject) || rootObject.contains('.')) {
+        throw new ODException('Choose an object.');
+      }
+      ODQueryPlanner.ObjectInfo info = describeTarget(rootObject).info;
+      ODDocxMerge.Prepared p = ODDocxMerge.prepare(
+        tagSheetFile(),
+        info.name,
+        null,
+        null,
+        null
+      );
+      // The data is not a record: it goes in under a placeholder key, which render only looks up.
+      Id key = UserInfo.getUserId();
+      ODDataResolver.Result data = new ODDataResolver.Result();
+      data.records.put(key, tagSheetData(info));
+      return EncodingUtil.base64Encode(
+        ODDocxMerge.render(p, data, key, null).docx
+      );
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  private static Blob tagSheetFile() {
+    List<StaticResource> rs = [
+      SELECT Body, NamespacePrefix
+      FROM StaticResource
+      WHERE Name = :TAG_SHEET_RESOURCE
+      WITH USER_MODE
+      ORDER BY NamespacePrefix NULLS LAST
+      LIMIT 5
+    ];
+    if (rs.isEmpty()) {
+      throw new ODException(
+        'The Word tag sheet (odWordTagSheet) is not installed.'
+      );
+    }
+    String ns = ODTemplateController.class.getName().contains('.')
+      ? ODTemplateController.class.getName().substringBefore('.')
+      : null;
+    StaticResource chosen = rs[0];
+    for (StaticResource r : rs) {
+      if (r.NamespacePrefix == ns) {
+        chosen = r;
+      }
+    }
+    return chosen.Body;
+  }
+
+  @TestVisible
+  private static Map<String, Object> tagSheetData(
+    ODQueryPlanner.ObjectInfo info
+  ) {
+    List<Object> fields = new List<Object>();
+    List<Object> lists = new List<Object>();
+    for (FieldNode n : describeNodes(info, '')) {
+      if (n.isChild) {
+        lists.add(tagSheetList(n));
+        continue;
+      }
+      fields.add(tagSheetRow(n.label, n.apiName));
+      if (n.relationshipName != null) {
+        ODQueryPlanner.ObjectInfo target = ODQueryPlanner.info(n.referenceTo);
+        Schema.DescribeFieldResult name = target == null
+          ? null
+          : nameField(target);
+        if (name != null) {
+          fields.add(
+            tagSheetRow(
+              n.label.removeEndIgnoreCase(' ID') + ' > ' + name.getLabel(),
+              n.relationshipName + '.' + name.getName()
+            )
+          );
+        }
+      }
+    }
+    List<Object> rules = new List<Object>();
+    for (String text : TAG_SHEET_RULES) {
+      rules.add(new Map<String, Object>{ 'text' => text });
+    }
+    return new Map<String, Object>{
+      'objectLabel' => info.describe.getLabel(),
+      'objectName' => info.name,
+      'rowStart' => '{{#each …}}',
+      'rowEnd' => '{{/each}}',
+      'rules' => rules,
+      'fields' => fields,
+      'lists' => lists
+    };
+  }
+
+  private static Map<String, Object> tagSheetRow(String label, String path) {
+    return new Map<String, Object>{
+      'label' => label,
+      'apiName' => path,
+      'tag' => '{{' +
+      path +
+      '}}'
+    };
+  }
+
+  /**
+   * One child list as a ready-made table: the name field first, then readable fields by label
+   * (no Ids, lookups or system fields), up to TAG_SHEET_COLUMNS. h1.. are the column labels and
+   * c1.. the row that repeats, with {{#each}} opening in c1 and {{/each}} closing in the last cell.
+   */
+  private static Map<String, Object> tagSheetList(FieldNode n) {
+    List<Schema.DescribeFieldResult> cols = new List<Schema.DescribeFieldResult>();
+    ODQueryPlanner.ObjectInfo child = ODQueryPlanner.info(n.referenceTo);
+    if (child != null) {
+      Schema.DescribeFieldResult name = nameField(child);
+      if (name != null) {
+        cols.add(name);
+      }
+      Map<String, Schema.DescribeFieldResult> byLabel = new Map<String, Schema.DescribeFieldResult>();
+      for (String k : child.fieldMap.keySet()) {
+        if (TAG_SHEET_SKIP.contains(k)) {
+          continue;
+        }
+        Schema.DescribeFieldResult d = child.field(k);
+        Schema.DisplayType t = d.getType();
+        if (
+          !d.isAccessible() ||
+          d.isNameField() ||
+          t == Schema.DisplayType.REFERENCE ||
+          t == Schema.DisplayType.ID ||
+          t == Schema.DisplayType.ADDRESS ||
+          t == Schema.DisplayType.LOCATION ||
+          t == Schema.DisplayType.BASE64
+        ) {
+          continue;
+        }
+        byLabel.put(d.getLabel().toLowerCase() + '\u0000' + d.getName(), d);
+      }
+      List<String> keys = new List<String>(byLabel.keySet());
+      keys.sort();
+      for (String k : keys) {
+        if (cols.size() >= TAG_SHEET_COLUMNS) {
+          break;
+        }
+        cols.add(byLabel.get(k));
+      }
+    }
+    Map<String, Object> table = new Map<String, Object>{ 'label' => n.label };
+    for (Integer i = 1; i <= TAG_SHEET_COLUMNS; i++) {
+      Schema.DescribeFieldResult d = i <= cols.size() ? cols[i - 1] : null;
+      table.put('h' + i, d == null ? '' : d.getLabel());
+      String tag = d == null ? '' : '{{' + d.getName() + '}}';
+      if (i == 1) {
+        tag = '{{#each ' + n.relationshipName + '}}' + tag;
+      }
+      if (i == TAG_SHEET_COLUMNS) {
+        tag += '{{/each}}';
+      }
+      table.put('c' + i, tag);
+    }
+    return table;
+  }
+
+  /** The object's readable name field (Name, CaseNumber, Subject…), or null. */
+  private static Schema.DescribeFieldResult nameField(
+    ODQueryPlanner.ObjectInfo info
+  ) {
+    Schema.DescribeFieldResult found = info.fieldMap.containsKey('name')
+      ? info.field('name')
+      : null;
+    if (found == null || !found.isNameField()) {
+      found = null;
+      for (String k : info.fieldMap.keySet()) {
+        Schema.DescribeFieldResult d = info.field(k);
+        if (d.isNameField()) {
+          found = d;
+          break;
+        }
+      }
+    }
+    return found != null && found.isAccessible() ? found : null;
+  }
+
   /** Field paths by context as tags: each list as {{#each Name}} before the fields read in it. */
   private static List<WordField> wordFields(Map<String, Set<String>> paths) {
     List<String> contexts = new List<String>(paths.keySet());

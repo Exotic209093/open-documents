@@ -83,7 +83,17 @@
   display: none;
 }
 
+.od-word-fields-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
 .od-word-file-error,
+.od-word-sheet-error,
 .od-word-error {
   flex-basis: 100%;
   color: var(--od-error-text);

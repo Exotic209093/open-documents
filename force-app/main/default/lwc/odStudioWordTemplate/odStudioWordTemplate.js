@@ -1,5 +1,6 @@
 import { LightningElement, api } from "lwc";
 import checkWord from "@salesforce/apex/ODTemplateController.checkWord";
+import tagSheet from "@salesforce/apex/ODTemplateController.tagSheet";
 import {
   BASE64_LIMIT_BYTES,
   downloadUrl,
@@ -21,6 +22,42 @@ export function wordTemplateFileError(file) {
     return `${file.name} is ${formatBytes(file.size)}. A Word template can be up to ${WORD_TEMPLATE_LIMIT}.`;
   }
   return "";
+}
+
+/**
+ * Lightning Web Security refuses a Blob of the Word MIME type ("Unsupported MIME type"), so the
+ * tag sheet is saved as plain bytes; its .docx name tells the browser and Word what it is.
+ */
+const DOWNLOAD_TYPE = "application/octet-stream";
+
+/** The tag sheet's file name for an object (#222). */
+export function tagSheetFileName(rootObject) {
+  return `${rootObject || "Object"} tags.docx`;
+}
+
+/** Base64 (as Apex returns it) as bytes. */
+export function base64ToBytes(base64) {
+  const binary = atob(base64 || "");
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/** Saves bytes as a Word file through a temporary link. */
+function saveDocx(bytes, fileName) {
+  if (typeof URL === "undefined" || !URL.createObjectURL) {
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([bytes], { type: DOWNLOAD_TYPE }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.rel = "noopener";
+  link.click();
+  // eslint-disable-next-line @lwc/lwc/no-async-operation
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 /** The file's contents as base64, without the data: URL prefix. */
@@ -134,6 +171,9 @@ export function checklist(check) {
  * chosen file that passes the .docx and 3 MB checks (the Studio stores it on the draft, then calls
  * refresh), and `publish`. Publish is disabled while a finding is an error, without a file or a
  * draft (`hasDraft`), when `readOnly`, and while `publishing` or `replacing`.
+ *
+ * Beside them, "Copy tags": the field picker in copy mode, and Download tag sheet (#222), a Word
+ * file with every tag for `rootObject` (ODTemplateController.tagSheet).
  */
 export default class OdStudioWordTemplate extends LightningElement {
   @api rootObject;
@@ -147,6 +187,8 @@ export default class OdStudioWordTemplate extends LightningElement {
   loading = false;
   error;
   fileError = "";
+  sheetLoading = false;
+  sheetError = "";
   _versionId;
   _seq = 0;
 
@@ -309,6 +351,32 @@ export default class OdStudioWordTemplate extends LightningElement {
 
   get publishLabel() {
     return this.publishing ? "Publishing…" : "Publish";
+  }
+
+  get tagSheetLabel() {
+    return this.sheetLoading ? "Making the tag sheet…" : "Download tag sheet";
+  }
+
+  get tagSheetDisabled() {
+    return this.sheetLoading || !this.rootObject;
+  }
+
+  /** Makes the tag sheet for the template's object and saves it. */
+  async handleTagSheet() {
+    if (this.tagSheetDisabled) {
+      return;
+    }
+    const rootObject = this.rootObject;
+    this.sheetLoading = true;
+    this.sheetError = "";
+    try {
+      const base64 = await tagSheet({ rootObject });
+      saveDocx(base64ToBytes(base64), tagSheetFileName(rootObject));
+    } catch (e) {
+      this.sheetError = `The tag sheet could not be made: ${reduceError(e)}`;
+    } finally {
+      this.sheetLoading = false;
+    }
   }
 
   handleReplaceClick() {

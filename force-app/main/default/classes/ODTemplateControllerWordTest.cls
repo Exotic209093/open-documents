@@ -352,6 +352,70 @@ private class ODTemplateControllerWordTest {
   }
 
   @IsTest
+  static void tagSheetListsTheTagsOfTheObjectAsText() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Test.startTest();
+      String b64 = ODTemplateController.tagSheet('Opportunity');
+      Test.stopTest();
+      String xml = ODDocxPackage.open(EncodingUtil.base64Decode(b64))
+        .readText(ODDocxPackage.DOCUMENT_PART);
+      Assert.isTrue(xml.contains('Tags for Opportunity'), 'title');
+      // Printed as text, not merged: a lookup's name, a field and a list's repeating row.
+      Assert.isTrue(xml.contains('{{Account.Name}}'), 'lookup name tag');
+      Assert.isTrue(xml.contains('{{StageName}}'), 'field tag');
+      Assert.isTrue(xml.contains('{{#each '), 'list row');
+      Assert.isTrue(xml.contains('{{/each}}'), 'list row end');
+      Assert.isTrue(xml.contains('{{image Field}}'), 'rules');
+      Assert.isFalse(xml.contains('{{#each fields}}'), 'the sheet is filled');
+    }
+  }
+
+  @IsTest
+  static void tagSheetListTablesOpenAndCloseTheRow() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Object> data = ODTemplateController.tagSheetData(
+        ODQueryPlanner.info('Account')
+      );
+      Map<String, Object> contacts;
+      for (Object o : (List<Object>) data.get('lists')) {
+        Map<String, Object> l = (Map<String, Object>) o;
+        if (((String) l.get('c1')).startsWith('{{#each Contacts}}')) {
+          contacts = l;
+        }
+      }
+      Assert.isNotNull(contacts, 'Contacts list');
+      Assert.areEqual('{{#each Contacts}}{{Name}}', contacts.get('c1'));
+      Assert.isTrue(
+        ((String) contacts.get('c' + ODTemplateController.TAG_SHEET_COLUMNS))
+          .endsWith('{{/each}}'),
+        'the last cell closes the row'
+      );
+      Boolean hasRule = false;
+      for (Object o : (List<Object>) data.get('rules')) {
+        hasRule |= ((String) ((Map<String, Object>) o).get('text'))
+          .contains('{{#each List}}');
+      }
+      Assert.isTrue(hasRule, 'row repeat rule');
+    }
+  }
+
+  @IsTest
+  static void tagSheetNeedsAnObject() {
+    System.runAs(ODTestFactory.adminUser()) {
+      for (
+        String bad : new List<String>{ '', 'Opportunity.Account', 'Nope__c' }
+      ) {
+        try {
+          ODTemplateController.tagSheet(bad);
+          Assert.fail('Expected an error for "' + bad + '"');
+        } catch (AuraHandledException e) {
+          Assert.isNotNull(e.getMessage());
+        }
+      }
+    }
+  }
+
+  @IsTest
   static void createWordTemplateKeepsNothingWhenTheFileIsRefused() {
     System.runAs(ODTestFactory.adminUser()) {
       Map<String, String> macro = new Map<String, String>{

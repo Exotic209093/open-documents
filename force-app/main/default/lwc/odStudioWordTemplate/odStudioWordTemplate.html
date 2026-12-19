@@ -138,7 +138,20 @@
     </div>
 
     <section class="od-word-fields" aria-labelledby="od-word-fields-title">
-      <h3 id="od-word-fields-title" class="od-word-check-title">Copy tags</h3>
+      <div class="od-word-fields-head">
+        <h3 id="od-word-fields-title" class="od-word-check-title">Copy tags</h3>
+        <lightning-button
+          class="od-word-tag-sheet"
+          label={tagSheetLabel}
+          icon-name="utility:download"
+          title="A Word file with every tag for this object, to keep beside your template"
+          disabled={tagSheetDisabled}
+          onclick={handleTagSheet}
+        ></lightning-button>
+      </div>
+      <template lwc:if={sheetError}>
+        <p class="od-word-sheet-error" role="alert">{sheetError}</p>
+      </template>
       <c-od-studio-field-picker
         mode="copy"
         root-object={rootObject}
