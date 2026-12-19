@@ -247,6 +247,7 @@ public with sharing class ODMergeService {
     public Integer cpuMs; // Limits.getCpuTime() delta
     @AuraEnabled
     public Integer heapBytes;
+    public Boolean timeBased; // not @AuraEnabled: the body or file name pattern uses $Now or $Today
     @AuraEnabled
     public String plan; // drafts only (mergeDraft): the query plan used, as JSON, to pass back on the next preview
     @AuraEnabled
@@ -329,6 +330,13 @@ public with sharing class ODGenerationService {
   public static Result generate(Request req);
   public static List<Result> generateAll(List<Request> reqs); // bulk-safe, used by Flow / Agentforce / batch
   public static List<Result> retry(List<Id> generationIds); // see "Retry and generation log maintenance"
+  public static String contentHash(String html, String format, String renderer); // see "Content hash" below
+  public static String contentHash(
+    String html,
+    String format,
+    String renderer,
+    String watermark
+  );
   public class Request {
     public Id templateId;
     public String templateName;
@@ -374,6 +382,8 @@ public with sharing class ODGenerationService {
 | `RENDER_FAILED`         | `renderAll`        | The renderer failed (for the hosted renderer, often temporary)                                                                     | try again later  |
 | `SAVE_FAILED`           | `saveAll`          | The file could not be saved                                                                                                        | try again later  |
 | `QUEUE_FAILED`          | `queueRemainder`   | Work beyond the transaction budget could not be queued (no background job could be started)                                        | try again later  |
+
+**Content hash.** Each `Succeeded` generation from `ODGenerationService` stores `Document_Generation__c.Content_Hash__c` (Text 64): `contentHash(html, format, renderer, watermark)`, the lower-case hex SHA-256 of `<format>\n<renderer>\n<merged HTML>`, with the output format and renderer actually used (a DOCX that the native renderer turned into a PDF hashes as `PDF`). When the request has a watermark (see [Watermark](#watermark)), the line `Watermark: <trimmed text>\n` goes before the merged HTML; a blank watermark hashes as none, so `contentHash(html, format, renderer)` is the same as passing `null`. Equal hashes mean the same merged HTML, format, renderer and watermark. The hash does not cover what the HTML only refers to: an image from Files is referenced by Id, so a new version of that file keeps the hash, and the Docify or hosted engine version is not included. A part whose body or file name pattern uses `{{$Now}}` or `{{$Today}}` (`MergeResult.timeBased`) stores none, and so do Queued, Failed and in-browser (`ODGenerateController`) generations. Nothing reads the hash yet.
 
 Queued results have `status` `Queued`, `success` true and no file Ids; the finished document is announced by a `Document_Generation_Event__e` (see [Generation events](#generation-events)) and can be read with `GET /opendocs/v1/generations/{id}`.
 
@@ -1251,7 +1261,7 @@ Published template versions and finished generations are the record of what was 
 
 - `Document_Template_Version__c.Published_By__c` (Lookup(User), relationship `Published_Template_Versions`): who published the version. Read-only in both permission sets. `ODTemplateController.publish` and `ODSampleInstaller` set it to the running user after their user-mode DML, with a system-mode update of this one field.
 - `Document_Template_Version__c.Published_Version_Read_Only`: once `PRIORVALUE(Status__c)` is not `Draft`, `Body_Html__c`, `Css__c`, `Query_Tree__c`, `Version_Number__c`, `Template__c`, `Published_Date__c` and `Source_Docx_Id__c` can't change, and no version goes back to `Draft`. `Published_By__c` can be set once, only to the running user, and never changed. Message: `This version is published or archived and can't be changed. Save a new draft instead.` Archiving (Published to Archived) and inserting a Published version (`ODSampleInstaller`) are allowed.
-- `Document_Generation__c.Finished_Generation_Read_Only`: once `PRIORVALUE(Status__c)` is `Succeeded`, `Failed` or `Cancelled`, `Status__c`, `Record_Id__c`, `Template_Version__c`, `Renderer__c`, `Output_File_Id__c`, `Output_Format__c`, `Pack__c`, `Error__c`, `Page_Count__c`, `Merge_ms__c`, `Render_ms__c` and `Duration_ms__c` can't change. Message: `This generation has finished and its log can't be changed.` Package code only moves Prepared, Queued or Running rows to a final status; anything that retries a generation inserts a new row. `ODGenerateController.completeUploaded` (and `complete`) called again for a generation that already Succeeded with the same file returns the stored result without writing, so a retried upload is harmless; `fail` on a finished generation throws the rule's message.
+- `Document_Generation__c.Finished_Generation_Read_Only`: once `PRIORVALUE(Status__c)` is `Succeeded`, `Failed` or `Cancelled`, `Status__c`, `Record_Id__c`, `Template_Version__c`, `Renderer__c`, `Output_File_Id__c`, `Output_Format__c`, `Pack__c`, `Error__c`, `Page_Count__c`, `Merge_ms__c`, `Render_ms__c`, `Duration_ms__c` and `Content_Hash__c` can't change. Message: `This generation has finished and its log can't be changed.` Package code only moves Prepared, Queued or Running rows to a final status; anything that retries a generation inserts a new row. `ODGenerateController.completeUploaded` (and `complete`) called again for a generation that already Succeeded with the same file returns the stored result without writing, so a retried upload is harmless; `fail` on a finished generation throws the rule's message.
 - `Document_Generation__c.Email_Log_Kept`: `Emailed_To__c` and `Emailed_At__c` stay writable, so a later email can be logged on a finished row, but can't be cleared once set. Message: `The email log on a generation can't be cleared.`
 - Field history is on for `Document_Generation__c.Status__c`, `Output_File_Id__c` and `Emailed_To__c`.
 - A user with create access can still insert a generation row directly. Rows the package writes are recognised by `CreatedBy` and the linked File (`Output_File_Id__c`); see [security review section 3](security-review.md#3-sharing-model).

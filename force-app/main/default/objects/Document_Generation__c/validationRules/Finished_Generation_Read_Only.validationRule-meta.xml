@@ -3,7 +3,7 @@
     <fullName>Finished_Generation_Read_Only</fullName>
     <active>true</active>
     <description
-  >A Succeeded, Failed or Cancelled generation is an audit record: its status, record, template version, renderer, output and timings can&apos;t change. The email log fields stay writable.</description>
+  >A Succeeded, Failed or Cancelled generation is an audit record: its status, record, template version, renderer, output, timings and content hash can&apos;t change. The email log fields stay writable.</description>
     <errorConditionFormula>AND(
   NOT(ISNEW()),
   OR(
@@ -23,7 +23,8 @@
     ISCHANGED(Page_Count__c),
     ISCHANGED(Merge_ms__c),
     ISCHANGED(Render_ms__c),
-    ISCHANGED(Duration_ms__c)
+    ISCHANGED(Duration_ms__c),
+    ISCHANGED(Content_Hash__c)
   )
 )</errorConditionFormula>
     <errorMessage

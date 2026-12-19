@@ -160,6 +160,22 @@ private class ODRecordIntegrityTest {
         new Document_Generation__c(Id = queuedId, Status__c = 'Queued'),
         GENERATION_LOCKED
       );
+      Assert.isNotNull(
+        [
+          SELECT Content_Hash__c
+          FROM Document_Generation__c
+          WHERE Id = :queuedId
+        ]
+        .Content_Hash__c,
+        'the background job stores the content hash'
+      );
+      assertRefused(
+        new Document_Generation__c(
+          Id = queuedId,
+          Content_Hash__c = '0'.repeat(64)
+        ),
+        GENERATION_LOCKED
+      );
     }
   }
 

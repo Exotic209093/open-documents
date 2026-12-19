@@ -438,6 +438,18 @@ Issue #164. `node scripts/bench/run-stages.mjs --runs 5` (`bench-stages.apex`), 
 - **preview** is what `ODTemplateController.previewDraft` does with the quote as an unsaved draft. Planning from describes costs about 105 ms of CPU at every size, a third of the 1-line preview. The total includes `previewDraftWarm`, the real `previewDraft` call made afterwards in the same transaction (95 ms at 1 line, 1,133 ms at 1,000 lines): describes are then cached, so the cold call costs roughly the sum of the other stages.
 - **reuse** (`--op reuse`, added after this table) is the Studio's second preview of the same draft: `previewDraft` in a new transaction with the query plan the first preview returned (#229). On the 1-line quote in a Developer edition scratch org (9 runs, 15 December 2026, branch off commit e0a06d1) it used a median of 100 ms of CPU (93 to 111), against 184 ms (166 to 260) for the same cold call without a plan. Planning (98 ms in the `preview` run beside it) drops to nothing; the rest is compiling the draft (44 ms), the record query, `$Brand`, `$User` and `$Org`, and the merge.
 
+### Content hash cost (15 December 2026)
+
+Issue #273. `node scripts/bench/run-stages.mjs --op bulk --runs 5` with the `contentHash` stage (`ODGenerationService.contentHash`: SHA-256 of the format, renderer and merged HTML of the one-page `Contact Letter`), Developer Edition scratch org (API 68.0), package source at commit c25a4b1 plus this change. Median of 5 transactions, CPU / wall ms, for the documents the stage handled.
+
+| Letters in the run | Hashed | `contentHash` | Per document |
+| ------------------ | ------ | ------------- | ------------ |
+| 20                 | 20     | 5 / 5         | 0.25 ms      |
+| 200                | 200    | 37 / 37       | 0.19 ms      |
+| 1,000              | 200    | 29 / 29       | 0.15 ms      |
+
+The hash adds 0.15 to 0.25 ms of CPU per document, under 1 ms, against 2.5 to 3.5 ms for the merge and 6 to 9 ms for `Blob.toPdf` in the same runs.
+
 ### Per-stage and throughput baselines (15 December 2026)
 
 Where the time goes in bulk, how far parallel jobs take it, and what was measured and found not to help, so the next optimisation targets the right stage.
