@@ -1,0 +1,21 @@
+.od-usage {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.od-usage li {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid
+    var(--slds-g-color-border-1, var(--lwc-colorBorder, #e5e5e5));
+}
+
+.od-usage small {
+  display: block;
+  color: var(--slds-g-color-on-surface-1, var(--lwc-colorTextWeak, #5c5c5c));
+}
+
+.od-note {
+  margin-top: 1rem;
+  color: var(--slds-g-color-on-surface-1, var(--lwc-colorTextWeak, #5c5c5c));
+}

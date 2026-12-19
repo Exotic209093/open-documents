@@ -163,7 +163,7 @@ public with sharing class ODBatchGenerateAction {
    * all inputs. By name, an active template is preferred, then the most recently changed, and one
    * the user may use over a restricted one, as generation does.
    */
-  private class WordTemplates {
+  private with sharing class WordTemplates {
     private Map<Id, Document_Template__c> byId = new Map<Id, Document_Template__c>();
     private Map<String, Document_Template__c> byName = new Map<String, Document_Template__c>();
 

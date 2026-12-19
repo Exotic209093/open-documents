@@ -38,6 +38,13 @@ export function normalizeTemplate(t, fallbackId) {
     outputFormat: normalizeFormat(
       pick(src, ["Output_Format__c", "outputFormat"])
     ),
+    // "Word" for a Word template (its content is the Word file), otherwise "HTML".
+    templateType:
+      String(
+        pick(src, ["Template_Type__c", "templateType"]) || ""
+      ).toLowerCase() === "word"
+        ? "Word"
+        : "HTML",
     emailSubject: pick(src, ["Email_Subject__c", "emailSubject"]) || "",
     emailBody: pick(src, ["Email_Body__c", "emailBody"]) || "",
     emailFromAddress:

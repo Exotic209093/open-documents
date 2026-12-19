@@ -1,0 +1,15 @@
+.od-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.od-help {
+  margin: -0.25rem 0 0;
+  color: var(--slds-g-color-on-surface-1, var(--lwc-colorTextWeak, #5c5c5c));
+}
+
+.od-field-error,
+.od-error {
+  margin: -0.25rem 0 0;
+  color: var(--slds-g-color-error-1, var(--lwc-colorTextError, #ba0517));
+}

@@ -1,6 +1,6 @@
 /**
- * ODDataModelsRest (Data Models PR 15): GET, PUT and POST publish on /opendocs/v1/models, with
- * the 403, 404, 409 and 422 answers.
+ * ODDataModelsRest (Data Models PR 15): GET, PUT, POST publish and POST preview on
+ * /opendocs/v1/models, with the 400, 403, 404, 409 and 422 answers.
  */
 @IsTest
 private class ODDataModelsRestTest {
@@ -24,7 +24,7 @@ private class ODDataModelsRestTest {
     } else if (method == 'PUT') {
       ODDataModelsRest.putModel();
     } else {
-      ODDataModelsRest.publishModel();
+      ODDataModelsRest.postModel();
     }
     return JSON.deserializeUntyped(
       RestContext.response.responseBody.toString()
@@ -273,6 +273,112 @@ private class ODDataModelsRestTest {
       Map<String, Object> got = call('GET', '/M', null);
       Assert.areEqual(403, status(), String.valueOf(got));
       Assert.areEqual('NO_ACCESS', got.get('errorCode'));
+    }
+  }
+
+  @IsTest
+  static void previewsARecordsData() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = ODTestFactory.accountWithContacts('Acme', 2);
+      Opportunity o = new Opportunity(
+        Name = 'Deal',
+        AccountId = a.Id,
+        StageName = 'Prospecting',
+        CloseDate = Date.today()
+      );
+      insert o;
+      call(
+        'PUT',
+        '/M',
+        new Map<String, Object>{ 'definition' => parsed(GOOD) }
+      );
+      Assert.areEqual(201, status());
+
+      Map<String, Object> out = call(
+        'POST',
+        '/M/preview',
+        new Map<String, Object>{ 'recordId' => o.Id }
+      );
+      Assert.areEqual(200, status(), String.valueOf(out));
+      Map<String, Object> data = (Map<String, Object>) out.get('data');
+      Assert.areEqual('Deal', data.get('name'));
+      Assert.areEqual(
+        a.Id,
+        ((Map<String, Object>) data.get('account')).get('id'),
+        'a lookup node with no fields loads its Id'
+      );
+      List<Object> nodes = (List<Object>) out.get('nodes');
+      Assert.areEqual('n1', ((Map<String, Object>) nodes[0]).get('nodeId'));
+      Assert.areEqual(1, ((Map<String, Object>) nodes[0]).get('rows'));
+      List<Object> steps = (List<Object>) out.get('steps');
+      Assert.isTrue(((Map<String, Object>) steps[0]).containsKey('soql'));
+      Assert.isNotNull(out.get('limits'));
+
+      // An unsaved definition, with a list on the looked-up account.
+      out = call(
+        'POST',
+        '/M/preview',
+        new Map<String, Object>{
+          'recordId' => o.Id,
+          'maxRowsPerList' => 1,
+          'definition' => parsed(
+            '{"format":1,"root":"Opportunity","nodes":[{"id":"n1","kind":"parent","path":"Account",' +
+            '"nodes":[{"id":"n2","kind":"children","path":"Contacts","fields":["LastName"],"limit":10}]}]}'
+          )
+        }
+      );
+      Assert.areEqual(200, status(), String.valueOf(out));
+      Map<String, Object> second = (Map<String, Object>) ((List<Object>) out.get(
+        'nodes'
+      ))[1];
+      Assert.areEqual('Account.Contacts', second.get('path'));
+      Assert.areEqual(2, second.get('rows'));
+      Assert.areEqual(true, second.get('truncated'));
+
+      // Errors.
+      out = call('POST', '/M/preview', new Map<String, Object>());
+      Assert.areEqual(400, status());
+      out = call(
+        'POST',
+        '/M/preview',
+        new Map<String, Object>{ 'recordId' => o.Id, 'maxRowsPerList' => 'x' }
+      );
+      Assert.areEqual(400, status());
+      out = call(
+        'POST',
+        '/M/preview',
+        new Map<String, Object>{ 'recordId' => a.Id }
+      );
+      Assert.areEqual(400, status());
+      Assert.areEqual('WRONG_OBJECT', out.get('errorCode'));
+      out = call(
+        'POST',
+        '/M/preview',
+        new Map<String, Object>{
+          'recordId' => ODTestFactory.fakeId(Opportunity.SObjectType)
+        }
+      );
+      Assert.areEqual(404, status());
+      Assert.areEqual('RECORD_NOT_FOUND', out.get('errorCode'));
+      out = call(
+        'POST',
+        '/M/preview',
+        new Map<String, Object>{
+          'recordId' => o.Id,
+          'definition' => parsed(
+            '{"format":1,"root":"Opportunity","nodes":[{"id":"n1","kind":"parent","path":"Nope"}]}'
+          )
+        }
+      );
+      Assert.areEqual(422, status());
+      Assert.areEqual('MODEL_ERRORS', out.get('errorCode'));
+      out = call(
+        'POST',
+        '/Nope/preview',
+        new Map<String, Object>{ 'recordId' => o.Id }
+      );
+      Assert.areEqual(404, status());
+      Assert.areEqual('MODEL_NOT_FOUND', out.get('errorCode'));
     }
   }
 }

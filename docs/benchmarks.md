@@ -510,6 +510,23 @@ Issue #164. `node scripts/bench/run-stages.mjs --runs 5` (`bench-stages.apex`), 
 - **preview** is what `ODTemplateController.previewDraft` does with the quote as an unsaved draft. Planning from describes costs about 105 ms of CPU at every size, a third of the 1-line preview. The total includes `previewDraftWarm`, the real `previewDraft` call made afterwards in the same transaction (95 ms at 1 line, 1,133 ms at 1,000 lines): describes are then cached, so the cold call costs roughly the sum of the other stages.
 - **reuse** (`--op reuse`, added after this table) is the Studio's second preview of the same draft: `previewDraft` in a new transaction with the query plan the first preview returned (#229). On the 1-line quote in a Developer edition scratch org (9 runs, 15 December 2026, branch off commit e0a06d1) it used a median of 100 ms of CPU (93 to 111), against 184 ms (166 to 260) for the same cold call without a plan. Planning (98 ms in the `preview` run beside it) drops to nothing; the rest is compiling the draft (44 ms), the record query, `$Brand`, `$User` and `$Org`, and the merge.
 
+### Merge engine CPU (19 December 2026)
+
+Issue #276. `node scripts/bench/run-stages.mjs --op merge --sizes 1,150,1000 --runs 5`, Developer Edition scratch org (API 68.0), demo data and sample templates, `main` at 47593f4 before and the same commit plus the change after, the same org and runner. Median of 5 transactions, CPU ms. The **merge** stage is `ODMergeEngine.render` (body and file name) with `$User` and `$Org`; **query** is `ODDataResolver.resolve`, which this change doesn't touch (its spread is the org's noise).
+
+| Quote       | Merge before | Merge after | Change | Query before | Query after | Heap after (before) |
+| ----------- | -----------: | ----------: | -----: | -----------: | ----------: | ------------------- |
+| 1 line      |           31 |          26 |   −16% |           26 |          23 | 67,603 (67,621)     |
+| 150 lines   |          130 |         104 |   −20% |           59 |          54 | 110,255 (110,170)   |
+| 1,000 lines |          702 |         530 |   −25% |          317 |         367 | 349,029 (348,912)   |
+
+The merged HTML is the same size before and after, and the golden-output test (`ODGoldenMergeTest`) passes unchanged.
+
+- **Where the time went.** Each tag costs 30 to 110 µs of CPU, spread evenly: there is no single hot spot. Per tag on the 1,000-line quote (7 copies of one tag per row, a temporary anonymous Apex script): a field path about 45 µs, `{{currency UnitPrice}}` 97 µs, `{{number Quantity 0}}` 62 µs. Apex charges about 1.5 µs for a method call, an `instanceof` or a map lookup, and 4 to 5 µs for `Decimal.format()` or `setScale()`.
+- **What changed.** Formatted numbers are cached for the render (`number`, `currency`, numbers printed as they are), keyed by the value itself, so a value with another scale or type never shares text; each cache stops at 2,000 values. Currency codes are looked up once per transaction; a row's currency is looked up once per list, not once per value; a missing field on a record stops at the first lookup; `escapeHtml` no longer calls `String.isEmpty`.
+- **How much is the cache.** The demo quote repeats prices (15 products, 7 quantities). With every price, total and quantity unique (the same quote with its values replaced in memory), the render went from 630 to 611 ms, so about 3% of the gain is the other changes and the rest is the cache. Real quotes repeat catalogue prices and small quantities, but a document of all-different amounts gains little.
+- **Target not met.** The issue asked for 30%; this is 25% on the merge stage and 12% on query and merge together. The resolver's share (about 310 ms at 1,000 lines) is next: `toMap` costs about 225 µs a line, of which about 85 µs is converting the same `Product2` again for every line that points to it.
+
 ### Content hash cost (15 December 2026)
 
 Issue #273. `node scripts/bench/run-stages.mjs --op bulk --runs 5` with the `contentHash` stage (`ODGenerationService.contentHash`: SHA-256 of the format, renderer and merged HTML of the one-page `Contact Letter`), Developer Edition scratch org (API 68.0), package source at commit c25a4b1 plus this change. Median of 5 transactions, CPU / wall ms, for the documents the stage handled.

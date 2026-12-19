@@ -1,43 +1,149 @@
 <template>
-  <div class="od-code-editor">
-    <label class="slds-assistive-text" for="code">{label}</label>
-    <textarea
-      id="code"
-      class="od-code slds-textarea"
-      lwc:ref="area"
-      spellcheck="false"
-      autocomplete="off"
-      autocapitalize="off"
-      wrap="off"
-      readonly={readOnly}
-      aria-describedby="code-help"
-      aria-autocomplete={autocomplete}
-      aria-expanded={menuExpanded}
-      oninput={handleInput}
-      onkeydown={handleKeydown}
-      onkeyup={handleCaret}
-      onclick={handleCaret}
-      onselect={handleCaret}
-      onblur={handleBlur}
-    ></textarea>
-    <div
-      class="od-caret-mirror"
-      lwc:ref="mirror"
-      lwc:dom="manual"
-      aria-hidden="true"
-    ></div>
-    <template lwc:if={menuOpen}>
-      <c-od-studio-tag-menu
-        label="Fields"
-        items={menuItems}
-        loading={menuLoading}
-        empty-message={menuEmptyMessage}
-        top={menuTop}
-        left={menuLeft}
-        anchor-height={menuAnchorHeight}
-        onactivechange={handleMenuActive}
-        onchoose={handleMenuChoose}
-      ></c-od-studio-tag-menu>
+  <div class="od-code-editor" onkeydown={handleEditorKeydown}>
+    <template lwc:if={findOpen}>
+      <div
+        class="od-find"
+        role="search"
+        aria-label="Find and replace"
+        onkeydown={handleFindKeydown}
+      >
+        <div class="od-find-row">
+          <lightning-input
+            class="od-find-query"
+            type="search"
+            label="Find"
+            variant="label-hidden"
+            placeholder="Find"
+            value={findQuery}
+            onchange={handleFindQuery}
+          ></lightning-input>
+          <span class="od-find-count slds-text-body_small" aria-hidden="true"
+            >{countText}</span
+          >
+          <lightning-button-icon
+            class="od-find-prev"
+            icon-name="utility:chevronup"
+            variant="bare"
+            alternative-text="Previous match (Shift+Enter)"
+            title="Previous match (Shift+Enter)"
+            disabled={noMatches}
+            onclick={handleFindPrevious}
+          ></lightning-button-icon>
+          <lightning-button-icon
+            class="od-find-next"
+            icon-name="utility:chevrondown"
+            variant="bare"
+            alternative-text="Next match (Enter)"
+            title="Next match (Enter)"
+            disabled={noMatches}
+            onclick={handleFindNext}
+          ></lightning-button-icon>
+          <lightning-input
+            class="od-find-case"
+            type="checkbox"
+            label="Match case"
+            checked={matchCase}
+            onchange={handleMatchCase}
+          ></lightning-input>
+          <lightning-button-icon
+            class="od-find-close"
+            icon-name="utility:close"
+            variant="bare"
+            alternative-text="Close find (Esc)"
+            title="Close find (Esc)"
+            onclick={handleFindClose}
+          ></lightning-button-icon>
+        </div>
+        <template lwc:if={canReplace}>
+          <div class="od-find-row">
+            <lightning-input
+              class="od-find-replace"
+              type="text"
+              label="Replace with"
+              variant="label-hidden"
+              placeholder="Replace with"
+              value={replaceText}
+              onchange={handleReplaceInput}
+            ></lightning-input>
+            <lightning-button
+              class="od-find-replace-one"
+              label="Replace"
+              title="Replace this match (Enter in Replace with)"
+              disabled={noMatches}
+              onclick={handleReplace}
+            ></lightning-button>
+            <lightning-button
+              class="od-find-replace-all"
+              label="Replace all"
+              disabled={noMatches}
+              onclick={handleReplaceAll}
+            ></lightning-button>
+          </div>
+        </template>
+      </div>
+    </template>
+    <span class="od-find-live slds-assistive-text" aria-live="polite"
+      >{findAnnouncement}</span
+    >
+    <template lwc:if={isCodeMirror}>
+      <c-od-studio-code-mirror
+        lwc:ref="cm"
+        label={label}
+        language={language}
+        read-only={readOnly}
+        root-object={rootObject}
+        value={value}
+        problems={problems}
+        help-text={helpText}
+        onedit={handleCodeMirrorEdit}
+        oncaret={handleCodeMirrorCaret}
+      ></c-od-studio-code-mirror>
+    </template>
+    <template lwc:elseif={isTextarea}>
+      <label class="slds-assistive-text" for="code">{label}</label>
+      <textarea
+        id="code"
+        class="od-code slds-textarea"
+        lwc:ref="area"
+        spellcheck="false"
+        autocomplete="off"
+        autocapitalize="off"
+        wrap="off"
+        readonly={readOnly}
+        aria-describedby="code-help"
+        aria-autocomplete={autocomplete}
+        aria-expanded={menuExpanded}
+        oninput={handleInput}
+        onkeydown={handleKeydown}
+        onkeyup={handleCaret}
+        onclick={handleCaret}
+        onselect={handleCaret}
+        onblur={handleBlur}
+      ></textarea>
+      <div
+        class="od-caret-mirror"
+        lwc:ref="mirror"
+        lwc:dom="manual"
+        aria-hidden="true"
+      ></div>
+      <template lwc:if={menuOpen}>
+        <c-od-studio-tag-menu
+          label="Fields"
+          items={menuItems}
+          loading={menuLoading}
+          empty-message={menuEmptyMessage}
+          top={menuTop}
+          left={menuLeft}
+          anchor-height={menuAnchorHeight}
+          onactivechange={handleMenuActive}
+          onchoose={handleMenuChoose}
+        ></c-od-studio-tag-menu>
+      </template>
+    </template>
+    <template lwc:else>
+      <div class="od-code od-code_loading slds-textarea" aria-busy="true">
+        <span class="slds-assistive-text">Loading the editor</span>
+      </div>
     </template>
     <p class="od-code-help slds-text-body_small slds-text-color_weak">
       <span id="code-help">{helpText}</span>
