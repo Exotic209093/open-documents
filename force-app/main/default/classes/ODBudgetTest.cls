@@ -460,7 +460,8 @@ private class ODBudgetTest {
       ODGenerateController.CompleteResult r = ODGenerateController.generateInBackground(
         t.Id,
         a.Id,
-        'DRAFT'
+        'DRAFT',
+        'DOCX'
       );
       Assert.areEqual(ODGenerationService.STATUS_QUEUED, r.status);
       Assert.isNotNull(r.generationId);
@@ -476,16 +477,30 @@ private class ODBudgetTest {
         ODGenerationService.Request.class
       );
       Assert.areEqual('DRAFT', queued.watermark);
+      // So does the format chosen on the card (#517).
+      Assert.areEqual('DOCX', queued.format);
 
       // A record that fits is saved at once.
       ODBudget.heapLimit = null;
       ODGenerateController.CompleteResult saved = ODGenerateController.generateInBackground(
         t.Id,
         a.Id,
+        null,
         null
       );
       Assert.areEqual(ODGenerationService.STATUS_SUCCEEDED, saved.status);
       Assert.isNotNull(saved.contentDocumentId);
+      // No format: the template's own (PDF), and the saved file's name comes back.
+      Assert.isTrue(saved.fileName.endsWith('.pdf'), saved.fileName);
+      Assert.areEqual(
+        'PDF',
+        [
+          SELECT Output_Format__c
+          FROM Document_Generation__c
+          WHERE Id = :saved.generationId
+        ]
+        .Output_Format__c
+      );
     }
   }
 
