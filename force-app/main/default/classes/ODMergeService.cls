@@ -45,6 +45,8 @@ public with sharing class ODMergeService {
     /** The template this part came from (packs). */
     @AuraEnabled
     public String templateName;
+    /** True when the body or file name pattern uses $Now or $Today, so the output changes with time. */
+    public Boolean timeBased = false;
     /** Drafts only: the query plan used, as JSON, to pass back to mergeDraft on the next preview. */
     @AuraEnabled
     public String plan;
@@ -243,6 +245,8 @@ public with sharing class ODMergeService {
     List<String> warnings = new List<String>();
     String pageHead;
     String head;
+    /** The body or file name pattern uses $Now or $Today. */
+    Boolean timeBased = false;
     Boolean usesBlocks = false;
     /** The source's body with its content blocks in place (src.bodyHtml when it has none). */
     String bodyHtml;
@@ -306,6 +310,11 @@ public with sharing class ODMergeService {
       addPaths(paths, c.fileTpl.collectFieldPaths());
       used.addAll(c.body.globals);
       used.addAll(c.fileTpl.globals);
+      c.timeBased =
+        c.body.globals.contains('now') ||
+        c.body.globals.contains('today') ||
+        c.fileTpl.globals.contains('now') ||
+        c.fileTpl.globals.contains('today');
       compiled.add(c);
     }
     Map<String, ODTemplateCompiler.Template> plainTpls = compileTexts(
@@ -396,6 +405,7 @@ public with sharing class ODMergeService {
         r.outputFormat = c.src.outputFormat;
         r.fileName = safeFileName(fn.html, c.src.outputFormat);
         r.templateName = c.src.templateName;
+        r.timeBased = c.timeBased;
         r.pageHead = c.pageHead;
         r.pageSize = c.src.pageSize;
         r.orientation = c.src.orientation;

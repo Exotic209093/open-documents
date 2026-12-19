@@ -18,6 +18,10 @@
                 <behavior>Readonly</behavior>
                 <field>Record_Link__c</field>
             </layoutItems>
+            <layoutItems>
+                <behavior>Readonly</behavior>
+                <field>Consolidated_Generation__c</field>
+            </layoutItems>
         </layoutColumns>
         <layoutColumns>
             <layoutItems>

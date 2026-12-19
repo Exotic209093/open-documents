@@ -7,7 +7,9 @@
  *
  * With Options it also builds consolidated output in finish: a ZIP of every generated file
  * and/or one combined PDF of all records (see ODConsolidatedOutput), up to
- * MAX_CONSOLIDATED_RECORDS records per run.
+ * MAX_CONSOLIDATED_RECORDS records per run. With perRecordFiles false (combined PDF only) it
+ * renders and saves no file per record: execute only records the Ids, and finish builds the
+ * combined PDF and one Document_Generation__c row per record.
  */
 public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Database.AllowsCallouts, Database.Stateful {
   public static final Integer DEFAULT_SCOPE = 10;
@@ -36,9 +38,19 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
     public Id linkToId;
     /** Base file name, without extension. Blank: "<template name> <yyyy-MM-dd HH.mm>". */
     public String fileName;
+    /**
+     * False: no file per record, only the combined PDF (needs combinedPdf, not zip). Each record
+     * still gets a Document_Generation__c row, without a file. Default true.
+     */
+    public Boolean perRecordFiles = true;
 
     public Boolean consolidates() {
       return zip == true || combinedPdf == true;
+    }
+
+    /** True when the run builds only the combined PDF. */
+    public Boolean combinedOnly() {
+      return perRecordFiles == false && combinedPdf == true;
     }
   }
 
@@ -54,9 +66,17 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
 
   /**
    * Asks for consolidated output. Throws ODException when it is wanted for more than
-   * MAX_CONSOLIDATED_RECORDS records.
+   * MAX_CONSOLIDATED_RECORDS records, or when perRecordFiles is false without a combined PDF or
+   * with a ZIP.
    */
   public ODBatchGenerate withOptions(Options o) {
+    if (o != null && o.perRecordFiles == false) {
+      if (o.combinedPdf != true || o.zip == true) {
+        throw new ODException(
+          'Turning off the file per record needs a combined PDF and no ZIP: the ZIP holds the per-record files.'
+        );
+      }
+    }
     if (o != null && o.consolidates()) {
       if (recordIds.size() > MAX_CONSOLIDATED_RECORDS) {
         throw new ODException(
@@ -90,7 +110,7 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
   ) {
     return Database.executeBatch(
       new ODBatchGenerate(templateId, recordIds).withOptions(o),
-      clampScope(scope)
+      scopeFor(scope, o)
     );
   }
 
@@ -98,11 +118,28 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
     return scope == null ? DEFAULT_SCOPE : Math.max(1, Math.min(20, scope));
   }
 
+  /**
+   * The scope to start a run with: clampScope, or MAX_CONSOLIDATED_RECORDS for a combined PDF
+   * only (execute does no work per record then, so one chunk avoids the wait between chunks).
+   */
+  public static Integer scopeFor(Integer scope, Options o) {
+    return o != null && o.combinedOnly()
+      ? MAX_CONSOLIDATED_RECORDS
+      : clampScope(scope);
+  }
+
   public Iterable<Id> start(Database.BatchableContext ctx) {
     return recordIds;
   }
 
   public void execute(Database.BatchableContext ctx, List<Id> scope) {
+    if (options != null && options.combinedOnly()) {
+      // Nothing is rendered or saved per record; finish merges them into the combined PDF.
+      for (Id rid : scope) {
+        tracker.addPending(rid);
+      }
+      return;
+    }
     List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
     for (Id rid : scope) {
       ODGenerationService.Request r = new ODGenerationService.Request();
@@ -140,6 +177,24 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
     req.linkToId = options.linkToId;
     req.fileName = options.fileName;
     req.tracker = tracker;
-    consolidatedGenerationIds = ODConsolidatedOutput.build(req);
+    req.perRecordFiles = !options.combinedOnly();
+    if (!options.combinedOnly()) {
+      consolidatedGenerationIds = ODConsolidatedOutput.build(req);
+      return;
+    }
+    try {
+      consolidatedGenerationIds = ODConsolidatedOutput.build(req);
+    } catch (Exception e) {
+      // Nothing was saved: every record failed.
+      failed += tracker.entries.size();
+      throw e;
+    }
+    for (ODConsolidatedOutput.Entry e : tracker.entries) {
+      if (e.inCombined == true) {
+        succeeded++;
+      } else {
+        failed++;
+      }
+    }
   }
 }

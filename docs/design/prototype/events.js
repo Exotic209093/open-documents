@@ -15,43 +15,32 @@ function run(action, anchor) {
       topNav();
       $("[data-do=focus]").focus();
       break;
-    case "people":
-    case "dismiss":
-      banner = a === "people" ? !banner : false;
-      if (readOnly) banner = true;
-      topNav();
-      $("[data-do=people]").focus();
-      break;
-    case "lock":
-    case "unlock":
-      readOnly = a === "lock";
-      problemOpen = false;
-      if (readOnly && !preview()) previousMode = mode;
-      mode = readOnly ? "Preview" : previousMode;
-      render();
-      $("[data-do=" + (readOnly ? "unlock" : "people") + "]").focus();
-      break;
-    case "shared":
-      modal(
-        "Shared preview record",
-        "<p>Everyone starts with this record. Personal changes only affect your own preview.</p>" +
-          label(
-            "Everyone previews on",
-            select(
-              "shared",
-              records.map((r, i) => [i, r["Account.Name"]]),
-              doc.shared ?? 0
-            )
-          ),
-        button("setShared", "", "Save for everyone", "primary")
-      );
-      break;
-    case "setShared":
-      doc.shared = record = Number(value("shared"));
+    case "simulateConflict":
+      newerDraft = structuredClone(s);
+      newerDraft.html +=
+        "\n<p>Please confirm receipt within five business days.</p>";
       persist();
-      close(false);
+      topNav();
+      $("[data-do=reviewConflict]").focus();
+      break;
+    case "reviewConflict":
+      diffTab = "HTML";
+      showVersion(true, true);
+      break;
+    case "keepMine":
+    case "loadTheirs":
+      if (a === "loadTheirs" || doc.live) mark();
+      if (a === "loadTheirs") {
+        s = doc.state = newerDraft;
+        selected = 0;
+        activePage = 1;
+        part = block()?.kind || "page";
+      }
+      newerDraft = null;
+      persist();
       render();
-      $("[data-do=shared]").focus();
+      $("#status").focus();
+      toast(a === "keepMine" ? "Kept your draft" : "Loaded Sam’s draft");
       break;
     case "wordTag":
       if (preview() || testing()) {
@@ -397,7 +386,10 @@ function run(action, anchor) {
       break;
     case "diff":
       diffTab = v;
-      showVersion(dialog.dataset.compare === "true");
+      showVersion(
+        dialog.dataset.compare === "true",
+        dialog.dataset.conflict === "true"
+      );
       break;
     case "restore":
       viewIndex = +v;
@@ -765,6 +757,7 @@ document.addEventListener("keydown", (e) => {
   if (cmd && k === "s") {
     e.preventDefault();
     persist();
+    if (newerDraft) return toast("Resolve the save conflict first");
     toast(localOK ? "Draft saved locally" : "Saved in memory");
     return;
   }
@@ -854,27 +847,11 @@ function available(action) {
   const [name, value] = action.split(":");
   if (testing() && ["add", "field", "rightTab", "undo", "redo"].includes(name))
     return false;
-  if (readOnly)
-    return [
-      "unlock",
-      "people",
-      "focus",
-      "gallery",
-      "menu",
-      "palette",
-      "theme",
-      "history",
-      "view",
-      "compare",
-      "diff",
-      "close",
-      "page",
-      "zoom",
-      "scale",
-      "print",
-      "shortcuts",
-      "problems"
-    ].includes(name);
+  if (
+    newerDraft &&
+    ["simulateConflict", "publish", "confirmPublish"].includes(name)
+  )
+    return false;
   if (s.word)
     return name === "mode"
       ? ["Visual", "Preview", "Test"].includes(value)
