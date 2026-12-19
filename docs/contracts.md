@@ -1414,7 +1414,7 @@ Users select records in a list view and generate one document per record in the 
 
 - List button **Generate Documents** (`OD_Generate_Documents`: `massActionButton`, requires row selection, opens a Visualforce page) on Account, Contact, Opportunity and Case. Each object has its own page, because a standard set controller is tied to one object: `ODListViewGenerateAccount`, `ODListViewGenerateContact`, `ODListViewGenerateOpportunity`, `ODListViewGenerateCase` (`recordSetVar`, extension `ODListViewController`, body in the Visualforce component `ODListViewRedirect`). Admins add the button to the object's list view button layout (Search Layouts, List View).
 - `ODListViewController(ApexPages.StandardSetController)` reads the selected Ids and exposes `objectApiName`, `recordCount`, `targetUrl` and `message`. The page sends the user to `targetUrl` with `sforce.one.navigateToURL` (replacing the history entry): `/lightning/cmp/c__odBulkGenerate?c__objectApiName=<object>&c__recordIds=<Id,Id,…>&c__filterName=<list view Id>` (`<ns>__odBulkGenerate` in a namespaced package). With no selection, or more than `MAX_BATCH_RECORDS`, `targetUrl` is blank and `message` says why.
-- `odBulkGenerate` (target `lightning__UrlAddressable`; also takes `@api objectApiName` and `@api recordIds`) lists the templates, starts the batch and polls its progress every 3 seconds until it finishes.
+- `odBulkGenerate` (target `lightning__UrlAddressable`; also takes `@api objectApiName` and `@api recordIds`) lists the templates, starts the batch and polls its progress every 3 seconds until it finishes. Under the template picker, **One file for the whole run** has two checkboxes, **Also make one ZIP** and **Also make one combined PDF** ([Consolidated bulk output](#consolidated-bulk-output)), both off by default. Above `MAX_CONSOLIDATED_RECORDS` (500) selected records both are disabled, with the reason below them; for a Word template (`templateType` `Word`) the combined PDF is disabled, because it is built from the template's HTML. A disabled option is never sent.
 
 ```apex
 public static final Integer MAX_BATCH_RECORDS = 2000; // ODGenerateController
@@ -1422,7 +1422,8 @@ public static final Integer MAX_BATCH_RECORDS = 2000; // ODGenerateController
 @AuraEnabled(cacheable=true) public static List<TemplateOption> getTemplatesForObject(String objectApiName);
 // the same templates getTemplates returns for a record of that object
 
-@AuraEnabled public static Id startBatch(Id templateId, List<Id> recordIds);
+public static Id startBatch(Id templateId, List<Id> recordIds); // Apex callers: no ZIP, no combined PDF
+@AuraEnabled public static Id startBatch(Id templateId, List<Id> recordIds, Boolean zip, Boolean combinedPdf);
 // Starts the run with ODBulkRun.start(templateId, recordIds) and returns its first AsyncApexJob Id: the
 // ODBatchGenerate job (default scope 10), or the first ODGenerationJob slice when Bulk_Parallel_Jobs__c is
 // above 1 and the selection is large enough to split. Blank and repeated Ids are dropped.
@@ -1431,19 +1432,29 @@ public static final Integer MAX_BATCH_RECORDS = 2000; // ODGenerateController
 // not of the template's root object, and users without read access to that object or create access to
 // Document_Generation__c. Record sharing is checked per record during the run, in user mode, as for every
 // server-side generation: a record the user can't read becomes a Failed generation.
+// zip and combinedPdf (null counts as false) set ODBatchGenerate.Options.zip and combinedPdf, with no linkToId
+// and no fileName: the files are saved to the running user's own files, named "<template name> <date and
+// time>", and each record still gets its own file. Either one keeps the run in one batch job and refuses
+// more than ODBatchGenerate.MAX_CONSOLIDATED_RECORDS records with withOptions' message. combinedPdf for a
+// Word template is refused with ODBatchGenerateAction's message (its documents are Word files).
 
-@AuraEnabled public static BatchProgress getBatchProgress(Id jobId, Id templateId, List<Id> recordIds);
+public static BatchProgress getBatchProgress(Id jobId, Id templateId, List<Id> recordIds); // a run without a ZIP or combined PDF
+@AuraEnabled public static BatchProgress getBatchProgress(Id jobId, Id templateId, List<Id> recordIds, Boolean zip, Boolean combinedPdf);
+// zip and combinedPdf: what the run was started with (null counts as false).
 // jobId is the Id startBatch returned: the run's first job.
 // BatchProgress: jobStatus, jobError, total, succeeded, failed, queued, finished,
 //   failures: [ { generationId, generationName, recordId, recordName, error } ] (at most 100),
-//   outputs: [ { generationId, generationName, recordId, recordName, contentDocumentId } ] (at most 200)
+//   outputs: [ { generationId, generationName, recordId, recordName, contentDocumentId } ] (at most 200),
+//   consolidated: [ { generationId, generationName, format, contentDocumentId, downloadUrl, recordCount, message } ]
 ```
 
 - Progress counts the latest `Document_Generation__c` per selected record among the rows the job's submitter created, for any version of the template, since the job was created (all read in user mode), leaving out Prepared rows (a Generate card opened on the record). Succeeded and Failed rows count as such; Queued and Running rows (including those `ODGenerationJob` finishes later) and records with no row yet count as queued.
 - A run is identified by its first job Id. A batch run is that one job. A parallel run ([Bulk parallel jobs](#bulk-parallel-jobs)) has one `ODGenerationJob` per slice, all enqueued by `ODBulkRun.start` in one transaction, and their Ids are stored nowhere (no new object or field). So the run's jobs are the running user's Queueable jobs of the first job's class whose `CreatedDate` is from the first job's to 10 seconds after it (`ODGenerateController.RUN_WINDOW_SECONDS`; read in user mode, oldest first). A job chained later for the rest of a slice is not looked for: its documents are Queued rows, which keep the run pending. If the same user starts another parallel run within those 10 seconds, its jobs count with this run, which can only keep `finished` false a little longer.
 - `jobStatus` is the run's status across those jobs: while any job has not finished, the `Status` of the first one that hasn't (so the run is pending while any slice is); otherwise `Failed` if any job failed, else `Aborted` if any was aborted, else `Completed`. `jobError` is the first non-blank `ExtendedStatus` among them, oldest job first.
-- `finished` is true when every job of the run is Completed, Failed or Aborted and no row is Queued or Running. Records that still have no row then count as failed, with `jobError` (or "No document was generated.") as the error. Only the running user's own jobs are read; another user's job Id returns `jobStatus` null and progress from the rows alone.
+- `finished` is true when every job of the run is Completed, Failed or Aborted and no row is Queued or Running (and, for a run with a ZIP or combined PDF, once those files are saved; see `consolidated` below). Records that still have no row then count as failed, with `jobError` (or "No document was generated.") as the error. Only the running user's own jobs are read; another user's job Id returns `jobStatus` null and progress from the rows alone.
 - `outputs` is empty until `finished`; then it lists the succeeded records in selection order, each with its generation and the generated File (`contentDocumentId` from `Output_File_Id__c`). `recordName` (in failures and outputs) is the record's name field where the user can read it, otherwise null.
+- `consolidated` is empty until `finished`; then it has the run's ZIP and combined PDF, when it asked for them: the first consolidated `Document_Generation__c` row (`Record_Count__c` not null) of each `Output_Format__c` (`PDF`, `ZIP`) that the running user created for the template since the run's job was created, with `Record_Id__c` the running user (read in user mode, oldest first). `ODBatchGenerate.finish` builds and saves them in a transaction of its own after the batch job is already `Completed` (seen in a scratch org: rows 2 seconds after the job's `CompletedDate` for 5 records), so a run started with `zip` or `combinedPdf` must pass the same values to `getBatchProgress`: `finished` then stays false, with `jobStatus` `Completed` and nothing `queued`, until each requested format has its row. If a row is still missing 600 seconds after the job's `CompletedDate`, or the job failed, was aborted or has an `ExtendedStatus`, the run is finished and that format is listed with only `format` and `message` (`The file was not saved: the background job ended before it was built.`, with the job's error when there is one). While it waits, `odBulkGenerate` shows `The documents are done. Building the ZIP and combined PDF; you can leave this page.` `contentDocumentId` and `downloadUrl` (`ODGenerationService.downloadUrl`) are null when the file could not be built; `message` is then the reason, and otherwise the records left out of the file (`Left out 2 of 200 records: …`) or null. `recordCount` is the records in the file.
+- With one of them, `odBulkGenerate`'s progress line says so (`Generating 5 documents, then a ZIP and a combined PDF of them. You can leave this page; each file is saved to its record, and the ZIP and combined PDF to your own files.`), and when finished **One file for the whole run** lists each file (`Combined PDF (5 records)`, `ZIP of all files (5 records)`) with a download link (**Download combined PDF**, **Download ZIP**) and its `message`, if any.
 - `odBulkGenerate` shows the counts and a plain progress line (`Generating 3 documents. You can leave this page; each file is saved to its record.`), never the job status. When finished it offers **Back to list** (the list view it came from), **View in generation log** (the `Document_Generation__c` list view `Created_Today`) and **Generate with another template**, and a collapsible list of the generated files, each with a link to its record and one to its File.
 
 ### Template access control

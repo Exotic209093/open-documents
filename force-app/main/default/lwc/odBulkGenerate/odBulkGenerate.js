@@ -10,6 +10,8 @@ import { reduceError } from "c/odUtils";
 export const POLL_MS = 3000;
 /** Same cap as ODGenerateController.MAX_BATCH_RECORDS. */
 export const MAX_RECORDS = 2000;
+/** Same cap as ODBatchGenerate.MAX_CONSOLIDATED_RECORDS: most records one ZIP or combined PDF holds. */
+export const MAX_CONSOLIDATED_RECORDS = 500;
 /** Consecutive progress errors before polling stops. */
 export const MAX_POLL_ERRORS = 5;
 /** Document_Generation__c list view that "View in generation log" opens. */
@@ -53,6 +55,8 @@ function plural(n, word) {
  * Generate Documents for the records selected in a list view. Opened by the list button's
  * Visualforce page at /lightning/cmp/c__odBulkGenerate?c__objectApiName=…&c__recordIds=…
  * (see ODListViewController), or placed with objectApiName and recordIds set.
+ * The run can also make one ZIP of every file and one combined PDF of all records; their
+ * download links show when it has finished.
  */
 export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
   /** Set by the wire when objectApiName comes from the page state or the property. */
@@ -62,6 +66,12 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
   templatesLoaded = false;
   templateError;
   selectedTemplateId;
+  /** "Also make one ZIP" and "Also make one combined PDF", as ticked. */
+  zipChecked = false;
+  combinedChecked = false;
+  /** What the running or finished run was started with. */
+  runZip = false;
+  runCombined = false;
   /** pick | starting | running | finished */
   phase = "pick";
   jobId;
@@ -196,6 +206,49 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
     return !this.selectedTemplateId || this.phase === "starting";
   }
 
+  get selectedTemplate() {
+    return this.templates.find((x) => x.id === this.selectedTemplateId);
+  }
+
+  get consolidatedTooMany() {
+    return this.count > MAX_CONSOLIDATED_RECORDS;
+  }
+
+  /** A Word template is filled in Word, so there is no HTML to join into one PDF. */
+  get wordTemplate() {
+    const t = this.selectedTemplate;
+    return Boolean(t && t.templateType === "Word");
+  }
+
+  get zipDisabled() {
+    return this.starting || this.consolidatedTooMany;
+  }
+
+  get combinedDisabled() {
+    return this.starting || this.consolidatedTooMany || this.wordTemplate;
+  }
+
+  get wantsZip() {
+    return this.zipChecked && !this.consolidatedTooMany;
+  }
+
+  get wantsCombined() {
+    return (
+      this.combinedChecked && !this.consolidatedTooMany && !this.wordTemplate
+    );
+  }
+
+  /** Why an option can't be ticked, or null. */
+  get consolidatedNote() {
+    if (this.consolidatedTooMany) {
+      return `One ZIP or combined PDF holds at most ${MAX_CONSOLIDATED_RECORDS.toLocaleString()} records, and you selected ${this.count.toLocaleString()}. Select fewer records to use these options.`;
+    }
+    if (this.wordTemplate) {
+      return "A combined PDF needs an HTML template. This is a Word template, so only the ZIP is available.";
+    }
+    return null;
+  }
+
   get generateLabel() {
     const n = this.count;
     return `Generate ${n.toLocaleString()} document${n === 1 ? "" : "s"}`;
@@ -214,8 +267,15 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
   }
 
   get templateName() {
-    const t = this.templates.find((x) => x.id === this.selectedTemplateId);
+    const t = this.selectedTemplate;
     return t ? t.name : "";
+  }
+
+  /** "a ZIP", "a combined PDF" or "a ZIP and a combined PDF" of the run, or "". */
+  get runExtras() {
+    return [this.runZip && "a ZIP", this.runCombined && "a combined PDF"]
+      .filter(Boolean)
+      .join(" and ");
   }
 
   get succeeded() {
@@ -245,7 +305,54 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
         : `Finished: all ${this.succeeded} documents were generated.`;
     }
     const total = this.progress ? this.progress.total : this.count;
-    return `Generating ${plural(total, "document")}. You can leave this page; each file is saved to its record.`;
+    const extras = this.runExtras;
+    if (!extras) {
+      return `Generating ${plural(total, "document")}. You can leave this page; each file is saved to its record.`;
+    }
+    const theExtras =
+      this.runZip && this.runCombined
+        ? "the ZIP and combined PDF"
+        : extras.replace(/^a /, "the ");
+    if (this.buildingExtras) {
+      return `The documents are done. Building ${theExtras}; you can leave this page.`;
+    }
+    return `Generating ${plural(total, "document")}, then ${extras} of them. You can leave this page; each file is saved to its record, and ${theExtras} to your own files.`;
+  }
+
+  /** Every document is done and the run's ZIP or combined PDF is still being built. */
+  get buildingExtras() {
+    const p = this.progress;
+    return Boolean(
+      this.phase === "running" &&
+      this.runExtras &&
+      p &&
+      p.total > 0 &&
+      p.queued === 0 &&
+      p.succeeded + p.failed === p.total
+    );
+  }
+
+  /** The run's ZIP and combined PDF once it has finished, each with a download link or the reason it has none. */
+  get consolidated() {
+    const list =
+      (this.finished && this.progress && this.progress.consolidated) || [];
+    return list.map((c, i) => {
+      const zip = c.format === "ZIP";
+      const records =
+        c.recordCount == null ? "" : ` (${plural(c.recordCount, "record")})`;
+      return {
+        key: c.generationId || `${c.format}-${i}`,
+        label: `${zip ? "ZIP of all files" : "Combined PDF"}${records}`,
+        downloadUrl: c.downloadUrl || null,
+        downloadLabel: zip ? "Download ZIP" : "Download combined PDF",
+        message: c.message || null,
+        failed: !c.downloadUrl
+      };
+    });
+  }
+
+  get hasConsolidated() {
+    return this.consolidated.length > 0;
   }
 
   get outputs() {
@@ -315,17 +422,31 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
     this.selectedTemplateId = event.detail.value;
   }
 
+  handleZipChange(event) {
+    this.zipChecked = event.target.checked;
+  }
+
+  handleCombinedChange(event) {
+    this.combinedChecked = event.target.checked;
+  }
+
   async handleGenerate() {
     if (this.generateDisabled) {
       return;
     }
     this.error = null;
+    const zip = this.wantsZip;
+    const combinedPdf = this.wantsCombined;
     this.phase = "starting";
     try {
       this.jobId = await startBatch({
         templateId: this.selectedTemplateId,
-        recordIds: this.selectedIds
+        recordIds: this.selectedIds,
+        zip,
+        combinedPdf
       });
+      this.runZip = zip;
+      this.runCombined = combinedPdf;
       this.progress = null;
       this._pollErrors = 0;
       this.phase = "running";
@@ -342,7 +463,10 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
       const progress = await getBatchProgress({
         jobId: this.jobId,
         templateId: this.selectedTemplateId,
-        recordIds: this.selectedIds
+        recordIds: this.selectedIds,
+        // The run is finished only once the files it asked for are saved.
+        zip: this.runZip,
+        combinedPdf: this.runCombined
       });
       this._pollErrors = 0;
       this.error = null;
