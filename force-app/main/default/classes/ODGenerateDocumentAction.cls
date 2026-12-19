@@ -76,6 +76,12 @@ public with sharing class ODGenerateDocumentAction {
       description='Optional language code, for example "de" or "fr", for templates that choose their text by language with {{$Language}}. Leave blank to use the language of Locale, or the running user\'s language when Locale is blank too. It does not change date or number formats.'
     )
     public String language;
+
+    @InvocableVariable(
+      label='Watermark'
+      description='Optional text drawn diagonally across every page, for example "DRAFT" for a document that is not approved yet. At most 50 characters. Leave blank for no watermark.'
+    )
+    public String watermark;
   }
 
   public class Output {
@@ -161,6 +167,7 @@ public with sharing class ODGenerateDocumentAction {
       r.emailBody = i.emailBody;
       r.locale = i.locale;
       r.language = i.language;
+      r.watermark = i.watermark;
       reqs.add(r);
     }
     List<Output> outs = new List<Output>();

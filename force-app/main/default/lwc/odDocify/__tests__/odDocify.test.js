@@ -335,6 +335,18 @@ describe("c-od-docify", () => {
     expect(__mocks.options.setDpi).toHaveBeenCalledWith(192);
   });
 
+  it("draws PNG pages from startPage, still counting maxPages from the first page", async () => {
+    __mocks.laid.toPngPage.mockClear();
+    const result = await renderPngPages(
+      MERGED,
+      {},
+      { maxPages: 30, startPage: 1 }
+    );
+    expect(result.pageCount).toBe(3);
+    expect(result.pages).toHaveLength(2);
+    expect(__mocks.laid.toPngPage.mock.calls).toEqual([[1], [2]]);
+  });
+
   it("renders SVG pages", async () => {
     const result = await renderSvgPages(MERGED, {}, {});
     expect(result.pages).toHaveLength(3);

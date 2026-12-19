@@ -23,10 +23,23 @@ private class ODSetupControllerTest {
         String.valueOf(st.branding)
       );
       Assert.isNotNull(st.emailDeliverability);
+      Assert.isFalse(st.hasGenerated, 'no generation yet');
       Assert.isTrue(
         new Set<String>{ 'settings', 'theme', 'default' }
           .contains((String) st.branding.get('source'))
       );
+
+      // A failed run doesn't count; a succeeded one does.
+      insert new Document_Generation__c(
+        Status__c = ODGenerationService.STATUS_FAILED,
+        Renderer__c = 'Native'
+      );
+      Assert.isFalse(ODSetupController.getStatus().hasGenerated);
+      insert new Document_Generation__c(
+        Status__c = ODGenerationService.STATUS_SUCCEEDED,
+        Renderer__c = 'Native'
+      );
+      Assert.isTrue(ODSetupController.getStatus().hasGenerated);
 
       ODSampleInstaller.overrideJson = 'not json';
       Assert.isFalse(ODSetupController.getStatus().hasSamples);

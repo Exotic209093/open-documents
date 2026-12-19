@@ -3,9 +3,12 @@ import { MAX_DEPTH, loadFields } from "c/odStudioFields";
 import {
   PAGE_BREAK_HTML,
   decorateChips,
+  breakBlockLines,
   escapeHtml,
   fromVisual,
+  isBlockElement,
   isSafeImageUrl,
+  paragraphInWrapper,
   tableHtml,
   tagWarnings,
   toVisualFragment
@@ -107,6 +110,8 @@ export default class OdStudioVisualEditor extends LightningElement {
       this.decorate();
     }
   }
+  /** The browser handled Enter; the next input puts the new block on its own line. */
+  _formatAfterEnter = false;
 
   @api
   get value() {
@@ -293,8 +298,11 @@ export default class OdStudioVisualEditor extends LightningElement {
     const report = { removed: 0 };
     const frag = toVisualFragment(html, surface.ownerDocument, report);
     this.removedMarkup += report.removed;
+    const inserted = Array.from(frag.childNodes);
     const last = frag.lastChild;
     range.insertNode(frag);
+    // Inserted blocks start on their own lines, so the Code tab stays readable.
+    inserted.forEach((node) => breakBlockLines(surface, node));
     if (last) {
       const after = surface.ownerDocument.createRange();
       after.setStartAfter(last);
@@ -308,6 +316,61 @@ export default class OdStudioVisualEditor extends LightningElement {
   // ---------- events ----------
 
   handleInput() {
+    if (this._formatAfterEnter) {
+      this._formatAfterEnter = false;
+      this.breakCaretBlockLines();
+    }
+    this.saveSelection();
+    this.emitChange();
+  }
+
+  /** Puts the block the browser just made with Enter on its own line. */
+  breakCaretBlockLines() {
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || !sel.rangeCount) {
+      return;
+    }
+    // Walk up by parentNode: synthetic shadow's contains() misses nodes the browser just made.
+    let block = null;
+    for (let n = sel.getRangeAt(0).startContainer; n; n = n.parentNode) {
+      if (n === this.surface) {
+        if (block) {
+          breakBlockLines(this.surface, block);
+        }
+        return;
+      }
+      if (!block && isBlockElement(n)) {
+        block = n;
+      }
+    }
+  }
+
+  /**
+   * Enter inside a styled wrapper div (<div class="doc" style="...">) adds a paragraph inside
+   * it; browsers would split the div and copy its class and style.
+   */
+  handleEnter(event) {
+    if (
+      event.shiftKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.isComposing
+    ) {
+      return;
+    }
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || !sel.isCollapsed || !sel.rangeCount) {
+      return;
+    }
+    const caret = paragraphInWrapper(this.surface, sel.getRangeAt(0));
+    if (!caret) {
+      this._formatAfterEnter = true;
+      return;
+    }
+    event.preventDefault();
+    sel.removeAllRanges();
+    sel.addRange(caret);
     this.saveSelection();
     this.emitChange();
   }
@@ -317,6 +380,12 @@ export default class OdStudioVisualEditor extends LightningElement {
   }
 
   handleSurfaceKeydown(event) {
+    // Only the input that follows the browser's own Enter is reformatted.
+    this._formatAfterEnter = false;
+    if (event.key === "Enter") {
+      this.handleEnter(event);
+      return;
+    }
     // Chips are atomic: Backspace/Delete next to one removes the whole tag.
     if (event.key !== "Backspace" && event.key !== "Delete") {
       return;

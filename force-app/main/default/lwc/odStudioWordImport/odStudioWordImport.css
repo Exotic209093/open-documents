@@ -1,8 +1,8 @@
-.od-import-wait {
-  min-height: 8rem;
+:host {
+  display: inline-block;
 }
 
-.od-mappings {
-  max-height: 22rem;
-  overflow-y: auto;
+.od-import-help {
+  max-width: 16rem;
+  line-height: 1.25;
 }
