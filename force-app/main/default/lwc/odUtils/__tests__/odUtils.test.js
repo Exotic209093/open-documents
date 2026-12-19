@@ -5,7 +5,8 @@ import {
   formatRelativeTime,
   formatDateTime,
   templateStudioPageRef,
-  samplesInstalledToast
+  samplesInstalledToast,
+  formatLabel
 } from "c/odUtils";
 
 const kinds = (rows) =>
@@ -223,5 +224,21 @@ describe("samplesInstalledToast", () => {
       variant: "success"
     });
     expect(samplesInstalledToast(null).title).toBe("Samples already installed");
+  });
+});
+
+describe("formatLabel", () => {
+  it("fills numbered placeholders, in any order and more than once", () => {
+    expect(formatLabel("Saved {0} of {1}", 2, 5)).toBe("Saved 2 of 5");
+    expect(formatLabel("{1}: {0} ({1})", "a", "b")).toBe("b: a (b)");
+    expect(formatLabel("{0} documents", 0)).toBe("0 documents");
+  });
+
+  it("leaves a placeholder with no value, and other braces, as they are", () => {
+    expect(formatLabel("Hello {0}, {1}", "Ada")).toBe("Hello Ada, {1}");
+    expect(formatLabel("Use {{Name}} and {x}", "v")).toBe(
+      "Use {{Name}} and {x}"
+    );
+    expect(formatLabel(undefined, "v")).toBe("");
   });
 });

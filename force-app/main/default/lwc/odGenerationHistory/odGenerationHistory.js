@@ -7,7 +7,31 @@ import {
 } from "lightning/refresh";
 import getHistory from "@salesforce/apex/ODGenerateController.getHistory";
 import FORM_FACTOR from "@salesforce/client/formFactor";
-import { formatMs, reduceError, rendererLabel } from "c/odUtils";
+import { formatLabel, formatMs, reduceError, rendererLabel } from "c/odUtils";
+import LABEL_REFRESH from "@salesforce/label/c.OD_Common_Refresh";
+import LABEL_OPEN_FILE from "@salesforce/label/c.OD_Common_OpenFile";
+import LABEL_EMAILED from "@salesforce/label/c.OD_Common_Emailed";
+import LABEL_TITLE from "@salesforce/label/c.OD_History_Title";
+import LABEL_TITLE_COUNT from "@salesforce/label/c.OD_History_TitleCount";
+import LABEL_LOADING from "@salesforce/label/c.OD_History_Loading";
+import LABEL_LOAD_ERROR from "@salesforce/label/c.OD_History_LoadError";
+import LABEL_EMPTY from "@salesforce/label/c.OD_History_Empty";
+import LABEL_COL_TEMPLATE from "@salesforce/label/c.OD_History_ColTemplate";
+import LABEL_COL_FILE from "@salesforce/label/c.OD_History_ColFile";
+import LABEL_COL_RENDERER from "@salesforce/label/c.OD_History_ColRenderer";
+import LABEL_COL_STATUS from "@salesforce/label/c.OD_History_ColStatus";
+import LABEL_COL_DURATION from "@salesforce/label/c.OD_History_ColDuration";
+import LABEL_COL_CREATED_BY from "@salesforce/label/c.OD_History_ColCreatedBy";
+import LABEL_COL_CREATED from "@salesforce/label/c.OD_History_ColCreated";
+import LABEL_COL_ERROR from "@salesforce/label/c.OD_History_ColError";
+
+/** Text the template shows (Custom Labels, so the card can be translated). */
+const LABELS = {
+  refresh: LABEL_REFRESH,
+  loading: LABEL_LOADING,
+  empty: LABEL_EMPTY,
+  emailed: LABEL_EMAILED
+};
 
 export const HISTORY_LIMIT = 50;
 /** Below this width (narrow sidebars, phones) the table becomes a stacked list. */
@@ -15,19 +39,19 @@ export const STACK_BELOW_PX = 480;
 
 const COLUMNS = [
   {
-    label: "Template",
+    label: LABEL_COL_TEMPLATE,
     fieldName: "templateName",
     type: "text",
     initialWidth: 180
   },
   {
-    label: "File",
+    label: LABEL_COL_FILE,
     fieldName: "fileUrl",
     type: "url",
     typeAttributes: { label: { fieldName: "fileLabel" }, target: "_self" }
   },
   {
-    label: "Emailed",
+    label: LABEL_EMAILED,
     fieldName: "emailedDate",
     type: "date",
     typeAttributes: { month: "short", day: "numeric", year: "numeric" },
@@ -36,9 +60,9 @@ const COLUMNS = [
       iconAlternativeText: { fieldName: "emailedLabel" }
     }
   },
-  { label: "Renderer", fieldName: "rendererLabel", type: "text" },
+  { label: LABEL_COL_RENDERER, fieldName: "rendererLabel", type: "text" },
   {
-    label: "Status",
+    label: LABEL_COL_STATUS,
     fieldName: "status",
     type: "text",
     cellAttributes: {
@@ -47,14 +71,14 @@ const COLUMNS = [
     }
   },
   {
-    label: "Duration",
+    label: LABEL_COL_DURATION,
     fieldName: "durationLabel",
     type: "text",
     cellAttributes: { alignment: "right" }
   },
-  { label: "Created by", fieldName: "createdByName", type: "text" },
+  { label: LABEL_COL_CREATED_BY, fieldName: "createdByName", type: "text" },
   {
-    label: "Created",
+    label: LABEL_COL_CREATED,
     fieldName: "createdDate",
     type: "date",
     typeAttributes: {
@@ -65,7 +89,7 @@ const COLUMNS = [
       minute: "2-digit"
     }
   },
-  { label: "Error", fieldName: "error", type: "text", wrapText: true }
+  { label: LABEL_COL_ERROR, fieldName: "error", type: "text", wrapText: true }
 ];
 
 const STATUS_ICONS = {
@@ -86,6 +110,7 @@ export default class OdGenerationHistory extends LightningElement {
     this.syncRecordId();
   }
 
+  label = LABELS;
   columns = COLUMNS;
   rows = [];
   error;
@@ -131,11 +156,13 @@ export default class OdGenerationHistory extends LightningElement {
         fileUrl: row.contentDocumentId
           ? `/lightning/r/ContentDocument/${row.contentDocumentId}/view`
           : null,
-        fileLabel: row.contentDocumentId ? row.fileTitle || "Open file" : null,
+        fileLabel: row.contentDocumentId
+          ? row.fileTitle || LABEL_OPEN_FILE
+          : null,
         emailed: Boolean(row.emailedTo),
         emailedDate: row.emailedTo ? row.emailedAt || null : null,
         emailedIcon: row.emailedTo ? "utility:email" : null,
-        emailedLabel: row.emailedTo ? "Emailed" : null,
+        emailedLabel: row.emailedTo ? LABEL_EMAILED : null,
         statusVariant:
           row.status === "Failed"
             ? "error"
@@ -221,8 +248,12 @@ export default class OdGenerationHistory extends LightningElement {
 
   get title() {
     return this.loaded && !this.error
-      ? `Generated documents (${this.rows.length})`
-      : "Generated documents";
+      ? formatLabel(LABEL_TITLE_COUNT, this.rows.length)
+      : LABEL_TITLE;
+  }
+
+  get errorMessage() {
+    return formatLabel(LABEL_LOAD_ERROR, this.error);
   }
 
   get isLoading() {
