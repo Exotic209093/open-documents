@@ -35,13 +35,15 @@ const OPPORTUNITY = [
 // eslint-disable-next-line @lwc/lwc/no-async-operation
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function mount(value, props = {}) {
+/** Mounts an editor and waits for it to settle; in Jest CodeMirror doesn't load, so it's the textarea. */
+async function mount(value, props = {}) {
   const el = createElement("c-od-studio-code-editor", {
     is: OdStudioCodeEditor
   });
   el.value = value;
   Object.assign(el, props);
   document.body.appendChild(el);
+  await flush();
   return el;
 }
 
@@ -79,7 +81,7 @@ async function type(el, text) {
 
 /** An editor for an Opportunity template with the caret at the end. */
 async function mountOpportunity(value = "<p></p>", at = 3, props = {}) {
-  const el = mount(value, { rootObject: "Opportunity", ...props });
+  const el = await mount(value, { rootObject: "Opportunity", ...props });
   await flush();
   area(el).setSelectionRange(at, at);
   return el;
@@ -107,7 +109,7 @@ describe("c-od-studio-code-editor", () => {
   });
 
   it("shows the value and reports the caret position", async () => {
-    const el = mount("<p>\n  {{Name}}\n</p>");
+    const el = await mount("<p>\n  {{Name}}\n</p>");
     await flush();
     const caret = jest.fn();
     el.addEventListener("caret", caret);
@@ -122,7 +124,7 @@ describe("c-od-studio-code-editor", () => {
   });
 
   it("indents with Tab and outdents with Shift+Tab", async () => {
-    const el = mount("<p></p>");
+    const el = await mount("<p></p>");
     await flush();
     const handler = jest.fn();
     el.addEventListener("edit", handler);
@@ -139,7 +141,7 @@ describe("c-od-studio-code-editor", () => {
   });
 
   it("lets keyboard users leave with Esc then Tab", async () => {
-    const el = mount("x");
+    const el = await mount("x");
     await flush();
     key(el, "Escape");
     const tab = key(el, "Tab");
@@ -148,7 +150,7 @@ describe("c-od-studio-code-editor", () => {
   });
 
   it("jumps to a line and column and reports the caret", async () => {
-    const el = mount("line one\nline two {{#each}}\nline three");
+    const el = await mount("line one\nline two {{#each}}\nline three");
     await flush();
     const caret = jest.fn();
     el.addEventListener("caret", caret);
@@ -159,7 +161,7 @@ describe("c-od-studio-code-editor", () => {
   });
 
   it("inserts text at the caret", async () => {
-    const el = mount("<p></p>");
+    const el = await mount("<p></p>");
     await flush();
     area(el).setSelectionRange(3, 3);
     area(el).dispatchEvent(new CustomEvent("click"));
@@ -171,7 +173,7 @@ describe("c-od-studio-code-editor", () => {
   });
 
   it("updates when the parent changes the value", async () => {
-    const el = mount("a");
+    const el = await mount("a");
     await flush();
     el.value = "b";
     expect(area(el).value).toBe("b");

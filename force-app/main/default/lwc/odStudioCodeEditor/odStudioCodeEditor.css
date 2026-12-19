@@ -13,6 +13,10 @@
   tab-size: 2;
 }
 
+.od-code_loading {
+  resize: none;
+}
+
 .od-code-help {
   padding-top: 0.125rem;
 }

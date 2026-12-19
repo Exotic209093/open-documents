@@ -1,0 +1,48 @@
+@import "c/odStudioStyles";
+
+/*
+ * Native shadow: SLDS classes don't reach in here, so the editor is styled only
+ * through the Studio colour roles. The CodeMirror theme in odStudioCodeMirror.js
+ * reads these syntax roles.
+ */
+:host {
+  display: block;
+  --od-cm-ink: var(--od-ink);
+  --od-cm-name: var(--od-action);
+  --od-cm-attribute: var(--od-condition);
+  --od-cm-literal: var(--od-warning-text);
+  --od-cm-keyword: var(--od-action);
+  --od-cm-punctuation: var(--od-ink-weak);
+  --od-cm-comment: var(--od-ink-weak);
+  --od-cm-invalid: var(--od-error-text);
+  --od-cm-tag: var(--od-action);
+  --od-cm-tag-wash: color-mix(in srgb, var(--od-action) 10%, transparent);
+  --od-cm-block: var(--od-condition);
+  --od-cm-selection: color-mix(in srgb, var(--od-action) 22%, transparent);
+}
+
+.od-cm {
+  box-sizing: border-box;
+  height: 60vh;
+  min-height: 28rem;
+  resize: vertical;
+  overflow: hidden;
+  border: 1px solid var(--od-border);
+  border-radius: var(--od-radius, 0.25rem);
+  background: var(--od-paper);
+}
+
+.od-cm:focus-within {
+  border-color: var(--od-focus);
+  box-shadow: 0 0 0 1px var(--od-focus);
+}
+
+/* The help text is shown by odStudioCodeEditor; here it only names the editor's description. */
+.od-cm-help {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

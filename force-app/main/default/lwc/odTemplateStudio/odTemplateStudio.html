@@ -132,6 +132,7 @@
                     read-only={readOnly}
                     root-object={rootObject}
                     value={bodyHtml}
+                    problems={htmlProblems}
                     onedit={handleBodyChange}
                     oncaret={handleCaret}
                   ></c-od-studio-code-editor>
@@ -144,6 +145,7 @@
                     language="css"
                     read-only={readOnly}
                     value={css}
+                    problems={cssProblems}
                     onedit={handleCssChange}
                     oncaret={handleCaret}
                   ></c-od-studio-code-editor>

@@ -1,5 +1,13 @@
 import { LightningElement, api } from "lwc";
 import { loadFields, searchFields, tagFor } from "c/odStudioFields";
+import {
+  lineColumnAt,
+  loadCodeMirror,
+  offsetOf,
+  tagQueryAt
+} from "c/odStudioCodeMirror";
+
+export { lineColumnAt, offsetOf, tagQueryAt };
 
 export const INDENT = "  ";
 
@@ -36,54 +44,12 @@ const MIRROR_STYLES = [
 ];
 
 /**
- * The merge tag being typed at the caret: an opening `{{` (not `{{{`) followed
- * only by letters, digits, `_` and `.` up to the caret, or null.
- * @param {string} text
- * @param {number} caret
- * @returns {{ start: number, term: string } | null} start is the offset of `{{`
- */
-export function tagQueryAt(text, caret) {
-  const before = String(text || "").slice(0, caret);
-  const match = /(^|[^{])\{\{([\w.]*)$/.exec(before);
-  if (!match) {
-    return null;
-  }
-  return { start: match.index + match[1].length, term: match[2] };
-}
-
-/**
- * Line and column (1-based) of a character offset.
- * @param {string} text
- * @param {number} offset
- */
-export function lineColumnAt(text, offset) {
-  const before = String(text || "").slice(0, offset);
-  const lines = before.split("\n");
-  return { line: lines.length, column: lines[lines.length - 1].length + 1 };
-}
-
-/**
- * Character offset of a 1-based line and column, clamped to the text.
- * @param {string} text
- * @param {number} line
- * @param {number} column
- */
-export function offsetOf(text, line, column) {
-  const lines = String(text || "").split("\n");
-  const l = Math.min(Math.max(1, line || 1), lines.length);
-  let offset = 0;
-  for (let i = 0; i < l - 1; i++) {
-    offset += lines[i].length + 1;
-  }
-  const c = Math.min(Math.max(1, column || 1), lines[l - 1].length + 1);
-  return offset + c - 1;
-}
-
-/**
- * Monospace code editor for template HTML or CSS, with tab handling. In HTML with a
- * root object, typing `{{` opens a field menu at the caret. Fires `edit` with { value }
- * and `caret` with { line, column } (1-based) when the caret moves; the Studio's status
- * bar shows the position and the problems.
+ * Code editor for template HTML or CSS. It shows CodeMirror 6 (odStudioCodeMirror, from the
+ * odCodeMirror static resource) with line numbers, colours, `{{` field completion and
+ * problem marks. When that can't load, it falls back to a monospace textarea with tab
+ * handling, where typing `{{` in HTML with a root object opens a field menu at the caret.
+ * Either way it fires `edit` with { value } and `caret` with { line, column } (1-based)
+ * when the caret moves; the Studio's status bar shows the position and the problems.
  */
 export default class OdStudioCodeEditor extends LightningElement {
   @api label = "Code";
@@ -92,6 +58,12 @@ export default class OdStudioCodeEditor extends LightningElement {
   @api readOnly = false;
   /** Object API name whose fields the `{{` menu offers (HTML only). */
   @api rootObject;
+  /** The Studio's problems for this editor's source, marked in CodeMirror (not in the textarea). */
+  @api problems = [];
+
+  /** "loading", then "codemirror", or "textarea" when CodeMirror can't load. */
+  engine = "loading";
+  _pendingJump = null;
 
   line = 1;
   column = 1;
@@ -110,7 +82,6 @@ export default class OdStudioCodeEditor extends LightningElement {
 
   _value = "";
   _escapeTab = false;
-  _initialised = false;
   /** The textarea and caret mirror, kept from the first render (they are never re-created). */
   _area = null;
   _mirror = null;
@@ -131,6 +102,11 @@ export default class OdStudioCodeEditor extends LightningElement {
   /** Inserts text at the last caret position, replacing any selection. */
   @api
   insertText(text) {
+    const cm = this.codeMirror;
+    if (cm) {
+      cm.insertText(text);
+      return;
+    }
     const area = this.area;
     if (!area || !text || this.readOnly) {
       return;
@@ -143,8 +119,14 @@ export default class OdStudioCodeEditor extends LightningElement {
   /** Moves the caret to a 1-based line and column and scrolls it into view. */
   @api
   jumpTo(line, column) {
+    const cm = this.codeMirror;
+    if (cm) {
+      cm.jumpTo(line, column);
+      return;
+    }
     const area = this.area;
     if (!area) {
+      this._pendingJump = { line, column };
       return;
     }
     const offset = offsetOf(area.value, line, column);
@@ -167,14 +149,54 @@ export default class OdStudioCodeEditor extends LightningElement {
       : null;
   }
 
+  connectedCallback() {
+    loadCodeMirror(this).then((cm) => {
+      this.engine = cm ? "codemirror" : "textarea";
+    });
+  }
+
+  get isCodeMirror() {
+    return this.engine === "codemirror";
+  }
+
+  /** The CodeMirror editor, once shown. */
+  get codeMirror() {
+    return (this.refs && this.refs.cm) || null;
+  }
+
+  get isTextarea() {
+    return this.engine === "textarea";
+  }
+
   renderedCallback() {
-    if (!this._initialised) {
-      this._initialised = true;
-      this._area = this.refs.area;
+    const ref = this.refs ? this.refs.area : null;
+    if (ref && ref !== this._area) {
+      this._area = ref;
       this._mirror = this.refs.mirror;
       this._area.value = this._value;
     }
+    const cm = this.codeMirror;
+    if (this._pendingJump && (cm || this._area)) {
+      const { line, column } = this._pendingJump;
+      this._pendingJump = null;
+      this.jumpTo(line, column);
+    }
     this.applyMenuAria();
+  }
+
+  /** CodeMirror's edits: keep the text and pass the event on. */
+  handleCodeMirrorEdit(event) {
+    this._value = event.detail.value;
+    this.dispatchEvent(
+      new CustomEvent("edit", { detail: { value: this._value } })
+    );
+  }
+
+  handleCodeMirrorCaret(event) {
+    const pos = event.detail;
+    this.line = pos.line;
+    this.column = pos.column;
+    this.dispatchEvent(new CustomEvent("caret", { detail: pos }));
   }
 
   /**

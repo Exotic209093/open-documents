@@ -166,6 +166,8 @@ Synthetic shadow caused two problems:
 - Ship it as its own static resource, `odCodeMirror`. Add it to `npm run stats`, the static resource size check and the licence table in `docs/security-review.md`.
 - Only Chromium was tested. Test Safari, where selection inside a shadow root differs, and Firefox.
 
+**Shipped (C1, 19 December 2026).** `odStudioCodeMirror` holds the editor in native shadow, inside `odStudioCodeEditor`, which falls back to the textarea when the `odCodeMirror` resource can't load. It follows the conditions above (see [contracts](contracts.md#template-studio-code-editor-codemirror)). The resource is built by `scripts/build-codemirror.mjs` from the versions pinned in `vendor/codemirror/` (552,914 bytes; `@codemirror/language` 6.13.1 also pulls in `@codemirror/streamparser` 6.0.0, MIT). Still open from the conditions: a packaged component in a subscriber org, Safari and Firefox.
+
 The bundle: one minified IIFE (esbuild 0.28.2, target ES2020), 573,927 bytes, or 195,551 bytes with gzip -9. The org served it gzip-encoded with `Cache-Control: public, max-age=3888000, immutable`. `lang-html` also loads the JavaScript parser for `<script>` bodies, about 82 KB of the minified size. Every package is MIT:
 
 | Package                       | Version | Package                      | Version |

@@ -510,6 +510,21 @@ describe("c-od-template-studio", () => {
       expect($(el, ".od-native-info")).toBeNull();
     });
 
+    it("gives each code editor the problems of its own source to mark", async () => {
+      validate.mockResolvedValue({
+        valid: true,
+        errors: [],
+        warnings: [FLEX, VARS]
+      });
+      const el = await mountOpen();
+      const html = $(el, "c-od-studio-code-editor:not(.od-css-editor)");
+      const css = $(el, ".od-css-editor");
+      expect(html.problems.map((p) => [p.source, p.line])).toEqual([
+        ["html", 1]
+      ]);
+      expect(css.problems.map((p) => [p.source, p.line])).toEqual([["css", 2]]);
+    });
+
     it("jumps to a CSS warning from Problems", async () => {
       getTemplate.mockResolvedValue({
         ...DETAIL,
