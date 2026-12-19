@@ -393,6 +393,16 @@ The **Opportunity Proposal (Word)** sample is installed with the other sample te
 
 To make your own, open Template Studio and press **New template**. Choose **Word template**, pick the **Object** the tags read from and your `.docx` file (up to 3 MB), and press **Create**. Name is filled from the file name until you type one. The file becomes the draft of the new template. A file that can't be used, such as one with macros or one that is not a Word document, is refused with the reason, and no template is created. In the gallery a Word template shows **Word** under its name.
 
+### A Word template in Template Studio
+
+A Word template opens on its file instead of the editors. The top card shows the file with three buttons:
+
+- **Replace file** uploads a new `.docx` (up to 3 MB) as the draft's file and checks it again. If the template has no draft yet, one is made. A file that can't be used is refused with the reason and the old file stays.
+- **Download file** opens the file, so you can edit it in Word and replace it.
+- **Publish** makes the draft live. It is off while the file has an error, with the reason in its tooltip; the **Publish** button at the top works the same way.
+
+**Tags in this document** lists what the check found, errors first: each tag with an icon, the part it is in (Body, Header, Footer) and the text just before it, so you can find it in Word. Then come the fields and lists the tags read, each marked OK. Warnings, such as a field the object doesn't have, don't stop you publishing; that tag prints blank. The same findings appear under **Problems** in the status bar. **Details** and **History** work as for an HTML template. There is no preview of a Word template in Template Studio yet; generate one on a record to see the filled file.
+
 ### Typing tags
 
 - Type tags as in any template: `{{Name}}`, `{{Account.Name}}`, `{{date CloseDate "d MMMM yyyy"}}`. The tags in [Tags: every one, with an example](#tags-every-one-with-an-example) work, apart from those under [Not supported](#not-supported-in-word-templates).

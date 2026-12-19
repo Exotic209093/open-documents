@@ -84,8 +84,15 @@ describe("odStudioDraft helpers", () => {
         canEdit: true,
         pageSize: "A4",
         orientation: "Portrait",
-        preferredRenderer: "Auto"
+        preferredRenderer: "Auto",
+        templateType: "HTML"
       })
+    );
+    expect(normalizeTemplate({ Template_Type__c: "Word" }).templateType).toBe(
+      "Word"
+    );
+    expect(normalizeTemplate({ templateType: "word" }).templateType).toBe(
+      "Word"
     );
     const t = normalizeTemplate({ name: "X", canEdit: false }, "fallback");
     expect(t.id).toBe("fallback");

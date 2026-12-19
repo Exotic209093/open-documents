@@ -89,6 +89,24 @@ describe("c-od-studio-commands", () => {
     expect(studioCommands({ open: false }).map((c) => c.id)).toEqual(["new"]);
   });
 
+  it("disables the editor views and Import Word for a Word template", () => {
+    const byId = Object.fromEntries(
+      studioCommands({ open: true, wordTemplate: true, hasDraft: true }).map(
+        (c) => [c.id, c]
+      )
+    );
+    ["visual", "html", "css", "test", "word"].forEach((id) => {
+      expect(byId[id]).toEqual(
+        expect.objectContaining({
+          disabled: true,
+          hint: "A Word template is edited in Word."
+        })
+      );
+    });
+    expect(byId.publish.disabled).toBe(false);
+    expect(byId.history.disabled).toBe(false);
+  });
+
   it("disables commands that can't run now, with the reason", () => {
     const byId = (state) =>
       Object.fromEntries(studioCommands(state).map((c) => [c.id, c]));

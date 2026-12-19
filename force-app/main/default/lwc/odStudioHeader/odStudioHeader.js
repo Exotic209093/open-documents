@@ -102,6 +102,10 @@ export default class OdStudioHeader extends LightningElement {
   @api previewOpen = false;
   @api publishing = false;
   @api importDisabled = false;
+  /** A Word template: no Visual / Code / Test switch, preview controls or Import Word (#163). */
+  @api wordTemplate = false;
+  /** Why Publish is off for a reason the header can't see (a Word file with errors), or "". */
+  @api publishBlocked = "";
 
   /** Focus for the Back button, used after a template opens. */
   @api
@@ -190,13 +194,21 @@ export default class OdStudioHeader extends LightningElement {
   }
 
   get publishReason() {
-    return publishBlockedReason({
-      ready: this.ready,
-      readOnly: this.readOnly,
-      publishing: this.publishing,
-      saveState: this.saveState,
-      hasDraft: this.hasDraft
-    });
+    return (
+      publishBlockedReason({
+        ready: this.ready,
+        readOnly: this.readOnly,
+        publishing: this.publishing,
+        saveState: this.saveState,
+        hasDraft: this.hasDraft
+      }) ||
+      this.publishBlocked ||
+      null
+    );
+  }
+
+  get showEditorControls() {
+    return !this.wordTemplate;
   }
 
   get publishDisabled() {
