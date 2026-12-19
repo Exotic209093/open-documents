@@ -71,7 +71,7 @@ describe("c-od-studio-styles", () => {
   it("gives compare view line numbers full-strength ink", () => {
     const css = withoutComments(
       fs.readFileSync(
-        path.join(LWC_DIR, "odTemplateStudio", "odTemplateStudio.css"),
+        path.join(LWC_DIR, "odStudioDiff", "odStudioDiff.css"),
         "utf8"
       )
     );

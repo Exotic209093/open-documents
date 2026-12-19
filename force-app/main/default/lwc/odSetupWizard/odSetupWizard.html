@@ -1,12 +1,36 @@
 <template>
   <lightning-card title="Set up Open Documents" icon-name="utility:setup">
-    <div slot="actions" class="slds-grid slds-grid_vertical-align-center">
+    <div
+      slot="actions"
+      class="slds-grid slds-wrap slds-grid_vertical-align-center slds-grid_align-end"
+    >
+      <!-- The engine is a status line here; when it fails it becomes a required step. -->
+      <template lwc:if={engineStatusLabel}>
+        <span
+          class="od-engine-status slds-text-body_small slds-text-color_weak slds-m-right_medium"
+          >{engineStatusLabel}</span
+        >
+      </template>
       <template lwc:if={status}>
         <span
-          class="od-setup-progress slds-text-body_small slds-text-color_weak slds-m-right_small"
+          class="od-setup-progress slds-text-body_small slds-m-right_small"
           role="status"
+          ><template lwc:if={isComplete}
+            ><lightning-icon
+              class="slds-m-right_xx-small"
+              icon-name="utility:success"
+              variant="success"
+              size="xx-small"
+            ></lightning-icon></template
           >{progressLabel}</span
         >
+      </template>
+      <template lwc:if={showReview}>
+        <lightning-button
+          class="od-setup-review slds-m-right_xx-small"
+          label="Review"
+          onclick={handleReview}
+        ></lightning-button>
       </template>
       <lightning-button-icon
         class="od-setup-refresh slds-m-right_xx-small"
@@ -16,14 +40,16 @@
         title="Check setup again"
         onclick={handleRefresh}
       ></lightning-button-icon>
-      <lightning-button-icon
-        class="od-setup-toggle"
-        icon-name={toggleIcon}
-        variant="border-filled"
-        alternative-text={toggleLabel}
-        title={toggleLabel}
-        onclick={handleToggle}
-      ></lightning-button-icon>
+      <template lwc:if={showToggle}>
+        <lightning-button-icon
+          class="od-setup-toggle"
+          icon-name={toggleIcon}
+          variant="border-filled"
+          alternative-text={toggleLabel}
+          title={toggleLabel}
+          onclick={handleToggle}
+        ></lightning-button-icon>
+      </template>
     </div>
 
     <div class="slds-p-horizontal_medium slds-is-relative">
@@ -37,7 +63,16 @@
       </template>
       <template lwc:if={statusError}>
         <p class="od-setup-error slds-text-color_weak" role="status">
-          Setup is for Open Documents admins. {statusError}
+          {setupErrorMessage}
+        </p>
+      </template>
+      <!-- Without the steps (no setup access, or folded) an engine failure still shows here. -->
+      <template lwc:if={showEngineError}>
+        <p
+          class="od-engine-error slds-text-color_error slds-m-vertical_x-small"
+          role="alert"
+        >
+          {engineDetail}
         </p>
       </template>
 
@@ -94,8 +129,23 @@
               <span class={stepBadgeClass}>{stepStateLabel}</span>
             </div>
 
+            <!-- Render engine (required only while it fails to load) -->
+            <template lwc:if={isEngine}>
+              <p class="od-engine-detail slds-m-bottom_small" role="alert">
+                {engineDetail}
+              </p>
+              <p class="slds-text-body_small slds-text-color_weak">
+                Check that the browser allows WebAssembly and that browser
+                extensions or network filters don't block the odDocify static
+                resource, then check setup again.
+              </p>
+            </template>
+
             <!-- Permissions (required) -->
             <template lwc:if={isPermissions}>
+              <p class="od-own-access slds-m-bottom_xx-small">
+                You have access to Open Documents setup.
+              </p>
               <p class="od-access-summary slds-m-bottom_small">
                 {accessSummary}
               </p>
@@ -450,6 +500,18 @@
                 in Lightning App Builder instead. For other objects, create a
                 Lightning Web Component quick action that uses
                 odGenerateDocument.
+              </p>
+            </template>
+
+            <!-- First document (required) -->
+            <template lwc:if={isGenerated}>
+              <p class="od-generated-summary slds-m-bottom_small">
+                {generatedSummary}
+              </p>
+              <p>
+                Open an Account, Contact, Opportunity or Case and use the
+                Generate Document action. This step is done once a document has
+                been saved.
               </p>
             </template>
 

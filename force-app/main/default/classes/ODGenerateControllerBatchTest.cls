@@ -90,6 +90,7 @@ private class ODGenerateControllerBatchTest {
       Assert.areEqual(0, before.succeeded);
       Assert.isFalse(before.finished);
       Assert.isNotNull(before.jobStatus);
+      Assert.areEqual(0, before.outputs.size());
 
       ODGenerateController.BatchProgress after = ODGenerateController.getBatchProgress(
         jobId,
@@ -110,6 +111,28 @@ private class ODGenerateControllerBatchTest {
           WHERE LinkedEntityId IN :ids
         ]
       );
+      // Each succeeded record comes with its generation and file, in selection order.
+      Map<Id, Account> byId = new Map<Id, Account>(
+        [SELECT Id, Name FROM Account WHERE Id IN :ids]
+      );
+      Assert.areEqual(3, after.outputs.size());
+      for (Integer i = 0; i < ids.size(); i++) {
+        ODGenerateController.BatchOutput o = after.outputs[i];
+        Assert.areEqual(ids[i], o.recordId);
+        Assert.areEqual(byId.get(ids[i]).Name, o.recordName);
+        Assert.isNotNull(o.generationId);
+        Assert.isNotNull(o.generationName);
+        Assert.areEqual(
+          1,
+          [
+            SELECT COUNT()
+            FROM ContentDocumentLink
+            WHERE
+              LinkedEntityId = :ids[i]
+              AND ContentDocumentId = :o.contentDocumentId
+          ]
+        );
+      }
 
       // A record the job never processed counts as failed once the job is done, with its name.
       List<Id> withExtra = new List<Id>(ids);
@@ -129,6 +152,43 @@ private class ODGenerateControllerBatchTest {
         extra.failures[0].recordName
       );
       Assert.areEqual('No document was generated.', extra.failures[0].error);
+    }
+  }
+
+  @IsTest
+  static void anOpenGenerateCardDoesNotHoldUpProgress() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      List<Id> ids = idsOf(accs);
+      Test.startTest();
+      Id jobId = ODGenerateController.startBatch(t.Id, ids);
+      Test.stopTest();
+
+      // The Generate card opens on one of the records after the run: a newer Prepared row.
+      Id preparedId = (Id) ODGenerateController.prepare(t.Id, accs[0].Id)
+        .get('generationId');
+      Assert.areEqual(
+        ODGenerationService.STATUS_PREPARED,
+        [SELECT Status__c FROM Document_Generation__c WHERE Id = :preparedId]
+        .Status__c
+      );
+
+      ODGenerateController.BatchProgress p = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids
+      );
+      // The record's batch row decides the outcome; the Prepared row is ignored.
+      Assert.isTrue(p.finished);
+      Assert.areEqual(2, p.succeeded);
+      Assert.areEqual(0, p.queued);
+      Assert.areEqual(0, p.failed);
     }
   }
 

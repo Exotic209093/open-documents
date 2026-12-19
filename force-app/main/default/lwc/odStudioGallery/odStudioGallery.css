@@ -1,0 +1,184 @@
+@import "c/odStudioStyles";
+
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.od-gallery {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--od-ink);
+}
+
+/* One row: heading, search, New template; the search takes the room left. */
+.od-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--slds-g-spacing-2, 0.5rem) var(--slds-g-spacing-4, 1rem);
+  padding: var(--slds-g-spacing-4, 1rem);
+  border-bottom: 1px solid var(--od-line);
+  background: var(--od-paper);
+}
+
+.od-heading {
+  margin: 0;
+  font-size: var(--slds-g-font-scale-3, 1.125rem);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.od-search {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 32rem;
+}
+
+.od-new {
+  margin-left: auto;
+}
+
+/* Second row: filters and sort side by side, wrapping on a phone. */
+.od-filters {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--slds-g-spacing-2, 0.5rem) var(--slds-g-spacing-4, 1rem);
+}
+
+.od-filters lightning-combobox {
+  flex: 0 1 12rem;
+  min-width: 9rem;
+}
+
+/* Two filters per row at 390 px; sort and Clear filters share the next. */
+@media (max-width: 30em) {
+  .od-filters lightning-combobox {
+    flex: 1 1 9rem;
+  }
+}
+
+.od-desk {
+  padding: var(--slds-g-spacing-4, 1rem);
+  background: var(--od-desk);
+}
+
+/*
+ * Columns at least 11rem wide; sheets keep their stage's proportions, so the
+ * grid's height is fixed once the rows are known and nothing moves later.
+ */
+.od-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  align-items: start;
+  gap: var(--slds-g-spacing-6, 1.5rem) var(--slds-g-spacing-4, 1rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Two columns on a phone (390 px less the desk's gutters is under 2 x 11rem). */
+@media (max-width: 30em) {
+  .od-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.od-cell {
+  min-width: 0;
+}
+
+/* Stencils have a card's shape: an A4 stage, a name and a meta line. */
+.od-stencil {
+  display: flex;
+  flex-direction: column;
+  gap: var(--slds-g-spacing-2, 0.5rem);
+}
+
+.od-stencil-stage {
+  display: block;
+  width: 100%;
+  aspect-ratio: 210 / 297;
+}
+
+.od-stencil-sheet,
+.od-stencil-line {
+  display: block;
+  border-radius: 1px;
+  background: var(--od-paper);
+  box-shadow: 0 0 0 1px var(--od-line);
+  animation: od-stencil-pulse 1.6s ease-in-out infinite;
+}
+
+.od-stencil-sheet {
+  height: 100%;
+}
+
+.od-stencil-line {
+  width: 70%;
+  height: 0.75rem;
+}
+
+.od-stencil-line_short {
+  width: 45%;
+}
+
+@keyframes od-stencil-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .od-stencil-sheet,
+  .od-stencil-line {
+    animation: none;
+  }
+}
+
+/* Empty and error states: one sheet of paper on the desk. */
+.od-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--slds-g-spacing-2, 0.5rem);
+  max-width: 28rem;
+  padding: var(--slds-g-spacing-6, 1.5rem);
+  border-radius: 1px;
+  background: var(--od-paper);
+  box-shadow:
+    0 0 0 1px var(--od-line),
+    var(--od-shadow-page);
+}
+
+.od-panel-title {
+  font-size: var(--slds-g-font-scale-1, 0.875rem);
+  font-weight: 600;
+}
+
+.od-panel-text {
+  margin-bottom: var(--slds-g-spacing-2, 0.5rem);
+  overflow-wrap: anywhere;
+}
+
+.od-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--slds-g-spacing-2, 0.5rem);
+}
+
+/* A failed install: the reason in the error colour, above the actions. */
+.od-install-error {
+  color: var(--slds-g-color-error-1, var(--lwc-colorTextError));
+}
+
+.od-no-matches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--slds-g-spacing-2, 0.5rem);
+  overflow-wrap: anywhere;
+}
