@@ -1,7 +1,8 @@
 /**
  * Backs the setup wizard on the Open Documents home page: status, permission set assignment,
- * Document Settings (custom metadata, written through an Apex metadata deployment) and the
- * hosted renderer connection test. Admin only (Open Documents Admin permission set).
+ * Document Settings (custom metadata, written through an Apex metadata deployment), placing the
+ * Generate action on page layouts and the hosted renderer connection test. Admin only (Open
+ * Documents Admin permission set).
  */
 public with sharing class ODSetupController {
   public static final String ADMIN_SET = 'Open_Documents_Admin';
@@ -390,18 +391,7 @@ public with sharing class ODSetupController {
   @AuraEnabled
   public static Id saveSettings(Map<String, Object> values) {
     try {
-      if (
-        !callerHas(
-          new List<String>{
-            'PermissionsCustomizeApplication',
-            'PermissionsModifyMetadata'
-          }
-        )
-      ) {
-        throw new ODException(
-          'You need the Customize Application permission to change Open Documents settings.'
-        );
-      }
+      requireCustomize('change Open Documents settings');
       Metadata.DeployContainer container = buildContainer(
         ODSettings.get(),
         values == null ? new Map<String, Object>() : values
@@ -608,7 +598,7 @@ public with sharing class ODSetupController {
     }
   }
 
-  /** Records the outcome of a settings deployment for getDeploymentStatus. */
+  /** Records the outcome of a settings or layout deployment for getDeploymentStatus. */
   public class DeployCallback implements Metadata.DeployCallback {
     public void handleResult(
       Metadata.DeployResult result,
@@ -681,6 +671,345 @@ public with sharing class ODSetupController {
       LIMIT :extra
     ];
     Database.delete(old, AccessLevel.SYSTEM_MODE);
+  }
+
+  // ------------------------------------------------------------------ Generate action placement
+
+  /** The quick action that opens odGenerateDocument; each supported object has one. */
+  public static final String GENERATE_ACTION = 'OD_Generate_Document';
+  /** Objects that ship the Generate action, in the order the wizard lists them. */
+  public static final List<String> ACTION_OBJECTS = new List<String>{
+    'Account',
+    'Contact',
+    'Opportunity',
+    'Case'
+  };
+  /** Layout names checked per object: the standard layouts Salesforce creates. Metadata API names. */
+  private static final List<String> LAYOUT_NAMES = new List<String>{
+    '{0} Layout',
+    '{0} %28Marketing%29 Layout',
+    '{0} %28Sales%29 Layout',
+    '{0} %28Support%29 Layout'
+  };
+  /** Standard buttons a layout shows in Lightning until its actions are overridden. */
+  private static final List<String> DEFAULT_BUTTONS = new List<String>{
+    'Edit',
+    'Delete',
+    'Clone',
+    'ChangeOwnerOne',
+    'ChangeRecordType',
+    'Share',
+    'RecordShareHierarchy',
+    'PrintableView'
+  };
+  /** Metadata.Operations.retrieve takes at most 10 names per call. */
+  private static final Integer RETRIEVE_BATCH = 10;
+  /** The default global publisher layout, whose actions layouts without their own inherit. */
+  private static final String GLOBAL_LAYOUT = 'Global-Global Layout';
+
+  /** Test seam: the layouts retrieve returns in tests, where the Metadata API can't run. */
+  @TestVisible
+  private static List<Metadata.Layout> testLayouts = new List<Metadata.Layout>();
+
+  /** One page layout and whether its Lightning actions include the Generate action. */
+  public class LayoutPlacement {
+    @AuraEnabled
+    public String objectName;
+    @AuraEnabled
+    public String layoutFullName;
+    @AuraEnabled
+    public String layoutName;
+    @AuraEnabled
+    public Boolean hasAction = false;
+  }
+
+  /**
+   * The standard page layouts of Account, Contact, Opportunity and Case that exist in the org,
+   * and whether each has the Generate Document action in its Lightning actions. The caller needs
+   * Customize Application or Modify Metadata.
+   */
+  @AuraEnabled
+  public static List<LayoutPlacement> getActionPlacement() {
+    try {
+      requireCustomize('check where the Generate action is');
+      List<String> names = new List<String>();
+      for (String obj : ACTION_OBJECTS) {
+        for (String pattern : LAYOUT_NAMES) {
+          names.add(
+            obj + '-' + String.format(pattern, new List<String>{ obj })
+          );
+        }
+      }
+      List<LayoutPlacement> out = new List<LayoutPlacement>();
+      for (Metadata.Layout l : retrieveLayouts(names)) {
+        LayoutPlacement p = new LayoutPlacement();
+        p.objectName = l.fullName.substringBefore('-');
+        p.layoutFullName = l.fullName;
+        p.layoutName = EncodingUtil.urlDecode(
+          l.fullName.substringAfter('-'),
+          'UTF-8'
+        );
+        p.hasAction = hasGenerateAction(l);
+        out.add(p);
+      }
+      return out;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /**
+   * Adds the Generate Document action to the Lightning actions of the given layouts (Metadata API
+   * names, as returned by getActionPlacement) in one deployment, and returns its Id for
+   * getDeploymentStatus. Returns null when every layout already has the action. A layout that
+   * still inherits its actions gets an explicit list: the action first, then the standard buttons,
+   * its custom buttons and the publisher actions it showed before (its own, or the global
+   * publisher layout's when it has none).
+   */
+  @AuraEnabled
+  public static Id addActionToLayouts(List<String> layoutFullNames) {
+    try {
+      requireCustomize('add the Generate action to page layouts');
+      Set<String> wanted = new Set<String>();
+      for (
+        String n : layoutFullNames == null
+          ? new List<String>()
+          : layoutFullNames
+      ) {
+        String name = n == null ? '' : n.trim();
+        if (
+          !name.contains('-') ||
+          !ACTION_OBJECTS.contains(name.substringBefore('-'))
+        ) {
+          throw new ODException(
+            '"' +
+              name +
+              '" is not a page layout of ' +
+              String.join(ACTION_OBJECTS, ', ') +
+              '.'
+          );
+        }
+        wanted.add(name);
+      }
+      if (wanted.isEmpty()) {
+        throw new ODException('Choose at least one page layout.');
+      }
+      List<Metadata.Layout> layouts = retrieveLayouts(new List<String>(wanted));
+      if (layouts.size() < wanted.size()) {
+        Set<String> found = new Set<String>();
+        for (Metadata.Layout l : layouts) {
+          found.add(l.fullName);
+        }
+        wanted.removeAll(found);
+        throw new ODException(
+          'Page layout not found: ' +
+          String.join(new List<String>(wanted), ', ')
+        );
+      }
+      Metadata.DeployContainer container = new Metadata.DeployContainer();
+      List<Metadata.QuickActionListItem> globalActions;
+      for (Metadata.Layout l : layouts) {
+        if (
+          globalActions == null &&
+          l.platformActionList == null &&
+          l.quickActionList == null
+        ) {
+          globalActions = globalPublisherActions();
+        }
+        if (addGenerateAction(l, globalActions)) {
+          container.addMetadata(l);
+        }
+      }
+      lastContainer = container;
+      if (container.getMetadata().isEmpty()) {
+        return null;
+      }
+      if (Test.isRunningTest()) {
+        return fakeDeploymentId;
+      }
+      return Metadata.Operations.enqueueDeployment(
+        container,
+        new DeployCallback()
+      );
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  private static void requireCustomize(String what) {
+    if (
+      !callerHas(
+        new List<String>{
+          'PermissionsCustomizeApplication',
+          'PermissionsModifyMetadata'
+        }
+      )
+    ) {
+      throw new ODException(
+        'You need the Customize Application permission to ' + what + '.'
+      );
+    }
+  }
+
+  /** The layouts that exist among `names`, in batches the Metadata API accepts. */
+  private static List<Metadata.Layout> retrieveLayouts(List<String> names) {
+    List<Metadata.Layout> out = new List<Metadata.Layout>();
+    if (Test.isRunningTest()) {
+      Set<String> wanted = new Set<String>(names);
+      for (Metadata.Layout l : testLayouts) {
+        if (wanted.contains(l.fullName)) {
+          out.add(l);
+        }
+      }
+      return out;
+    }
+    for (Integer i = 0; i < names.size(); i += RETRIEVE_BATCH) {
+      List<String> batch = new List<String>();
+      for (Integer j = i; j < Math.min(i + RETRIEVE_BATCH, names.size()); j++) {
+        batch.add(names[j]);
+      }
+      for (
+        Metadata.Metadata m : Metadata.Operations.retrieve(
+          Metadata.MetadataType.Layout,
+          batch
+        )
+      ) {
+        out.add((Metadata.Layout) m);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The actions of the global publisher layout, which a layout without its own publisher actions
+   * shows. Refuses rather than convert such a layout without them.
+   */
+  private static List<Metadata.QuickActionListItem> globalPublisherActions() {
+    List<Metadata.Layout> found = retrieveLayouts(
+      new List<String>{ GLOBAL_LAYOUT }
+    );
+    if (found.isEmpty()) {
+      throw new ODException(
+        'The global publisher layout could not be read, so a page layout that uses its actions ' +
+        'can\'t be changed without losing them. Add the Generate action in the page layout editor.'
+      );
+    }
+    Metadata.QuickActionList actions = found[0].quickActionList;
+    return actions == null ||
+      actions.quickActionListItems == null
+      ? new List<Metadata.QuickActionListItem>()
+      : actions.quickActionListItems;
+  }
+
+  /** The action's name in a layout of the given object, with the package namespace when packaged. */
+  private static String generateActionName(String objectName) {
+    String ns = namespace();
+    return objectName +
+      '.' +
+      (String.isBlank(ns) ? '' : ns + '__') +
+      GENERATE_ACTION;
+  }
+
+  @TestVisible
+  private static Boolean hasGenerateAction(Metadata.Layout l) {
+    if (
+      l.platformActionList == null ||
+      l.platformActionList.platformActionListItems == null
+    ) {
+      return false;
+    }
+    String name = generateActionName(l.fullName.substringBefore('-'));
+    for (
+      Metadata.PlatformActionListItem item : l.platformActionList.platformActionListItems
+    ) {
+      if (name.equalsIgnoreCase(item.actionName)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Adds the action to the layout's Lightning actions; false when it is already there.
+   * `globalActions` are the global publisher layout's actions, used when the layout inherits them.
+   */
+  @TestVisible
+  private static Boolean addGenerateAction(
+    Metadata.Layout l,
+    List<Metadata.QuickActionListItem> globalActions
+  ) {
+    if (hasGenerateAction(l)) {
+      return false;
+    }
+    Metadata.PlatformActionListItem action = actionItem(
+      generateActionName(l.fullName.substringBefore('-')),
+      Metadata.PlatformActionTypeEnum.QuickAction
+    );
+    if (l.platformActionList != null) {
+      // The admin already chose these actions: keep their order and add ours last.
+      if (l.platformActionList.platformActionListItems == null) {
+        l.platformActionList.platformActionListItems = new List<Metadata.PlatformActionListItem>();
+      }
+      Integer last = -1;
+      for (
+        Metadata.PlatformActionListItem item : l.platformActionList.platformActionListItems
+      ) {
+        last = Math.max(last, item.sortOrder == null ? -1 : item.sortOrder);
+      }
+      action.sortOrder = last + 1;
+      l.platformActionList.platformActionListItems.add(action);
+      return true;
+    }
+    // Overriding the inherited actions: keep what the layout showed, with ours first.
+    List<Metadata.PlatformActionListItem> items = new List<Metadata.PlatformActionListItem>{
+      action
+    };
+    Set<String> excluded = new Set<String>(
+      l.excludeButtons == null ? new List<String>() : l.excludeButtons
+    );
+    for (String b : DEFAULT_BUTTONS) {
+      if (!excluded.contains(b)) {
+        items.add(
+          actionItem(b, Metadata.PlatformActionTypeEnum.StandardButton)
+        );
+      }
+    }
+    for (
+      String b : l.customButtons == null ? new List<String>() : l.customButtons
+    ) {
+      items.add(actionItem(b, Metadata.PlatformActionTypeEnum.CustomButton));
+    }
+    List<Metadata.QuickActionListItem> publisher = l.quickActionList == null
+      ? globalActions
+      : l.quickActionList.quickActionListItems;
+    if (publisher != null) {
+      for (Metadata.QuickActionListItem q : publisher) {
+        items.add(
+          actionItem(
+            q.quickActionName,
+            Metadata.PlatformActionTypeEnum.QuickAction
+          )
+        );
+      }
+    }
+    for (Integer i = 0; i < items.size(); i++) {
+      items[i].sortOrder = i;
+    }
+    Metadata.PlatformActionList actions = new Metadata.PlatformActionList();
+    actions.actionListContext = Metadata.PlatformActionListContextEnum.Record;
+    actions.platformActionListItems = items;
+    l.platformActionList = actions;
+    return true;
+  }
+
+  private static Metadata.PlatformActionListItem actionItem(
+    String name,
+    Metadata.PlatformActionTypeEnum type
+  ) {
+    Metadata.PlatformActionListItem item = new Metadata.PlatformActionListItem();
+    item.actionName = name;
+    item.actionType = type;
+    return item;
   }
 
   // ------------------------------------------------------------------ hosted renderer

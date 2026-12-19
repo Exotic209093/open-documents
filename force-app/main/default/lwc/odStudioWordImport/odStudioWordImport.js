@@ -7,6 +7,7 @@ export {
   MAX_TEMPLATE_HTML,
   bodyOf,
   canStoreImage,
+  docxFileError,
   matchField,
   projectedLength,
   renameTag,
