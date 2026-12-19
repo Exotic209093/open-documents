@@ -1,0 +1,528 @@
+.modelRow {
+  display: grid;
+  grid-template-columns:
+    minmax(150px, 1.6fr)
+    1.22fr 0.6fr 0.63fr 1fr 0.75fr 34px;
+  gap: 14px;
+  align-items: center;
+  padding: 20px;
+  margin: 12px 0;
+}
+.modelRow .state {
+  justify-self: start;
+}
+.modelRow small,
+#matches small {
+  display: block;
+}
+.app .modelRow a {
+  color: var(--ink);
+  gap: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modelRow b {
+  font-size: 15px;
+}
+.modelRow .obj {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+}
+.modelRow .obj svg {
+  width: 21px;
+  height: 21px;
+}
+.modelRow:hover {
+  border-color: var(--border);
+}
+.builder {
+  min-width: 1024px;
+  grid-template-rows: 62px minmax(0, 1fr) 42px;
+}
+.builder header,
+.builder main,
+.builder footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.builder header {
+  white-space: nowrap;
+  border-bottom: 1px solid var(--rule);
+  padding: 0 16px;
+}
+.builder main {
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
+  min-height: 0;
+}
+.builder footer {
+  border-top: 1px solid var(--rule);
+  padding: 0 12px;
+  justify-content: space-between;
+}
+.builder a {
+  color: var(--active);
+  font-weight: 600;
+  text-decoration: none;
+  min-height: 28px;
+}
+.builder a:hover {
+  text-decoration: underline;
+}
+.builder .dmBack {
+  color: var(--sub);
+  white-space: nowrap;
+}
+.dmLink {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0;
+}
+#resources {
+  display: flex;
+  flex-direction: row;
+  border-right: 1px solid var(--rule);
+}
+.dmTools {
+  padding: 9px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--soft);
+}
+.dmTools button {
+  width: 34px;
+  min-height: 34px;
+}
+.dmTools svg {
+  width: 19px;
+  height: 19px;
+}
+.dmTools .active,
+.dmItem[aria-selected="true"],
+#matches [aria-selected="true"] {
+  background: var(--tint);
+  color: var(--active);
+}
+.railPane,
+#inspect,
+#workspace,
+#drawer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.railPane {
+  width: clamp(178px, 15vw, 240px);
+  border-left: 1px solid var(--rule);
+}
+#inspect {
+  width: clamp(286px, 22vw, 344px);
+  border-left: 1px solid var(--rule);
+}
+#inspect .tabs {
+  width: 100%;
+  justify-content: space-between;
+  gap: 6px;
+}
+#inspect section,
+.dmForm,
+.dmTotal {
+  display: grid;
+  gap: 10px;
+  padding: 14px var(--sp);
+  border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+.dmForm {
+  border: 0;
+}
+.railPane .dmForm {
+  overflow: auto;
+  padding: 10px;
+}
+#nodeHits button {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+.dmName {
+  font-size: 16px;
+}
+.crumbs {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--sub);
+}
+.crumbs button {
+  padding: 0;
+  min-height: 24px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+#aliasError:empty {
+  display: none;
+}
+.dmCheck,
+.builder summary {
+  min-height: 28px;
+  cursor: pointer;
+}
+.dmPair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px 30px;
+  gap: 6px;
+}
+.dmPair select {
+  padding-left: 6px;
+}
+.dmResult {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+.dmResult span {
+  flex: 1;
+}
+#schemaHits strong {
+  display: block;
+  margin-top: 12px;
+}
+#matches [role="option"] {
+  padding: 12px;
+  cursor: pointer;
+}
+#matches [role="option"]:hover {
+  background: var(--hover);
+}
+#workspace {
+  flex: 1;
+  position: relative;
+  container-type: inline-size;
+}
+#workspace .sideHead {
+  padding: 0 14px;
+}
+#workspace .sideHead .row {
+  gap: 2px;
+}
+#surface,
+#outline {
+  flex: 1;
+  padding: 10px 0;
+  outline-offset: -3px;
+}
+#surface.graph {
+  background:
+    radial-gradient(var(--dot) 0.9px, transparent 1px) 0 0/16px 16px,
+    var(--workspace);
+  padding: 0;
+  cursor: grab;
+}
+#surface.graph:active {
+  cursor: grabbing;
+}
+.dmItem {
+  min-height: 35px;
+  cursor: pointer;
+  white-space: nowrap;
+  gap: 5px;
+  width: max-content;
+  min-width: 100%;
+  padding-right: 8px;
+}
+.dmItem span:first-child {
+  width: 20px;
+  display: grid;
+  place-items: center;
+  min-height: 28px;
+}
+.dmItem:hover {
+  background: var(--hover);
+}
+.dmItem[aria-selected="true"] {
+  font-weight: 600;
+}
+#surface:focus-visible [aria-selected="true"],
+#outline:focus-visible [aria-selected="true"] {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+#outline .dmItem {
+  min-width: 100%;
+  font-size: 12.5px;
+}
+.dmTotal {
+  border-top: 1px solid var(--rule);
+  border-bottom: 0;
+  margin-top: auto;
+}
+.plane {
+  position: relative;
+  margin: 0 auto;
+  isolation: isolate;
+}
+.routes,
+.slot {
+  position: absolute;
+}
+.routes {
+  inset: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  color: var(--muted);
+}
+.routes .query {
+  stroke-dasharray: 5 4;
+}
+.dmItem .blue,
+#inspect .blue,
+.routes .blue,
+.dmCard.blue .dmGlyph {
+  color: var(--active);
+}
+.dmItem .violet,
+#inspect .violet,
+.routes .violet,
+.dmCard.violet .dmGlyph {
+  color: var(--violet);
+}
+.dmCard {
+  width: 204px;
+  height: 124px;
+  position: relative;
+  color: var(--ink);
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  padding: 12px 15px 8px;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  box-shadow: 0 2px 5px #1a385610;
+  scroll-margin: 24px;
+  user-select: none;
+}
+.dmCard.root {
+  background: var(--tint);
+  border-color: var(--active);
+}
+.dmCard.query {
+  border-style: dashed;
+}
+.dmCard[aria-selected="true"],
+.dmCard.lit {
+  border-color: var(--active);
+  box-shadow:
+    0 0 0 2px var(--active),
+    0 6px 18px #11337624;
+}
+.dmCard:hover {
+  border-color: var(--active);
+}
+.dmCard strong,
+.dmCard small,
+.marks span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dmCard strong {
+  font-size: 14px;
+  letter-spacing: -0.2px;
+}
+.dmCard > .row:first-of-type {
+  gap: 6px;
+}
+.dmCard > small {
+  margin: 5px 0 2px;
+}
+.dmCard .between {
+  margin-top: auto;
+  min-height: 24px;
+}
+.dmCard.lookup .dmGlyph svg,
+.dmItem .blue svg {
+  transform: rotate(-45deg);
+}
+.q {
+  margin-left: auto;
+  background: var(--soft);
+  border-radius: 4px;
+  font: 600 11px/20px var(--mono);
+  padding: 0 5px;
+  color: var(--sub);
+}
+.marks {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sub);
+  gap: 5px;
+}
+.marks span {
+  flex: none;
+}
+.marks span:first-child {
+  flex: 0 1 auto;
+}
+.port {
+  position: absolute;
+  top: calc(50% - 12px);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  display: grid;
+  place-items: center;
+  z-index: 1;
+}
+.port.lookup {
+  left: -13px;
+  color: var(--active);
+}
+.port.list {
+  right: -13px;
+  color: var(--violet);
+}
+.port:hover {
+  background: var(--tint);
+}
+.expand {
+  color: var(--active);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.miniMap {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  width: 92px;
+  height: 72px;
+  fill: var(--dot);
+  padding: 5px;
+  pointer-events: none;
+}
+.miniMap .chosen {
+  fill: var(--active);
+}
+#workspace:has(.fullOutline) .miniMap,
+#workspace:has(#drawer:not([hidden])) .miniMap {
+  display: none;
+}
+#drawer {
+  height: 38%;
+  min-height: 185px;
+  max-height: 70%;
+  resize: vertical;
+  overflow: hidden;
+  border-top: 1px solid var(--border);
+}
+.dmData {
+  padding: 10px 18px;
+}
+.dmBranch {
+  border-left: 1px solid var(--rule);
+  margin-left: 6px;
+  padding-left: 16px;
+}
+.dmTable {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+  font-size: 12px;
+}
+.dmTable :is(th, td) {
+  padding: 8px;
+  border-bottom: 1px solid var(--rule);
+}
+.dmTable th {
+  background: var(--soft);
+}
+.dmBudget {
+  flex: 1;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--sub);
+}
+.dmBudget progress {
+  width: clamp(36px, 4.5vw, 90px);
+  height: 7px;
+  accent-color: var(--active);
+  margin: 0;
+}
+.builder pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1259px) {
+  .dmWide,
+  .builder header kbd {
+    display: none;
+  }
+  .builder header {
+    padding: 0 10px;
+    gap: 5px;
+  }
+  .builder header .outline {
+    padding: 0 8px;
+  }
+  .builder .filename span {
+    max-width: 13vw;
+  }
+  .railPane {
+    width: 185px;
+  }
+  #resources:has(.railPane) ~ #inspect {
+    width: 260px;
+  }
+  .modelRow {
+    gap: 8px;
+    padding: 14px;
+  }
+  .modelRow .link {
+    white-space: normal;
+  }
+}
+@container (max-width:620px) {
+  #workspace .sideHead {
+    padding: 0 8px;
+  }
+  #workspace .tabs {
+    gap: 12px;
+  }
+  #workspace .sideHead button {
+    padding: 0 5px;
+  }
+  #workspace .sideHead .divide {
+    display: none;
+  }
+}
+@container (max-width:490px) {
+  #workspace > .sideHead {
+    height: auto;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 6px;
+  }
+  #workspace > .sideHead .row {
+    justify-content: space-between;
+  }
+}
