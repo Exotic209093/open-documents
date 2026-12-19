@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Data_Model_Version__c</fullName>
+    <description
+  >The data model version this template version is bound to: set on the draft, frozen at publish. A model version a template uses can't be deleted.</description>
+    <inlineHelpText
+  >The data model version this template version uses. Frozen when the version is published.</inlineHelpText>
+    <label>Data Model Version</label>
+    <deleteConstraint>Restrict</deleteConstraint>
+    <referenceTo>Document_Data_Model_Version__c</referenceTo>
+    <relationshipLabel>Template Versions</relationshipLabel>
+    <relationshipName>Template_Versions</relationshipName>
+    <required>false</required>
+    <type>Lookup</type>
+</CustomField>

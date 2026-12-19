@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Published_By__c</fullName>
+    <description
+  >The user who published this version. Set by the package when the version is published.</description>
+    <inlineHelpText>Who published this version.</inlineHelpText>
+    <label>Published By</label>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <referenceTo>User</referenceTo>
+    <relationshipName>Published_Data_Model_Versions</relationshipName>
+    <required>false</required>
+    <type>Lookup</type>
+</CustomField>

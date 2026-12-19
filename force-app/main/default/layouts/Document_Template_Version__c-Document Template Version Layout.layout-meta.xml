@@ -40,6 +40,10 @@
                 <behavior>Readonly</behavior>
                 <field>Publish_Note__c</field>
             </layoutItems>
+            <layoutItems>
+                <behavior>Readonly</behavior>
+                <field>Data_Model_Version__c</field>
+            </layoutItems>
         </layoutColumns>
         <style>TwoColumnsTopToBottom</style>
     </layoutSections>

@@ -20,7 +20,7 @@ public with sharing class ODBatchGenerateAction {
 
     @InvocableVariable(
       label='Record Ids'
-      description='Ids of the records to generate a document for, all of the template\'s object. Each record gets its own file unless Save a File per Record is false. Up to 500 when a ZIP or combined PDF is requested.'
+      description='Ids of the records to generate a document for, all of the template\'s object. Each record gets its own file unless Save a File per Record is false. Up to 500 when a ZIP is requested, and up to 2,000 for a combined PDF without a ZIP.'
       required=true
     )
     public List<Id> recordIds;

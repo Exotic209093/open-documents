@@ -1,5 +1,5 @@
 import { createElement } from "lwc";
-import OdHome, { recentTemplates } from "c/odHome";
+import OdHome, { activityRow, recentTemplates } from "c/odHome";
 import { getObjectInfo } from "lightning/uiObjectInfoApi";
 import getMetrics from "@salesforce/apex/ODGenerateController.getMetrics";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
@@ -108,6 +108,29 @@ const METRICS = {
       createdDate: "2026-12-11T10:00:00.000Z",
       contentDocumentId: "069000000000001AAA"
     }
+  ],
+  failedCount: 1,
+  recent: [
+    {
+      id: "a02000000000010AAA",
+      templateName: "Quote",
+      status: "Succeeded",
+      createdDate: "2026-12-11T10:00:00.000Z",
+      createdByName: "Ada Admin",
+      contentDocumentId: "069000000000010AAA",
+      recordId: "006000000000001AAA",
+      recordName: "Acme renewal"
+    },
+    {
+      id: "a02000000000011AAA",
+      templateName: "Invoice",
+      status: "Failed",
+      error: "Field not readable",
+      createdDate: "2026-12-10T10:00:00.000Z",
+      createdByName: "Una User",
+      recordId: "001000000000001AAA",
+      recordName: null
+    }
   ]
 };
 
@@ -184,8 +207,8 @@ describe("c-od-home", () => {
     const el = mount();
     await flush();
 
-    expect($(el, "lightning-card.od-usage").title).toBe(
-      "Usage in Northwind Traders"
+    expect($(el, "lightning-card.od-activity").title).toBe(
+      "Activity in Northwind Traders"
     );
     // The app page draws the page header; the component adds no second one.
     expect($(el, ".slds-page-header")).toBeNull();
@@ -226,7 +249,7 @@ describe("c-od-home", () => {
     expect(installs[0].label).toBe("Install sample templates");
   });
 
-  it("reloads usage when the setup card checks again", async () => {
+  it("reloads activity when the setup card checks again", async () => {
     const el = mount();
     await flush();
     expect(getMetrics).toHaveBeenCalledTimes(1);
@@ -238,32 +261,130 @@ describe("c-od-home", () => {
     expect(getStatus).toHaveBeenCalledTimes(2);
   });
 
-  it("shows usage metrics, breakdowns and the slowest documents", async () => {
+  it("shows Documents, Failed and Median time tiles", async () => {
     const el = mount();
     await flush();
 
     const value = (key) =>
-      el.shadowRoot.querySelector(`[data-stat="${key}"] .od-stat-value`)
-        .textContent;
+      $(el, `.od-stats [data-stat="${key}"] .od-stat-value`).textContent.trim();
     expect(value("total")).toBe("12");
-    expect(value("avg")).toBe("640 ms");
+    expect(value("failed")).toBe("1");
     expect(value("p50")).toBe("410 ms");
+    expect($$(el, ".od-stats [data-stat]")).toHaveLength(3);
+    // Sentence-case headings, no all-caps section labels.
+    expect($(el, ".slds-text-title_caps")).toBeNull();
+  });
+
+  it("opens the Failed list view from the Failed tile", async () => {
+    const el = mount();
+    await flush();
+    const link = $(el, ".od-failed-link");
+    expect(link.getAttribute("href")).toBe(
+      "/lightning/o/Document_Generation__c/list?filterName=Failed"
+    );
+    link.click();
+    expect(mockNavigate.mock.calls[0][0]).toEqual({
+      type: "standard__objectPage",
+      attributes: {
+        objectApiName: "Document_Generation__c",
+        actionName: "list"
+      },
+      state: { filterName: "Failed" }
+    });
+  });
+
+  it("lists recent generations with record and file links", async () => {
+    const el = mount();
+    await flush();
+
+    const rows = $$(el, ".od-activity-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].dataset.status).toBe("Succeeded");
+    expect(rows[0].querySelector(".od-activity-template").textContent).toBe(
+      "Quote"
+    );
+    expect(rows[0].querySelector(".od-activity-meta").textContent).toMatch(
+      /^Ada Admin, /
+    );
+    const icon = rows[1].querySelector("lightning-icon.od-activity-status");
+    expect(icon.iconName).toBe("utility:error");
+    expect(icon.title).toBe("Failed: Field not readable");
+    // No file for the failed row; the record falls back to its Id.
+    expect(rows[1].querySelector(".od-activity-file")).toBeNull();
+    expect(rows[1].querySelector(".od-activity-record").textContent).toBe(
+      "001000000000001AAA"
+    );
+
+    const record = rows[0].querySelector(".od-activity-record");
+    expect(record.textContent).toBe("Acme renewal");
+    expect(record.getAttribute("href")).toBe(
+      "/lightning/r/006000000000001AAA/view"
+    );
+    record.click();
+    expect(mockNavigate.mock.calls[0][0]).toEqual({
+      type: "standard__recordPage",
+      attributes: { recordId: "006000000000001AAA", actionName: "view" }
+    });
+
+    const file = rows[0].querySelector(".od-activity-file");
+    expect(file.getAttribute("href")).toBe(
+      "/lightning/r/ContentDocument/069000000000010AAA/view"
+    );
+    file.click();
+    expect(mockNavigate.mock.calls[1][0]).toEqual({
+      type: "standard__namedPage",
+      attributes: { pageName: "filePreview" },
+      state: { selectedRecordId: "069000000000010AAA" }
+    });
+  });
+
+  it("leaves modified clicks on links to the browser", async () => {
+    const el = mount();
+    await flush();
+    const file = $(el, ".od-activity-file");
+    // Stands in for the browser opening a new tab (jsdom can't navigate).
+    file.addEventListener("click", (event) => event.preventDefault());
+    file.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true
+      })
+    );
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("keeps performance details closed until opened", async () => {
+    const el = mount();
+    await flush();
+
+    const toggle = $(el, ".od-performance-toggle");
+    const body = $(el, ".od-performance-body");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(body.hidden).toBe(true);
+
+    toggle.click();
+    await flush();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(body.hidden).toBe(false);
+
+    const value = (key) =>
+      $(el, `.od-perf-stats [data-stat="${key}"] .od-stat-value`).textContent;
+    expect(value("avg")).toBe("640 ms");
     expect(value("p95")).toBe("2.3 s");
-    expect(
-      el.shadowRoot.querySelector(".od-by-renderer").textContent
-    ).toContain("In-browser");
-    const byRenderer = el.shadowRoot.querySelector(".od-by-renderer");
-    expect(byRenderer.textContent).toContain("Basic (server)");
-    expect(byRenderer.textContent).toContain("3");
-    const byStatus = el.shadowRoot.querySelector(".od-by-status").textContent;
+    const byRenderer = $(el, ".od-by-renderer").textContent;
+    expect(byRenderer).toContain("In-browser");
+    expect(byRenderer).toContain("Basic (server)");
+    expect(byRenderer).toContain("3");
+    const byStatus = $(el, ".od-by-status").textContent;
     expect(byStatus).toContain("Succeeded");
     expect(byStatus).toContain("11");
     expect(byStatus).toContain("Failed");
-    const slowest = el.shadowRoot.querySelector(".od-slowest").textContent;
+    const slowest = $(el, ".od-slowest").textContent;
     expect(slowest).toContain("4.1 s");
     expect(slowest).toContain("Big report");
 
-    el.shadowRoot.querySelector(".od-open-file").click();
+    $(el, ".od-open-file").click();
     expect(mockNavigate.mock.calls[0][0]).toEqual({
       type: "standard__namedPage",
       attributes: { pageName: "filePreview" },
@@ -288,9 +409,9 @@ describe("c-od-home", () => {
       "Open Documents User or Open Documents Admin permission set"
     );
     expect(el.shadowRoot.querySelector(".od-metrics-error")).not.toBeNull();
-    expect(el.shadowRoot.querySelector("lightning-card.od-usage").title).toBe(
-      "Usage"
-    );
+    expect(
+      el.shadowRoot.querySelector("lightning-card.od-activity").title
+    ).toBe("Activity");
   });
 
   it("tells an Open Documents User that setup is for admins and shows an engine failure", async () => {
@@ -314,7 +435,7 @@ describe("c-od-home", () => {
     expect(el.shadowRoot.querySelector(".od-stats")).not.toBeNull();
   });
 
-  it("shows an empty usage card when nothing has been generated", async () => {
+  it("points to the Generate action when nothing has been generated", async () => {
     getMetrics.mockResolvedValue({
       ...METRICS,
       total: 0,
@@ -322,14 +443,19 @@ describe("c-od-home", () => {
       slowest: [],
       averageMs: null,
       p50Ms: null,
-      p95Ms: null
+      p95Ms: null,
+      failedCount: 0,
+      recent: []
     });
     const el = mount();
     await flush();
-    expect(el.shadowRoot.querySelector(".od-no-usage")).not.toBeNull();
+    expect($(el, ".od-no-usage").textContent).toContain(
+      "Generate Document action"
+    );
+    expect($(el, ".od-activity-list")).toBeNull();
+    expect($(el, ".od-performance")).toBeNull();
     expect(
-      el.shadowRoot.querySelector('[data-stat="avg"] .od-stat-value')
-        .textContent
+      $(el, '.od-stats [data-stat="p50"] .od-stat-value').textContent.trim()
     ).toBe("–");
   });
 
@@ -453,6 +579,28 @@ describe("c-od-home", () => {
         }
       },
       undefined
+    );
+  });
+});
+
+describe("activityRow", () => {
+  const FROM = new Date("2026-12-11T10:05:00.000Z");
+
+  it("labels a blank template as Document and leaves out a missing record", () => {
+    const row = activityRow(
+      { id: "x", status: "Queued", createdDate: "2026-12-11T10:00:00.000Z" },
+      FROM
+    );
+    expect(row.templateLabel).toBe("Document");
+    expect(row.statusIcon).toBe("utility:clock");
+    expect(row.hasRecord).toBe(false);
+    expect(row.hasFile).toBe(false);
+    expect(row.meta).toBe("5 minutes ago");
+  });
+
+  it("falls back to the running icon for an unknown status", () => {
+    expect(activityRow({ id: "x", status: "Odd" }, FROM).statusIcon).toBe(
+      "utility:sync"
     );
   });
 });
