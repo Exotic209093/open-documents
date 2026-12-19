@@ -440,6 +440,23 @@ Issue #227 raised the scope limit of `ODBatchGenerate` from 20 to 100 (`MAX_SCOP
 - Scope 100 is 1.13 times scope 20: ten chunks wait to be scheduled instead of fifty. The File insert still sets the pace (about 93% of a document's time; see [Per-stage and throughput baselines](#per-stage-and-throughput-baselines-15-december-2026)), so several jobs at once gain far more than a larger scope ([by job count](#bulk-throughput-by-job-count-15-december-2026)).
 - No chunk of 100 one-page letters reached the CPU or heap budget of `ODGenerationService.renderAll`, so nothing was handed to a chained `ODGenerationJob`. A chunk of long documents that would pass the budget saves the rest as `Queued` rows for that job instead of failing (`ODBatchGenerateTest.aChunkOf100OnALowCpuBudgetQueuesTheRemainder`).
 
+### Batch scope without a batch size (19 December 2026)
+
+Issue #518. The **Generate Documents** list button and the Flow action with no Batch Size started `ODBatchGenerate` at scope 10 (`DEFAULT_SCOPE`), whatever the template. A run of one batch job is now sized from the template's stored plan (`ODBatchGenerate.estimatedScope`): the records the data budget estimates for one asynchronous transaction, at most 50 (`ESTIMATED_MAX_SCOPE`), and 10 when the template has no stored plan. Eleven of the twelve sample templates get 50; the one without a stored plan gets 10. An explicit batch size (1 to 100) is used as given.
+
+`scripts/bench/bench-throughput.mjs --records 1000 --mode batch --jobs 1 --scope <n> --runs 3 --cleanup` at each scope, one after the other in the same Developer Edition scratch org (API 68.0) with nothing else running and no trace flag set: 1,000 "Contact Letter" documents, native renderer, one File each.
+
+| Scope            | Chunks | Documents a minute, median (min to max) | Wall      | Failed documents |
+| ---------------- | ------ | --------------------------------------- | --------- | ---------------- |
+| 10 (before)      | 100    | 185 (179–185)                           | 324–335 s | 0                |
+| 50 (now)         | 20     | **221** (220–228)                       | 263–273 s | 0                |
+| 100 (by request) | 10     | 250 (228–256)                           | 234–263 s | 0                |
+
+- Scope 50 is 1.19 times scope 10 for the same run, and takes about a minute less for 1,000 documents. Scope 100 is 1.35 times scope 10.
+- The limit is 50, not 100, because the estimate knows the template's data but not the size of its documents. A chunk of 50 one-page letters used well under the CPU and heap budget of `ODGenerationService.renderAll`; a chunk that would pass it saves the rest as `Queued` rows for a chained `ODGenerationJob` instead of failing, at any scope.
+- A template that loads a lot of data for each record gets a smaller scope from the same estimate (`ODBudgetTest.batchScopeComesFromTheEstimate`), where the old default of 10 could be too many.
+- Several jobs at once still gain far more than a larger scope ([by job count](#bulk-throughput-by-job-count-15-december-2026)).
+
 ### Template Studio preview (15 December 2026)
 
 Issue #166, baseline for issue #48 (preview latency). `scripts/bench/bench-studio.mjs --template "Opportunity Quote" --runs 7` (1 warm-up keystroke discarded), Developer edition scratch org (API 68.0) with the demo data and sample templates, `main` at db8b34b, headless Chromium 160 on Windows 11, home broadband. One space typed at the end of the **Code** editor (one row in the **CSS** editor) per run, timed from the keystroke to the preview's `data-status` becoming `ready`. Median / p95 in ms.

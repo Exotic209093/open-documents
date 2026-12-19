@@ -150,7 +150,7 @@ The package also includes a **Generate Documents** list button for Account, Cont
 1. Setup, **Object Manager**, pick the object, **Search Layouts for Salesforce Classic**.
 2. Edit the **List View** layout. Under **Custom Buttons**, move **Generate Documents** to **Selected Buttons**. Save.
 
-The button appears on every list view of that object (Lightning uses this layout too). Users need the **Open Documents User** permission set, which grants the four Visualforce pages behind the button (`ODListViewGenerate<Object>`). A run takes at most 2,000 records and uses one batch Apex job (10 records per transaction). Server-side generation uses the hosted renderer when it is on, otherwise the native renderer, so check that the template looks right in the native renderer first.
+The button appears on every list view of that object (Lightning uses this layout too). Users need the **Open Documents User** permission set, which grants the four Visualforce pages behind the button (`ODListViewGenerate<Object>`). A run takes at most 2,000 records and uses one batch Apex job. The job takes up to 50 records per transaction, fewer when the template loads a lot of data for each record. Server-side generation uses the hosted renderer when it is on, otherwise the native renderer, so check that the template looks right in the native renderer first.
 
 For another object, copy one of the pages, for example `ODListViewGenerateAccount`, change `standardController` to your object, and create a list button on that object: **Display Type** List Button, **Display Checkboxes** on, **Content Source** Visualforce Page, your page.
 

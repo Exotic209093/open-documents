@@ -24,6 +24,10 @@ public with sharing class ODBulkRun {
    */
   public static final Integer MAX_SLICE_RECORDS = 200;
 
+  /** The scope of the last ODBatchGenerate job this transaction started here. */
+  @TestVisible
+  private static Integer startedScope;
+
   /** Starts the run; returns the Id of the first job started. */
   public static Id start(Id templateId, List<Id> recordIds) {
     return start(templateId, recordIds, null);
@@ -43,8 +47,9 @@ public with sharing class ODBulkRun {
 
   /**
    * Starts the run for a template given by Id or, when the Id is null, by name. `scope` is the
-   * records per transaction when the run is one ODBatchGenerate job (null: the default); parallel
-   * slices don't use it. Throws ODException for options ODBatchGenerate.withOptions refuses,
+   * records per transaction when the run is one ODBatchGenerate job (null: sized from the
+   * template's data, ODBatchGenerate.estimatedScope(templateId, templateName)); parallel slices don't
+   * use it. Throws ODException for options ODBatchGenerate.withOptions refuses,
    * before any job starts.
    */
   public static Id start(
@@ -68,7 +73,11 @@ public with sharing class ODBulkRun {
           Limits.getLimitQueueableJobs() - Limits.getQueueableJobs()
         );
     if (slices <= 1) {
-      return Database.executeBatch(batch, ODBatchGenerate.scopeFor(scope, o));
+      // No scope given: sized from the template's data, as ODBatchGenerate.run does.
+      startedScope = scope == null && !(o != null && o.combinedOnly())
+        ? ODBatchGenerate.estimatedScope(templateId, templateName)
+        : ODBatchGenerate.scopeFor(scope, o);
+      return Database.executeBatch(batch, startedScope);
     }
     Id first;
     for (List<Id> slice : split(ids, slices)) {

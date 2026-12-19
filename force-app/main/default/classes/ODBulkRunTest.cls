@@ -194,8 +194,69 @@ private class ODBulkRunTest {
       List<Id> ids = accountIds(100);
       jobId = ODBulkRun.start(template().Id, ids);
       assertBatchStarted(jobId);
+      // No scope given and no stored plan to estimate: the default.
+      Assert.areEqual(ODBatchGenerate.DEFAULT_SCOPE, ODBulkRun.startedScope);
     }
     abort(jobId);
+  }
+
+  /** #518: with no scope given, the list button and the Flow action size the run from the data. */
+  @IsTest
+  static void sizesTheBatchFromTheTemplateWhenNoScopeIsGiven() {
+    List<Id> jobIds = new List<Id>();
+    System.runAs(ODTestFactory.adminUser()) {
+      parallelJobs(1);
+      List<Id> ids = accountIds(100);
+      String body = '{{Name}}';
+      Document_Template__c t = ODTestFactory.draftTemplate(
+        'Bulk sized',
+        'Account',
+        body
+      );
+      Id versionId = [
+        SELECT Id
+        FROM Document_Template_Version__c
+        WHERE Template__c = :t.Id
+      ]
+      .Id;
+      update new Document_Template_Version__c(
+        Id = versionId,
+        Query_Tree__c = JSON.serialize(
+          ODQueryPlanner.plan(
+            'Account',
+            ODTemplateCompiler.compile(body).collectFieldPaths()
+          )
+        )
+      );
+      update new Document_Template__c(Id = t.Id, Active_Version__c = versionId);
+
+      jobIds.add(ODBulkRun.start(t.Id, ids));
+      Assert.areEqual(
+        ODBatchGenerate.ESTIMATED_MAX_SCOPE,
+        ODBulkRun.startedScope
+      );
+      // By name, as the Flow action may give it.
+      jobIds.add(ODBulkRun.start(null, 'Bulk sized', ids, null, null));
+      Assert.areEqual(
+        ODBatchGenerate.ESTIMATED_MAX_SCOPE,
+        ODBulkRun.startedScope
+      );
+      // A scope the caller gives is honoured.
+      jobIds.add(ODBulkRun.start(t.Id, null, ids, 7, null));
+      Assert.areEqual(7, ODBulkRun.startedScope);
+      // A combined PDF only still runs as one chunk.
+      ODBatchGenerate.Options o = new ODBatchGenerate.Options();
+      o.combinedPdf = true;
+      o.perRecordFiles = false;
+      jobIds.add(ODBulkRun.start(t.Id, null, ids, null, o));
+      Assert.areEqual(
+        ODBatchGenerate.scopeFor(null, o),
+        ODBulkRun.startedScope
+      );
+    }
+    for (Id jobId : jobIds) {
+      abort(jobId);
+    }
   }
 
   @IsTest
