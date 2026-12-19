@@ -9,12 +9,75 @@ import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
 import {
   filePreviewPageRef,
   formatDateTime,
+  formatLabel,
   formatMs,
   formatRelativeTime,
   reduceError,
   rendererLabel,
   templateStudioPageRef
 } from "c/odUtils";
+import LABEL_OPEN_FILE from "@salesforce/label/c.OD_Common_OpenFile";
+import LABEL_DOCS_LINK from "@salesforce/label/c.OD_Home_DocsLink";
+import LABEL_DASHBOARD from "@salesforce/label/c.OD_Home_Dashboard";
+import LABEL_OPEN_STUDIO from "@salesforce/label/c.OD_Home_OpenStudio";
+import LABEL_NEW_TEMPLATE from "@salesforce/label/c.OD_Home_NewTemplate";
+import LABEL_TAB_OVERVIEW from "@salesforce/label/c.OD_Home_TabOverview";
+import LABEL_TAB_SETTINGS from "@salesforce/label/c.OD_Home_TabSettings";
+import LABEL_RECENT_TITLE from "@salesforce/label/c.OD_Home_RecentTitle";
+import LABEL_RECENT_DRAFT from "@salesforce/label/c.OD_Home_RecentDraft";
+import LABEL_RECENT_EDITED from "@salesforce/label/c.OD_Home_RecentEdited";
+import LABEL_RECENT_OBJECT_EDITED from "@salesforce/label/c.OD_Home_RecentObjectEdited";
+import LABEL_RECENT_OPEN_ARIA from "@salesforce/label/c.OD_Home_RecentOpenAria";
+import LABEL_ACTIVITY_TITLE from "@salesforce/label/c.OD_Home_ActivityTitle";
+import LABEL_ACTIVITY_TITLE_ORG from "@salesforce/label/c.OD_Home_ActivityTitleOrg";
+import LABEL_WINDOW_DAYS from "@salesforce/label/c.OD_Home_WindowDays";
+import LABEL_STAT_DOCUMENTS from "@salesforce/label/c.OD_Home_StatDocuments";
+import LABEL_STAT_FAILED from "@salesforce/label/c.OD_Home_StatFailed";
+import LABEL_STAT_FAILED_ARIA from "@salesforce/label/c.OD_Home_StatFailedAria";
+import LABEL_STAT_MEDIAN from "@salesforce/label/c.OD_Home_StatMedian";
+import LABEL_RECENT_DOCUMENTS from "@salesforce/label/c.OD_Home_RecentDocuments";
+import LABEL_DOCUMENT_FALLBACK from "@salesforce/label/c.OD_Home_DocumentFallback";
+import LABEL_FAILED_REASON from "@salesforce/label/c.OD_Home_FailedReason";
+import LABEL_OPEN_FILE_ARIA from "@salesforce/label/c.OD_Home_OpenFileAria";
+import LABEL_NO_DOCUMENTS from "@salesforce/label/c.OD_Home_NoDocuments";
+import LABEL_NO_DOCUMENTS_HELP from "@salesforce/label/c.OD_Home_NoDocumentsHelp";
+import LABEL_PERFORMANCE_DETAILS from "@salesforce/label/c.OD_Home_PerformanceDetails";
+import LABEL_PERF_AVERAGE from "@salesforce/label/c.OD_Home_PerfAverage";
+import LABEL_PERF_P95 from "@salesforce/label/c.OD_Home_PerfP95";
+import LABEL_SAMPLED_NOTE from "@salesforce/label/c.OD_Home_SampledNote";
+import LABEL_BY_RENDERER from "@salesforce/label/c.OD_Home_ByRenderer";
+import LABEL_BY_STATUS from "@salesforce/label/c.OD_Home_ByStatus";
+import LABEL_UNKNOWN from "@salesforce/label/c.OD_Home_Unknown";
+import LABEL_SLOWEST from "@salesforce/label/c.OD_Home_Slowest";
+import LABEL_ACTIVITY_ERROR from "@salesforce/label/c.OD_Home_ActivityError";
+import LABEL_ACTIVITY_LOADING from "@salesforce/label/c.OD_Home_ActivityLoading";
+
+/** Text the template reads as {label.name}. */
+const LABELS = {
+  docsLink: LABEL_DOCS_LINK,
+  dashboard: LABEL_DASHBOARD,
+  openStudio: LABEL_OPEN_STUDIO,
+  newTemplate: LABEL_NEW_TEMPLATE,
+  tabOverview: LABEL_TAB_OVERVIEW,
+  tabSettings: LABEL_TAB_SETTINGS,
+  recentTitle: LABEL_RECENT_TITLE,
+  recentDraft: LABEL_RECENT_DRAFT,
+  statDocuments: LABEL_STAT_DOCUMENTS,
+  statFailed: LABEL_STAT_FAILED,
+  statMedian: LABEL_STAT_MEDIAN,
+  recentDocuments: LABEL_RECENT_DOCUMENTS,
+  openFile: LABEL_OPEN_FILE,
+  noDocuments: LABEL_NO_DOCUMENTS,
+  noDocumentsHelp: LABEL_NO_DOCUMENTS_HELP,
+  performanceDetails: LABEL_PERFORMANCE_DETAILS,
+  byRenderer: LABEL_BY_RENDERER,
+  byStatus: LABEL_BY_STATUS,
+  slowest: LABEL_SLOWEST,
+  activityLoading: LABEL_ACTIVITY_LOADING
+};
+
+/** The count of generations whose renderer or status is blank (a key, not shown text). */
+const UNKNOWN_KEY = "Unknown";
 
 export const DOCS_URL = "https://github.com/Exotic209093/open-documents#readme";
 
@@ -70,7 +133,7 @@ export function activityRow(row, from = new Date()) {
   const hasFile = !!row.contentDocumentId;
   const hasRecord = !!row.recordId;
   const when = formatRelativeTime(row.createdDate, from);
-  const templateLabel = row.templateName || "Document";
+  const templateLabel = row.templateName || LABEL_DOCUMENT_FALLBACK;
   return {
     id: row.id,
     status: row.status,
@@ -78,7 +141,7 @@ export function activityRow(row, from = new Date()) {
     statusVariant: status.variant,
     statusTitle:
       row.status === "Failed" && row.error
-        ? `Failed: ${row.error}`
+        ? formatLabel(LABEL_FAILED_REASON, row.error)
         : row.status,
     templateLabel,
     hasRecord,
@@ -93,7 +156,7 @@ export function activityRow(row, from = new Date()) {
     fileUrl: hasFile
       ? `/lightning/r/ContentDocument/${row.contentDocumentId}/view`
       : null,
-    fileAriaLabel: `Open the ${templateLabel} file`
+    fileAriaLabel: formatLabel(LABEL_OPEN_FILE_ARIA, templateLabel)
   };
 }
 
@@ -104,6 +167,7 @@ function isPlainClick(event) {
 
 export default class OdHome extends NavigationMixin(LightningElement) {
   docsUrl = DOCS_URL;
+  label = LABELS;
 
   activeTab = TABS.overview;
   /** The Settings section to show (`c__section`, or a settings link on the setup card). */
@@ -279,11 +343,16 @@ export default class OdHome extends NavigationMixin(LightningElement) {
     return this.recent.map((r) => ({
       id: r.id,
       name: r.name,
-      // Built here so the spaces survive: the template compiler trims static text by elements.
-      metaPrefix: r.rootObject ? `${r.rootObject}, edited ` : "Edited ",
+      // Built here so the space survives: the template compiler trims static text by elements,
+      // and a label's value can't end in a space. The relative time follows.
+      metaPrefix: `${
+        r.rootObject
+          ? formatLabel(LABEL_RECENT_OBJECT_EDITED, r.rootObject)
+          : LABEL_RECENT_EDITED
+      } `,
       lastEdited: r.lastEdited,
       hasDraft: r.hasDraft === true,
-      ariaLabel: `Open ${r.name} in Template Studio`
+      ariaLabel: formatLabel(LABEL_RECENT_OPEN_ARIA, r.name)
     }));
   }
 
@@ -297,7 +366,9 @@ export default class OdHome extends NavigationMixin(LightningElement) {
   }
 
   get activityTitle() {
-    return this.orgName ? `Activity in ${this.orgName}` : "Activity";
+    return this.orgName
+      ? formatLabel(LABEL_ACTIVITY_TITLE_ORG, this.orgName)
+      : LABEL_ACTIVITY_TITLE;
   }
 
   get windowDays() {
@@ -333,7 +404,7 @@ export default class OdHome extends NavigationMixin(LightningElement) {
   }
 
   get failedAriaLabel() {
-    return `${this.failedCount} failed, open the Failed list`;
+    return formatLabel(LABEL_STAT_FAILED_ARIA, this.failedCount);
   }
 
   get medianLabel() {
@@ -381,8 +452,12 @@ export default class OdHome extends NavigationMixin(LightningElement) {
   get performanceStats() {
     const m = this.metrics || {};
     return [
-      { key: "avg", label: "Average", value: formatMs(m.averageMs) || "–" },
-      { key: "p95", label: "p95", value: formatMs(m.p95Ms) || "–" }
+      {
+        key: "avg",
+        label: LABEL_PERF_AVERAGE,
+        value: formatMs(m.averageMs) || "–"
+      },
+      { key: "p95", label: LABEL_PERF_P95, value: formatMs(m.p95Ms) || "–" }
     ];
   }
 
@@ -399,7 +474,7 @@ export default class OdHome extends NavigationMixin(LightningElement) {
     const rows = (this.metrics && this.metrics.counts) || [];
     const totals = new Map();
     rows.forEach((r) => {
-      const key = r[field] || "Unknown";
+      const key = r[field] || UNKNOWN_KEY;
       totals.set(key, (totals.get(key) || 0) + (r.count || 0));
     });
     const sum = Array.from(totals.values()).reduce((a, b) => a + b, 0) || 1;
@@ -407,16 +482,14 @@ export default class OdHome extends NavigationMixin(LightningElement) {
       .sort((a, b) => b[1] - a[1])
       .map(([key, count]) => ({
         key,
-        label: labelFor(key) || key,
+        label: key === UNKNOWN_KEY ? LABEL_UNKNOWN : labelFor(key) || key,
         count,
         percent: Math.round((count * 100) / sum)
       }));
   }
 
   get sampledNote() {
-    return this.metrics && this.metrics.sampled
-      ? "Percentiles use the most recent 10,000 documents."
-      : "";
+    return this.metrics && this.metrics.sampled ? LABEL_SAMPLED_NOTE : "";
   }
 
   get slowest() {
@@ -434,6 +507,10 @@ export default class OdHome extends NavigationMixin(LightningElement) {
   }
 
   get windowLabel() {
-    return `Last ${this.windowDays} days`;
+    return formatLabel(LABEL_WINDOW_DAYS, this.windowDays);
+  }
+
+  get metricsErrorMessage() {
+    return formatLabel(LABEL_ACTIVITY_ERROR, this.metricsError);
   }
 }
