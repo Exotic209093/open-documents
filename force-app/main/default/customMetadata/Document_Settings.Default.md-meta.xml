@@ -24,7 +24,7 @@
     </values>
     <values>
         <field>Bulk_Parallel_Jobs__c</field>
-        <value xsi:type="xsd:double">1</value>
+        <value xsi:type="xsd:double">10</value>
     </values>
     <values>
         <field>Email_Allowed_Domains__c</field>
