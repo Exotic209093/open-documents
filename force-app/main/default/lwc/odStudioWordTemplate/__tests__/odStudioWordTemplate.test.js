@@ -120,6 +120,7 @@ describe("c-od-studio-word-template", () => {
         })
       })
     );
+    await expect(el).toBeAccessible();
   });
 
   it("lists errors first, then warnings and notes, each with its icon, tag and the text near it", async () => {
@@ -144,6 +145,7 @@ describe("c-od-studio-word-template", () => {
     expect($(el, ".od-word-summary").textContent).toBe(
       "1 error and 1 warning. Fix the errors in Word, then replace the file to publish."
     );
+    await expect(el).toBeAccessible();
   });
 
   it("disables Publish while a finding is an error, saying why", async () => {
@@ -196,6 +198,7 @@ describe("c-od-studio-word-template", () => {
     expect($(el, ".od-word-publish").title).toBe("Upload the Word file first.");
     expect($(el, ".od-word-download").disabled).toBe(true);
     expect($$(el, ".od-word-row")).toHaveLength(0);
+    await expect(el).toBeAccessible();
   });
 
   it("replaces the file: checks it, then fires replace with its base64", async () => {
@@ -259,6 +262,7 @@ describe("c-od-studio-word-template", () => {
       "The Word file could not be checked: No access"
     );
     expect($(el, ".od-word-publish").disabled).toBe(true);
+    await expect(el).toBeAccessible();
     checkWord.mockResolvedValue(OK);
     $(el, ".od-word-retry").click();
     await flush();

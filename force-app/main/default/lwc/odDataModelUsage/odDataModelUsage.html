@@ -1,0 +1,32 @@
+<template>
+  <lightning-modal-header label={label}></lightning-modal-header>
+  <lightning-modal-body>
+    <template lwc:if={loading}>
+      <lightning-spinner
+        alternative-text="Loading templates"
+        size="small"
+      ></lightning-spinner>
+    </template>
+    <template lwc:if={error}>
+      <p role="alert">{error}</p>
+    </template>
+    <template lwc:if={isEmpty}>
+      <p>No template uses this data model.</p>
+    </template>
+    <ul class="od-usage">
+      <template for:each={rows} for:item="r">
+        <li key={r.templateId}>
+          <a href="#" data-id={r.templateId} onclick={handleOpen}>{r.name}</a>
+          <small>{r.detail}</small>
+        </li>
+      </template>
+    </ul>
+    <p class="od-note">
+      Templates keep the version they are pinned to until they're updated and
+      republished.
+    </p>
+  </lightning-modal-body>
+  <lightning-modal-footer>
+    <lightning-button label="Close" onclick={handleClose}></lightning-button>
+  </lightning-modal-footer>
+</template>

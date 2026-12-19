@@ -201,7 +201,7 @@ public with sharing class ODNativeCompat {
 
   private static final String QR_MESSAGE = 'QR codes are drawn by the in-browser and hosted renderers. The native renderer leaves them out.';
   private static final String BARCODE_MESSAGE = 'Barcodes are drawn by the in-browser and hosted renderers. The native renderer leaves them out.';
-  private static final String CHART_MESSAGE = 'Charts are drawn by the in-browser renderer. The native and hosted renderers show them as tables.';
+  private static final String CHART_MESSAGE = 'Charts are drawn by the in-browser renderer and hosted renderer service 1.2.0 or later. The native renderer and older hosted services show them as tables.';
 
   private static final Pattern HTML_COMMENTS = Pattern.compile(
     '<!--[\\s\\S]*?(?:-->|$)|\\{\\{!--[\\s\\S]*?(?:--\\}\\}|$)|\\{\\{![^}]*(?:\\}\\}|$)'
@@ -415,8 +415,8 @@ public with sharing class ODNativeCompat {
       );
     }
     if (firsts.containsKey('chart')) {
-      // Always a warning: the hosted renderer also shows charts as tables, so server-side
-      // generation never draws them.
+      // Always a warning: Studio can't tell whether the hosted service is recent enough to draw
+      // charts (older versions show them as tables, like native).
       out.add(
         located(
           'chart',

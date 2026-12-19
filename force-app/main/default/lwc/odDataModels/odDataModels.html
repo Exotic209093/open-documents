@@ -1,0 +1,17 @@
+<template>
+  <div class="od-app">
+    <template lwc:if={showBuilder}>
+      <c-od-data-model-builder
+        model-id={modelId}
+        onback={handleBack}
+      ></c-od-data-model-builder>
+    </template>
+    <template lwc:else>
+      <c-od-data-model-gallery
+        object-api-name={objectApiName}
+        onopen={handleOpen}
+        onnew={handleNew}
+      ></c-od-data-model-gallery>
+    </template>
+  </div>
+</template>

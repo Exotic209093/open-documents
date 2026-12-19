@@ -56,6 +56,10 @@ export function studioCommands(state = {}) {
     command("html", "Editor", "Edit HTML", "utility:insert_tag_field", inWord),
     command("css", "Editor", "Edit CSS", "utility:brush", inWord),
     command("test", "Editor", "Test mode", "utility:task", inWord),
+    command("find", "Editor", "Find and replace", "utility:search", {
+      shortcut: "Ctrl+F",
+      ...inWord
+    }),
     command("undo", "Editor", "Undo", "utility:undo", {
       shortcut: "Ctrl+Z",
       disabled: readOnly || !state.canUndo,

@@ -36,6 +36,54 @@
       "file": "force-app/main/default/lwc/odGenerateDocument/__tests__/odGenerateDocument.test.js",
       "reason": "False positive: a Jest test file under __tests__, which .forceignore keeps out of the package.",
       "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "ProtectSensitiveData",
+      "file": "force-app/main/default/objects/Document_Generation__c/fields/Content_Hash__c.field-meta.xml",
+      "reason": "False positive: the rule matches the word Hash in the field name. The field holds the SHA-256 of a generation's merged HTML, output format, renderer and watermark, a fingerprint for comparing documents. It is not a credential, token or password hash, and nothing authenticates with it.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "AvoidLwcBubblesComposedTrue",
+      "file": "force-app/main/default/lwc/odGenerateDocument/__tests__/odGenerateDocument.ahead.test.js",
+      "reason": "False positive: a Jest test file under __tests__, which .forceignore keeps out of the package. The event is the test's stand-in for the platform's CloseActionScreenEvent (lightning/actions), which bubbles and is composed.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "AvoidLwcBubblesComposedTrue",
+      "file": "force-app/main/default/lwc/odGenerateDocument/__tests__/odGenerateDocument.background.test.js",
+      "reason": "False positive: a Jest test file under __tests__, which .forceignore keeps out of the package. The event is the test's stand-in for the platform's CloseActionScreenEvent (lightning/actions), which bubbles and is composed.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "AvoidLwcBubblesComposedTrue",
+      "file": "force-app/main/default/lwc/odGenerateDocument/__tests__/odGenerateDocument.recent.test.js",
+      "reason": "False positive: a Jest test file under __tests__, which .forceignore keeps out of the package. The event is the test's stand-in for the platform's CloseActionScreenEvent (lightning/actions), which bubbles and is composed.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "AvoidLwcBubblesComposedTrue",
+      "file": "force-app/main/default/lwc/odGenerateDocument/__tests__/odGenerateDocument.watermark.test.js",
+      "reason": "False positive: a Jest test file under __tests__, which .forceignore keeps out of the package. The event is the test's stand-in for the platform's CloseActionScreenEvent (lightning/actions), which bubbles and is composed.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "AvoidLwcBubblesComposedTrue",
+      "file": "force-app/main/default/lwc/odGenerateDocument/__tests__/odGenerateDocument.word.test.js",
+      "reason": "False positive: a Jest test file under __tests__, which .forceignore keeps out of the package. The event is the test's stand-in for the platform's CloseActionScreenEvent (lightning/actions), which bubbles and is composed.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "AvoidLwcBubblesComposedTrue",
+      "file": "force-app/main/default/lwc/odGenerateDocumentFlow/__tests__/odGenerateDocumentFlow.test.js",
+      "reason": "False positive: a Jest test file under __tests__, which .forceignore keeps out of the package. The event is the test's stand-in for the platform's FlowAttributeChangeEvent (lightning/flowSupport) and CloseActionScreenEvent (lightning/actions), which bubbles and is composed.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
+    },
+    {
+      "rule": "AvoidLwcBubblesComposedTrue",
+      "file": "force-app/main/default/lwc/odTemplateStudio/__tests__/odTemplateStudio.test.js",
+      "reason": "False positive: a Jest test file under __tests__, which .forceignore keeps out of the package. The event is a KeyboardEvent the test sends from inside a child component, which a real key press also sends bubbling and composed.",
+      "see": "docs/security-review.md#security-tagged-and-high-findings"
     }
   ]
 }

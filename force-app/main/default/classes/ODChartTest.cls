@@ -349,39 +349,113 @@ private class ODChartTest {
   }
 
   @IsTest
-  static void nativeAndHostedRenderersShowTables() {
+  static void nativeRendererShowsTables() {
     System.runAs(ODTestFactory.adminUser()) {
-      String chart = render(BAR, data(2), null).html;
-      String html = '<html><body>' + chart + chart + '</body></html>';
-      List<String> warnings = new List<String>();
-      String out = ODNativeRenderer.prepareHtml(html, warnings, false);
+      String out = ODNativeRenderer.prepareHtml(twoCharts(), warnings(), false);
       Assert.isFalse(out.contains('<svg'), out);
       Assert.isFalse(out.contains('display:none'), out);
       Assert.areEqual(2, count(out, '<table class="od-chart-table">'));
-      Assert.areEqual(1, warnings.size(), String.valueOf(warnings));
-      Assert.isTrue(warnings[0].contains('shows them as tables'));
+      Assert.areEqual(1, collected.size(), String.valueOf(collected));
+      Assert.isTrue(collected[0].contains('shows them as tables'));
       Assert.areEqual('<p>x</p>', ODChart.asTables('<p>x</p>'));
+    }
+  }
 
-      ODSettings.testOverride = ODTestFactory.hostedSettings();
-      ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
-      Test.setMock(HttpCalloutMock.class, mock);
-      ODMergeService.MergeResult m = new ODMergeService.MergeResult();
-      m.html = html;
-      m.fileName = 'Doc.pdf';
+  @IsTest
+  static void hostedRendererSendsSvgToAServiceThatDrawsCharts() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODTestFactory.HostedMock mock = hostedMock();
+      mock.features = new List<String>{ 'charts', 'later' };
+      ODMergeService.MergeResult first = hostedMerge();
+      ODMergeService.MergeResult second = hostedMerge();
+      Test.startTest();
+      new ODHostedRenderer().render(first);
+      new ODHostedRenderer().render(second);
+      Test.stopTest();
+      String sent = sentHtml(mock);
+      Assert.areEqual(2, count(sent, ODChart.SVG_START), sent);
+      Assert.areEqual(
+        2,
+        count(sent, '<table class="od-chart-table" style="display:none">')
+      );
+      Assert.isTrue(first.warnings.isEmpty(), String.valueOf(first.warnings));
+      Assert.isTrue(second.warnings.isEmpty(), String.valueOf(second.warnings));
+      Assert.areEqual(1, mock.healthCalls, 'health is read once a transaction');
+    }
+  }
+
+  @IsTest
+  static void hostedRendererSendsTablesToAnOlderService() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODTestFactory.HostedMock mock = hostedMock();
+      ODMergeService.MergeResult m = hostedMerge();
       Test.startTest();
       new ODHostedRenderer().render(m);
       Test.stopTest();
-      String sent = (String) ((Map<String, Object>) JSON.deserializeUntyped(
-          mock.lastRequest.getBody()
-        ))
-        .get('html');
+      String sent = sentHtml(mock);
       Assert.isFalse(sent.contains('<svg'), sent);
       Assert.areEqual(2, count(sent, '<table class="od-chart-table">'));
-      Assert.isTrue(
-        String.join(m.warnings, ' ').contains('hosted renderer shows them'),
-        String.valueOf(m.warnings)
+      Assert.areEqual(
+        new List<String>{ ODHostedRenderer.CHARTS_AS_TABLES_WARNING },
+        m.warnings
+      );
+      Assert.areEqual(1, mock.healthCalls);
+    }
+  }
+
+  @IsTest
+  static void hostedRendererSendsTablesWhenHealthFails() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODTestFactory.HostedMock mock = hostedMock();
+      mock.features = new List<String>{ 'charts' };
+      mock.healthStatus = 503;
+      ODMergeService.MergeResult m = hostedMerge();
+      ODMergeService.MergeResult plain = hostedMerge();
+      plain.html = '<p>No chart</p>';
+      Test.startTest();
+      new ODHostedRenderer().render(plain);
+      Assert.areEqual(0, mock.healthCalls, 'no chart, no health call');
+      new ODHostedRenderer().render(m);
+      Test.stopTest();
+      Assert.isFalse(sentHtml(mock).contains('<svg'));
+      Assert.areEqual(
+        new List<String>{ ODHostedRenderer.CHARTS_AS_TABLES_WARNING },
+        m.warnings
       );
     }
+  }
+
+  private static List<String> collected;
+
+  private static List<String> warnings() {
+    collected = new List<String>();
+    return collected;
+  }
+
+  private static String twoCharts() {
+    String chart = render(BAR, data(2), null).html;
+    return '<html><body>' + chart + chart + '</body></html>';
+  }
+
+  private static ODTestFactory.HostedMock hostedMock() {
+    ODSettings.testOverride = ODTestFactory.hostedSettings();
+    ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
+    Test.setMock(HttpCalloutMock.class, mock);
+    return mock;
+  }
+
+  private static ODMergeService.MergeResult hostedMerge() {
+    ODMergeService.MergeResult m = new ODMergeService.MergeResult();
+    m.html = twoCharts();
+    m.fileName = 'Doc.pdf';
+    return m;
+  }
+
+  private static String sentHtml(ODTestFactory.HostedMock mock) {
+    return (String) ((Map<String, Object>) JSON.deserializeUntyped(
+        mock.lastRequest.getBody()
+      ))
+      .get('html');
   }
 
   @IsTest
