@@ -146,6 +146,7 @@ Examples below use an Opportunity.
 - Inside a loop: `{{@index}}` (starting at 0), `{{@number}}` (starting at 1), `{{@first}}` and `{{@last}}` (true or false, for use in conditions).
 - `{{../Name}}` is the parent's value: inside a loop over line items, `{{../Name}}` is the Opportunity name. Two levels up is `{{../../Name}}`.
 - A loop can sit inside another loop, up to ten levels deep, for example Contacts, then each Contact's Cases, then each Case's comments.
+- A loop can go through lookups first: on an Opportunity, `{{#each Account.Contacts}}` lists the Account's contacts. Inside it, `{{../Name}}` is still the Opportunity.
 - Each list shows at most 5,000 rows. The document gets a warning if rows were cut off.
 
 ### Conditions
