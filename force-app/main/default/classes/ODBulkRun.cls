@@ -9,6 +9,9 @@
  * ODGenerationJob (which chains the rest of its slice as Queued rows). Saving Files dominates bulk
  * time and only separate transactions overlap it. Otherwise it starts one ODBatchGenerate job,
  * which saves each scope's rows itself.
+ *
+ * Every bulk entry point starts its run here: the Generate Documents list button
+ * (ODGenerateController.startBatch) and the Flow action (ODBatchGenerateAction).
  */
 public with sharing class ODBulkRun {
   /** Fewest records a parallel slice holds. */
@@ -35,7 +38,27 @@ public with sharing class ODBulkRun {
     List<Id> recordIds,
     ODBatchGenerate.Options o
   ) {
+    return start(templateId, null, recordIds, null, o);
+  }
+
+  /**
+   * Starts the run for a template given by Id or, when the Id is null, by name. `scope` is the
+   * records per transaction when the run is one ODBatchGenerate job (null: the default); parallel
+   * slices don't use it. Throws ODException for options ODBatchGenerate.withOptions refuses,
+   * before any job starts.
+   */
+  public static Id start(
+    Id templateId,
+    String templateName,
+    List<Id> recordIds,
+    Integer scope,
+    ODBatchGenerate.Options o
+  ) {
     List<Id> ids = recordIds == null ? new List<Id>() : recordIds;
+    ODBatchGenerate batch = (templateId != null
+        ? new ODBatchGenerate(templateId, ids)
+        : new ODBatchGenerate(templateName, ids))
+      .withOptions(o);
     Boolean consolidates = o != null && o.consolidates();
     Integer slices = consolidates
       ? 1
@@ -45,7 +68,7 @@ public with sharing class ODBulkRun {
           Limits.getLimitQueueableJobs() - Limits.getQueueableJobs()
         );
     if (slices <= 1) {
-      return ODBatchGenerate.run(templateId, ids, null, o);
+      return Database.executeBatch(batch, ODBatchGenerate.scopeFor(scope, o));
     }
     Id first;
     for (List<Id> slice : split(ids, slices)) {
@@ -53,6 +76,7 @@ public with sharing class ODBulkRun {
       for (Id rid : slice) {
         ODGenerationService.Request r = new ODGenerationService.Request();
         r.templateId = templateId;
+        r.templateName = templateId == null ? templateName : null;
         r.recordId = rid;
         reqs.add(r);
       }

@@ -1255,8 +1255,9 @@ public with sharing class ODGenerateController {
   }
 
   /**
-   * Starts ODBatchGenerate for the records selected in a list view and returns the AsyncApexJob Id.
-   * Applies the template checks of prepare, plus object access; sharing is checked per record
+   * Starts a bulk run (ODBulkRun) for the records selected in a list view and returns the Id of
+   * its first AsyncApexJob: the ODBatchGenerate job, or the first ODGenerationJob slice when the
+   * Bulk_Parallel_Jobs__c setting is above 1. Applies the template checks of prepare, plus object access; sharing is checked per record
    * during the run (user mode), where a record the user can't read becomes a Failed generation.
    */
   @AuraEnabled
@@ -1300,7 +1301,7 @@ public with sharing class ODGenerateController {
         );
       }
       try {
-        return ODBatchGenerate.run(t.Id, ids, ODBatchGenerate.DEFAULT_SCOPE);
+        return ODBulkRun.start(t.Id, ids);
       } catch (AsyncException e) {
         throw new ODException(
           'Salesforce could not start the background job: ' + e.getMessage()

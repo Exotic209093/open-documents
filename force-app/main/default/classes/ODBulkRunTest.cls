@@ -225,6 +225,75 @@ private class ODBulkRunTest {
   }
 
   @IsTest
+  static void slicesGenerateForATemplateGivenByName() {
+    System.runAs(ODTestFactory.adminUser()) {
+      parallelJobs(2);
+      List<Id> ids = accountIds(50);
+      template();
+      Test.startTest();
+      Id first = ODBulkRun.start(null, 'Bulk run', ids, 100, null);
+      Assert.areEqual(2, Limits.getQueueableJobs());
+      Test.stopTest();
+      Assert.areEqual(
+        'ODGenerationJob',
+        [SELECT ApexClass.Name FROM AsyncApexJob WHERE Id = :first]
+        .ApexClass.Name
+      );
+      Assert.areEqual(
+        50,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Status__c = 'Succeeded'
+        ]
+      );
+    }
+  }
+
+  @IsTest
+  static void oneBatchJobTakesTheTemplateNameAndScope() {
+    Id jobId;
+    System.runAs(ODTestFactory.adminUser()) {
+      parallelJobs(1);
+      List<Id> ids = accountIds(3);
+      template();
+      Test.startTest();
+      jobId = ODBulkRun.start(null, 'Bulk run', ids, 100, null);
+      Test.stopTest();
+      assertBatchStarted(jobId);
+      Assert.areEqual(
+        3,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Status__c = 'Succeeded'
+        ]
+      );
+    }
+  }
+
+  @IsTest
+  static void refusesBadOptionsBeforeAnyJobStarts() {
+    System.runAs(ODTestFactory.adminUser()) {
+      parallelJobs(3);
+      List<Id> ids = accountIds(75);
+      ODBatchGenerate.Options noFiles = new ODBatchGenerate.Options();
+      noFiles.perRecordFiles = false;
+      try {
+        ODBulkRun.start(template().Id, ids, noFiles);
+        Assert.fail('expected an ODException');
+      } catch (ODException e) {
+        Assert.isTrue(
+          e.getMessage().contains('needs a combined PDF'),
+          e.getMessage()
+        );
+      }
+      Assert.areEqual(0, jobs('Queueable'));
+      Assert.areEqual(0, jobs('BatchApex'));
+    }
+  }
+
+  @IsTest
   static void startsOneBatchJobBelowTwoSlices() {
     Id jobId;
     System.runAs(ODTestFactory.adminUser()) {

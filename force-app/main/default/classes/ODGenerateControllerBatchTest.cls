@@ -156,6 +156,45 @@ private class ODGenerateControllerBatchTest {
   }
 
   @IsTest
+  static void startsParallelSlicesWhenTheSettingIsAboveOne() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = new Document_Settings__mdt(
+        Bulk_Parallel_Jobs__c = 3
+      );
+      List<Id> ids = idsOf(ODTestFactory.accounts(75));
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+
+      Test.startTest();
+      Id jobId = ODGenerateController.startBatch(t.Id, ids);
+      Assert.areEqual(3, Limits.getQueueableJobs(), 'one job per slice');
+      Test.stopTest();
+
+      AsyncApexJob first = [
+        SELECT JobType, ApexClass.Name
+        FROM AsyncApexJob
+        WHERE Id = :jobId
+      ];
+      Assert.areEqual('Queueable', first.JobType);
+      Assert.areEqual('ODGenerationJob', first.ApexClass.Name);
+      Assert.areEqual(0, myBatchJobs());
+      ODGenerateController.BatchProgress after = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids
+      );
+      Assert.isTrue(after.finished);
+      Assert.areEqual(75, after.succeeded);
+      Assert.areEqual(0, after.failed);
+      Assert.areEqual(75, after.outputs.size());
+    }
+  }
+
+  @IsTest
   static void anOpenGenerateCardDoesNotHoldUpProgress() {
     System.runAs(ODTestFactory.adminUser()) {
       List<Account> accs = ODTestFactory.accounts(2);
