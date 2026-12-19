@@ -1429,8 +1429,18 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
   | `od_lint`         | `html`, `css?`, `rootObject?`, `templateId?`                                               | `POST /lint` (terse)        |
   | `od_preview`      | `recordId`, one of `html` (with `css?`, `rootObject?`) or `templateId`, `as?`, `maxChars?` | `POST /preview`             |
 
+- With `--allow-write` the server also lists three tools that change data, each with `annotations.readOnlyHint` false (`destructiveHint` true for `od_template_save`, which replaces the draft). Without the flag they are not listed, and calling one is error `-32602` (`<tool> changes data and this server is read-only. Start od mcp with --allow-write to use it.`) before any call to sf or the org.
+
+  | Tool               | Arguments                                                                                               | Calls                                |
+  | ------------------ | ------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+  | `od_template_save` | `template` (name or Id), `html`, `css?`, `rootObject?`, `settings?`, `expectedStamp?`                   | `PUT /templates/{template}`          |
+  | `od_publish`       | `template`, `expectedStamp`                                                                             | `POST /templates/{template}/publish` |
+  | `od_generate`      | `recordId`, one of `template` (name) or `templateId`, `out?`, `locale?`, `language?`, `timeoutSeconds?` | `POST /generate`, as `od generate`   |
+
+  `od_template_save` without `expectedStamp` sends the create-only stamp `1970-01-01T00:00:00.000Z`, as `od push` does for a folder with no `.od-stamp`: a new name creates the template, and an existing one answers 409, reported as `<template> already exists and was not changed. Read it with od_template_get and send its stamp as expectedStamp.` There is no force option. `od_publish` requires `expectedStamp`. `od_generate` runs `od generate --json` and returns its result (`status`, `errorCode`, `message`, `warnings`, `generationId`, `contentVersionId`, `contentDocumentId`, `file`, `bytes`); a generation that failed, was cancelled or is still queued after `timeoutSeconds` (default 50, 0 to return at once) is the same JSON with `isError: true`. `out` is resolved against the folder the server runs in and must be a new file inside it, in an existing folder; this is checked before anything is generated, and the file is opened so that it cannot replace one that appears meanwhile.
+
 - `tools/call` with `{ name, arguments }` returns `{ content: [{ type: "text", text }] }`, where `text` is the REST response as JSON. A bad argument (unknown, missing or of the wrong type; the message names it) or a failed call (the CLI's error message, such as `Salesforce returned 404 for … (TEMPLATE_NOT_FOUND: …)`) is the same shape with `isError: true`, so the model can read the reason and correct itself. JSON-RPC errors are for the protocol only: `-32700` parse error, `-32600` invalid request, `-32601` unknown method, `-32602` unknown tool or params that are not an object.
-- Auth is the CLI's: one sf session, opened on the first tool call and kept in memory. When Salesforce answers 401 the server asks sf for a new session and repeats the call once. Every message is redacted before it is written.
+- Auth is the CLI's: one sf session, opened on the first tool call and kept in memory. When Salesforce answers 401 the server asks sf for a new session and repeats that request once, so a session that expires while `od_generate` waits never starts a second generation. Every message is redacted before it is written.
 
 #### Template folder format
 

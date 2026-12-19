@@ -196,7 +196,7 @@ function httpError(session, response, url, text) {
       [session.accessToken]
     )
   );
-  // The MCP server renews its session on a 401.
+  // Lets a caller tell one failure from another, such as a 409 conflict.
   error.status = response.status;
   return error;
 }
