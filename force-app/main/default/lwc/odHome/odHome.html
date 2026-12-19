@@ -11,6 +11,14 @@
         rel="noopener noreferrer"
         >Documentation on GitHub</a
       >
+      <template lwc:if={dashboardId}>
+        <lightning-button
+          class="od-open-dashboard slds-m-right_x-small"
+          label="Dashboard"
+          icon-name="utility:dashboard"
+          onclick={handleOpenDashboard}
+        ></lightning-button>
+      </template>
       <lightning-button
         class="od-open-studio"
         label="Open Template Studio"

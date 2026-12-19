@@ -269,6 +269,11 @@ public with sharing class ODTemplateCompiler {
     public String attr;
     /** The value's quote: '"', "'" or '' (unquoted, or no value). */
     public String attrQuote;
+    /**
+     * True for a {{{ }}} tag compiled without HTML tracking, which is a NODE_VAR (escaped); lets
+     * ODMergeEngine's XML text mode warn that it was printed as text.
+     */
+    public Boolean tripleStash;
     /** For '#tag' and '#name': the element or attribute name's template text before the tag. */
     public String attrPrefix;
     /** For a text node that ends in a value: the value's text in this node. */
@@ -1165,6 +1170,9 @@ public with sharing class ODTemplateCompiler {
         Node n = new Node();
         // Without HTML tracking a {{{ }}} could sit in an attribute, so it is escaped like {{ }}.
         n.kind = escape || html == null ? NODE_VAR : NODE_RAW;
+        if (!escape && html == null) {
+          n.tripleStash = true;
+        }
         n.offset = offset;
         n.expr = parseExpr(innerText, start);
         if (html != null) {

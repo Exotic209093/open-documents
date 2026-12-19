@@ -186,6 +186,42 @@ private class ODDocxMergeTest {
   }
 
   @IsTest
+  static void htmlOutputIsTextOrLeftOutInXml() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = account('0123', '<b>Bold</b>\nnext');
+      Blob word = docx(
+        document(
+          para('Raw: {{{Description}}}') +
+            para('Lines: {{lines Description}}') +
+            para('QR: [{{qr Name}}] [{{barcode Phone}}] [{{image Website}}]')
+        ),
+        null
+      );
+      ODDocxMerge.Result r = ODDocxMerge.fill(word, 'Account', a.Id);
+      String body = text(parts(r.docx).get(ODDocxPackage.DOCUMENT_PART));
+      Assert.isTrue(body.contains('Raw: <b>Bold</b>\nnext|'), body);
+      Assert.isTrue(body.contains('Lines: <b>Bold</b>\nnext|'), body);
+      Assert.isTrue(body.contains('QR: [] [] []|'), body);
+      Assert.isTrue(
+        r.warnings.contains(
+          '{{{Description}}} was printed as text, because a Word template can\'t hold HTML.'
+        ),
+        String.valueOf(r.warnings)
+      );
+      for (String helper : new List<String>{ 'qr', 'barcode', 'image' }) {
+        Assert.isTrue(
+          r.warnings.contains(
+            'The ' +
+              helper +
+              ' helper prints HTML, which a Word template can\'t hold, so it was left out.'
+          ),
+          String.valueOf(r.warnings)
+        );
+      }
+    }
+  }
+
+  @IsTest
   static void lineFeedsOutsideTextAreKept() {
     String xml = '<w:p a="x\ny">\n<w:r><w:t>one\r\ntwo</w:t><w:tab/>\n</w:r></w:p>';
     Assert.areEqual(
