@@ -198,17 +198,17 @@ function httpError(session, response, url, text) {
   );
 }
 
-// Calls a path on the org (GET, or POST when `body` is given) and returns the parsed JSON body.
+// Calls a path on the org (defaults to GET, or POST when `body` is given) and returns the parsed JSON body.
 // `acceptError(status, body)` may return true to hand back the JSON body of an error status,
 // for endpoints that answer failures with a result (POST /opendocs/v1/generate).
 export async function request(
   session,
   path,
-  { fetchFn = fetch, body, acceptError } = {}
+  { fetchFn = fetch, body, method, acceptError } = {}
 ) {
   const { response, url } = await send(session, path, {
     fetchFn,
-    method: body === undefined ? "GET" : "POST",
+    method: method ?? (body === undefined ? "GET" : "POST"),
     body,
     accept: "application/json"
   });

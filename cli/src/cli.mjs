@@ -1,4 +1,7 @@
 // The od command. main() takes its dependencies so tests can stub sf and fetch.
+import { pull, push, publish } from "./sync.mjs";
+import { authoring } from "./authoring.mjs";
+export { API } from "./authoring.mjs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -30,6 +33,9 @@ Usage: od <command> [options]
 Commands:
   whoami               Show the org ID and username of the target org
   init <dir>           Write a starter template folder (needs --object)
+  pull <name>          Fetch a template into an empty folder (--dir <dir>)
+  push <dir>           Lint and save the draft (--force ignores conflicts)
+  publish <dir>        Publish the saved draft and show field warnings
   generate <template>  Generate a document from a template (by name) for a
                        record, wait for it if it is queued, and download it
   describe <path>      List the fields and relationships of an object or path,
@@ -64,6 +70,8 @@ never printed or saved.
 
 const OPTIONS = {
   "target-org": { type: "string", short: "o" },
+  dir: { type: "string" },
+  force: { type: "boolean" },
   object: { type: "string" },
   q: { type: "string" },
   json: { type: "boolean", default: false },
@@ -106,15 +114,9 @@ async function init(values, deps, secrets, { args: [dir] }) {
   return `Wrote a starter ${values.object} template to ${dir} (template.html, template.css, template.json)\n`;
 }
 
-// Apex REST base path of the package's resources.
-export const API = "/services/apexrest/opendocs/v1";
-
 async function orgRequest(values, deps, secrets, apiPath, body) {
-  const session = await getSession(values["target-org"], {
-    run: deps.runSf,
-    secrets
-  });
-  return request(session, API + apiPath, { fetchFn: deps.fetch, body });
+  const call = await authoring(values, deps, secrets);
+  return call(apiPath, body);
 }
 
 // An object API name, optionally followed by relationship names: Opportunity.Account.
@@ -172,6 +174,24 @@ const COMMANDS = {
     args: 1,
     usage: "od init <dir> --object <name>",
     options: ["object"]
+  },
+  pull: {
+    run: pull,
+    args: 1,
+    usage: "od pull <name> --target-org <alias> [--dir <dir>]",
+    options: ["dir"]
+  },
+  push: {
+    run: push,
+    args: 1,
+    usage: "od push <dir> --target-org <alias> [--force]",
+    options: ["force"]
+  },
+  publish: {
+    run: publish,
+    args: 1,
+    usage: "od publish <dir> --target-org <alias>",
+    options: []
   },
   generate: {
     run: generate,

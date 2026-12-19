@@ -26,6 +26,19 @@ To get an `od` command on your PATH, run `npm link` in `cli/`.
 | `od lint quote -o my-org`                                                   | Checks the folder in the org; prints `file:line:col: severity: message`, exit 1 on errors                   |
 | `od grammar -o my-org`                                                      | Lists the helpers, blocks, loop variables and globals of the tag language                                   |
 
+### Pull, edit, push and publish
+
+```sh
+od pull "Opportunity Quote" --dir quote -o my-org
+# Edit quote/template.html, template.css or template.json.
+od push quote -o my-org
+od publish quote -o my-org
+```
+
+Pull reads the draft or latest version into a new or empty folder (by default, the template name). Keep the local `.od-stamp` with the folder while editing. Push lints first and saves a draft only if there are no errors. An unstamped folder from `od init` can create a new template. To update an existing template, start with pull.
+
+If someone else saved first, the conflict names the editor and time. Pull into a separate folder and reconcile the two copies. Use `od push quote --force -o my-org` only to deliberately replace the remote draft. Publish checks the stamp and publishes the **saved** draft, printing any field warnings. Push local edits first.
+
 ### od generate
 
 ```sh
