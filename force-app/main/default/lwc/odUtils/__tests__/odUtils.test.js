@@ -4,7 +4,8 @@ import {
   MAX_DIFF_CELLS,
   formatRelativeTime,
   formatDateTime,
-  templateStudioPageRef
+  templateStudioPageRef,
+  samplesInstalledToast
 } from "c/odUtils";
 
 const kinds = (rows) =>
@@ -191,5 +192,27 @@ describe("templateStudioPageRef", () => {
     expect(templateStudioPageRef(null, { objectApiName: "Account" })).toEqual(
       TAB
     );
+  });
+});
+
+describe("samplesInstalledToast", () => {
+  it("counts the templates it created", () => {
+    expect(samplesInstalledToast({ created: 5 })).toEqual({
+      title: "Sample templates installed",
+      message: "5 sample templates are ready in Template Studio.",
+      variant: "success"
+    });
+    expect(samplesInstalledToast({ created: 1 }).message).toBe(
+      "1 sample template is ready in Template Studio."
+    );
+  });
+
+  it("says so when every sample already exists", () => {
+    expect(samplesInstalledToast({ created: 0 })).toEqual({
+      title: "Samples already installed",
+      message: "Every sample template already exists.",
+      variant: "success"
+    });
+    expect(samplesInstalledToast(null).title).toBe("Samples already installed");
   });
 });

@@ -2,6 +2,7 @@ import { createElement } from "lwc";
 import OdStudioGallery, { galleryPrefsKey } from "c/odStudioGallery";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
+import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import getImage from "@salesforce/apex/ODFileImageController.getImage";
 
 const fs = require("fs");
@@ -19,6 +20,11 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODTemplateController.createTemplate",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSampleInstaller.installSamples",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -268,6 +274,76 @@ describe("c-od-studio-gallery", () => {
     button.dispatchEvent(new CustomEvent("click"));
     await flush();
     expect(OdStudioNewTemplate.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("installs the samples from the empty state and reloads", async () => {
+    listTemplates.mockResolvedValueOnce([]).mockResolvedValueOnce(ROWS);
+    let resolve;
+    installSamples.mockReturnValue(
+      new Promise((r) => {
+        resolve = r;
+      })
+    );
+    const el = mount();
+    await flush();
+    const toast = jest.fn();
+    el.addEventListener("lightning__showtoast", toast);
+
+    const empty = el.shadowRoot.querySelector(".od-empty");
+    const install = empty.querySelector(".od-install");
+    expect(install.label).toBe("Install sample templates");
+    expect(install.variant).toBe("brand");
+    expect(empty.querySelector(".od-empty-new").variant).not.toBe("brand");
+    install.dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(installSamples).toHaveBeenCalledTimes(1);
+    expect(install.disabled).toBe(true);
+    expect(install.label).toBe("Installing samples");
+    expect(empty.querySelector("[role='status']").textContent).toBe(
+      "Installing sample templates"
+    );
+
+    resolve({ created: 5, createdNames: [], skipped: [] });
+    await flush();
+    await flush();
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.mock.calls[0][0].detail).toEqual({
+      title: "Sample templates installed",
+      message: "5 sample templates are ready in Template Studio.",
+      variant: "success"
+    });
+    expect(listTemplates).toHaveBeenCalledTimes(2);
+    expect(el.shadowRoot.querySelector(".od-empty")).toBeNull();
+    expect(names(el)).toHaveLength(3);
+  });
+
+  it("shows why the samples could not be installed", async () => {
+    listTemplates.mockResolvedValue([]);
+    installSamples.mockRejectedValue({
+      body: { message: "Insufficient access" }
+    });
+    const el = mount();
+    await flush();
+    const toast = jest.fn();
+    el.addEventListener("lightning__showtoast", toast);
+    const install = el.shadowRoot.querySelector(".od-install");
+    install.dispatchEvent(new CustomEvent("click"));
+    await flush();
+    await flush();
+
+    const alert = el.shadowRoot.querySelector(".od-install-error");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("Samples could not be installed");
+    expect(alert.textContent).toContain("Insufficient access");
+    expect(toast).not.toHaveBeenCalled();
+    expect(listTemplates).toHaveBeenCalledTimes(1);
+    expect(install.disabled).toBe(false);
+    expect(install.label).toBe("Install sample templates");
+
+    installSamples.mockResolvedValue({ created: 0 });
+    install.dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(el.shadowRoot.querySelector(".od-install-error")).toBeNull();
   });
 
   it("shows the reason for an error and retries", async () => {

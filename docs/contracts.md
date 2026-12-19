@@ -601,13 +601,14 @@ The module also turns off transitions under `prefers-reduced-motion: reduce`. Th
 
 ### Template Studio gallery
 
-`odStudioGallery` is the Studio's entry view. It calls `listTemplates` and does not load `odDocify`.
+`odStudioGallery` is the Studio's entry view. It calls `listTemplates` (and `ODSampleInstaller.installSamples` from the empty state) and does not load `odDocify`.
 
 - A heading, a search box and **New template** (opens `odStudioNewTemplate`), then a list of `odStudioTemplateCard`s in a grid of columns at least 11rem wide (two columns on a phone). Sheets stand on a common baseline.
 - Search is client-side and matches the name, `objectLabel`, `rootObject` or description, ignoring case. A polite live region reads the count (`3 templates`, `1 of 3 templates match`). No matches shows a line with **Clear search**, which empties the box and focuses it.
 - **Object** (All objects, then only the objects that have templates, by label), **Status** (All, Live, Draft changes, Not published, Inactive) and **Sort by** (Last edited, the default, newest first with undated templates last; Name) combine with the search, and the count reads `n of N templates match` while any of them narrows the list. Live means an active version; Draft changes means an active version and `hasDraft`; Not published means no active version; Inactive means `active` is `false`. **Clear filters** (shown while a filter is set, and on the no-matches line) resets Object and Status and leaves the search and sort.
 - Object, Status and Sort by are remembered per user in `localStorage` (`od.studioGallery.<userId>`, JSON `{ object, status, sort }`), read and written inside `try`/`catch`. Unknown values, or an object that no longer has templates, fall back to the defaults; without storage the gallery works the same and forgets.
-- While loading it shows page-shaped stencils (no spinner). A failed load shows the reason and **Retry**; no templates shows "No templates yet" with **New template**.
+- While loading it shows page-shaped stencils (no spinner). A failed load shows the reason and **Retry**; no templates shows "No templates yet" with **Install sample templates** (primary) and **New template**.
+- **Install sample templates** calls `installSamples`, the same as Home. While it runs the button is disabled and reads "Installing samples"; then the toast from `odUtils.samplesInstalledToast(result)` (the text Home's setup shows) and the list reloads. A failure shows "Samples could not be installed" and the reason inline (`role="alert"`), with no toast.
 - Opening a card, or creating a template in the dialog (the list then reloads), fires `open` with `{ id }` (plus `file` for a template started from a Word file). `@api refresh()` reloads the list; `@api focus()` focuses the search.
 - Thumbnails: for a row with a `thumbnailVersionId`, the gallery loads the image with `ODFileImageController.getImage` once the card comes into view (`IntersectionObserver`), at most three requests at a time, and passes it to the card as a `data:` URI `thumbnail`. A card that leaves the view before its turn is not requested. Results, including failures, are kept for the page, so reopening the gallery or reloading the list requests nothing again. Without `IntersectionObserver` the cards keep their placeholders.
 

@@ -164,6 +164,17 @@
   overflow-wrap: anywhere;
 }
 
+.od-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--slds-g-spacing-2, 0.5rem);
+}
+
+/* A failed install: the reason in the error colour, above the actions. */
+.od-install-error {
+  color: var(--slds-g-color-error-1, var(--lwc-colorTextError));
+}
+
 .od-no-matches {
   display: flex;
   flex-wrap: wrap;

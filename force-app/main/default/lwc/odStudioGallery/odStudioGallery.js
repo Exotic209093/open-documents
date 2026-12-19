@@ -1,9 +1,11 @@
 import { LightningElement, api } from "lwc";
+import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
 import userId from "@salesforce/user/Id";
+import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import getImage from "@salesforce/apex/ODFileImageController.getImage";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
-import { reduceError } from "c/odUtils";
+import { reduceError, samplesInstalledToast } from "c/odUtils";
 
 /** Page-shaped stencils shown while the list loads. */
 const STENCIL_COUNT = 8;
@@ -90,6 +92,7 @@ const thumbnailCache = new Map();
  * `file` for a template started from a Word file) when a card is opened or a
  * new template is created. Thumbnails are loaded with
  * `ODFileImageController.getImage` only for cards in view, a few at a time.
+ * The empty state can install the sample templates.
  */
 export default class OdStudioGallery extends LightningElement {
   templates = [];
@@ -99,6 +102,8 @@ export default class OdStudioGallery extends LightningElement {
   objectFilter = "";
   statusFilter = "";
   sort = DEFAULT_SORT;
+  installing = false;
+  installError;
   /** Thumbnails loaded by this gallery, by version Id (re-renders the cards). */
   thumbnails = {};
 
@@ -325,6 +330,10 @@ export default class OdStudioGallery extends LightningElement {
     return this.ready && this.items.length > 0;
   }
 
+  get installLabel() {
+    return this.installing ? "Installing samples" : "Install sample templates";
+  }
+
   get ariaBusy() {
     return this.loading ? "true" : "false";
   }
@@ -400,6 +409,21 @@ export default class OdStudioGallery extends LightningElement {
 
   handleRetry() {
     this.load();
+  }
+
+  /** Same call and toast as Home, then the gallery shows the new templates. */
+  async handleInstallSamples() {
+    this.installing = true;
+    this.installError = null;
+    try {
+      const result = await installSamples();
+      this.dispatchEvent(new ShowToastEvent(samplesInstalledToast(result)));
+      await this.load();
+    } catch (error) {
+      this.installError = reduceError(error);
+    } finally {
+      this.installing = false;
+    }
   }
 
   handleOpen(event) {
