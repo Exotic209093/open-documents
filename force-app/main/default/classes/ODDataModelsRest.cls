@@ -18,10 +18,15 @@
  *   an error: 409 DRAFT_CONFLICT, 422 INVALID_MODEL_JSON or UNSUPPORTED_MODEL_FORMAT, 400
  *   INVALID_REQUEST.
  * POST /services/apexrest/opendocs/v1/models/{modelId or name}/publish with { expectedStamp?, note? }
- *   → 200 { versionId, version, w, dependants }. 422 MODEL_ERRORS with `e`, 422 NO_DRAFT, 409
- *   DRAFT_CONFLICT.
- * Reading needs read access to models (403 NO_ACCESS); PUT and POST need create and edit access
- * (Open Documents Admin; 403 NO_ACCESS). A model that is missing or not shared is a 404
+ *   → 200 { versionId, version, w, dependants }, each dependant with `fieldWarnings` (the first
+ *   10; null after them). 422 MODEL_ERRORS with `e`, 422 NO_DRAFT, 409 DRAFT_CONFLICT.
+ * POST /services/apexrest/opendocs/v1/models/{modelId or name}/preview with { recordId,
+ *   maxRowsPerList?, definition? } → 200 { data, nodes, steps, limits, w }: the data the draft (or
+ *   latest version, or `definition` when given) loads for the record, in user mode, nothing saved.
+ *   `steps[].soql` only for users who can edit models. 422 MODEL_ERRORS with `e`, 422
+ *   DATA_TOO_LARGE, 404 RECORD_NOT_FOUND, 400 WRONG_OBJECT.
+ * Reading and preview need read access to models (403 NO_ACCESS); PUT and publish need create and
+ * edit access (Open Documents Admin; 403 NO_ACCESS). A model that is missing or not shared is a 404
  * MODEL_NOT_FOUND. Errors are { errorCode, message }.
  */
 @RestResource(urlMapping='/opendocs/v1/models/*')
@@ -34,6 +39,7 @@ global with sharing class ODDataModelsRest {
   public static final String NO_SAVE_ACCESS_MESSAGE = 'Saving data models needs create and edit access to data models and their versions, which the Open Documents Admin permission set grants.';
   private static final String PATH = '/v1/models';
   private static final String PUBLISH_SUFFIX = '/publish';
+  private static final String PREVIEW_SUFFIX = '/preview';
 
   @HttpGet
   global static void getModels() {
@@ -177,10 +183,144 @@ global with sharing class ODDataModelsRest {
   }
 
   @HttpPost
-  global static void publishModel() {
+  global static void postModel() {
     RestRequest req = RestContext.request;
     RestResponse res = RestContext.response;
     res.addHeader('Content-Type', 'application/json');
+    if (rawTail(req).endsWith(PREVIEW_SUFFIX)) {
+      preview(req, res);
+    } else {
+      publish(req, res);
+    }
+  }
+
+  /** POST /{idOrName}/preview: the data the model loads for one record; nothing is saved. */
+  private static void preview(RestRequest req, RestResponse res) {
+    if (!canRead()) {
+      ODRest.respondError(
+        res,
+        403,
+        ODTemplatesRest.ERR_NO_ACCESS,
+        NO_READ_ACCESS_MESSAGE
+      );
+      return;
+    }
+    String key = EncodingUtil.urlDecode(
+        rawTail(req).removeEnd(PREVIEW_SUFFIX),
+        'UTF-8'
+      )
+      .trim();
+    Id recordId;
+    Integer maxRows;
+    String definition;
+    try {
+      if (String.isBlank(key)) {
+        throw new ODRest.FieldException(
+          'Preview with POST /opendocs/v1/models/{idOrName}/preview.'
+        );
+      }
+      Map<String, Object> body = ODRest.parseBody(req);
+      recordId = ODRest.idField(body, 'recordId');
+      if (recordId == null) {
+        throw new ODRest.FieldException('"recordId" is required.');
+      }
+      maxRows = intField(body, 'maxRowsPerList');
+      definition = definitionField(body);
+    } catch (ODRest.FieldException e) {
+      badRequest(res, e.getMessage());
+      return;
+    }
+    Document_Data_Model__c m = find(key);
+    if (m == null) {
+      notFound(res, key);
+      return;
+    }
+    if (definition == null) {
+      definition = ODDataModelController.getModel(m.Id).draft?.definition;
+    }
+    try {
+      ODDataModelPreview.Preview p = ODDataModelController.previewData(
+        definition,
+        recordId,
+        maxRows
+      );
+      List<Object> nodes = new List<Object>();
+      for (ODDataModelPreview.NodeRows n : p.nodes) {
+        nodes.add(
+          new Map<String, Object>{
+            'nodeId' => n.nodeId,
+            'path' => n.path,
+            'rows' => n.rows,
+            'truncated' => n.truncated
+          }
+        );
+      }
+      List<Object> steps = new List<Object>();
+      for (ODDataModelPreview.StepInfo s : p.steps) {
+        Map<String, Object> step = new Map<String, Object>{
+          'step' => s.step,
+          'kind' => s.kind,
+          'node' => s.node
+        };
+        if (s.soql != null) {
+          step.put('soql', s.soql);
+        }
+        steps.add(step);
+      }
+      ODRest.respond(
+        res,
+        200,
+        new Map<String, Object>{
+          'data' => JSON.deserializeUntyped(p.data),
+          'nodes' => nodes,
+          'steps' => steps,
+          'limits' => p.limits,
+          'w' => p.warnings
+        },
+        false
+      );
+    } catch (Exception e) {
+      String message = e.getMessage() == null ? '' : e.getMessage();
+      if (message.startsWith(ODDataModelController.MODEL_ERRORS)) {
+        ODRest.respond(
+          res,
+          422,
+          new Map<String, Object>{
+            'errorCode' => ERR_MODEL_ERRORS,
+            'message' => ODDataModelController.MODEL_ERRORS,
+            'e' => terse(ODDataModel.validate(definition)).get('e')
+          },
+          false
+        );
+      } else if (message.startsWith(ODDataModelPreview.TOO_LARGE)) {
+        ODRest.respondError(
+          res,
+          422,
+          ODGenerationService.ERR_DATA_TOO_LARGE,
+          message
+        );
+      } else if (message == ODDataModelPreview.NO_RECORD) {
+        ODRest.respondError(
+          res,
+          404,
+          ODGenerationService.ERR_RECORD_NOT_FOUND,
+          message
+        );
+      } else if (message.startsWith(ODDataModelPreview.WRONG_OBJECT)) {
+        ODRest.respondError(
+          res,
+          400,
+          ODGenerationService.ERR_WRONG_OBJECT,
+          message
+        );
+      } else {
+        respondFailure(res, message);
+      }
+    }
+  }
+
+  /** POST /{idOrName}/publish: publishes the model's draft. */
+  private static void publish(RestRequest req, RestResponse res) {
     if (!canSave()) {
       ODRest.respondError(
         res,
@@ -355,6 +495,18 @@ global with sharing class ODDataModelsRest {
     return ms.isEmpty() ? null : ms[0];
   }
 
+  /** A whole number field, or null when absent; FieldException for anything else. */
+  private static Integer intField(Map<String, Object> body, String key) {
+    Object v = body.get(key);
+    if (v == null) {
+      return null;
+    }
+    if (v instanceof Integer) {
+      return (Integer) v;
+    }
+    throw new ODRest.FieldException('"' + key + '" must be a whole number.');
+  }
+
   /** "definition" as JSON text: a JSON object is serialised, a string is taken as it is. */
   private static String definitionField(Map<String, Object> body) {
     Object v = body.get('definition');
@@ -409,7 +561,8 @@ global with sharing class ODDataModelsRest {
           'templateName' => d.templateName,
           'templateVersion' => d.templateVersionNumber,
           'status' => d.status,
-          'modelVersion' => d.modelVersionNumber
+          'modelVersion' => d.modelVersionNumber,
+          'fieldWarnings' => d.fieldWarnings
         }
       );
     }
