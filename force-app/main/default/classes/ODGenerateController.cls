@@ -1274,6 +1274,13 @@ public with sharing class ODGenerateController {
   @TestVisible
   private static List<AsyncApexJob> runJobsOverride;
 
+  /**
+   * Seconds after its batch job ended that a run's ZIP or combined PDF is waited for:
+   * ODBatchGenerate.finish builds them after the job is Completed.
+   */
+  @TestVisible
+  private static Integer consolidatedWaitSeconds = 600;
+
   public class BatchProgress {
     /**
      * The run's status across all its jobs: the AsyncApexJob.Status of the first job that has
@@ -1301,6 +1308,32 @@ public with sharing class ODGenerateController {
     /** Succeeded records with their files, in selection order; filled once the run has finished. */
     @AuraEnabled
     public List<BatchOutput> outputs = new List<BatchOutput>();
+    /** The run's ZIP and combined PDF, when it asked for them; filled once the run has finished. */
+    @AuraEnabled
+    public List<BatchConsolidated> consolidated = new List<BatchConsolidated>();
+  }
+
+  /** One consolidated file of a run (ODConsolidatedOutput): its ZIP or its combined PDF. */
+  public class BatchConsolidated {
+    @AuraEnabled
+    public Id generationId;
+    @AuraEnabled
+    public String generationName;
+    /** ZIP or PDF (Output_Format__c). */
+    @AuraEnabled
+    public String format;
+    /** ContentDocument Id of the file; null when it could not be built. */
+    @AuraEnabled
+    public Id contentDocumentId;
+    /** ODGenerationService.downloadUrl of the file; null when it could not be built. */
+    @AuraEnabled
+    public String downloadUrl;
+    /** Records in the file (Record_Count__c). */
+    @AuraEnabled
+    public Integer recordCount;
+    /** Why the file could not be built, or which records were left out of it; null when complete. */
+    @AuraEnabled
+    public String message;
   }
 
   public class BatchOutput {
@@ -1337,8 +1370,24 @@ public with sharing class ODGenerateController {
    * Bulk_Parallel_Jobs__c setting is above 1. Applies the template checks of prepare, plus object access; sharing is checked per record
    * during the run (user mode), where a record the user can't read becomes a Failed generation.
    */
-  @AuraEnabled
   public static Id startBatch(Id templateId, List<Id> recordIds) {
+    return startBatch(templateId, recordIds, false, false);
+  }
+
+  /**
+   * As startBatch(templateId, recordIds), also building one ZIP of every file and/or one combined
+   * PDF of all records when the run ends (ODBatchGenerate.Options), saved to the running user's
+   * own files. Either one keeps the run in one batch job and limits it to
+   * ODBatchGenerate.MAX_CONSOLIDATED_RECORDS records. A combined PDF is refused for a Word
+   * template.
+   */
+  @AuraEnabled
+  public static Id startBatch(
+    Id templateId,
+    List<Id> recordIds,
+    Boolean zip,
+    Boolean combinedPdf
+  ) {
     try {
       List<Id> ids = distinctIds(recordIds);
       if (ids.isEmpty()) {
@@ -1377,8 +1426,26 @@ public with sharing class ODGenerateController {
           'You don\'t have permission to generate documents. Ask your admin for the Open Documents User permission set.'
         );
       }
+      if (
+        combinedPdf == true &&
+        ODMergeService.normaliseTemplateType(t.Template_Type__c) ==
+        ODMergeService.TEMPLATE_TYPE_WORD
+      ) {
+        // As ODBatchGenerateAction: a Word template's documents are Word files.
+        throw new ODException(
+          'Template "' +
+            t.Name +
+            '" is a Word template, so its documents are Word files and can\'t be joined into one combined PDF. Create a ZIP instead, or use an HTML template.'
+        );
+      }
+      ODBatchGenerate.Options options;
+      if (zip == true || combinedPdf == true) {
+        options = new ODBatchGenerate.Options();
+        options.zip = zip == true;
+        options.combinedPdf = combinedPdf == true;
+      }
       try {
-        return ODBulkRun.start(t.Id, ids);
+        return ODBulkRun.start(t.Id, ids, options);
       } catch (AsyncException e) {
         throw new ODException(
           'Salesforce could not start the background job: ' + e.getMessage()
@@ -1395,11 +1462,27 @@ public with sharing class ODGenerateController {
    * parallel run has one job per slice (see runJobs): it is pending while any of them is, and
    * reports the first error among them.
    */
-  @AuraEnabled
   public static BatchProgress getBatchProgress(
     Id jobId,
     Id templateId,
     List<Id> recordIds
+  ) {
+    return getBatchProgress(jobId, templateId, recordIds, false, false);
+  }
+
+  /**
+   * As getBatchProgress(jobId, templateId, recordIds), for a run that startBatch started with a
+   * ZIP and/or a combined PDF: the run is not finished until each of those files has its row.
+   * ODBatchGenerate.finish builds them in a transaction of its own after the batch job is
+   * Completed, so for a short while every document exists and the files don't yet.
+   */
+  @AuraEnabled
+  public static BatchProgress getBatchProgress(
+    Id jobId,
+    Id templateId,
+    List<Id> recordIds,
+    Boolean zip,
+    Boolean combinedPdf
   ) {
     try {
       List<Id> ids = distinctIds(recordIds);
@@ -1475,6 +1558,20 @@ public with sharing class ODGenerateController {
       }
       Boolean jobDone = job == null ? missing.isEmpty() : jobsDone;
       p.finished = jobDone && pending == 0;
+      if (p.finished && job != null && templateId != null) {
+        addConsolidated(p, templateId, since);
+        List<String> formats = new List<String>();
+        if (combinedPdf == true) {
+          formats.add(ODMergeService.FORMAT_PDF);
+        }
+        if (zip == true) {
+          formats.add(ODConsolidatedOutput.FORMAT_ZIP);
+        }
+        if (awaitsConsolidated(p, job, formats)) {
+          p.finished = false;
+          p.consolidated.clear();
+        }
+      }
       if (p.finished) {
         String reason = String.isBlank(p.jobError)
           ? 'No document was generated.'
@@ -1528,7 +1625,14 @@ public with sharing class ODGenerateController {
     Id me = UserInfo.getUserId();
     try {
       List<AsyncApexJob> jobs = [
-        SELECT Id, Status, ExtendedStatus, CreatedDate, JobType, ApexClassId
+        SELECT
+          Id,
+          Status,
+          ExtendedStatus,
+          CreatedDate,
+          CompletedDate,
+          JobType,
+          ApexClassId
         FROM AsyncApexJob
         WHERE Id = :jobId AND CreatedById = :me
         WITH USER_MODE
@@ -1614,6 +1718,101 @@ public with sharing class ODGenerateController {
         : (Id) g.Output_File_Id__c;
       p.outputs.add(o);
     }
+  }
+
+  /**
+   * The ZIP and the combined PDF of a run that startBatch started with them: the first
+   * consolidated row (Record_Count__c set) of each format that the running user created for the
+   * template since the run's job started, linked to the user as startBatch runs are. Read in
+   * user mode. ODBatchGenerate.finish writes them after its job is Completed (awaitsConsolidated).
+   */
+  private static void addConsolidated(
+    BatchProgress p,
+    Id templateId,
+    Datetime since
+  ) {
+    Id me = UserInfo.getUserId();
+    String mine = String.valueOf(me);
+    Set<String> formats = new Set<String>();
+    for (Document_Generation__c g : [
+      SELECT
+        Id,
+        Name,
+        Status__c,
+        Error__c,
+        Output_Format__c,
+        Output_File_Id__c,
+        Record_Count__c
+      FROM Document_Generation__c
+      WHERE
+        Record_Count__c != NULL
+        AND Record_Id__c = :mine
+        AND Template_Version__r.Template__c = :templateId
+        AND CreatedById = :me
+        AND CreatedDate >= :since
+      WITH USER_MODE
+      ORDER BY CreatedDate ASC, Name ASC
+      LIMIT 20
+    ]) {
+      if (!formats.add(g.Output_Format__c)) {
+        continue;
+      }
+      BatchConsolidated c = new BatchConsolidated();
+      c.generationId = g.Id;
+      c.generationName = g.Name;
+      c.format = g.Output_Format__c;
+      c.recordCount = g.Record_Count__c?.intValue();
+      Boolean saved =
+        g.Status__c == ODGenerationService.STATUS_SUCCEEDED &&
+        String.isNotBlank(g.Output_File_Id__c);
+      if (saved) {
+        c.contentDocumentId = (Id) g.Output_File_Id__c;
+        c.downloadUrl = ODGenerationService.downloadUrl(c.contentDocumentId);
+      }
+      c.message = String.isBlank(g.Error__c)
+        ? (saved ? null : 'The file could not be built.')
+        : g.Error__c.left(1000);
+      p.consolidated.add(c);
+    }
+  }
+
+  /**
+   * True while a finished run's requested ZIP or combined PDF (formats) has no row yet and may
+   * still arrive: the job is Completed without an error and ended less than
+   * consolidatedWaitSeconds ago. When a file is missing and no longer expected, it is listed
+   * without a link, with the reason.
+   */
+  private static Boolean awaitsConsolidated(
+    BatchProgress p,
+    AsyncApexJob job,
+    List<String> formats
+  ) {
+    Set<String> missing = new Set<String>(formats);
+    for (BatchConsolidated c : p.consolidated) {
+      missing.remove(c.format);
+    }
+    if (missing.isEmpty()) {
+      return false;
+    }
+    if (
+      p.jobStatus == 'Completed' &&
+      String.isBlank(p.jobError) &&
+      job.CompletedDate != null &&
+      job.CompletedDate.addSeconds(consolidatedWaitSeconds) > System.now()
+    ) {
+      return true;
+    }
+    for (String format : formats) {
+      if (missing.contains(format)) {
+        BatchConsolidated c = new BatchConsolidated();
+        c.format = format;
+        c.message =
+          'The file was not saved: the background job ended before it was built' +
+          (String.isBlank(p.jobError) ? '.' : ' (' + p.jobError + ').');
+        p.consolidated.add(c);
+      }
+    }
+    return false;
   }
 
   /** Fills recordName of failures and outputs from the object's name field, where the user can read it. */
@@ -1725,7 +1924,8 @@ public with sharing class ODGenerateController {
         Active__c,
         Active_Version__c,
         Required_Permission__c,
-        Root_Object__c
+        Root_Object__c,
+        Template_Type__c
       FROM Document_Template__c
       WHERE Id = :templateId
       WITH USER_MODE

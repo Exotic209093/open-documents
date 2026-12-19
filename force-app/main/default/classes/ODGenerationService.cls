@@ -112,8 +112,14 @@ public with sharing class ODGenerationService {
     public String emailSubject;
     /** Optional email body (HTML or plain text). Blank uses the template's Email Body, merged with the record. */
     public String emailBody;
-    /** Internal: the Document_Pack__c this request is a part of (set by generatePack). */
+    /**
+     * Optional: a Document_Pack__c to generate instead of a template (leave templateId and
+     * templateName blank): every template of the pack, one File per part. With a template it marks
+     * the request as a part of that pack (set internally).
+     */
     public Id packId;
+    /** Optional: the pack's name, instead of packId. A pack for the record's object wins. */
+    public String packName;
     /** Optional locale for dates, numbers and currency (de_DE, de-DE or de). Blank = the running user's. */
     public String locale;
     /** Optional language for {{$Language}} (de or de_DE). Blank = the locale's language. */
@@ -152,6 +158,12 @@ public with sharing class ODGenerationService {
     /** True when the file was also emailed (Request.emailTo). */
     @AuraEnabled
     public Boolean emailed = false;
+    /** Packs only: every part's file (ContentDocument Id), in pack order. Null for a template. */
+    @AuraEnabled
+    public List<Id> contentDocumentIds;
+    /** Packs only: one result per part, in pack order. Null for a template. */
+    @AuraEnabled
+    public List<Result> parts;
   }
 
   private class Item {
@@ -205,11 +217,61 @@ public with sharing class ODGenerationService {
     return generateAll(new List<Request>{ req })[0];
   }
 
+  /**
+   * Generates every request in one pass. A pack request (packId or packName, no template) stands for
+   * all of its pack's templates: the parts run with the other requests and come back as one Result
+   * whose `parts` and `contentDocumentIds` list each part.
+   */
   public static List<Result> generateAll(List<Request> reqs) {
-    List<Item> items = new List<Item>();
     if (reqs == null) {
       return new List<Result>();
     }
+    if (!ODTemplateAccess.canGenerate()) {
+      return runAll(reqs);
+    }
+    Map<Integer, Document_Pack__c> packs = new Map<Integer, Document_Pack__c>();
+    Map<Integer, Result> packErrors = new Map<Integer, Result>();
+    resolvePacks(reqs, packs, packErrors);
+    if (packs.isEmpty() && packErrors.isEmpty()) {
+      return runAll(reqs);
+    }
+    // Run the templates and every pack's parts together, then fold the parts back.
+    List<Request> flat = new List<Request>();
+    List<Integer> starts = new List<Integer>();
+    List<Integer> counts = new List<Integer>();
+    for (Integer i = 0; i < reqs.size(); i++) {
+      starts.add(flat.size());
+      if (packs.containsKey(i)) {
+        List<Request> partReqs = partRequests(packs.get(i), reqs[i]);
+        flat.addAll(partReqs);
+        counts.add(partReqs.size());
+      } else if (packErrors.containsKey(i)) {
+        counts.add(0);
+      } else {
+        flat.add(reqs[i]);
+        counts.add(1);
+      }
+    }
+    List<Result> ran = flat.isEmpty() ? new List<Result>() : runAll(flat);
+    List<Result> out = new List<Result>();
+    for (Integer i = 0; i < reqs.size(); i++) {
+      if (packErrors.containsKey(i)) {
+        out.add(packErrors.get(i));
+      } else if (packs.containsKey(i)) {
+        List<Result> partResults = new List<Result>();
+        for (Integer k = 0; k < counts[i]; k++) {
+          partResults.add(ran[starts[i] + k]);
+        }
+        out.add(packResult(packs.get(i), partResults));
+      } else {
+        out.add(ran[starts[i]]);
+      }
+    }
+    return out;
+  }
+
+  private static List<Result> runAll(List<Request> reqs) {
+    List<Item> items = new List<Item>();
     if (!ODTemplateAccess.canGenerate()) {
       // Without the permission set nothing can be read or logged: refuse every request readably.
       List<Result> refused = new List<Result>();
@@ -246,24 +308,237 @@ public with sharing class ODGenerationService {
   }
 
   /**
-   * Generates every template of a document pack for one record with the native renderer and
-   * saves one File per part, in item order. All parts merge from one query set.
+   * Generates every template of a document pack for one record and saves one File per part, in
+   * item order, with the usual renderer choice (hosted when configured, else native). All parts
+   * merge from one query set. Throws ODException when the pack can't be used (loadPack).
    */
   public static List<Result> generatePack(Id packId, Id recordId) {
     Document_Pack__c pack = loadPack(packId, recordId);
-    List<Request> reqs = new List<Request>();
+    Request base = new Request();
+    base.recordId = recordId;
+    return runAll(partRequests(pack, base));
+  }
+
+  /** A pack request: a pack Id or name and no template. */
+  private static Boolean isPackRequest(Request r) {
+    return r != null &&
+      r.templateId == null &&
+      String.isBlank(r.templateName) &&
+      (r.packId != null || String.isNotBlank(r.packName));
+  }
+
+  /** One part request per template of the pack, in item order, with the pack request's options. */
+  private static List<Request> partRequests(
+    Document_Pack__c pack,
+    Request base
+  ) {
+    List<Request> out = new List<Request>();
     for (Document_Pack_Item__c item : pack.Items__r) {
       if (item.Template__c == null) {
         continue;
       }
       Request r = new Request();
       r.templateId = item.Template__c;
-      r.recordId = recordId;
-      r.renderer = RENDERER_NATIVE;
+      r.recordId = base.recordId;
       r.packId = pack.Id;
-      reqs.add(r);
+      r.renderer = base.renderer;
+      r.attachToRecord = base.attachToRecord;
+      r.locale = base.locale;
+      r.language = base.language;
+      r.watermark = base.watermark;
+      r.format = base.format;
+      out.add(r);
     }
-    return generateAll(reqs);
+    return out;
+  }
+
+  /**
+   * Finds the pack of every pack request (two user-mode queries at most: by Id and by name) and
+   * checks it as loadPack does. A usable pack goes in `packs`, a failure in `errors`, by index.
+   */
+  private static void resolvePacks(
+    List<Request> reqs,
+    Map<Integer, Document_Pack__c> packs,
+    Map<Integer, Result> errors
+  ) {
+    Set<Id> ids = new Set<Id>();
+    Set<String> names = new Set<String>();
+    for (Request r : reqs) {
+      if (isPackRequest(r)) {
+        if (r.packId != null) {
+          ids.add(r.packId);
+        } else {
+          names.add(r.packName.trim());
+        }
+      }
+    }
+    if (ids.isEmpty() && names.isEmpty()) {
+      return;
+    }
+    Map<Id, Document_Pack__c> byId = new Map<Id, Document_Pack__c>();
+    Map<String, List<Document_Pack__c>> byName = new Map<String, List<Document_Pack__c>>();
+    for (Document_Pack__c p : [
+      SELECT
+        Id,
+        Name,
+        Active__c,
+        Root_Object__c,
+        File_Name_Pattern__c,
+        (
+          SELECT Id, Order__c, Template__c, Template__r.Name
+          FROM Items__r
+          ORDER BY Order__c ASC NULLS LAST, Name ASC
+        )
+      FROM Document_Pack__c
+      WHERE Id IN :ids OR Name IN :names
+      WITH USER_MODE
+      ORDER BY Active__c DESC, CreatedDate DESC
+    ]) {
+      byId.put(p.Id, p);
+      String key = p.Name.toLowerCase();
+      if (!byName.containsKey(key)) {
+        byName.put(key, new List<Document_Pack__c>());
+      }
+      byName.get(key).add(p);
+    }
+    for (Integer i = 0; i < reqs.size(); i++) {
+      Request r = reqs[i];
+      if (!isPackRequest(r)) {
+        continue;
+      }
+      String recordType = r.recordId == null
+        ? null
+        : String.valueOf(r.recordId.getSObjectType());
+      Document_Pack__c pack;
+      if (r.packId != null) {
+        pack = byId.get(r.packId);
+      } else {
+        List<Document_Pack__c> named = byName.get(
+          r.packName.trim().toLowerCase()
+        );
+        if (named != null) {
+          pack = named[0];
+          // Active packs come first; among them, one for the record's object wins.
+          for (Document_Pack__c p : named) {
+            if (
+              p.Active__c == true &&
+              recordType != null &&
+              recordType.equalsIgnoreCase(p.Root_Object__c)
+            ) {
+              pack = p;
+              break;
+            }
+          }
+        }
+      }
+      String code;
+      String message;
+      if (r.recordId == null) {
+        code = ERR_INVALID_REQUEST;
+        message = 'Provide the Id of the record to generate the pack for.';
+      } else if (pack == null) {
+        code = ERR_TEMPLATE_NOT_FOUND;
+        message = r.packId != null
+          ? 'Pack not found, or you don\'t have access to it.'
+          : 'No pack named "' + r.packName.trim() + '" that you can use.';
+      } else if (pack.Active__c != true) {
+        code = ERR_TEMPLATE_INACTIVE;
+        message = 'Pack "' + pack.Name + '" is not active.';
+      } else if (!recordType.equalsIgnoreCase(pack.Root_Object__c)) {
+        code = ERR_WRONG_OBJECT;
+        message =
+          'Pack "' +
+          pack.Name +
+          '" is for ' +
+          pack.Root_Object__c +
+          ' records, not ' +
+          recordType +
+          '.';
+      } else if (partRequests(pack, r).isEmpty()) {
+        code = ERR_NO_PUBLISHED_VERSION;
+        message = 'Pack "' + pack.Name + '" has no templates.';
+      } else if (wantsEmail(r)) {
+        code = ERR_INVALID_REQUEST;
+        message = 'A pack makes one file per part, so it can\'t be emailed in the same step. Email the files with Email Document.';
+      }
+      if (code == null) {
+        packs.put(i, pack);
+      } else {
+        Result res = new Result();
+        res.success = false;
+        res.status = STATUS_FAILED;
+        res.errorCode = code;
+        res.message = message;
+        errors.put(i, res);
+      }
+    }
+  }
+
+  /**
+   * One Result for a pack from its parts: Failed when any part failed (errorCode and message of
+   * the first failure), else Queued when any part was queued, else Succeeded. The first part's
+   * Ids fill the single-file fields; `contentDocumentIds` and `parts` list every part.
+   */
+  @TestVisible
+  private static Result packResult(Document_Pack__c pack, List<Result> parts) {
+    Result r = new Result();
+    r.parts = parts;
+    r.contentDocumentIds = new List<Id>();
+    Result failed;
+    Integer queued = 0;
+    Integer saved = 0;
+    Integer duration = 0;
+    for (Result p : parts) {
+      if (p.contentDocumentId != null) {
+        r.contentDocumentIds.add(p.contentDocumentId);
+        saved++;
+      }
+      if (p.success != true && failed == null) {
+        failed = p;
+      }
+      if (p.status == STATUS_QUEUED) {
+        queued++;
+      }
+      duration += p.durationMs == null ? 0 : p.durationMs;
+      r.warnings.addAll(p.warnings);
+    }
+    Result first = parts[0];
+    r.generationId = first.generationId;
+    r.contentDocumentId = first.contentDocumentId;
+    r.contentVersionId = first.contentVersionId;
+    r.downloadUrl = first.downloadUrl;
+    r.durationMs = duration;
+    String head = 'Pack "' + pack.Name + '": ';
+    if (failed != null) {
+      r.success = false;
+      r.status = STATUS_FAILED;
+      r.errorCode = failed.errorCode;
+      r.message =
+        head +
+        saved +
+        ' of ' +
+        parts.size() +
+        ' files saved. ' +
+        failed.message;
+    } else if (queued > 0) {
+      r.success = true;
+      r.status = STATUS_QUEUED;
+      r.message =
+        head +
+        saved +
+        ' of ' +
+        parts.size() +
+        ' files saved; the rest are queued and finish in the background.';
+    } else {
+      r.success = true;
+      r.status = STATUS_SUCCEEDED;
+      List<String> made = new List<String>();
+      for (Result p : parts) {
+        made.add(p.message);
+      }
+      r.message = head + parts.size() + ' files. ' + String.join(made, ' ');
+    }
+    return r;
   }
 
   /**
