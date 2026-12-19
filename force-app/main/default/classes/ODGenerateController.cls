@@ -133,7 +133,7 @@ public with sharing class ODGenerateController {
     /** Failed generations in the window. */
     @AuraEnabled
     public Integer failedCount = 0;
-    /** The 10 latest generations (any date, Cancelled left out), with recordId and recordName. */
+    /** The 10 latest generations (any date, Cancelled and Prepared left out), with recordId and recordName. */
     @AuraEnabled
     public List<GenerationRow> recent = new List<GenerationRow>();
   }
@@ -596,6 +596,12 @@ public with sharing class ODGenerateController {
     }
   }
 
+  /** Statuses left out of getMetrics `recent`: Cancelled, and Prepared (merged, no file saved yet). */
+  private static final List<String> RECENT_HIDDEN = new List<String>{
+    ODGenerationService.STATUS_CANCELLED,
+    ODGenerationService.STATUS_PREPARED
+  };
+
   /** The 10 latest generations the user can see, with record names resolved per object. */
   private static List<GenerationRow> recentGenerations() {
     List<GenerationRow> rows = new List<GenerationRow>();
@@ -618,7 +624,7 @@ public with sharing class ODGenerateController {
         Error__c,
         Record_Id__c
       FROM Document_Generation__c
-      WHERE Status__c != :ODGenerationService.STATUS_CANCELLED
+      WHERE Status__c NOT IN :RECENT_HIDDEN
       WITH USER_MODE
       ORDER BY CreatedDate DESC, Id DESC
       LIMIT 10

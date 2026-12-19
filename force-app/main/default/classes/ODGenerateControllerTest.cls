@@ -491,6 +491,14 @@ private class ODGenerateControllerTest {
         Test.setCreatedDate(gs[i].Id, now.addMinutes(-i));
       }
       Test.setCreatedDate(gs[gs.size() - 1].Id, now.addDays(-40));
+      // Merged but never saved (the page closed before Generate): left out of recent too.
+      Document_Generation__c prepared = new Document_Generation__c(
+        Renderer__c = 'Native',
+        Status__c = ODGenerationService.STATUS_PREPARED,
+        Record_Id__c = a.Id
+      );
+      insert prepared;
+      Test.setCreatedDate(prepared.Id, now.addMinutes(1));
 
       ODGenerateController.Metrics m = ODGenerateController.getMetrics();
       Assert.areEqual(13, m.total);
