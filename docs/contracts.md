@@ -242,7 +242,7 @@ The file name pattern lives on `Document_Template__c` and can be edited after pu
   A request queued for its data has `Request.startSmall`, kept in `Request_Json__c`. Its group then starts with one record and doubles the chunk after each that fits, so every background transaction generates, or fails as too large, at least one record and the queue always shrinks. A pack (one record) behaves as one record. Each chunk runs the plan's queries once. An HTML chunk's data is released after it is merged; a Word group keeps its data until its files are filled.
 
 - **Batch scope.** `ODBatchGenerate.scopeFor(Id templateId)` is the estimate of the template's published plan for 20 records in an asynchronous transaction, `recordsPerTransaction` clamped to 1 to `DEFAULT_SCOPE` (10); `DEFAULT_SCOPE` when it can't be estimated. `run(templateId, recordIds, null)` and `run(templateId, recordIds, null, options)` use it (except for a combined PDF only, see [Consolidated bulk output](#consolidated-bulk-output)). An explicit scope is honoured as before.
-- **Generate card.** When `prepare` is stopped by the guard, it returns `{ generationId: null, background: true, message }` and inserts no generation. The card shows the message in place of the preview (no engine is loaded for it), and Generate reads **Generate in background** and calls `ODGenerateController.generateInBackground(templateId, recordId, watermark)` (`watermark` is the card's Draft watermark text, blank for none, kept by a queued document), which runs `ODGenerationService` with the default renderer: the document is `Queued` (or saved at once when it fits after all).
+- **Generate card.** When `prepare` is stopped by the guard, it returns `{ generationId: null, background: true, message }` and inserts no generation. The card shows the message in place of the preview (no engine is loaded for it), and Generate reads **Generate in background** and calls `ODGenerateController.generateInBackground(templateId, recordId, watermark, format)` (`watermark` is the card's Draft watermark text, blank for none, and `format` is the format chosen on the card, `PDF` or `DOCX`, blank for the template's output format; a queued document keeps both), which runs `ODGenerationService` with the default renderer: the document is `Queued` (or saved at once when it fits after all).
 
 ### Data models
 
@@ -504,9 +504,11 @@ On results of `mergeVersion`, `mergeDraft`, `mergeMany` and `mergeShared`, `html
 // server-side render with the native renderer, saves the file, returns the same CompleteResult.
 // watermark: the card's Draft watermark text (blank: none), passed on as Request.watermark (see Watermark)
 
-@AuraEnabled public static CompleteResult generateInBackground(Id templateId, Id recordId, String watermark);
+@AuraEnabled public static CompleteResult generateInBackground(Id templateId, Id recordId, String watermark, String format);
 // A record too large for a click (prepare returned background): ODGenerationService with the default renderer.
-// Returns CompleteResult with status Queued and message (no file yet), or Succeeded with the file when it fits.
+// format: the format chosen on the card (PDF or DOCX; blank: the template's output format), passed on as Request.format.
+// Returns CompleteResult with status Queued and message (no file yet), or Succeeded with the file and its
+// fileName when it fits (the name shows the format saved: the native renderer saves a PDF for an HTML template).
 
 @AuraEnabled public static CompleteResult generateWord(Id templateId, Id recordId);
 // Word templates: ODGenerationService with Request.format DOCX (filled in Apex, no renderer), saves the Word
@@ -766,7 +768,7 @@ Shapes (all `@AuraEnabled` fields):
 - `RecordOption`: `id, name`
 - `TemplateOption`: `id, name, description, preferredRenderer, pageSize, orientation, outputFormat` (`PDF` or `DOCX`; the Generate card's default format), `templateType` (`HTML` or `Word`; see [Word templates](#word-templates))
 - `PrepareResult`: `generationId`, `merge` (`MergeResult`); or, for a record too large for a click, `generationId` null, `background` true and `message` (see [Data budget](#data-budget))
-- `CompleteResult`: `generationId, contentVersionId, contentDocumentId, durationMs`, `fileName` (set by `generateWord` only; null from the other methods), `status` and `message` (set by `generateInBackground` only: `Queued` or `Succeeded`, and the service's message)
+- `CompleteResult`: `generationId, contentVersionId, contentDocumentId, durationMs`, `fileName` (set by `generateWord`, and by `generateInBackground` when the file is saved at once; null from the other methods), `status` and `message` (set by `generateInBackground` only: `Queued` or `Succeeded`, and the service's message)
 - `GenerationRow`: `id, name, templateName, renderer, status, durationMs, createdDate, createdByName, contentDocumentId, fileTitle, error`, plus `recordId, recordName` (filled in `Metrics.recent` only). `getHistory` fills `fileTitle` with the file's name (`ContentDocument.Title` plus `.` and `FileExtension`, unless the title already ends with it) from one user-mode query; it is null when there is no file or the user can't see it. `odGenerationHistory` uses it as the file link text, falling back to "Open file", and marks rows with `emailedTo` as "Emailed" with the `emailedAt` date (the addresses are not shown).
 - `Metrics`: `orgName` (`UserInfo.getOrganizationName()`, for the odHome heading), `days` (30), `total`, `counts` (list of `CountRow`), `averageMs`, `p50Ms`, `p95Ms`, `sampled` (percentiles from the latest 10,000 rows only), `slowest` (top 5 `GenerationRow` by `durationMs`), `failedCount` (Failed generations in the window), `recent` (the 10 latest `GenerationRow` the user can see, at any date, Cancelled and Prepared left out, newest first; `recordId` is blank when `Record_Id__c` isn't an Id, and `recordName` comes from the record's name field, one user-mode query per object, blank when the user can't read the object, the field or the record), `dashboardId` (the [generations dashboard](#reports-and-dashboard), null when the user cannot see it)
 - `CountRow`: `renderer`, `status` (picklist API values), `count`; one row per renderer and status pair
