@@ -156,6 +156,85 @@ private class ODGenerateControllerBatchTest {
   }
 
   @IsTest
+  static void startsParallelSlicesWhenTheSettingIsAboveOne() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = new Document_Settings__mdt(
+        Bulk_Parallel_Jobs__c = 3
+      );
+      List<Id> ids = idsOf(ODTestFactory.accounts(75));
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+
+      Test.startTest();
+      Id jobId = ODGenerateController.startBatch(t.Id, ids);
+      Assert.areEqual(3, Limits.getQueueableJobs(), 'one job per slice');
+      Test.stopTest();
+
+      AsyncApexJob first = [
+        SELECT JobType, ApexClass.Name
+        FROM AsyncApexJob
+        WHERE Id = :jobId
+      ];
+      Assert.areEqual('Queueable', first.JobType);
+      Assert.areEqual('ODGenerationJob', first.ApexClass.Name);
+      Assert.areEqual(0, myBatchJobs());
+      ODGenerateController.BatchProgress after = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids
+      );
+      Assert.isTrue(after.finished);
+      Assert.areEqual(75, after.succeeded);
+      Assert.areEqual(0, after.failed);
+      Assert.areEqual(75, after.outputs.size());
+    }
+  }
+
+  private static ODGenerationJob sliceJob(Id templateId, Id recordId) {
+    ODGenerationService.Request r = new ODGenerationService.Request();
+    r.templateId = templateId;
+    r.recordId = recordId;
+    return new ODGenerationJob(new List<ODGenerationService.Request>{ r });
+  }
+
+  @IsTest
+  static void aRunIsNotFinishedWhileAnotherSliceHasYetToEnd() {
+    Id second;
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Id> ids = idsOf(ODTestFactory.accounts(2));
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+
+      Test.startTest();
+      Id first = System.enqueueJob(sliceJob(t.Id, ids[0]));
+      Test.stopTest();
+      // The second slice's job is still waiting: enqueued after stopTest, it does not run here.
+      second = System.enqueueJob(sliceJob(t.Id, ids[1]));
+
+      ODGenerateController.BatchProgress p = ODGenerateController.getBatchProgress(
+        first,
+        t.Id,
+        ids
+      );
+      Assert.areEqual('Completed', p.jobStatus, 'the first slice ended');
+      Assert.isFalse(p.finished, 'the second slice has not ended');
+      Assert.areEqual(1, p.succeeded);
+      Assert.areEqual(0, p.failed);
+      Assert.areEqual(1, p.queued);
+      Assert.areEqual(0, p.failures.size());
+    }
+    System.abortJob(second);
+  }
+
+  @IsTest
   static void anOpenGenerateCardDoesNotHoldUpProgress() {
     System.runAs(ODTestFactory.adminUser()) {
       List<Account> accs = ODTestFactory.accounts(2);

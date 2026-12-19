@@ -27,7 +27,13 @@ import {
   problemList
 } from "c/odStudioProblems";
 import {
+  PANEL_PRESETS,
+  clampPanelWidth,
+  defaultPanelWidth,
   fitWorkspace,
+  loadPanelLayout,
+  panelBounds,
+  savePanelLayout,
   viewFromUrl,
   viewUrlState,
   watchWorkspace
@@ -35,6 +41,11 @@ import {
 import { panelOf } from "c/odStudioRightPanel";
 import { loadRailState, saveRailState } from "c/odStudioRail";
 import { VersionPanel } from "c/odStudioVersionPanel";
+import {
+  StudioHistory,
+  firstDifference,
+  lineColumnAt
+} from "c/odStudioHistory";
 import { formatMs, now, reduceError, templateStudioPageRef } from "c/odUtils";
 
 const EDITOR_TABS = new Set(["visual", "code"]);
@@ -56,8 +67,16 @@ export default class OdTemplateStudio extends NavigationMixin(
   mode = "visual";
   /** Right panel tab: "preview", "details" or "history" (#142). */
   panel = "preview";
-  /** The right panel; a hidden or inactive preview is not rendered, so it calls no Apex. */
-  panelOpen = true;
+  /**
+   * The right panel (#200): hidden, split (with a width the separator sets, or null for the
+   * default) or focused (the panel alone). Open and width are remembered in this browser. A
+   * hidden or inactive preview is not rendered, so it calls no Apex.
+   */
+  _layout = loadPanelLayout();
+  panelOpen = this._layout.open;
+  panelWidth = this._layout.width;
+  panelFocus = false;
+  viewportWidth = window.innerWidth;
   /** Left rail (#201): open or the icon strip, and its tab, remembered in this browser. */
   rail = loadRailState();
 
@@ -136,6 +155,11 @@ export default class OdTemplateStudio extends NavigationMixin(
   _newFromLink = false;
   /** Set once the gallery has been shown; it then stays mounted (hidden while a template is open). */
   _galleryMounted = false;
+  /** Studio undo and redo over the HTML and CSS (plan row A8). */
+  _history = new StudioHistory();
+  /** The next edit event is an insert: its own undo step, not typing. */
+  _historyStep = false;
+
   /** Stops the workspace fit watcher (watchWorkspace). */
   _unwatchWorkspace = () => {};
   /** Set when a template changed (draft save, publish, settings, new), so the gallery reloads when shown again. */
@@ -184,6 +208,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.bodyHtml = getFieldValue(data, BODY_FIELD) || "";
     this.css = getFieldValue(data, CSS_FIELD) || "";
     this.baseLoaded = true;
+    this._history.reset(this.content);
     this.validateNow();
   }
 
@@ -210,7 +235,10 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   connectedCallback() {
-    this._onResize = () => this.fitWorkspace();
+    this._onResize = () => {
+      this.viewportWidth = window.innerWidth;
+      this.fitWorkspace();
+    };
     window.addEventListener("resize", this._onResize);
   }
 
@@ -464,6 +492,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.versions = [];
     this.bodyHtml = "";
     this.css = "";
+    this._history.reset();
     this.baseVersionId = null;
     this.baseVersionNumber = null;
     this.baseLoaded = false;
@@ -487,6 +516,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     this._versions.close();
     this.bodyHtml = draft.bodyHtml || "";
     this.css = draft.css || "";
+    this._history.reset(this.content);
     this.versions = d.versions || [];
     this.baseLoaded = false;
     this.baseVersionId = null;
@@ -537,6 +567,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       return;
     }
     this.bodyHtml = event.detail.value;
+    this.remember();
     this.markDirty();
     this.scheduleValidate();
   }
@@ -546,8 +577,50 @@ export default class OdTemplateStudio extends NavigationMixin(
       return;
     }
     this.css = event.detail.value;
+    this.remember();
     this.markDirty();
     this.scheduleValidate();
+  }
+
+  get content() {
+    return { bodyHtml: this.bodyHtml, css: this.css };
+  }
+
+  /** Records the editors' content in the undo history: typing, or one step. */
+  remember(step = this._historyStep) {
+    this._history.record(this.content, { step });
+    this._historyStep = false;
+  }
+
+  /** Undo (Ctrl/Cmd+Z) or redo (Ctrl/Cmd+Shift+Z, Ctrl+Y) across both editors. */
+  undoRedo(redo) {
+    const next = redo ? this._history.redo() : this._history.undo();
+    if (!next || this.readOnly) {
+      return;
+    }
+    const view = this.activeTab;
+    const before = view === "css" ? this.css : this.bodyHtml;
+    this.bodyHtml = next.bodyHtml;
+    this.css = next.css;
+    this.baseLoaded = false;
+    this.markDirty();
+    this.scheduleValidate();
+    // Best effort: in the code view the caret goes to the first change.
+    const editor = view === "css" ? this.refs.css : this.refs.code;
+    const text = view === "css" ? this.css : this.bodyHtml;
+    const at = firstDifference(before, text);
+    if (view !== "visual" && editor && at >= 0) {
+      const { line, column } = lineColumnAt(text, at);
+      Promise.resolve().then(() => editor.jumpTo(line, column));
+    }
+  }
+
+  /** True when a key event comes from one of the editors (not the field search or a form). */
+  fromEditor(event) {
+    const t = event.target;
+    return [this.refs.visual, this.refs.code, this.refs.css].some(
+      (el) => el && (el === t || el.contains(t))
+    );
   }
 
   markDirty() {
@@ -649,6 +722,7 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   insertInto(tab, snippet) {
+    this._historyStep = true;
     if (tab === "visual") {
       const visual = this.refs.visual;
       if (visual) {
@@ -705,8 +779,63 @@ export default class OdTemplateStudio extends NavigationMixin(
   /** Shows the right panel on a tab ("preview", "details" or "history"). */
   openPanel(panel) {
     this.panel = panelOf(panel);
-    this.panelOpen = true;
+    this.setPanelOpen(true);
     this.syncViewState();
+  }
+
+  /** Shows or hides the right panel and remembers it; hiding also leaves focus. */
+  setPanelOpen(open) {
+    this.panelOpen = open;
+    if (!open) {
+      this.panelFocus = false;
+    }
+    savePanelLayout({ open, width: this.panelWidth });
+  }
+
+  /** The layout menu: focus or split, or a preset width (narrow, standard, wide). */
+  handlePanelLayout(event) {
+    const value = event.detail.value;
+    if (value === "focus" || value === "split") {
+      this.panelFocus = value === "focus";
+      return;
+    }
+    this.setPanelWidth(PANEL_PRESETS[value] || null, true);
+  }
+
+  handlePanelResize(event) {
+    this.setPanelWidth(event.detail.width, event.detail.done);
+  }
+
+  setPanelWidth(width, remember) {
+    this.panelWidth = width && clampPanelWidth(width, this.panelBounds);
+    if (remember) {
+      savePanelLayout({ open: this.panelOpen, width: this.panelWidth });
+    }
+  }
+
+  get panelBounds() {
+    return panelBounds(this.viewportWidth);
+  }
+
+  /** The panel's width now, for the separator's value. */
+  get panelPx() {
+    return this.panelWidth
+      ? clampPanelWidth(this.panelWidth, this.panelBounds)
+      : defaultPanelWidth(this.viewportWidth);
+  }
+
+  get panelStyle() {
+    return this.panelWidth && !this.panelFocus
+      ? `--od-panel-width: ${this.panelPx}px`
+      : "";
+  }
+
+  get showSplitter() {
+    return this.panelOpen && !this.panelFocus;
+  }
+
+  get bodyClass() {
+    return `od-body${this.panelOpen && this.panelFocus ? " od-body_focus" : ""}`;
   }
 
   handlePanelSelect(event) {
@@ -714,7 +843,7 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   handlePanelHide() {
-    this.panelOpen = false;
+    this.setPanelOpen(false);
     const header = this.refs.header;
     if (header) {
       header.focusPreview();
@@ -734,7 +863,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     if (event.detail.open) {
       this.openPanel("preview");
     } else {
-      this.panelOpen = false;
+      this.setPanelOpen(false);
     }
   }
 
@@ -846,6 +975,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       this.bodyHtml = html;
       this.css = d.css || "";
       this.baseLoaded = false;
+      this.remember(true);
       this._draft.contentReplaced();
       const draftId = await this.saveNow();
       if (this.saveState === "conflict") {
@@ -1100,6 +1230,16 @@ export default class OdTemplateStudio extends NavigationMixin(
     if (!mod || !this.templateId) {
       return;
     }
+    const key = event.key.toLowerCase();
+    if ((key === "z" || key === "y") && !event.altKey) {
+      // In the editors the Studio's history replaces the browser's undo, which cannot
+      // follow inserts, restores and imports. Other fields keep their own undo.
+      if (this.fromEditor(event)) {
+        event.preventDefault();
+        this.undoRedo(key === "y" || event.shiftKey);
+      }
+      return;
+    }
     if (event.key === "s" || event.key === "S") {
       event.preventDefault();
       if (this.readOnly) {
@@ -1109,6 +1249,14 @@ export default class OdTemplateStudio extends NavigationMixin(
     } else if (event.key === "Enter") {
       event.preventDefault();
       this.handleRefreshPreview();
+    } else if (event.key === "\\") {
+      // Ctrl/Cmd+\ shows or hides the right panel (#200).
+      event.preventDefault();
+      if (this.panelOpen) {
+        this.setPanelOpen(false);
+      } else {
+        this.openPanel(this.panel);
+      }
     }
   }
 
@@ -1336,6 +1484,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.bodyHtml = bodyHtml;
     this.css = css;
     this.baseLoaded = false;
+    this.remember(true);
   }
 
   handleVersionView(event) {

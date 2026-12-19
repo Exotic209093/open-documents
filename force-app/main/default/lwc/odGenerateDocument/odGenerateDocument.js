@@ -45,6 +45,8 @@ import {
 export const SLOW_ENGINE_MS = 300;
 /** Give up on the engine and use the basic renderer after this long. */
 export const ENGINE_TIMEOUT_MS = 20000;
+/** Text of the Draft watermark option, drawn diagonally on every page. */
+export const DRAFT_WATERMARK = "DRAFT";
 
 const STEP_DEFS = [
   { key: "merge", label: "Merge" },
@@ -164,6 +166,8 @@ export default class OdGenerateDocument extends NavigationMixin(
   /** PDF or DOCX; defaults to the template's output format. Packs are always PDF. */
   format = "PDF";
   formatOptions = OUTPUT_FORMATS.map(({ label, value }) => ({ label, value }));
+  /** Draft watermark checkbox: marks the preview and the file with DRAFT on every page. */
+  draftWatermark = false;
   /** Per-part render timings while a pack is generated: { index, label, status, ms, pageCount }. */
   parts = [];
   emailOpen = false;
@@ -508,6 +512,24 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.format = normalizeFormat(event.detail.value);
   }
 
+  /** Redraws a preview already on screen so it shows the watermark as the file will. */
+  handleWatermarkChange(event) {
+    this.draftWatermark = !!event.target.checked;
+    if (
+      this.prepared &&
+      !this.prepared.word &&
+      !this.running &&
+      (this.previewState === "ready" || this.previewState === "unavailable")
+    ) {
+      this.renderPreview();
+    }
+  }
+
+  /** The watermark text for renders and the basic renderer; blank when the option is off. */
+  get watermark() {
+    return this.draftWatermark ? DRAFT_WATERMARK : "";
+  }
+
   isPack(id) {
     return this.packs.some((p) => p.id === id);
   }
@@ -738,7 +760,8 @@ export default class OdGenerateDocument extends NavigationMixin(
       marginMm:
         merge.marginMm !== undefined && merge.marginMm !== null
           ? Number(merge.marginMm)
-          : 20
+          : 20,
+      watermark: this.watermark
     };
   }
 
@@ -1122,7 +1145,8 @@ export default class OdGenerateDocument extends NavigationMixin(
     try {
       const res = await generateNative({
         templateId: this.selectedTemplateId,
-        recordId: this._recordId
+        recordId: this._recordId,
+        watermark: this.watermark || null
       });
       this.setStep("render", "done", now() - started);
       // The server renders and saves in one call.
@@ -1258,6 +1282,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.odState = "done";
     this.running = false;
     this.dispatchEvent(new RefreshEvent());
+    this.refreshRecent();
     this.dispatchEvent(
       new CustomEvent("generated", {
         detail: {
@@ -1331,6 +1356,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.emailSent = true;
     this.emailedTo = [...(detail.to || []), ...(detail.cc || [])];
     this.closeEmail();
+    this.refreshRecent();
     this.dispatchEvent(
       new ShowToastEvent({
         title: "Email sent",
@@ -1496,6 +1522,20 @@ export default class OdGenerateDocument extends NavigationMixin(
     return this.running;
   }
 
+  /** Templates and packs rendered from HTML; a Word template is filled on the server without one. */
+  get showWatermarkOption() {
+    return (
+      !!this.selectedTemplateId &&
+      !this.isWordTemplate(this.selectedTemplateId) &&
+      !this.prepareError &&
+      !this.result
+    );
+  }
+
+  get watermarkAttr() {
+    return this.watermark || "none";
+  }
+
   get formatAttr() {
     return this.isPackSelected ? "PDF" : this.format;
   }
@@ -1516,6 +1556,24 @@ export default class OdGenerateDocument extends NavigationMixin(
     return this.isAction
       ? "od-footer od-footer_action slds-m-top_medium slds-p-top_small slds-text-align_right"
       : "od-footer slds-card__footer slds-text-align_right";
+  }
+
+  /** The record page card lists the latest generations under Generate; the quick action and flows don't. */
+  get showRecent() {
+    return this.variant === "card" && !!this._recordId;
+  }
+
+  /** Hidden, not removed, while the e-mail composer is open, so the list keeps its data. */
+  get recentClass() {
+    return this.emailOpen ? "od-recent-wrap slds-hide" : "od-recent-wrap";
+  }
+
+  /** Reloads the recent documents list after a run or an email (the page RefreshEvent does too). */
+  refreshRecent() {
+    const recent = this.template.querySelector("c-od-recent-documents");
+    if (recent && typeof recent.refresh === "function") {
+      recent.refresh();
+    }
   }
 
   /** Preview, status, details and notes; hidden while the e-mail composer takes their place. */

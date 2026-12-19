@@ -231,6 +231,16 @@ const galleryShown = (el) => {
   return !!view && !view.classList.contains("slds-hide");
 };
 const editEvent = (value) => new CustomEvent("edit", { detail: { value } });
+/** Ctrl+Z (or with shift, Ctrl+Shift+Z; key "y" for Ctrl+Y) from inside an element. */
+const undoKey = (key = "z", shiftKey = false) =>
+  new KeyboardEvent("keydown", {
+    key,
+    shiftKey,
+    ctrlKey: true,
+    bubbles: true,
+    composed: true,
+    cancelable: true
+  });
 /** The editor view shown in the canvas: "visual", "code" (HTML) or "css". */
 const view = (el) => $(el, ".od-canvas").dataset.view;
 /** True when the right panel is on screen (it stays in the page, hidden, to keep the settings form). */
@@ -1539,6 +1549,23 @@ describe("c-od-template-studio", () => {
       };
       const url = (id) => `/sfc/servlet.shepherd/version/download/${id}`;
 
+      it("undoes an import in one step", async () => {
+        saveTemplateImage
+          .mockResolvedValueOnce("068000000000011AAA")
+          .mockResolvedValueOnce("068000000000012AAA");
+        const el = await mountOpen();
+        $(el, "c-od-studio-word-import").dispatchEvent(
+          new CustomEvent("import", { detail: WITH_PICTURES })
+        );
+        await drain(40);
+        const code = $(el, "c-od-studio-code-editor");
+        expect(code.value).toContain("<p>Dear {{FirstName}}</p>");
+        code.dispatchEvent(undoKey());
+        await drain();
+        expect(code.value).toBe("<p>Hello {{Name}}</p>");
+        expect($(el, ".od-css-editor").value).toBe("p { margin: 0 }");
+      });
+
       it("stores each picture once as a File and saves no data URIs", async () => {
         saveTemplateImage
           .mockResolvedValueOnce("068000000000011AAA")
@@ -1998,6 +2025,23 @@ describe("c-od-template-studio", () => {
       );
     });
 
+    it("undoes a restore with Ctrl+Z", async () => {
+      const el = await mountOpen();
+      saveDraft.mockResolvedValue({
+        id: DETAIL.draft.id,
+        versionNumber: 2,
+        stamp: "2026-12-14T09:01:00.000Z"
+      });
+      await fire(el, "restore", { versionId: V1.id });
+      await drain(30);
+      const code = $(el, "c-od-studio-code-editor");
+      expect(code.value).toBe("<p>Hello</p>");
+      code.dispatchEvent(undoKey());
+      await drain();
+      expect(code.value).toBe("<p>Hello {{Name}}</p>");
+      expect($(el, ".od-studio").dataset.saveState).toBe("dirty");
+    });
+
     it("keeps the draft when the restore is cancelled", async () => {
       LightningConfirm.open.mockResolvedValue(false);
       const el = await mountOpen();
@@ -2390,6 +2434,203 @@ describe("c-od-template-studio", () => {
       await drain();
       expect($(el, ".od-compare")).toBeNull();
       expect(view(el)).toBe("code");
+    });
+  });
+
+  describe("preview layout (#200)", () => {
+    const splitter = (el) => $(el, "c-od-studio-splitter");
+    const backslash = () =>
+      new KeyboardEvent("keydown", {
+        key: "\\",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true
+      });
+
+    it("toggles the panel with Ctrl+\\ and calls no preview while hidden", async () => {
+      const el = await mountOpen();
+      expect($(el, "aside.od-panel")).not.toBeNull();
+      $(el, ".od-studio").dispatchEvent(backslash());
+      await drain();
+      // The panel stays in the page, hidden, to keep unsaved settings; the preview is gone.
+      expect(panelOnScreen(el)).toBe(false);
+      expect($(el, "c-od-studio-preview")).toBeNull();
+      expect(splitter(el)).toBeNull();
+      previewDraft.mockClear();
+      jest.useFakeTimers();
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>Hidden</p>")
+      );
+      jest.advanceTimersByTime(5000);
+      await drain();
+      expect(previewDraft).not.toHaveBeenCalled();
+      jest.useRealTimers();
+      $(el, ".od-studio").dispatchEvent(backslash());
+      await drain(20);
+      expect($(el, "c-od-studio-preview")).not.toBeNull();
+    });
+
+    it("resizes the panel from the separator and remembers the width", async () => {
+      const el = await mountOpen();
+      const sep = splitter(el);
+      expect(sep.min).toBe(240);
+      expect(sep.value).toBeGreaterThan(0);
+      sep.dispatchEvent(
+        new CustomEvent("resize", { detail: { width: 400, done: false } })
+      );
+      await drain();
+      expect($(el, "aside.od-panel").getAttribute("style")).toContain(
+        "--od-panel-width: 400px"
+      );
+      expect(splitter(el).value).toBe(400);
+      expect(window.localStorage.getItem("od.studio.panel")).toBeNull();
+      sep.dispatchEvent(
+        new CustomEvent("resize", { detail: { width: 420, done: true } })
+      );
+      await drain();
+      expect(
+        JSON.parse(window.localStorage.getItem("od.studio.panel"))
+      ).toEqual({ open: true, width: 420 });
+      document.body.removeChild(el);
+      const again = await mountOpen();
+      expect(splitter(again).value).toBe(420);
+    });
+
+    it("sets preset widths from the layout menu", async () => {
+      const el = await mountOpen();
+      const panel = $(el, "c-od-studio-right-panel");
+      panel.dispatchEvent(
+        new CustomEvent("layout", { detail: { value: "narrow" } })
+      );
+      await drain();
+      expect(splitter(el).value).toBe(320);
+      panel.dispatchEvent(
+        new CustomEvent("layout", { detail: { value: "standard" } })
+      );
+      await drain();
+      expect($(el, "aside.od-panel").getAttribute("style") || "").toBe("");
+    });
+
+    it("focuses the panel alone, keeping the editors mounted, and goes back", async () => {
+      const el = await mountOpen();
+      const panel = $(el, "c-od-studio-right-panel");
+      panel.dispatchEvent(
+        new CustomEvent("layout", { detail: { value: "focus" } })
+      );
+      await drain();
+      expect($(el, ".od-body").classList).toContain("od-body_focus");
+      expect(panel.focused).toBe(true);
+      expect(splitter(el)).toBeNull();
+      expect($(el, "c-od-studio-code-editor")).not.toBeNull();
+      panel.dispatchEvent(
+        new CustomEvent("layout", { detail: { value: "split" } })
+      );
+      await drain();
+      expect($(el, ".od-body").classList).not.toContain("od-body_focus");
+      expect(splitter(el)).not.toBeNull();
+    });
+
+    it("leaves focus when the panel is hidden", async () => {
+      const el = await mountOpen();
+      $(el, "c-od-studio-right-panel").dispatchEvent(
+        new CustomEvent("layout", { detail: { value: "focus" } })
+      );
+      await drain();
+      $(el, "c-od-studio-header").dispatchEvent(
+        new CustomEvent("preview", { detail: { open: false } })
+      );
+      await drain();
+      expect($(el, ".od-body").classList).not.toContain("od-body_focus");
+      $(el, "c-od-studio-header").dispatchEvent(
+        new CustomEvent("preview", { detail: { open: true } })
+      );
+      await drain();
+      expect($(el, ".od-body").classList).not.toContain("od-body_focus");
+      expect(
+        JSON.parse(window.localStorage.getItem("od.studio.panel")).open
+      ).toBe(true);
+    });
+  });
+
+  describe("undo and redo (A8)", () => {
+    it("undoes typing a pause at a time and redoes it", async () => {
+      const el = await mountOpen();
+      const code = $(el, "c-od-studio-code-editor");
+      jest.useFakeTimers();
+      code.dispatchEvent(editEvent("<p>Hello {{Name}}</p>1"));
+      code.dispatchEvent(editEvent("<p>Hello {{Name}}</p>12"));
+      jest.advanceTimersByTime(600);
+      code.dispatchEvent(editEvent("<p>Hello {{Name}}</p>123"));
+      await drain();
+      code.dispatchEvent(undoKey());
+      await drain();
+      expect(code.value).toBe("<p>Hello {{Name}}</p>12");
+      code.dispatchEvent(undoKey());
+      await drain();
+      expect(code.value).toBe("<p>Hello {{Name}}</p>");
+      code.dispatchEvent(undoKey("z", true));
+      await drain();
+      expect(code.value).toBe("<p>Hello {{Name}}</p>12");
+      code.dispatchEvent(undoKey("y"));
+      await drain();
+      expect(code.value).toBe("<p>Hello {{Name}}</p>123");
+    });
+
+    it("undoes an insert from the field picker as one step", async () => {
+      const el = await mountOpen();
+      const code = $(el, "c-od-studio-code-editor");
+      code.dispatchEvent(editEvent("<p>Hello {{Name}}</p>x"));
+      await drain();
+      $(el, "c-od-studio-field-picker").dispatchEvent(
+        new CustomEvent("insert", {
+          detail: { text: "{{Account.Name}}", isHtml: false }
+        })
+      );
+      await drain();
+      expect(code.value).toBe("<p>Hello {{Name}}</p>x{{Account.Name}}");
+      code.dispatchEvent(undoKey());
+      await drain();
+      expect(code.value).toBe("<p>Hello {{Name}}</p>x");
+    });
+
+    it("undoes across the Visual, HTML and CSS views", async () => {
+      const el = await mountOpen();
+      $(el, ".od-css-editor").dispatchEvent(editEvent("p { color: red }"));
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>Changed</p>")
+      );
+      await drain();
+      const visual = $(el, "c-od-studio-visual-editor");
+      visual.dispatchEvent(undoKey());
+      await drain();
+      expect(visual.value).toBe("<p>Hello {{Name}}</p>");
+      expect($(el, ".od-css-editor").value).toBe("p { color: red }");
+      visual.dispatchEvent(undoKey());
+      await drain();
+      expect($(el, ".od-css-editor").value).toBe("p { margin: 0 }");
+    });
+
+    it("leaves Ctrl+Z alone outside the editors and in read-only templates", async () => {
+      const el = await mountOpen();
+      $(el, "c-od-studio-code-editor").dispatchEvent(editEvent("<p>New</p>"));
+      await drain();
+      const outside = undoKey();
+      $(el, "c-od-studio-field-picker").dispatchEvent(outside);
+      await drain();
+      expect(outside.defaultPrevented).toBe(false);
+      expect($(el, "c-od-studio-code-editor").value).toBe("<p>New</p>");
+      const inside = undoKey();
+      $(el, "c-od-studio-code-editor").dispatchEvent(inside);
+      expect(inside.defaultPrevented).toBe(true);
+    });
+
+    it("starts a fresh history for each template", async () => {
+      const el = await mountOpen();
+      const code = $(el, "c-od-studio-code-editor");
+      code.dispatchEvent(undoKey());
+      await drain();
+      expect(code.value).toBe("<p>Hello {{Name}}</p>");
+      expect($(el, ".od-studio").dataset.saveState).toBe("idle");
     });
   });
 

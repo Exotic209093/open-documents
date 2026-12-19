@@ -3,7 +3,10 @@
  *
  *   Id jobId = ODBatchGenerate.run(templateId, recordIds, 10);
  *
- * Scope is clamped to 1-20 records per transaction. Allows callouts for the hosted renderer.
+ * Scope is clamped to 1-MAX_SCOPE (100) records per transaction; the default is 10. A chunk that
+ * would pass ODGenerationService's CPU or heap budget saves the rest as Queued rows for a chained
+ * ODGenerationJob, so a large scope of long documents slows down instead of failing. Allows
+ * callouts for the hosted renderer.
  *
  * With Options it also builds consolidated output in finish: a ZIP of every generated file
  * and/or one combined PDF of all records (see ODConsolidatedOutput), up to
@@ -13,6 +16,8 @@
  */
 public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Database.AllowsCallouts, Database.Stateful {
   public static final Integer DEFAULT_SCOPE = 10;
+  /** Most records one execute takes. Larger chunks spend less time waiting between chunks. */
+  public static final Integer MAX_SCOPE = 100;
   /** Most records one run may consolidate into a ZIP or a combined PDF. */
   public static final Integer MAX_CONSOLIDATED_RECORDS = 500;
 
@@ -96,7 +101,10 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
     return this;
   }
 
-  /** Starts the batch with a scope clamped to 1-20; null sizes it from the data (scopeFor(templateId)). */
+  /**
+   * Starts the batch with a scope clamped to 1-MAX_SCOPE; null sizes it from the data
+   * (scopeFor(templateId)).
+   */
   public static Id run(Id templateId, List<Id> recordIds, Integer scope) {
     return run(templateId, recordIds, scope, null);
   }
@@ -118,7 +126,9 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
   }
 
   public static Integer clampScope(Integer scope) {
-    return scope == null ? DEFAULT_SCOPE : Math.max(1, Math.min(20, scope));
+    return scope == null
+      ? DEFAULT_SCOPE
+      : Math.max(1, Math.min(MAX_SCOPE, scope));
   }
 
   /**

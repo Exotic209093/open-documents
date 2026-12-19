@@ -1,6 +1,8 @@
 /**
- * Invocable action for Flow (and the REST Actions API): starts a bulk run of ODBatchGenerate for
- * one template and many records, optionally with a ZIP and/or one combined PDF of the run.
+ * Invocable action for Flow (and the REST Actions API): starts a bulk run (ODBulkRun) for one
+ * template and many records, optionally with a ZIP and/or one combined PDF of the run. The run is
+ * one ODBatchGenerate job, or parallel ODGenerationJob slices when the Bulk_Parallel_Jobs__c
+ * setting is above 1 and no ZIP or combined PDF is requested.
  */
 public with sharing class ODBatchGenerateAction {
   public class Input {
@@ -55,7 +57,7 @@ public with sharing class ODBatchGenerateAction {
 
     @InvocableVariable(
       label='Batch Size'
-      description='Records per batch transaction, 1 to 20. Default 10. Use smaller sizes for large documents. Ignored when Save a File per Record is false.'
+      description='Records per batch transaction, 1 to 100. Default 10. Larger sizes finish a run of short documents sooner; documents that don\'t fit in one transaction are finished by a background job. Ignored when Save a File per Record is false, and when the run is split across parallel jobs.'
     )
     public Integer batchSize;
   }
@@ -69,7 +71,7 @@ public with sharing class ODBatchGenerateAction {
 
     @InvocableVariable(
       label='Job Id'
-      description='Id of the batch job (AsyncApexJob) generating the documents. Blank if the run did not start.'
+      description='Id of the background job (AsyncApexJob) generating the documents: the batch job, or the first job when the run is split across parallel jobs. Blank if the run did not start.'
     )
     public Id jobId;
 
@@ -82,7 +84,7 @@ public with sharing class ODBatchGenerateAction {
 
   @InvocableMethod(
     label='Generate Documents in Bulk'
-    description='Starts a background job that generates a document from an Open Documents template for each record and saves it to the record\'s Files. Can also save one ZIP of all files and one combined PDF of all records. Each generation is logged as a Document Generation record. Pass all records in one call: each call starts its own batch job, so running it once per record (for example in a record-triggered flow) can fill the Apex job queue.'
+    description='Starts a background job that generates a document from an Open Documents template for each record and saves it to the record\'s Files. Can also save one ZIP of all files and one combined PDF of all records. Each generation is logged as a Document Generation record. Pass all records in one call: each call starts its own background job or jobs, so running it once per record (for example in a record-triggered flow) can fill the Apex job queue.'
     category='Open Documents'
   )
   public static List<Output> start(List<Input> inputs) {
@@ -114,12 +116,12 @@ public with sharing class ODBatchGenerateAction {
         opts.linkToId = i.linkToId;
         opts.fileName = i.fileName;
         opts.perRecordFiles = i.perRecordFiles != false;
-        ODBatchGenerate job = i.templateId != null
-          ? new ODBatchGenerate(i.templateId, i.recordIds)
-          : new ODBatchGenerate(i.templateName, i.recordIds);
-        o.jobId = Database.executeBatch(
-          job.withOptions(opts),
-          ODBatchGenerate.scopeFor(i.batchSize, opts)
+        o.jobId = ODBulkRun.start(
+          i.templateId,
+          i.templateName,
+          i.recordIds,
+          i.batchSize,
+          opts
         );
         o.success = true;
         o.message = (opts.combinedOnly()

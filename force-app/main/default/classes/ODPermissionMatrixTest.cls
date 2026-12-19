@@ -259,7 +259,7 @@ private class ODPermissionMatrixTest {
     System.runAs(u) {
       // generateNative (the Generate card's server-side button)
       Assert.isNotNull(
-        ODGenerateController.generateNative(t.Id, a.Id).contentDocumentId
+        ODGenerateController.generateNative(t.Id, a.Id, null).contentDocumentId
       );
 
       // Flow and Agentforce action
@@ -558,7 +558,7 @@ private class ODPermissionMatrixTest {
           } else if (method == 'preparePack') {
             ODGenerateController.preparePack(pack.Id, a.Id);
           } else {
-            ODGenerateController.generateNative(t.Id, a.Id);
+            ODGenerateController.generateNative(t.Id, a.Id, null);
           }
           Assert.fail(method + ' should be refused');
         } catch (AuraHandledException e) {

@@ -252,7 +252,7 @@ describe("c-od-generate-document", () => {
     });
     expect(renderPngPages).toHaveBeenCalledWith(
       PREPARED.merge.html,
-      { pageSize: "A4", orientation: "Portrait", marginMm: 15 },
+      { pageSize: "A4", orientation: "Portrait", marginMm: 15, watermark: "" },
       { maxPages: 1 }
     );
     const img = $(el, ".od-preview img");
@@ -310,7 +310,8 @@ describe("c-od-generate-document", () => {
     expect(renderPdf).toHaveBeenCalledWith(PREPARED.merge.html, {
       pageSize: "A4",
       orientation: "Portrait",
-      marginMm: 15
+      marginMm: 15,
+      watermark: ""
     });
     expect(complete).toHaveBeenCalledWith({
       generationId: PREPARED.generationId,
@@ -414,7 +415,8 @@ describe("c-od-generate-document", () => {
     expect(renderPdf).not.toHaveBeenCalled();
     expect(generateNative).toHaveBeenCalledWith({
       templateId: TEMPLATE.id,
-      recordId: RECORD_ID
+      recordId: RECORD_ID,
+      watermark: null
     });
     expect(fail).toHaveBeenCalledWith({
       generationId: PREPARED.generationId,
@@ -701,7 +703,8 @@ describe("c-od-generate-document", () => {
       expect(renderDocx).toHaveBeenCalledWith(PREPARED.merge.html, {
         pageSize: "A4",
         orientation: "Portrait",
-        marginMm: 15
+        marginMm: 15,
+        watermark: ""
       });
       expect(renderPdf).not.toHaveBeenCalled();
       expect(complete).toHaveBeenCalledWith({

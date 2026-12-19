@@ -3,17 +3,23 @@
 
 import { parseArgs } from "node:util";
 
-export const MODES = ["batch", "queueable", "bulkrun"];
+export const MODES = ["batch", "queueable", "bulkrun", "listview"];
 /**
  * Flex queue holds at most 100 batch jobs; one transaction may enqueue at most 50 Queueables.
- * bulkrun takes its job count from Bulk_Parallel_Jobs__c, so --jobs only labels the run.
+ * bulkrun and listview take their job count from Bulk_Parallel_Jobs__c, so --jobs only labels
+ * the run.
  */
-export const MAX_JOBS = { batch: 100, queueable: 50, bulkrun: 40 };
+export const MAX_JOBS = {
+  batch: 100,
+  queueable: 50,
+  bulkrun: 40,
+  listview: 40
+};
 const BENCH_ACCOUNT = "[OD Demo] Batch Benchmark";
 
 export const USAGE =
   "Usage: node scripts/bench/bench-throughput.mjs --org <alias> [--records 1000] " +
-  "[--mode batch|queueable|bulkrun] [--jobs 1,5,10,20,40] [--scope 20] [--runs 1] " +
+  "[--mode batch|queueable|bulkrun|listview] [--jobs 1,5,10,20,40] [--scope 20] [--runs 1] " +
   '[--template "Contact Letter"] [--poll-s 5] [--timeout-s 1800] [--cleanup]';
 
 function positiveInt(name, value) {
@@ -87,7 +93,9 @@ function paramsLine(params) {
 /**
  * Anonymous Apex that splits the first `records` benchmark Contacts into `jobs` slices and starts
  * one ODBatchGenerate (batch mode) or ODGenerationJob (queueable mode) per slice, or makes one
- * ODBulkRun.start call (bulkrun mode, which slices by Bulk_Parallel_Jobs__c). Prints
+ * ODBulkRun.start call (bulkrun mode, which slices by Bulk_Parallel_Jobs__c) or one
+ * ODGenerateController.startBatch call (listview mode: what the Generate Documents list button
+ * calls). Prints
  * OD_THROUGHPUT {records, jobIds, sinceMs, parallelJobs} or {records, error}.
  */
 export function startApex({ mode, records, jobs, scope, template }) {
@@ -114,8 +122,12 @@ if (templates.isEmpty()) {
   Long sinceMs = System.currentTimeMillis() / 1000 * 1000;
   Integer per = (ids.size() + jobs - 1) / jobs;
   List<Id> jobIds = new List<Id>();
-  if ((String) p.get('mode') == 'bulkrun') {
-    ODBulkRun.start(templates[0].Id, ids);
+  if ((String) p.get('mode') == 'bulkrun' || (String) p.get('mode') == 'listview') {
+    if ((String) p.get('mode') == 'listview') {
+      ODGenerateController.startBatch(templates[0].Id, ids);
+    } else {
+      ODBulkRun.start(templates[0].Id, ids);
+    }
     // Every slice's job, not only the first one start returns.
     for (AsyncApexJob j : [
       SELECT Id FROM AsyncApexJob
