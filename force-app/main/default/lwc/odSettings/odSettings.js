@@ -5,22 +5,154 @@ import saveSettings from "@salesforce/apex/ODSetupController.saveSettings";
 import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymentStatus";
 import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
 import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
-import { customisedSettings, formatMs, now, reduceError } from "c/odUtils";
+import {
+  customisedSettings,
+  formatLabel,
+  formatMs,
+  now,
+  reduceError
+} from "c/odUtils";
+import LABEL_TITLE from "@salesforce/label/c.OD_Settings_Title";
+import LABEL_LOADING from "@salesforce/label/c.OD_Settings_Loading";
+import LABEL_SECTION_BRANDING from "@salesforce/label/c.OD_Settings_SectionBranding";
+import LABEL_SECTION_RENDERING from "@salesforce/label/c.OD_Settings_SectionRendering";
+import LABEL_SECTION_EMAIL from "@salesforce/label/c.OD_Settings_SectionEmail";
+import LABEL_SECTION_LOG from "@salesforce/label/c.OD_Settings_SectionLog";
+import LABEL_STATE_DEFAULT from "@salesforce/label/c.OD_Settings_StateDefault";
+import LABEL_STATE_CUSTOMISED from "@salesforce/label/c.OD_Settings_StateCustomised";
+import LABEL_ADMINS_ONLY from "@salesforce/label/c.OD_Settings_AdminsOnly";
+import LABEL_ADMINS_ONLY_ASK from "@salesforce/label/c.OD_Settings_AdminsOnlyAsk";
+import LABEL_SAVING from "@salesforce/label/c.OD_Settings_Saving";
+import LABEL_DEPLOYING from "@salesforce/label/c.OD_Settings_Deploying";
+import LABEL_SAVED_IN from "@salesforce/label/c.OD_Settings_SavedIn";
+import LABEL_NOT_SAVED from "@salesforce/label/c.OD_Settings_NotSaved";
+import LABEL_DEPLOYMENT_FAILED from "@salesforce/label/c.OD_Settings_DeploymentFailed";
+import LABEL_DEPLOYMENT_SLOW from "@salesforce/label/c.OD_Settings_DeploymentSlow";
+import LABEL_BRAND_INTRO from "@salesforce/label/c.OD_Settings_BrandIntro";
+import LABEL_BRAND_LOGO_ALT from "@salesforce/label/c.OD_Settings_BrandLogoAlt";
+import LABEL_BRAND_OVERRIDES from "@salesforce/label/c.OD_Settings_BrandOverrides";
+import LABEL_BRAND_COLOR from "@salesforce/label/c.OD_Settings_BrandColor";
+import LABEL_BRAND_COMPANY from "@salesforce/label/c.OD_Settings_BrandCompany";
+import LABEL_BRAND_LOGO_URL from "@salesforce/label/c.OD_Settings_BrandLogoUrl";
+import LABEL_BRAND_LOGO_URL_PLACEHOLDER from "@salesforce/label/c.OD_Settings_BrandLogoUrlPlaceholder";
+import LABEL_BRAND_SAVE from "@salesforce/label/c.OD_Settings_BrandSave";
+import LABEL_BRAND_CLEAR from "@salesforce/label/c.OD_Settings_BrandClear";
+import LABEL_BRAND_BAD_COLOR from "@salesforce/label/c.OD_Settings_BrandBadColor";
+import LABEL_BRAND_BAD_LOGO from "@salesforce/label/c.OD_Settings_BrandBadLogo";
+import LABEL_BRAND_FROM_SETTINGS from "@salesforce/label/c.OD_Settings_BrandFromSettings";
+import LABEL_BRAND_FROM_THEME from "@salesforce/label/c.OD_Settings_BrandFromTheme";
+import LABEL_BRAND_FROM_DEFAULT from "@salesforce/label/c.OD_Settings_BrandFromDefault";
+import LABEL_RENDER_INTRO from "@salesforce/label/c.OD_Settings_RenderIntro";
+import LABEL_HOSTED_NO_CREDENTIAL from "@salesforce/label/c.OD_Settings_HostedNoCredential";
+import LABEL_HOSTED from "@salesforce/label/c.OD_Settings_Hosted";
+import LABEL_TOGGLE_ON from "@salesforce/label/c.OD_Settings_ToggleOn";
+import LABEL_TOGGLE_OFF from "@salesforce/label/c.OD_Settings_ToggleOff";
+import LABEL_NAMED_CREDENTIAL from "@salesforce/label/c.OD_Settings_NamedCredential";
+import LABEL_NAMED_CREDENTIAL_HELP from "@salesforce/label/c.OD_Settings_NamedCredentialHelp";
+import LABEL_WARN_FALLBACK from "@salesforce/label/c.OD_Settings_WarnFallback";
+import LABEL_PUBLISH_EVENTS from "@salesforce/label/c.OD_Settings_PublishEvents";
+import LABEL_PUBLISH_EVENTS_HELP from "@salesforce/label/c.OD_Settings_PublishEventsHelp";
+import LABEL_RENDER_SAVE from "@salesforce/label/c.OD_Settings_RenderSave";
+import LABEL_TEST_CONNECTION from "@salesforce/label/c.OD_Settings_TestConnection";
+import LABEL_TESTING from "@salesforce/label/c.OD_Settings_Testing";
+import LABEL_TEST_HINT from "@salesforce/label/c.OD_Settings_TestHint";
+import LABEL_CONNECTED_IN from "@salesforce/label/c.OD_Settings_ConnectedIn";
+import LABEL_CONNECTED_IN_MESSAGE from "@salesforce/label/c.OD_Settings_ConnectedInMessage";
+import LABEL_NOT_CONNECTED from "@salesforce/label/c.OD_Settings_NotConnected";
+import LABEL_NOT_CONNECTED_STATUS from "@salesforce/label/c.OD_Settings_NotConnectedStatus";
+import LABEL_NO_RESPONSE from "@salesforce/label/c.OD_Settings_NoResponse";
+import LABEL_NO_CREDENTIAL from "@salesforce/label/c.OD_Settings_NoCredential";
+import LABEL_BAD_CREDENTIAL from "@salesforce/label/c.OD_Settings_BadCredential";
+import LABEL_EMAIL_OK from "@salesforce/label/c.OD_Settings_EmailOk";
+import LABEL_EMAIL_OFF from "@salesforce/label/c.OD_Settings_EmailOff";
+import LABEL_EMAIL_FROM from "@salesforce/label/c.OD_Settings_EmailFrom";
+import LABEL_EMAIL_FROM_HELP from "@salesforce/label/c.OD_Settings_EmailFromHelp";
+import LABEL_EMAIL_DOMAINS from "@salesforce/label/c.OD_Settings_EmailDomains";
+import LABEL_EMAIL_DOMAINS_PLACEHOLDER from "@salesforce/label/c.OD_Settings_EmailDomainsPlaceholder";
+import LABEL_EMAIL_DOMAINS_HELP from "@salesforce/label/c.OD_Settings_EmailDomainsHelp";
+import LABEL_EMAIL_AUTOMATION from "@salesforce/label/c.OD_Settings_EmailAutomation";
+import LABEL_EMAIL_ACTIVITY from "@salesforce/label/c.OD_Settings_EmailActivity";
+import LABEL_EMAIL_SAVE from "@salesforce/label/c.OD_Settings_EmailSave";
+import LABEL_EMAIL_BAD_FROM from "@salesforce/label/c.OD_Settings_EmailBadFrom";
+import LABEL_EMAIL_BAD_DOMAIN from "@salesforce/label/c.OD_Settings_EmailBadDomain";
+import LABEL_LOG_INTRO from "@salesforce/label/c.OD_Settings_LogIntro";
+import LABEL_LOG_RETENTION from "@salesforce/label/c.OD_Settings_LogRetention";
+import LABEL_LOG_RETENTION_PLACEHOLDER from "@salesforce/label/c.OD_Settings_LogRetentionPlaceholder";
+import LABEL_LOG_RETENTION_HELP from "@salesforce/label/c.OD_Settings_LogRetentionHelp";
+import LABEL_LOG_ABANDONED from "@salesforce/label/c.OD_Settings_LogAbandoned";
+import LABEL_LOG_ABANDONED_HELP from "@salesforce/label/c.OD_Settings_LogAbandonedHelp";
+import LABEL_LOG_SAVE from "@salesforce/label/c.OD_Settings_LogSave";
+import LABEL_LOG_BAD_RETENTION from "@salesforce/label/c.OD_Settings_LogBadRetention";
+import LABEL_LOG_BAD_ABANDONED from "@salesforce/label/c.OD_Settings_LogBadAbandoned";
+import LABEL_LOG_SCHEDULED from "@salesforce/label/c.OD_Settings_LogScheduled";
+import LABEL_LOG_NOT_SCHEDULED from "@salesforce/label/c.OD_Settings_LogNotScheduled";
+import LABEL_LOG_NEXT_RUN from "@salesforce/label/c.OD_Settings_LogNextRun";
+import LABEL_LOG_SCHEDULE_DONE from "@salesforce/label/c.OD_Settings_LogScheduleDone";
+import LABEL_LOG_SCHEDULE_DAILY from "@salesforce/label/c.OD_Settings_LogScheduleDaily";
+import LABEL_LOG_JOB_HELP from "@salesforce/label/c.OD_Settings_LogJobHelp";
+import LABEL_LOG_SCHEDULED_TITLE from "@salesforce/label/c.OD_Settings_LogScheduledTitle";
+import LABEL_LOG_SCHEDULED_MESSAGE from "@salesforce/label/c.OD_Settings_LogScheduledMessage";
+import LABEL_LOG_NOT_SCHEDULED_TITLE from "@salesforce/label/c.OD_Settings_LogNotScheduledTitle";
+
+/** Text the template reads as {label.name}. */
+const LABELS = {
+  title: LABEL_TITLE,
+  loading: LABEL_LOADING,
+  brandLogoAlt: LABEL_BRAND_LOGO_ALT,
+  brandOverrides: LABEL_BRAND_OVERRIDES,
+  brandColor: LABEL_BRAND_COLOR,
+  brandCompany: LABEL_BRAND_COMPANY,
+  brandLogoUrl: LABEL_BRAND_LOGO_URL,
+  brandLogoUrlPlaceholder: LABEL_BRAND_LOGO_URL_PLACEHOLDER,
+  brandSave: LABEL_BRAND_SAVE,
+  brandClear: LABEL_BRAND_CLEAR,
+  renderIntro: LABEL_RENDER_INTRO,
+  hostedNoCredential: LABEL_HOSTED_NO_CREDENTIAL,
+  hosted: LABEL_HOSTED,
+  toggleOn: LABEL_TOGGLE_ON,
+  toggleOff: LABEL_TOGGLE_OFF,
+  namedCredential: LABEL_NAMED_CREDENTIAL,
+  namedCredentialHelp: LABEL_NAMED_CREDENTIAL_HELP,
+  warnFallback: LABEL_WARN_FALLBACK,
+  publishEvents: LABEL_PUBLISH_EVENTS,
+  publishEventsHelp: LABEL_PUBLISH_EVENTS_HELP,
+  renderSave: LABEL_RENDER_SAVE,
+  testConnection: LABEL_TEST_CONNECTION,
+  testing: LABEL_TESTING,
+  emailOk: LABEL_EMAIL_OK,
+  emailFrom: LABEL_EMAIL_FROM,
+  emailFromHelp: LABEL_EMAIL_FROM_HELP,
+  emailDomains: LABEL_EMAIL_DOMAINS,
+  emailDomainsPlaceholder: LABEL_EMAIL_DOMAINS_PLACEHOLDER,
+  emailDomainsHelp: LABEL_EMAIL_DOMAINS_HELP,
+  emailAutomation: LABEL_EMAIL_AUTOMATION,
+  emailActivity: LABEL_EMAIL_ACTIVITY,
+  emailSave: LABEL_EMAIL_SAVE,
+  logIntro: LABEL_LOG_INTRO,
+  logRetention: LABEL_LOG_RETENTION,
+  logRetentionPlaceholder: LABEL_LOG_RETENTION_PLACEHOLDER,
+  logRetentionHelp: LABEL_LOG_RETENTION_HELP,
+  logAbandoned: LABEL_LOG_ABANDONED,
+  logAbandonedHelp: LABEL_LOG_ABANDONED_HELP,
+  logSave: LABEL_LOG_SAVE,
+  logNextRun: LABEL_LOG_NEXT_RUN,
+  logJobHelp: LABEL_LOG_JOB_HELP
+};
 
 export const POLL_MS = 1000;
 export const POLL_LIMIT = 90;
 
 /** The sections, in order; `name` is the `c__section` value on the Home tab. */
 export const SECTIONS = [
-  { name: "branding", label: "Branding" },
-  { name: "rendering", label: "Rendering" },
-  { name: "email", label: "Email" },
-  { name: "log", label: "Generation log" }
+  { name: "branding", label: LABEL_SECTION_BRANDING },
+  { name: "rendering", label: LABEL_SECTION_RENDERING },
+  { name: "email", label: LABEL_SECTION_EMAIL },
+  { name: "log", label: LABEL_SECTION_LOG }
 ];
 
 const STATE_VIEW = {
-  default: { iconName: "utility:settings", stateLabel: "Default" },
-  custom: { iconName: "utility:edit", stateLabel: "Customised" }
+  default: { iconName: "utility:settings", stateLabel: LABEL_STATE_DEFAULT },
+  custom: { iconName: "utility:edit", stateLabel: LABEL_STATE_CUSTOMISED }
 };
 
 /** Limits for the generation log settings (ODSetupController.saveSettings checks them too). */
@@ -65,6 +197,7 @@ const SLDS_DEFAULT_BRAND = "#0176d3";
  */
 export default class OdSettings extends LightningElement {
   brandTag = "{{$Brand.*}}";
+  label = LABELS;
 
   status;
   statusError;
@@ -174,15 +307,12 @@ export default class OdSettings extends LightningElement {
     const f = this.brandForm;
     const color = String(f.brandPrimaryColor || "").trim();
     if (color && !HEX.test(color)) {
-      this.formError("branding", "Use a colour like #1b5e20.");
+      this.formError("branding", LABEL_BRAND_BAD_COLOR);
       return;
     }
     const logo = String(f.brandLogoUrl || "").trim();
     if (logo && !/^(https:\/\/|\/)/i.test(logo)) {
-      this.formError(
-        "branding",
-        "Use an https:// address or a Salesforce path that starts with /."
-      );
+      this.formError("branding", LABEL_BRAND_BAD_LOGO);
       return;
     }
     this.save("branding", {
@@ -209,17 +339,11 @@ export default class OdSettings extends LightningElement {
     const f = this.renderForm;
     const nc = String(f.namedCredential || "").trim();
     if (f.hostedEnabled && !nc) {
-      this.formError(
-        "rendering",
-        "Enter the Named Credential that points at your hosted renderer."
-      );
+      this.formError("rendering", LABEL_NO_CREDENTIAL);
       return;
     }
     if (nc && !/^[A-Za-z][A-Za-z0-9_]*$/.test(nc)) {
-      this.formError(
-        "rendering",
-        "Use the Named Credential's API name: letters, numbers and underscores."
-      );
+      this.formError("rendering", LABEL_BAD_CREDENTIAL);
       return;
     }
     this.save("rendering", {
@@ -245,19 +369,13 @@ export default class OdSettings extends LightningElement {
     const f = this.emailForm;
     const from = String(f.emailFromAddress || "").trim();
     if (from && !EMAIL.test(from)) {
-      this.formError(
-        "email",
-        "Enter one email address, such as billing@example.com."
-      );
+      this.formError("email", LABEL_EMAIL_BAD_FROM);
       return;
     }
     const domains = parseDomains(f.emailAllowedDomains);
     const bad = domains.find((d) => !DOMAIN.test(d));
     if (bad) {
-      this.formError(
-        "email",
-        `"${bad}" is not a domain. Use domains such as example.com, or .example.com to allow its subdomains too.`
-      );
+      this.formError("email", formatLabel(LABEL_EMAIL_BAD_DOMAIN, bad));
       return;
     }
     this.save("email", {
@@ -283,16 +401,16 @@ export default class OdSettings extends LightningElement {
     clearTimeout(this._pollTimer);
     this.savingSection = section;
     this.deployState = "saving";
-    this.deployMessage = "Saving…";
+    this.deployMessage = LABEL_SAVING;
     const started = now();
     try {
       const deploymentId = await saveSettings({ values });
       this.deployState = "deploying";
-      this.deployMessage = "Deploying the settings…";
+      this.deployMessage = LABEL_DEPLOYING;
       await this.poll(deploymentId, started, 0);
     } catch (error) {
       this.deployState = "error";
-      this.deployMessage = `The settings were not saved: ${reduceError(error)}`;
+      this.deployMessage = formatLabel(LABEL_NOT_SAVED, reduceError(error));
     }
   }
 
@@ -308,18 +426,23 @@ export default class OdSettings extends LightningElement {
         const text = String(result || "Pending");
         if (text === "Succeeded") {
           this.deployState = "done";
-          this.deployMessage = `Saved in ${formatMs(now() - started)}.`;
+          this.deployMessage = formatLabel(
+            LABEL_SAVED_IN,
+            formatMs(now() - started)
+          );
           await this.loadStatus();
           this.dispatchEvent(new CustomEvent("saved"));
           resolve();
         } else if (text.startsWith("Failed")) {
           this.deployState = "error";
-          this.deployMessage = `The settings were not saved: ${text.replace(/^Failed:?\s*/, "") || "the deployment failed."}`;
+          this.deployMessage = formatLabel(
+            LABEL_NOT_SAVED,
+            text.replace(/^Failed:?\s*/, "") || LABEL_DEPLOYMENT_FAILED
+          );
           resolve();
         } else if (n + 1 >= POLL_LIMIT) {
           this.deployState = "error";
-          this.deployMessage =
-            "The deployment is taking longer than usual. Check Deployment Status in Setup, then refresh.";
+          this.deployMessage = LABEL_DEPLOYMENT_SLOW;
           resolve();
         } else {
           // eslint-disable-next-line @lwc/lwc/no-async-operation
@@ -335,16 +458,22 @@ export default class OdSettings extends LightningElement {
     this.testResult = null;
     try {
       const r = (await testHostedConnection()) || {};
-      this.testResult = {
-        ok: !!r.ok,
-        text: r.ok
-          ? `Connected in ${formatMs(r.ms)}${r.message ? `: ${r.message}` : "."}`
-          : `Not connected${r.status ? ` (HTTP ${r.status})` : ""}: ${r.message || "no response."}`
-      };
+      let text;
+      if (r.ok) {
+        text = r.message
+          ? formatLabel(LABEL_CONNECTED_IN_MESSAGE, formatMs(r.ms), r.message)
+          : formatLabel(LABEL_CONNECTED_IN, formatMs(r.ms));
+      } else {
+        const reason = r.message || LABEL_NO_RESPONSE;
+        text = r.status
+          ? formatLabel(LABEL_NOT_CONNECTED_STATUS, r.status, reason)
+          : formatLabel(LABEL_NOT_CONNECTED, reason);
+      }
+      this.testResult = { ok: !!r.ok, text };
     } catch (error) {
       this.testResult = {
         ok: false,
-        text: `Not connected: ${reduceError(error)}`
+        text: formatLabel(LABEL_NOT_CONNECTED, reduceError(error))
       };
     } finally {
       this.testing = false;
@@ -368,7 +497,10 @@ export default class OdSettings extends LightningElement {
       retention &&
       !(Number.isInteger(days) && days >= 1 && days <= RETENTION_MAX_DAYS)
     ) {
-      problem = `Keep generations for 1 to ${RETENTION_MAX_DAYS.toLocaleString("en-US")} days, or leave it blank to keep them all.`;
+      problem = formatLabel(
+        LABEL_LOG_BAD_RETENTION,
+        RETENTION_MAX_DAYS.toLocaleString("en-US")
+      );
     } else if (
       abandoned &&
       !(
@@ -377,7 +509,11 @@ export default class OdSettings extends LightningElement {
         minutes <= ABANDONED_MAX_MINUTES
       )
     ) {
-      problem = `Use ${ABANDONED_MIN_MINUTES} to ${ABANDONED_MAX_MINUTES.toLocaleString("en-US")} minutes, or leave it blank for 60.`;
+      problem = formatLabel(
+        LABEL_LOG_BAD_ABANDONED,
+        ABANDONED_MIN_MINUTES,
+        ABANDONED_MAX_MINUTES.toLocaleString("en-US")
+      );
     }
     if (problem) {
       this.formError("log", problem);
@@ -395,13 +531,13 @@ export default class OdSettings extends LightningElement {
       const info = (await scheduleMaintenance()) || {};
       this.status = { ...this.status, maintenance: info };
       this.toast(
-        "Log maintenance scheduled",
-        "It runs every day as you, and tidies the generation log.",
+        LABEL_LOG_SCHEDULED_TITLE,
+        LABEL_LOG_SCHEDULED_MESSAGE,
         "success"
       );
       this.dispatchEvent(new CustomEvent("saved"));
     } catch (error) {
-      this.toast("Not scheduled", reduceError(error), "error");
+      this.toast(LABEL_LOG_NOT_SCHEDULED_TITLE, reduceError(error), "error");
     } finally {
       this.scheduling = false;
     }
@@ -423,10 +559,9 @@ export default class OdSettings extends LightningElement {
 
   /** Users without ODSetupController access (Open Documents User) are told who can change settings. */
   get errorMessage() {
-    const prefix = "Settings are for Open Documents admins.";
     return /ODSetupController/.test(this.statusError || "")
-      ? `${prefix} Ask an admin if a setting needs to change.`
-      : `${prefix} ${this.statusError}`;
+      ? LABEL_ADMINS_ONLY_ASK
+      : formatLabel(LABEL_ADMINS_ONLY, this.statusError);
   }
 
   get navItems() {
@@ -516,12 +651,18 @@ export default class OdSettings extends LightningElement {
   get brandSourceLabel() {
     switch (this.branding.source) {
       case "settings":
-        return "From the overrides below";
+        return LABEL_BRAND_FROM_SETTINGS;
       case "theme":
-        return "From your org's Lightning theme";
+        return LABEL_BRAND_FROM_THEME;
       default:
-        return "Salesforce defaults: no theme or overrides found";
+        return LABEL_BRAND_FROM_DEFAULT;
     }
+  }
+
+  /** The intro sentence around the brand tag, which the template shows as code. */
+  get brandIntro() {
+    const [before, after = ""] = LABEL_BRAND_INTRO.split("{0}");
+    return { before, after };
   }
 
   get brandColorLabel() {
@@ -550,9 +691,7 @@ export default class OdSettings extends LightningElement {
   }
 
   get testHint() {
-    return this.testDisabled && !this.testing
-      ? "Save a Named Credential with the hosted renderer switched on to test it."
-      : "";
+    return this.testDisabled && !this.testing ? LABEL_TEST_HINT : "";
   }
 
   get testClass() {
@@ -585,7 +724,7 @@ export default class OdSettings extends LightningElement {
 
   get emailNote() {
     return this.status && this.status.emailDeliverability === false
-      ? "E-mail deliverability is off in this org, so users can't e-mail documents yet. An admin can change it in Setup, Deliverability."
+      ? LABEL_EMAIL_OFF
       : "";
   }
 
@@ -596,8 +735,8 @@ export default class OdSettings extends LightningElement {
 
   get maintenanceSummary() {
     return this.maintenance.scheduled
-      ? "Log maintenance is scheduled to run every day."
-      : "Log maintenance is not scheduled.";
+      ? LABEL_LOG_SCHEDULED
+      : LABEL_LOG_NOT_SCHEDULED;
   }
 
   get hasNextRun() {
@@ -605,7 +744,9 @@ export default class OdSettings extends LightningElement {
   }
 
   get scheduleLabel() {
-    return this.maintenance.scheduled ? "Scheduled" : "Schedule daily";
+    return this.maintenance.scheduled
+      ? LABEL_LOG_SCHEDULE_DONE
+      : LABEL_LOG_SCHEDULE_DAILY;
   }
 
   get scheduleDisabled() {
