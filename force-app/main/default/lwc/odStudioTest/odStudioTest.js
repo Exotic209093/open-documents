@@ -605,10 +605,12 @@ export default class OdStudioTest extends LightningElement {
         ...this.renderOptions(output),
         watermark: TEST_WATERMARK
       });
+      // Lightning Web Security refuses a Blob of the Word MIME type ("Unsupported MIME
+      // type"), so the file is saved as plain bytes; its .docx name says what it is.
       this.saveFile(
         docx.bytes,
         this.fileName(run, "docx"),
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "application/octet-stream"
       );
     } catch (error) {
       this.searchError = `The Word file could not be made: ${reduceError(error)}`;
