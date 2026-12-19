@@ -194,7 +194,15 @@ async function mountOpen() {
   return el;
 }
 
-const $ = (el, sel) => el.shadowRoot.querySelector(sel);
+/** Finds in the Studio, then in its header (odStudioHeader renders the name, state and actions). */
+const $ = (el, sel) => {
+  const hit = el.shadowRoot.querySelector(sel);
+  if (hit) {
+    return hit;
+  }
+  const header = el.shadowRoot.querySelector("c-od-studio-header");
+  return header ? header.shadowRoot.querySelector(sel) : null;
+};
 /** True when the gallery is on screen (mounted and not hidden behind an open template). */
 const galleryShown = (el) => {
   const view = $(el, ".od-gallery-view");
@@ -287,8 +295,12 @@ describe("c-od-template-studio", () => {
     const el = await mountOpen();
     expect(getTemplate).toHaveBeenCalledWith({ templateId: TEMPLATE_ID });
     expect($(el, ".od-title").textContent).toContain("Quote");
-    expect($(el, ".od-subtitle").textContent).toContain(
-      "Opportunity · v1 live"
+    const header = $(el, "c-od-studio-header");
+    expect(header.objectName).toBe("Opportunity");
+    expect(header.liveVersion).toBe(1);
+    expect(header.hasDraft).toBe(true);
+    expect($(el, ".od-state-chip").textContent).toContain(
+      "Draft changes · v1 live"
     );
     expect($(el, "c-od-studio-visual-editor").value).toBe(
       "<p>Hello {{Name}}</p>"
@@ -814,6 +826,84 @@ describe("c-od-template-studio", () => {
     });
   });
 
+  describe("header", () => {
+    const header = (el) => $(el, "c-od-studio-header");
+    const tabValue = (el) => $(el, "lightning-tabset").activeTabValue;
+
+    it("passes the template state to the header", async () => {
+      const el = await mountOpen();
+      const h = header(el);
+      expect(h.templateName).toBe("Quote");
+      expect(h.active).toBe(true);
+      expect(h.ready).toBe(true);
+      expect(h.saveState).toBe("idle");
+      expect(h.mode).toBe("visual");
+      expect(h.previewOpen).toBe(true);
+      expect(h.baseVersion).toBeNull();
+    });
+
+    it("switches Visual and Code from the header", async () => {
+      const el = await mountOpen();
+      header(el).dispatchEvent(
+        new CustomEvent("mode", { detail: { mode: "code" } })
+      );
+      await drain();
+      expect(tabValue(el)).toBe("code");
+      expect(header(el).mode).toBe("code");
+      header(el).dispatchEvent(
+        new CustomEvent("mode", { detail: { mode: "visual" } })
+      );
+      await drain();
+      expect(tabValue(el)).toBe("visual");
+    });
+
+    it("opens Settings and Versions from the header", async () => {
+      const el = await mountOpen();
+      header(el).dispatchEvent(new CustomEvent("settings"));
+      await drain();
+      expect(tabValue(el)).toBe("settings");
+      header(el).dispatchEvent(new CustomEvent("history"));
+      await drain();
+      expect(tabValue(el)).toBe("versions");
+      // The switch still shows the last editor view.
+      expect(header(el).mode).toBe("visual");
+    });
+
+    it("hides the preview and shows it again from Refresh", async () => {
+      const el = await mountOpen();
+      header(el).dispatchEvent(
+        new CustomEvent("preview", { detail: { open: false } })
+      );
+      await drain();
+      expect($(el, "c-od-studio-preview")).toBeNull();
+      expect(header(el).previewOpen).toBe(false);
+      header(el).dispatchEvent(new CustomEvent("refresh"));
+      await drain();
+      expect($(el, "c-od-studio-preview")).not.toBeNull();
+      expect(header(el).previewOpen).toBe(true);
+    });
+
+    it("publishes from the header", async () => {
+      const el = await mountOpen();
+      header(el).dispatchEvent(new CustomEvent("publish"));
+      await drain(30);
+      expect(publishVersion).toHaveBeenCalledWith({
+        versionId: DETAIL.draft.id,
+        expectedStamp: STAMP
+      });
+    });
+
+    it("opens the Word file picker from the template menu", async () => {
+      const el = await mountOpen();
+      const importer = $(el, "c-od-studio-word-import");
+      expect(importer.buttonless).toBe(true);
+      const input = importer.shadowRoot.querySelector(".od-file-input");
+      const click = jest.spyOn(input, "click").mockImplementation(() => {});
+      header(el).dispatchEvent(new CustomEvent("importword"));
+      expect(click).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("shows save failures with a retry", async () => {
     saveDraft.mockRejectedValueOnce({ body: { message: "Row locked" } });
     const el = await mountOpen();
@@ -822,9 +912,8 @@ describe("c-od-template-studio", () => {
       new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true })
     );
     await drain();
-    expect($(el, ".od-save-state").textContent).toContain(
-      "Save failed: Row locked"
-    );
+    expect($(el, ".od-save-state").textContent).toContain("Not saved");
+    expect($(el, ".od-save-state").title).toBe("Not saved: Row locked");
     $(el, ".od-retry-save").dispatchEvent(new CustomEvent("click"));
     await drain();
     expect(saveDraft).toHaveBeenCalledTimes(2);
@@ -849,7 +938,8 @@ describe("c-od-template-studio", () => {
       "<p>Published body</p>"
     );
     expect($(el, ".od-css-editor").value).toBe("h1 { margin: 0 }");
-    expect($(el, ".od-base-note").textContent).toContain(
+    expect($(el, ".od-save-state").textContent).toContain("Showing v1");
+    expect($(el, ".od-save-state").title).toBe(
       "Showing version 1. Your first change starts a new draft."
     );
     expect(validate).toHaveBeenLastCalledWith({
@@ -1076,8 +1166,7 @@ describe("c-od-template-studio", () => {
       expect(galleryShown(el)).toBe(false);
 
       const back = $(el, ".od-back");
-      expect(back.label).toBe("Templates");
-      expect(back.iconName).toBe("utility:chevronleft");
+      expect(back.textContent).toContain("Templates");
       back.dispatchEvent(new CustomEvent("click"));
       // Navigates without the parameter (a new history entry, so Forward reopens).
       expect(mockNavigate).toHaveBeenLastCalledWith(STUDIO, undefined);

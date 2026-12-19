@@ -27,8 +27,22 @@ export const RECOGNISED_STYLES =
 export default class OdStudioWordImport extends LightningElement {
   @api rootObject;
   @api disabled = false;
+  /** Hides the button and help text: another control (a menu) calls `choose()`. */
+  @api buttonless = false;
 
   helpText = RECOGNISED_STYLES;
+
+  get showButton() {
+    return !this.buttonless;
+  }
+
+  /** Opens the file picker, as the button does. Does nothing while disabled. */
+  @api
+  choose() {
+    if (!this.disabled) {
+      this.handleChoose();
+    }
+  }
 
   handleChoose() {
     const input = this.refs.file;
