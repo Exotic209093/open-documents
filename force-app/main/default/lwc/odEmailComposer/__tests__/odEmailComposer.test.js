@@ -79,6 +79,7 @@ describe("c-od-email-composer", () => {
     );
     expect($(el, ".od-attachment").textContent).toContain("Quote-Acme.pdf");
     expect($(el, ".od-from")).toBeNull();
+    await expect(el).toBeAccessible();
   });
 
   it("shows the org-wide From address", async () => {
@@ -89,6 +90,7 @@ describe("c-od-email-composer", () => {
     const el = mount();
     await settle();
     expect($(el, ".od-from").textContent).toContain("sales@example.com");
+    await expect(el).toBeAccessible();
   });
 
   it("says the email comes from the user when the org-wide address can't be used", async () => {
@@ -178,6 +180,7 @@ describe("c-od-email-composer", () => {
     expect($(el, ".od-sent-summary").textContent).toBe(
       "Sent to ada@example.com (cc boss@example.com)."
     );
+    await expect(el).toBeAccessible();
   });
 
   it("sends with one click when the address was typed without Enter", async () => {
@@ -226,6 +229,7 @@ describe("c-od-email-composer", () => {
     await settle();
     expect(emailDocument).not.toHaveBeenCalled();
     expect($(el, ".od-send-error").textContent).toContain("not-an-address");
+    await expect(el).toBeAccessible();
   });
 
   it("needs a recipient and a subject", async () => {
@@ -257,6 +261,7 @@ describe("c-od-email-composer", () => {
       "The e-mail was not sent: Email deliverability is set to System email only."
     );
     expect($(el, "[data-email-state='sent']")).toBeNull();
+    await expect(el).toBeAccessible();
   });
 
   it("still works when the defaults cannot load", async () => {
@@ -271,6 +276,7 @@ describe("c-od-email-composer", () => {
     $(el, "lightning-button.od-send").dispatchEvent(new CustomEvent("click"));
     await settle();
     expect(emailDocument).toHaveBeenCalled();
+    await expect(el).toBeAccessible();
   });
 
   it("fires cancel", async () => {

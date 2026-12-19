@@ -267,6 +267,7 @@ describe("c-od-generate-document", () => {
     expect(step(el, "render").hasAttribute("data-ms")).toBe(false);
     expect($(el, ".od-engine").textContent).toContain("1.2.0");
     expect($(el, ".od-engine").textContent).toContain("42 ms");
+    await expect(el).toBeAccessible();
   });
 
   it("lets the user choose when there are several templates", async () => {
@@ -295,6 +296,7 @@ describe("c-od-generate-document", () => {
       generationId: PREPARED.generationId,
       error: "Cancelled: Another template was chosen."
     });
+    await expect(el).toBeAccessible();
   });
 
   it("generates in the browser, saves base64 and reports timings", async () => {
@@ -355,6 +357,7 @@ describe("c-od-generate-document", () => {
       attributes: { pageName: "filePreview" },
       state: { selectedRecordId: "069000000000001AAA" }
     });
+    await expect(el).toBeAccessible();
   });
 
   it("uploads PDFs over 3 MB through odDocify instead of base64", async () => {
@@ -460,6 +463,7 @@ describe("c-od-generate-document", () => {
     expect($(el, ".od-root").dataset.odState).toBe("error");
     expect(step(el, "render").dataset.status).toBe("error");
     expect($(el, ".od-generate-error").textContent).toContain("Too big");
+    await expect(el).toBeAccessible();
   });
 
   it("marks the generation failed when saving throws", async () => {
@@ -500,6 +504,7 @@ describe("c-od-generate-document", () => {
       attributes: { apiName: "OD_Template_Studio" },
       state: { c__new: "1", c__object: "Opportunity" }
     });
+    await expect(el).toBeAccessible();
   });
 
   it("tells users who cannot author templates to ask an admin", async () => {
@@ -517,6 +522,7 @@ describe("c-od-generate-document", () => {
     expect($(el, ".od-ask-admin").textContent).toContain(
       "Ask your Open Documents admin to publish a template for Opportunity."
     );
+    await expect(el).toBeAccessible();
   });
 
   it("offers no Studio link when authoring access cannot be read", async () => {
@@ -540,6 +546,7 @@ describe("c-od-generate-document", () => {
     const el = mount();
     await settle();
     expect($(el, ".od-templates-error").textContent).toContain("No access");
+    await expect(el).toBeAccessible();
   });
 
   it("shows a readable error when prepare fails and can retry", async () => {
@@ -584,6 +591,7 @@ describe("c-od-generate-document", () => {
     clickGenerate(el);
     await settle();
     expect($(el, ".od-warnings-toggle").textContent).toContain("4 warnings");
+    await expect(el).toBeAccessible();
   });
 
   it("shows a spinner while the engine is slow, with the time only under Details", async () => {
@@ -639,6 +647,7 @@ describe("c-od-generate-document", () => {
       "Generate document"
     );
     expect($(el, "lightning-button.od-close")).toBeNull();
+    await expect(el).toBeAccessible();
   });
 
   it("loads templates when the quick action sets recordId after connecting", async () => {
@@ -738,6 +747,7 @@ describe("c-od-generate-document", () => {
       await settle();
       expect(renderDocx).toHaveBeenCalled();
       expect(complete.mock.calls[0][0].fileName).toBe("Quote-Acme.docx");
+      await expect(el).toBeAccessible();
     });
 
     it("uploads Word files over 3 MB through the bridge", async () => {
@@ -840,6 +850,7 @@ describe("c-od-generate-document", () => {
       ]);
       expect(picker.label).toBe("Template or pack");
       expect(prepare).not.toHaveBeenCalled();
+      await expect(el).toBeAccessible();
     });
 
     it("renders each part, joins them and saves one PDF", async () => {
@@ -1011,6 +1022,7 @@ describe("c-od-generate-document", () => {
       expect($(el, "lightning-button.od-again")).toBeNull();
       // Bench attributes stay in the DOM while hidden.
       expect($(el, '[data-step="total"]')).not.toBeNull();
+      await expect(el).toBeAccessible();
     });
 
     it("moves focus into the composer on open", async () => {
@@ -1761,6 +1773,7 @@ describe("c-od-generate-document", () => {
       expect($(el, ".od-preview-ms").textContent).toBe(
         "Preview rendered in 31 ms"
       );
+      await expect(el).toBeAccessible();
     });
 
     it("reads Preparing while the record data merges", async () => {
@@ -1806,6 +1819,7 @@ describe("c-od-generate-document", () => {
       expect(statusText(el)).toBe("Failed");
       expect($(el, ".od-generate-error").getAttribute("role")).toBe("alert");
       expect($(el, ".od-generate-error").textContent).toContain("Too big");
+      await expect(el).toBeAccessible();
     });
   });
 });

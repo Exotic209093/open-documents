@@ -13,6 +13,8 @@ import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymen
 import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
+import getActionPlacement from "@salesforce/apex/ODSetupController.getActionPlacement";
+import addActionToLayouts from "@salesforce/apex/ODSetupController.addActionToLayouts";
 import { loadEngine, engineInfo } from "c/odDocify";
 
 jest.mock("c/odDocify", () => ({
@@ -60,6 +62,30 @@ jest.mock(
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
+jest.mock(
+  "@salesforce/apex/ODSetupController.getActionPlacement",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.addActionToLayouts",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+
+const layout = (objectName, layoutName, hasAction) => ({
+  objectName,
+  layoutFullName: `${objectName}-${encodeURIComponent(layoutName)}`,
+  layoutName,
+  hasAction
+});
+// One layout per object; Account already has the action.
+const PLACEMENTS = [
+  layout("Account", "Account Layout", true),
+  layout("Contact", "Contact Layout", false),
+  layout("Opportunity", "Opportunity Layout", false),
+  layout("Case", "Case Layout", false)
+];
 
 const STATUS = {
   adminCount: 1,
@@ -198,6 +224,7 @@ describe("c-od-setup-wizard", () => {
     expect($(el, ".od-access-summary").textContent).toBe(
       "1 admin and 0 users have Open Documents access."
     );
+    await expect(el).toBeAccessible();
   });
 
   it("folds to one line with a Review button when the required steps are done", async () => {
@@ -240,6 +267,7 @@ describe("c-od-setup-wizard", () => {
     await settle(1);
     expect($(el, "lightning-vertical-navigation")).toBeNull();
     expect($(el, "lightning-button.od-setup-review")).not.toBeNull();
+    await expect(el).toBeAccessible();
   });
 
   it("makes the first document the last required step", async () => {
@@ -282,6 +310,7 @@ describe("c-od-setup-wizard", () => {
       "Setup complete, 1 to check by hand"
     );
     expect($(el, ".od-engine-status").textContent).toContain("412 ms");
+    await expect(el).toBeAccessible();
   });
 
   it("counts one step left in the singular", async () => {
@@ -334,6 +363,7 @@ describe("c-od-setup-wizard", () => {
       await goTo(el, name);
       expect($(el, ".od-step-state").textContent).toBe("Default");
     }
+    await expect(el).toBeAccessible();
   });
 
   // ODBranding.get() sets source to "settings" only when the colour is overridden.
@@ -371,6 +401,7 @@ describe("c-od-setup-wizard", () => {
       "Setup is for Open Documents admins."
     );
     expect($(el, "lightning-vertical-navigation")).toBeNull();
+    await expect(el).toBeAccessible();
   });
 
   it("only tells users who cannot generate to get a permission set", async () => {
@@ -417,6 +448,7 @@ describe("c-od-setup-wizard", () => {
     const el = await mount();
     expect($(el, ".od-engine-status")).toBeNull();
     expect($(el, ".od-engine-error").textContent).toContain("blocked by CSP");
+    await expect(el).toBeAccessible();
   });
 
   describe("permissions", () => {
@@ -531,6 +563,7 @@ describe("c-od-setup-wizard", () => {
       expect($(el, ".od-brand-intro").textContent).toContain(
         "through the {{$Brand.*}} tags."
       );
+      await expect(el).toBeAccessible();
     });
 
     it("saves overrides and polls the deployment until it succeeds", async () => {
@@ -650,6 +683,7 @@ describe("c-od-setup-wizard", () => {
       expect($(el, ".od-hosted-warning").textContent).toContain(
         "no Named Credential"
       );
+      await expect(el).toBeAccessible();
     });
 
     it("saves rendering settings", async () => {
@@ -734,6 +768,7 @@ describe("c-od-setup-wizard", () => {
       expect($(el, ".od-test-result").textContent).toBe(
         "Not connected (HTTP 401): Unauthorized"
       );
+      await expect(el).toBeAccessible();
     });
   });
 
@@ -754,6 +789,126 @@ describe("c-od-setup-wizard", () => {
       expect(getStatus).toHaveBeenCalledTimes(2);
     });
 
+    it("lists each layout as Added or Not added and adds the action in one deployment", async () => {
+      jest.useFakeTimers();
+      getActionPlacement
+        .mockResolvedValueOnce(PLACEMENTS)
+        .mockResolvedValue(PLACEMENTS.map((p) => ({ ...p, hasAction: true })));
+      addActionToLayouts.mockResolvedValue("0Af000000000002AAA");
+      getDeploymentStatus
+        .mockResolvedValueOnce("Pending")
+        .mockResolvedValueOnce("Succeeded");
+      const el = await mount();
+      expect(states(el, ".od-nav-required")).toContain("action:todo");
+      // No step is left to check by hand.
+      expect($(el, ".od-setup-progress").textContent).toBe("5 steps to do");
+
+      await goTo(el, "action");
+      expect($(el, ".od-step-state").textContent).toBe("Not done");
+      expect($(el, ".od-action-summary").textContent).toContain(
+        "1 of 4 page layouts have the Generate Document action."
+      );
+      const rows = Array.from($$(el, ".od-action-layout"));
+      expect(rows.map((r) => r.dataset.added)).toEqual([
+        "true",
+        "false",
+        "false",
+        "false"
+      ]);
+      expect(
+        rows.map((r) => r.querySelector(".od-action-state").textContent)
+      ).toEqual(["Added", "Not added", "Not added", "Not added"]);
+      // The manual steps are folded under Other ways.
+      expect($(el, "details.od-action-other").open).toBe(false);
+
+      // Leave Case out, then add to the rest.
+      const caseCheck = $(
+        el,
+        'lightning-input.od-action-check[data-layout="Case-Case%20Layout"]'
+      );
+      caseCheck.checked = false;
+      caseCheck.dispatchEvent(new CustomEvent("change"));
+      click(el, "lightning-button.od-action-add");
+      await settle();
+      expect(addActionToLayouts).toHaveBeenCalledWith({
+        layoutFullNames: [
+          "Contact-Contact%20Layout",
+          "Opportunity-Opportunity%20Layout"
+        ]
+      });
+      expect($(el, "[data-deploy]").dataset.deploy).toBe("deploying");
+      expect($(el, "lightning-button.od-action-add").disabled).toBe(true);
+
+      jest.advanceTimersByTime(POLL_MS);
+      await settle(10);
+      expect($(el, "[data-deploy]").dataset.deploy).toBe("done");
+      expect(getActionPlacement).toHaveBeenCalledTimes(2);
+      expect($(el, ".od-step-state").textContent).toBe("Done");
+      expect($(el, ".od-action-summary").textContent).toContain(
+        "Every listed page layout has the Generate Document action (4 of 4)."
+      );
+      expect($(el, "lightning-button.od-action-add")).toBeNull();
+    });
+
+    it("counts the step as done when every layout has the action", async () => {
+      getStatus.mockResolvedValue(DONE_STATUS);
+      getActionPlacement.mockResolvedValue(
+        PLACEMENTS.map((p) => ({ ...p, hasAction: true }))
+      );
+      const el = await mount();
+      expect($(el, ".od-setup-progress").textContent).toBe("Setup complete");
+    });
+
+    it("shows a failed layout deployment", async () => {
+      getActionPlacement.mockResolvedValue(PLACEMENTS);
+      addActionToLayouts.mockResolvedValue("0Af000000000002AAA");
+      getDeploymentStatus.mockResolvedValue("Failed: Layout is locked");
+      const el = await mount();
+      await goTo(el, "action");
+      click(el, "lightning-button.od-action-add");
+      await settle(10);
+      expect($(el, "[data-deploy]").textContent).toBe(
+        "The action was not added: Layout is locked"
+      );
+      expect($(el, ".od-step-state").textContent).toBe("Not done");
+    });
+
+    it("keeps the manual steps open when the layouts can't be checked", async () => {
+      getActionPlacement.mockRejectedValue({
+        body: { message: "You need Customize Application." }
+      });
+      const el = await mount();
+      await goTo(el, "action");
+      expect($(el, ".od-action-manual").textContent).toContain(
+        "could not be checked from here"
+      );
+      expect($(el, "details.od-action-other").open).toBe(true);
+      expect($(el, ".od-action-layouts")).toBeNull();
+    });
+
+    it("explains when none of the standard layouts exist", async () => {
+      getActionPlacement.mockResolvedValue([]);
+      const el = await mount();
+      await goTo(el, "action");
+      expect($(el, ".od-step-state").textContent).toBe("Check by hand");
+      expect($(el, ".od-action-manual").textContent).toContain(
+        "None of the standard page layouts"
+      );
+    });
+
+    it("explains the list button with a link to each object", async () => {
+      const el = await mount();
+      await goTo(el, "action");
+      const links = Array.from($$(el, "a.od-search-layout-link"));
+      expect(links.map((a) => a.getAttribute("href"))).toEqual([
+        "/lightning/setup/ObjectManager/Account/view",
+        "/lightning/setup/ObjectManager/Contact/view",
+        "/lightning/setup/ObjectManager/Opportunity/view",
+        "/lightning/setup/ObjectManager/Case/view"
+      ]);
+      expect(el.shadowRoot.textContent).toContain("OD_Generate_Documents");
+    });
+
     it("links to Object Manager for each object", async () => {
       getStatus.mockResolvedValue({ ...STATUS, emailDeliverability: false });
       const el = await mount();
@@ -770,6 +925,7 @@ describe("c-od-setup-wizard", () => {
       );
       expect($(el, ".od-step-state").textContent).toBe("Check by hand");
       expect($(el, ".od-email-note")).toBeNull();
+      await expect(el).toBeAccessible();
     });
   });
 
@@ -799,6 +955,7 @@ describe("c-od-setup-wizard", () => {
       );
       expect($(el, "lightning-input.od-email-automation").checked).toBe(false);
       expect($(el, "lightning-input.od-email-activity").checked).toBe(true);
+      await expect(el).toBeAccessible();
     });
 
     it("saves the allowed domains and the automation switch", async () => {
@@ -896,6 +1053,7 @@ describe("c-od-setup-wizard", () => {
       expect(button.label).toBe("Schedule daily");
       expect(button.disabled).toBe(false);
       expect($(el, ".od-step-state").textContent).toBe("Not done");
+      await expect(el).toBeAccessible();
     });
 
     it("saves both fields, with blank retention meaning keep everything", async () => {

@@ -70,7 +70,7 @@
 
 .od-button:hover,
 .od-icon-button:hover,
-.od-mode:not([aria-disabled="true"]):hover {
+.od-mode:hover {
   background: var(--od-hover);
 }
 
@@ -148,11 +148,6 @@
   box-shadow: 0 0 0 1px var(--od-line);
   color: var(--od-action);
   font-weight: 600;
-}
-
-.od-mode[aria-disabled="true"] {
-  cursor: default;
-  opacity: 0.6;
 }
 
 .od-preview-toggle,

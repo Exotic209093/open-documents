@@ -81,5 +81,6 @@ describe("c-od-generation-history on phones", () => {
     expect(items[1].querySelector(".od-emailed")).toBeNull();
     expect(items[1].querySelector("lightning-icon").variant).toBe("error");
     expect(items[1].textContent).toContain("Field X is not accessible");
+    await expect(el).toBeAccessible();
   });
 });

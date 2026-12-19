@@ -27,6 +27,7 @@ To get an `od` command on your PATH, run `npm link` in `cli/`.
 | `od grammar -o my-org`                                                      | Lists the helpers, blocks, loop variables and globals of the tag language, and the data limits              |
 | `od export "Opportunity Quote" -o my-org --out templates.json`              | Writes templates to a template file for another org                                                         |
 | `od import templates.json -o my-org`                                        | Creates draft templates from a template file                                                                |
+| `od import Letter.docx --object Contact --dir letter`                       | Turns a Word file into a template folder, offline                                                           |
 
 ### Pull, edit, push and publish
 
@@ -52,14 +53,37 @@ Export writes the live version of each template (otherwise its draft) and its se
 
 Use pull and push to edit a template as files. Use export and import to copy finished templates between orgs, for example from a sandbox to production, or from the unlocked package to the managed one.
 
+### Import a Word file
+
+```sh
+od import "Welcome Letter.docx" --object Contact --dir letter
+```
+
+This turns a Word file (`.docx`, `.dotx`, `.docm`, `.dotm`) into a template folder (`template.html`, `template.css` and `template.json`) without an org. It runs the same Docify importer and the same conversion as Word import in Template Studio. Word `MERGEFIELD`s and `«Field»` or `{{Field}}` text become `{{Field}}` tags, tags that Word formatting split are joined, headers and footers become `.od-header` and `.od-footer`, and `PAGE` and `NUMPAGES` fields become page numbers. Page size, orientation and the smallest margin come from the file. The template's name is the file name.
+
+The command prints the merge fields it found and the tags it had to rename, such as `«Account Name» -> {{Account_Name}}`, so you can map them by hand, plus the importer's warnings. Pictures stay inline as `data:` URIs in `template.html`; upload them to Files before you publish a large template (uploading from the CLI is a follow-up). The folder must be new or empty. Field names are not checked offline: run `od lint <dir> -o <alias>` next, then `od push`.
+
+Like `od preview --pdf`, it uses the engine files the hosted renderer extracts. Build them once from the repository root with `cd hosted && npm ci && npm run build`.
+
 ### Preview a record
 
 ```sh
 od preview quote --record 006... -o my-org
 od preview "Opportunity Quote" --record 006... -o my-org --html --out quote.html
+od preview quote --record 006... -o my-org --pdf quote.pdf
 ```
 
 An existing folder previews your local edits. A name previews the published version in Salesforce. Neither operation creates a File or generation log. Text goes to stdout (up to 4,000 characters by default), warnings to stderr. `--html` writes the full document to a new file (`preview.html` by default) and refuses to overwrite an existing file. The file can contain record data. With `--json`, warnings are in `w` alongside `out` or `file` and the merge timings.
+
+`--pdf <file>` draws the merged HTML as a PDF on your machine with the same Docify engine the hosted renderer uses, so you see the layout, not just the data. Page size, orientation and margin come from `template.json` (or, for a name, from the template in Salesforce). Nothing is sent anywhere new: the merge runs in Salesforce as for `--html`, and the render runs locally. The file is never overwritten, and pictures are not fetched (an image the HTML only links to is left out with a warning). With `--json` the result has `file`, `pages` and `renderMs`.
+
+Local rendering loads the hosted renderer's module and the engine files it extracts from the committed static resources. Build them once from the repository root:
+
+```sh
+cd hosted && npm ci && npm run build
+```
+
+Without them, `--pdf` says how to build them. Charts render as in the hosted service (see its limits).
 
 ### od generate
 
