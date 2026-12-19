@@ -1,6 +1,28 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+test("the sample checker accepts the bundled includes and both copies are current", () => {
+  const builder = fileURLToPath(
+    new URL("../seed/build-samples.mjs", import.meta.url)
+  );
+  execFileSync(process.execPath, [builder, "--check"]);
+  const samples = read("../../samples/samples.json");
+  assert.equal(
+    read("../../force-app/main/default/staticresources/odSamples.resource"),
+    samples
+  );
+  const rows = JSON.parse(samples);
+  const block = rows.find((s) => s.name === "Project Terms");
+  assert.equal(block.templateType, "Block");
+  assert.equal(block.rootObject, undefined);
+  assert.match(
+    rows.find((s) => s.name === "Project Brief").bodyHtml,
+    /\{\{> Project_Terms\}\}/
+  );
+});
 
 // The sample checker in scripts/seed/build-samples.mjs keeps its own list of helpers. It must
 // accept exactly the helpers ODTemplateCompiler accepts, or a valid sample fails the build (or an

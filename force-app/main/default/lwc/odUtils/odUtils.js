@@ -278,11 +278,23 @@ export function templateStudioPageRef(templateId, options = {}) {
 /**
  * Success toast for `ODSampleInstaller.installSamples`, so Home and the Studio
  * say the same thing.
- * @param {{created?: number}} result
+ * @param {{created?: number, createdBlocks?: number}} result
  * @returns {{title: string, message: string, variant: string}}
  */
 export function samplesInstalledToast(result) {
   const n = Number(result && result.created) || 0;
+  const blocks = Number(result?.createdBlocks) || 0;
+  if (blocks) {
+    const templates = n - blocks;
+    const documents = templates
+      ? `${templates} sample template${templates === 1 ? "" : "s"} and `
+      : "";
+    return {
+      title: "Samples installed",
+      message: `Installed ${documents}${blocks} content block${blocks === 1 ? "" : "s"}.`,
+      variant: "success"
+    };
+  }
   return {
     title: n ? "Sample templates installed" : "Samples already installed",
     message: n

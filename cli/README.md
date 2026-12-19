@@ -24,7 +24,7 @@ To get an `od` command on your PATH, run `npm link` in `cli/`.
 | `od generate "Opportunity Quote" -o my-org --record 006... --out quote.pdf` | Generates a document and saves the file                                                                     |
 | `od describe Opportunity -o my-org`                                         | Lists fields, lookups and child relationships; `--q amount` filters, `Opportunity.Account` follows a lookup |
 | `od lint quote -o my-org`                                                   | Checks the folder in the org; prints `file:line:col: severity: message`, exit 1 on errors                   |
-| `od grammar -o my-org`                                                      | Lists the helpers, blocks, loop variables and globals of the tag language                                   |
+| `od grammar -o my-org`                                                      | Lists the helpers, blocks, loop variables and globals of the tag language, and the data limits              |
 
 ### Pull, edit, push and publish
 
@@ -104,6 +104,8 @@ It serves six read-only tools:
 | `od_template_get` | Reads a template's settings and the HTML, CSS and stamp of its draft          |
 | `od_lint`         | Checks HTML and CSS without saving                                            |
 | `od_preview`      | Merges unsaved HTML or a published template with one record; nothing is saved |
+
+Setup for other clients, where your data goes and sample prompts are in [docs/mcp.md](../docs/mcp.md).
 
 The tools run as your `sf` user, so they see only what you can see. Results go to the MCP client and the model it uses, and `od_template_get` and `od_preview` return template source and record data: connect only a client you trust with that data.
 

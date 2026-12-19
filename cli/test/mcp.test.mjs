@@ -384,7 +384,7 @@ test("od_template_save creates only without a stamp, and od_publish sends the st
   assert.equal(stale.result.isError, true);
   assert.match(
     message(stale),
-    /409 .*DRAFT_CONFLICT: Ada changed this draft at 10:00/
+    /409 .*\(DRAFT_CONFLICT: Ada changed this draft at 10:00\.\)/
   );
   assert.deepEqual(data(published), {
     path: "/templates/New%20Quote/publish",

@@ -416,4 +416,6 @@ Template for **Account** (a one-page statement):
 <p>Total value on record: {{currency (sum Opportunities "Amount")}}</p>
 ```
 
-The nine sample templates (install them from the Home page) are complete, tested designs for Opportunity (a quote, a proposal, an order confirmation and an invoice with tax), Account (a statement and a [mutual NDA with e-signature fields](recipes.md#try-the-mutual-nda)), Contact (a letter and a landscape certificate of completion) and Case. Copy one and change it.
+The ten sample templates (install them from the Home page) are complete, tested designs for Opportunity (a quote, a proposal, an order confirmation, an invoice with tax and a project brief), Account (a statement and a [mutual NDA with e-signature fields](recipes.md#try-the-mutual-nda)), Contact (a letter and a landscape certificate of completion) and Case. Copy one and change it.
+
+**Project Brief** includes `{{> Project_Terms}}`. The shared **Project Terms** block adds review terms, the opportunity's next step when it has one, and its owner's contact details. Use the same tag in another Opportunity template to share those terms: the block carries its own inline styles, so it looks the same wherever it is included. Publishing a new version of the block changes every document that includes it the next time you generate them.
