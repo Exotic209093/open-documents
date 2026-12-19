@@ -164,6 +164,13 @@ public with sharing class ODQueryPlanner {
     public String filter;
     public String sortBy;
     public Integer rowLimit;
+    /**
+     * A data model junction: the lookup path (relationship names) on each row to the record the
+     * row shows, and whether repeated records are dropped. After the data loads, each row is
+     * replaced by that record's map with the junction row under `link`. Null for other lists.
+     */
+    public String rowAs;
+    public Boolean distinct;
   }
 
   /** Cached describe data for one object. */
@@ -374,6 +381,8 @@ public with sharing class ODQueryPlanner {
     ODDataModel.Node node;
     // The data model nodes in scope on this node's records (the root's, or the list node's).
     List<ODDataModel.Node> scope = new List<ODDataModel.Node>();
+    // A junction node's lookup path to the record each row shows (relationship names), or null.
+    String rowAs;
 
     Builder(ObjectInfo info, Integer level) {
       this.info = info;
@@ -474,7 +483,7 @@ public with sharing class ODQueryPlanner {
       List<String> sorted = new List<String>(paths.get(ctx));
       sorted.sort();
       for (String path : sorted) {
-        addPath(p, b, ctx, path);
+        addPath(p, b, ctx, junctionPath(p, b, ctx, path));
       }
     }
 
@@ -548,7 +557,9 @@ public with sharing class ODQueryPlanner {
   ) {
     List<Seg> out = new List<Seg>();
     List<String> pending = new List<String>();
-    for (String seg : ctx.split('\\.')) {
+    List<String> all = ctx.split('\\.');
+    for (Integer i = 0; i < all.size(); i++) {
+      String seg = all[i];
       ODDataModel.Node listed = cur == null || !pending.isEmpty()
         ? null
         : listNode(scope, seg);
@@ -558,6 +569,16 @@ public with sharing class ODQueryPlanner {
         );
         cur = childObject(cur, listed.path);
         scope = nodesOf(listed);
+        List<String> rowAs = listed.kind == 'junction'
+          ? rowAsPath(cur, listed.rowAs)
+          : null;
+        if (rowAs != null && i < all.size() - 1) {
+          // What follows is on the record each junction row shows.
+          for (String rel : rowAs) {
+            out.add(new Seg(rel, null));
+            cur = info(String.valueOf(cur.parentRel(rel).getReferenceTo()[0]));
+          }
+        }
         continue;
       }
       out.add(new Seg(seg, null));
@@ -598,8 +619,16 @@ public with sharing class ODQueryPlanner {
     List<ODDataModel.Node> scope,
     String seg
   ) {
-    ODDataModel.Node byAlias = scopeNode(scope, 'children', seg, true);
-    return byAlias != null ? byAlias : scopeNode(scope, 'children', seg, false);
+    for (String kind : new List<String>{ 'children', 'junction' }) {
+      ODDataModel.Node byAlias = scopeNode(scope, kind, seg, true);
+      ODDataModel.Node n = byAlias != null
+        ? byAlias
+        : scopeNode(scope, kind, seg, false);
+      if (n != null) {
+        return n;
+      }
+    }
+    return null;
   }
 
   private static ODDataModel.Node scopeNode(
@@ -612,7 +641,7 @@ public with sharing class ODQueryPlanner {
       if (n == null || n.kind != kind || String.isBlank(n.path)) {
         continue;
       }
-      if (kind == 'children' && n.path.contains('.')) {
+      if (kind != 'parent' && n.path.contains('.')) {
         continue;
       }
       String have = byAlias
@@ -630,6 +659,68 @@ public with sharing class ODQueryPlanner {
       n.nodes == null
       ? new List<ODDataModel.Node>()
       : n.nodes;
+  }
+
+  /**
+   * The relationship names of junction lookup path `rowAs` on `junction` (at most SOQL_HOPS - 1
+   * lookups to single objects, so a path past it still fits), or null when it isn't one.
+   */
+  private static List<String> rowAsPath(ObjectInfo junction, String rowAs) {
+    if (String.isBlank(rowAs) || !SOQL_PATH.matcher(rowAs).matches()) {
+      return null;
+    }
+    List<String> names = new List<String>();
+    ObjectInfo cur = junction;
+    for (String seg : rowAs.split('\\.')) {
+      Schema.DescribeFieldResult rel = cur == null ? null : cur.parentRel(seg);
+      if (
+        rel == null ||
+        rel.getReferenceTo().size() != 1 ||
+        rel.isNamePointing() ||
+        names.size() >= SOQL_HOPS - 1
+      ) {
+        return null;
+      }
+      names.add(rel.getRelationshipName());
+      cur = info(String.valueOf(rel.getReferenceTo()[0]));
+    }
+    return names;
+  }
+
+  /**
+   * A field path used in a junction list's loop, on the junction object: `link.<path>` reads the
+   * junction row itself, any other path the record the row shows (`<rowAs>.<path>`). Other
+   * lists' paths are unchanged. A junction whose rowAs isn't a lookup is a loop warning.
+   */
+  private static String junctionPath(
+    Plan p,
+    Builder b,
+    String ctx,
+    String path
+  ) {
+    if (b.node == null || b.node.kind != 'junction') {
+      return path;
+    }
+    if (b.rowAs == null) {
+      warnLoop(
+        p,
+        ctx,
+        '"' +
+          b.node.rowAs +
+          '" is not a lookup on ' +
+          b.info.name +
+          ', so the rows of ' +
+          listName(b) +
+          ' are its ' +
+          b.info.name +
+          ' records.'
+      );
+      return path;
+    }
+    if (path.toLowerCase().startsWith('link.')) {
+      return path.substring(5);
+    }
+    return b.rowAs + '.' + path;
   }
 
   /** Start of the warning for a loop nested more than MAX_LOOP_DEPTH levels. */
@@ -975,6 +1066,10 @@ public with sharing class ODQueryPlanner {
       cp.rowLimit = b.node.rowLimit instanceof Integer
         ? (Integer) b.node.rowLimit
         : null;
+      if (b.rowAs != null) {
+        cp.rowAs = b.rowAs;
+        cp.distinct = b.node.distinct == true;
+      }
     }
     cp.objectName = b.info.name;
     cp.parentField = b.parentField;
@@ -1025,6 +1120,14 @@ public with sharing class ODQueryPlanner {
     Builder b = new Builder(ci, parent.level + 1);
     b.relationshipName = cr.getRelationshipName();
     b.node = node;
+    if (node != null && node.kind == 'junction') {
+      List<String> rowAs = rowAsPath(ci, node.rowAs);
+      if (rowAs != null) {
+        b.rowAs = String.join(rowAs, '.');
+        // The record each row shows, even when the loop reads only `link` fields.
+        b.add(b.rowAs + '.Id');
+      }
+    }
     b.scope = nodesOf(node);
     b.parentField = String.valueOf(cr.getField());
     b.via = via;
