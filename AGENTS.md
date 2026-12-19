@@ -9,6 +9,7 @@ Open Documents: open-source Salesforce document generation (Apache-2.0). Read [d
 | `force-app/main/default/objects/`         | `Document_Template__c`, `Document_Template_Version__c` (master-detail child), `Document_Generation__c`, `Document_Settings__mdt`                                                                                                                                          |
 | `force-app/main/default/permissionsets/`  | `Open_Documents_Admin`, `Open_Documents_User` (add FLS here for every new field)                                                                                                                                                                                          |
 | `force-app/main/default/applications/`    | `Open_Documents` Lightning app                                                                                                                                                                                                                                            |
+| `force-app/main/default/reports/`         | Generation log reports (`Open_Documents` folder); report type in `reportTypes/`, dashboard in `dashboards/`. Demo log rows: `scripts/seed/seed-generations.apex`                                                                                                          |
 | `force-app/main/default/classes/`         | Apex, all `OD*`: compiler/merge engine/planner/resolver (merge core), `ODGenerationService`, controllers, invocables, batch, REST. Tests run as `ODTestFactory.adminUser()`                                                                                               |
 | `force-app/main/default/lwc/`             | `odDocify` (WebAssembly renderer: PDF, DOCX, PNG/SVG preview, Word import, PDF merge, upload bridge), `odGenerateDocument`, `odEmailComposer`, `odTemplateStudio` + `odStudio*` (incl. `odStudioWordImport`), `odGenerationHistory`, `odHome`, `odSetupWizard`, `odUtils` |
 | `force-app/main/default/staticresources/` | `odDocify` (engine wasm, `scripts/build-docify.mjs`), `odDocifyFonts`, `odDocifyFontsCjk` (`scripts/fonts/build-cjk-fonts.py`), `odPdfLib` (pdf-lib, packs), `odSamples` (`scripts/seed/build-samples.mjs`)                                                               |
@@ -59,7 +60,7 @@ Cheapest first:
 
 ```sh
 npm ci                 # also installs the husky pre-commit hook (lint-staged: Prettier + ESLint on staged files)
-npm run verify         # prettier:verify, lint, check:permissions (permission set coverage), test:scripts, test
+npm run verify         # prettier:verify, lint, check:permissions (permission set coverage), check:resources (static resources under 5 MB), test:scripts, test
 npm run scan           # Code Analyzer vs docs/code-analyzer-baseline.json; needs the code-analyzer plugin, required before a package version
 sf project deploy start --source-dir force-app --target-org od-<task>
 sf apex run test --target-org od-<task> --code-coverage --result-format human --wait 10

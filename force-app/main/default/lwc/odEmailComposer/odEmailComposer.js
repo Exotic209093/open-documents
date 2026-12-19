@@ -215,6 +215,15 @@ export default class OdEmailComposer extends LightningElement {
     }
   }
 
+  /** Moves focus to the To field (the first field), for hosts that open the composer. */
+  @api
+  focus() {
+    const input = this.template.querySelector("input.od-to-input");
+    if (input) {
+      input.focus();
+    }
+  }
+
   handleCancel() {
     this.dispatchEvent(new CustomEvent("cancel"));
   }

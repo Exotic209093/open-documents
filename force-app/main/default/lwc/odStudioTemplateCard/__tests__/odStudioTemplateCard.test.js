@@ -130,12 +130,43 @@ describe("c-od-studio-template-card", () => {
     expect(el.shadowRoot.querySelector("img")).toBeNull();
   });
 
-  it("shows a thumbnail as a decorative image", () => {
+  it("shows a thumbnail as a decorative image over the placeholder", () => {
     const el = mount({ ...BASE, thumbnail: "data:image/png;base64,AAAA" });
-    const img = el.shadowRoot.querySelector("img.od-thumbnail");
+    const sheet = el.shadowRoot.querySelector(".od-sheet");
+    const img = sheet.querySelector("img.od-thumbnail");
     expect(img.getAttribute("src")).toBe("data:image/png;base64,AAAA");
     expect(img.getAttribute("alt")).toBe("");
-    expect(el.shadowRoot.querySelector(".od-placeholder")).toBeNull();
+    // Until it has loaded, the placeholder shows and the image is transparent.
+    expect(sheet.querySelector(".od-placeholder")).not.toBeNull();
+    expect(sheet.classList.contains("od-sheet_loaded")).toBe(false);
+  });
+
+  it("fades the thumbnail in once it has loaded", async () => {
+    const el = mount({ ...BASE, thumbnail: "data:image/png;base64,AAAA" });
+    const sheet = el.shadowRoot.querySelector(".od-sheet");
+    const style = sheet.getAttribute("style");
+    sheet.querySelector("img").dispatchEvent(new CustomEvent("load"));
+    await Promise.resolve();
+    expect(sheet.classList.contains("od-sheet_loaded")).toBe(true);
+    // The sheet keeps its size: no layout change.
+    expect(sheet.getAttribute("style")).toBe(style);
+  });
+
+  it("keeps the placeholder when the thumbnail fails to load", async () => {
+    const el = mount({ ...BASE, thumbnail: "data:image/png;base64,AAAA" });
+    el.shadowRoot.querySelector("img").dispatchEvent(new CustomEvent("error"));
+    await Promise.resolve();
+    expect(el.shadowRoot.querySelector("img")).toBeNull();
+    const sheet = el.shadowRoot.querySelector(".od-sheet");
+    expect(sheet.classList.contains("od-sheet_loaded")).toBe(false);
+    expect(sheet.querySelector(".od-placeholder")).not.toBeNull();
+
+    // A new thumbnail is tried again.
+    el.row = { ...BASE, thumbnail: "data:image/png;base64,BBBB" };
+    await Promise.resolve();
+    expect(el.shadowRoot.querySelector("img").getAttribute("src")).toBe(
+      "data:image/png;base64,BBBB"
+    );
   });
 
   it("shows the last edit relative to now, with the full date as a title", () => {

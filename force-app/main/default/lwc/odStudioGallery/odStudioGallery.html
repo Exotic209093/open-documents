@@ -18,6 +18,37 @@
         icon-name="utility:add"
         onclick={handleNew}
       ></lightning-button>
+      <div class="od-filters" role="group" aria-label="Filter and sort">
+        <lightning-combobox
+          class="od-filter-object"
+          label="Object"
+          value={objectValue}
+          options={objectOptions}
+          onchange={handleObjectChange}
+        ></lightning-combobox>
+        <lightning-combobox
+          class="od-filter-status"
+          label="Status"
+          value={statusFilter}
+          options={statusOptions}
+          onchange={handleStatusChange}
+        ></lightning-combobox>
+        <lightning-combobox
+          class="od-sort"
+          label="Sort by"
+          value={sort}
+          options={sortOptions}
+          onchange={handleSortChange}
+        ></lightning-combobox>
+        <template lwc:if={filtersActive}>
+          <lightning-button
+            class="od-clear-filters"
+            variant="base"
+            label="Clear filters"
+            onclick={handleClearFilters}
+          ></lightning-button>
+        </template>
+      </div>
     </header>
     <p class="od-summary slds-assistive-text" aria-live="polite">
       {resultSummary}
@@ -59,34 +90,67 @@
           <p class="od-panel-title">No templates yet</p>
           <p class="od-panel-text">
             A template is the page a record becomes: a quote, a letter, a
-            statement.
+            statement. Start from the samples for Account, Contact, Opportunity
+            and Case, or from a blank page.
           </p>
-          <lightning-button
-            class="od-empty-new"
-            variant="brand"
-            label="New template"
-            icon-name="utility:add"
-            onclick={handleNew}
-          ></lightning-button>
+          <template lwc:if={installError}>
+            <div class="od-install-error" role="alert">
+              <p class="od-panel-title">Samples could not be installed</p>
+              <p class="od-panel-text">{installError}</p>
+            </div>
+          </template>
+          <div class="od-empty-actions">
+            <lightning-button
+              class="od-install"
+              variant="brand"
+              label={installLabel}
+              icon-name="utility:download"
+              disabled={installing}
+              onclick={handleInstallSamples}
+            ></lightning-button>
+            <lightning-button
+              class="od-empty-new"
+              label="New template"
+              icon-name="utility:add"
+              onclick={handleNew}
+            ></lightning-button>
+          </div>
+          <p class="slds-assistive-text" role="status">
+            <template lwc:if={installing}>Installing sample templates</template>
+          </p>
         </div>
       </template>
 
       <template lwc:if={noMatches}>
         <p class="od-no-matches">
-          <span>No templates match “{query}”.</span>
-          <lightning-button
-            class="od-clear"
-            variant="base"
-            label="Clear search"
-            onclick={handleClearSearch}
-          ></lightning-button>
+          <span>{noMatchesText}</span>
+          <template lwc:if={term}>
+            <lightning-button
+              class="od-clear"
+              variant="base"
+              label="Clear search"
+              onclick={handleClearSearch}
+            ></lightning-button>
+          </template>
+          <template lwc:if={filtersActive}>
+            <lightning-button
+              class="od-clear-filters-inline"
+              variant="base"
+              label="Clear filters"
+              onclick={handleClearFilters}
+            ></lightning-button>
+          </template>
         </p>
       </template>
 
       <template lwc:if={hasItems}>
         <ul class="od-grid od-cards" role="list" aria-label="Templates">
           <template for:each={items} for:item="row">
-            <li key={row.id} class="od-cell">
+            <li
+              key={row.id}
+              class="od-cell"
+              data-thumbnail={row.thumbnailVersionId}
+            >
               <c-od-studio-template-card
                 row={row}
                 onopen={handleOpen}

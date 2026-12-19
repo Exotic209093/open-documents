@@ -1,3 +1,7 @@
+.od-code-editor {
+  position: relative;
+}
+
 .od-code {
   min-height: 28rem;
   height: 60vh;
@@ -17,4 +21,15 @@
 .od-warning {
   text-align: left;
   white-space: normal;
+}
+
+/* Hidden copy of the text before the caret, measured to place the field menu. */
+.od-caret-mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  overflow: hidden;
+  height: 0;
+  pointer-events: none;
 }

@@ -20,14 +20,41 @@ const percent = (value) => `${Math.round(value * 10000) / 100}%`;
  * Presentational only. Takes `row` (a TemplateRow, optionally with
  * `objectLabel` and `thumbnail`); fires `open` with { id } from the name, the
  * sheet and the menu's Open, and `action` with { id, action } (`duplicate`,
- * `activate`, `deactivate` or `record`) from the rest of the menu.
+ * `activate`, `deactivate` or `record`) from the rest of the menu. The
+ * thumbnail fades in over the placeholder once it has loaded; one that
+ * fails to load leaves the placeholder.
  */
 export default class OdStudioTemplateCard extends LightningElement {
   @api row;
 
+  /** The thumbnail src that has loaded, and the one that failed. */
+  loadedSrc;
+  failedSrc;
+
   /** The row, or an empty one until it is set. */
   get item() {
     return this.row || {};
+  }
+
+  get showThumbnail() {
+    const src = this.item.thumbnail;
+    return Boolean(src) && src !== this.failedSrc;
+  }
+
+  get thumbnailLoaded() {
+    return this.showThumbnail && this.item.thumbnail === this.loadedSrc;
+  }
+
+  get sheetClass() {
+    return this.thumbnailLoaded ? "od-sheet od-sheet_loaded" : "od-sheet";
+  }
+
+  handleThumbnailLoad() {
+    this.loadedSrc = this.item.thumbnail;
+  }
+
+  handleThumbnailError() {
+    this.failedSrc = this.item.thumbnail;
   }
 
   get pageSize() {

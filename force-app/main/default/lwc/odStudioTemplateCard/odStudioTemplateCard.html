@@ -7,17 +7,21 @@
   >
     <a class="od-open" href="#" onclick={handleOpen}>
       <span class="od-stage">
-        <span class="od-sheet" style={sheetStyle}>
-          <template lwc:if={item.thumbnail}>
-            <img class="od-thumbnail" src={item.thumbnail} alt="" />
-          </template>
-          <template lwc:else>
-            <span class="od-placeholder" aria-hidden="true">
-              <span class="od-placeholder-name">{item.name}</span>
-              <span class="od-rule"></span>
-              <span class="od-rule"></span>
-              <span class="od-rule od-rule_short"></span>
-            </span>
+        <span class={sheetClass} style={sheetStyle}>
+          <span class="od-placeholder" aria-hidden="true">
+            <span class="od-placeholder-name">{item.name}</span>
+            <span class="od-rule"></span>
+            <span class="od-rule"></span>
+            <span class="od-rule od-rule_short"></span>
+          </span>
+          <template lwc:if={showThumbnail}>
+            <img
+              class="od-thumbnail"
+              src={item.thumbnail}
+              alt=""
+              onload={handleThumbnailLoad}
+              onerror={handleThumbnailError}
+            />
           </template>
         </span>
       </span>
