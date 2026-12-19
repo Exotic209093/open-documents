@@ -315,6 +315,58 @@ private class ODDeepLookupsTest {
     }
   }
 
+  /**
+   * A subquery node re-roots one lookup earlier (at 4, 9, … 49 lookups), so 50 lookups in a
+   * first-level loop need ten re-roots, one more than on the root. All ten are queried, for a
+   * field path and for the lookups before a list.
+   */
+  @IsTest
+  static void fiftyHopsInsideAFirstLevelLoop() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> chain = ancestors('Deep', 50, null);
+      insert new Account(Name = 'Kid', ParentId = chain[0].Id);
+      Set<Id> ids = new Set<Id>{ chain[0].Id };
+
+      String inLoop =
+        '{{#each ChildAccounts}}<k>{{' +
+        hops('Parent', 50, 'Name') +
+        '}}</k>{{/each}}';
+      ODQueryPlanner.Plan p1 = plan('Account', inLoop);
+      Assert.isTrue(p1.warnings.isEmpty(), String.valueOf(p1.warnings));
+      Assert.areEqual(hops('Parent', 4, null), p1.children[0].reroots[0].path);
+      Assert.areEqual(11, p1.steps.size(), 'the root step and ten re-roots');
+      Assert.areEqual(ODQueryGraph.KIND_REROOT, p1.steps[10].kind);
+      Assert.areEqual(hops('parent', 49, null), p1.steps[10].via);
+      resolve('50 hops in a loop', p1, ids, 11);
+      String html = ODMergeService.mergeDraft(
+          inLoop,
+          '',
+          'Account',
+          chain[0].Id
+        )
+        .html;
+      Assert.isTrue(html.contains('<k>Deep 49</k>'), html);
+
+      String beforeList =
+        '{{#each ChildAccounts}}{{#each ' +
+        hops('Parent', 50, 'ChildAccounts') +
+        '}}<c>{{Name}}</c>{{/each}}{{/each}}';
+      ODQueryPlanner.Plan p2 = plan('Account', beforeList);
+      Assert.isTrue(p2.warnings.isEmpty(), String.valueOf(p2.warnings));
+      Assert.areEqual(12, p2.steps.size(), 'and the keyed step of the list');
+      Assert.areEqual(ODQueryGraph.KIND_KEYED, p2.steps[11].kind);
+      resolve('50 lookups before a list in a loop', p2, ids, 12);
+      String html2 = ODMergeService.mergeDraft(
+          beforeList,
+          '',
+          'Account',
+          chain[0].Id
+        )
+        .html;
+      Assert.isTrue(html2.contains('<c>Deep 48</c>'), html2);
+    }
+  }
+
   // ------------------------------------------------------------------ cycles
 
   /**
@@ -400,27 +452,88 @@ private class ODDeepLookupsTest {
       ODTemplateCompiler.Template t = ODTemplateCompiler.compile(body);
       Map<String, Set<String>> paths = t.collectFieldPaths();
 
-      // A plan with a tampered re-root is never used.
-      for (String bad : new List<String>{ 'path', 'object', 'field', 'key' }) {
-        ODQueryPlanner.Plan tampered = (ODQueryPlanner.Plan) JSON.deserialize(
-          JSON.serialize(p),
-          ODQueryPlanner.Plan.class
-        );
-        ODQueryPlanner.RerootPlan r = tampered.reroots[0];
-        if (bad == 'path') {
-          r.path = 'Parent WHERE Id != null';
-          r.key = r.path.toLowerCase();
-        } else if (bad == 'object') {
-          r.objectName = 'Account WHERE Id != null';
-        } else if (bad == 'field') {
-          r.fields.add('(SELECT Id FROM Contacts)');
-        } else {
-          r.key = 'other';
+      // A caller's plan is checked by name only, so a re-rooted field path is planned again.
+      Assert.isFalse(ODMergeService.draftPlanCovers(p, 'Account', paths));
+
+      // A list past five lookups is covered by the plan the caller passes back, with its
+      // re-root: on the root (five lookups), and on a subquery node (four).
+      for (
+        String listBody : new List<String>{
+          '{{#each ' +
+          hops('Parent', 6, 'ChildAccounts') +
+          '}}{{Name}}{{/each}}',
+          '{{#each ChildAccounts}}{{#each ' +
+          hops('Parent', 5, 'ChildAccounts') +
+          '}}{{Name}}{{/each}}{{/each}}'
         }
-        Assert.isFalse(
-          ODMergeService.draftPlanCovers(tampered, 'Account', paths),
-          bad
+      ) {
+        ODQueryPlanner.Plan listPlan = plan('Account', listBody);
+        Map<String, Set<String>> listPaths = ODTemplateCompiler.compile(
+            listBody
+          )
+          .collectFieldPaths();
+        Boolean onRoot = !listPlan.reroots.isEmpty();
+        Assert.areEqual(
+          hops('Parent', onRoot ? 5 : 4, null),
+          (onRoot ? listPlan.reroots : listPlan.children[0].reroots)[0].path
         );
+        String planJson = JSON.serialize(listPlan);
+        Assert.isTrue(
+          ODMergeService.draftPlanCovers(
+            (ODQueryPlanner.Plan) JSON.deserialize(
+              planJson,
+              ODQueryPlanner.Plan.class
+            ),
+            'Account',
+            listPaths
+          ),
+          listBody
+        );
+
+        // The same plan with a tampered re-root is never used.
+        for (
+          String bad : new List<String>{
+            'path',
+            'object',
+            'field',
+            'key',
+            'range'
+          }
+        ) {
+          ODQueryPlanner.Plan tampered = (ODQueryPlanner.Plan) JSON.deserialize(
+            planJson,
+            ODQueryPlanner.Plan.class
+          );
+          ODQueryPlanner.RerootPlan r = (onRoot
+            ? tampered.reroots
+            : tampered.children[0].reroots)[0];
+          if (bad == 'path') {
+            r.path = 'Parent WHERE Id != null';
+            r.key = r.path.toLowerCase();
+          } else if (bad == 'object') {
+            r.objectName = 'Account WHERE Id != null';
+          } else if (bad == 'field') {
+            r.fields.add('(SELECT Id FROM Contacts)');
+          } else if (bad == 'key') {
+            r.key = 'other';
+          } else {
+            // Re-roots chained past MAX_PARENT_HOPS lookups.
+            ODQueryPlanner.RerootPlan last = r;
+            for (Integer i = 0; i < 10; i++) {
+              ODQueryPlanner.RerootPlan next = new ODQueryPlanner.RerootPlan();
+              next.path = hops('Parent', 5, null);
+              next.key = next.path.toLowerCase();
+              next.objectName = 'Account';
+              next.fields = new List<String>{ 'Id' };
+              last.reroots = new List<ODQueryPlanner.RerootPlan>{ next };
+              last = next;
+            }
+          }
+          Assert.isFalse(
+            ODMergeService.draftPlanCovers(tampered, 'Account', listPaths),
+            bad + ': ' + listBody
+          );
+        }
       }
 
       // A stored plan covers a file name pattern only with the re-rooted fields it needs.
@@ -453,16 +566,51 @@ private class ODDeepLookupsTest {
       level.add(r);
       level = r.reroots;
     }
+    // Five-lookup re-roots start at 5, 10, … 45 lookups: the one at 50 is out of range.
+    Integer inRange =
+      ODQueryPlanner.MAX_PARENT_HOPS / ODQueryPlanner.SOQL_HOPS - 1;
     List<ODQueryGraph.Step> steps = ODQueryGraph.compile(p);
-    Assert.areEqual(1 + ODQueryGraph.MAX_REROOT_DEPTH, steps.size());
+    Assert.areEqual(1 + inRange, steps.size());
     Assert.areEqual(
-      hops('parent', 5 * ODQueryGraph.MAX_REROOT_DEPTH, null),
+      hops('parent', 5 * inRange, null),
       steps[steps.size() - 1].via
+    );
+    Assert.areEqual(inRange, ODQueryGraph.reroots(p).size());
+
+    // Shorter paths don't buy more queries: at most MAX_REROOT_DEPTH are chained.
+    ODQueryPlanner.Plan shortPaths = new ODQueryPlanner.Plan();
+    shortPaths.objectName = 'Account';
+    shortPaths.fields = new List<String>{ 'Id' };
+    level = shortPaths.reroots;
+    for (Integer i = 0; i < 30; i++) {
+      ODQueryPlanner.RerootPlan r = new ODQueryPlanner.RerootPlan();
+      r.path = 'Parent';
+      r.key = 'parent';
+      r.objectName = 'Account';
+      r.fields = new List<String>{ 'Id' };
+      level.add(r);
+      level = r.reroots;
+    }
+    Assert.areEqual(
+      1 + ODQueryGraph.MAX_REROOT_DEPTH,
+      ODQueryGraph.compile(shortPaths).size()
     );
     Assert.areEqual(
       ODQueryGraph.MAX_REROOT_DEPTH,
-      ODQueryGraph.reroots(p).size()
+      ODQueryGraph.reroots(shortPaths).size()
     );
+
+    // A re-root without a key (a hand-edited plan) is skipped, with those below it.
+    ODQueryPlanner.Plan noKey = new ODQueryPlanner.Plan();
+    noKey.objectName = 'Account';
+    noKey.fields = new List<String>{ 'Id' };
+    ODQueryPlanner.RerootPlan keyless = new ODQueryPlanner.RerootPlan();
+    keyless.path = hops('Parent', 5, null);
+    keyless.objectName = 'Account';
+    keyless.fields = new List<String>{ 'Id' };
+    noKey.reroots.add(keyless);
+    Assert.areEqual(1, ODQueryGraph.compile(noKey).size());
+    Assert.isTrue(ODQueryGraph.reroots(noKey).isEmpty());
   }
 
   // ------------------------------------------------------------------ grammar

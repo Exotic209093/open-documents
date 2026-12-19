@@ -569,6 +569,13 @@ public with sharing class ODMergeService {
   private static final Pattern REROOT_PATH = Pattern.compile(
     '[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*){4}'
   );
+  /**
+   * A node's first re-root path: SOQL_HOPS relationship names, or one fewer on a node fetched as
+   * a subquery.
+   */
+  private static final Pattern FIRST_REROOT_PATH = Pattern.compile(
+    '[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*){3,4}'
+  );
   /** The lookups before a list: at most ODQueryPlanner.MAX_PARENT_HOPS relationship names. */
   private static final Pattern VIA_NAME = Pattern.compile(
     '[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*){0,49}'
@@ -633,7 +640,7 @@ public with sharing class ODMergeService {
     List<ODQueryPlanner.RerootPlan> reroots,
     Integer level
   ) {
-    if (!plainFields(fields) || !plainReroots(reroots, 0)) {
+    if (!plainFields(fields) || !plainReroots(reroots, 0, '')) {
       return false;
     }
     if (children == null) {
@@ -679,13 +686,17 @@ public with sharing class ODMergeService {
   }
 
   /**
-   * True when every re-root (and those below it, at most ODQueryGraph.MAX_REROOT_DEPTH) has a
-   * plain path of SOQL_HOPS relationship names, a matching key, a plain object name and fields.
-   * A null list is an empty one (plans stored before re-roots).
+   * True when every re-root (and those below it) is one ODQueryGraph.compile gives a step: at
+   * most ODQueryGraph.MAX_REROOT_DEPTH deep and in range (rerootInRange of the lookups to its
+   * records, `prefix` being the lowercase path to the re-root above), with a plain path of
+   * SOQL_HOPS relationship names (a node's first re-root may have one fewer, as on a node fetched
+   * as a subquery), a matching key, a plain object name and fields. A null list is an empty one
+   * (plans stored before re-roots).
    */
   private static Boolean plainReroots(
     List<ODQueryPlanner.RerootPlan> reroots,
-    Integer depth
+    Integer depth,
+    String prefix
   ) {
     if (reroots == null || reroots.isEmpty()) {
       return true;
@@ -693,16 +704,18 @@ public with sharing class ODMergeService {
     if (depth >= ODQueryGraph.MAX_REROOT_DEPTH) {
       return false;
     }
+    Pattern plainPath = depth == 0 ? FIRST_REROOT_PATH : REROOT_PATH;
     for (ODQueryPlanner.RerootPlan r : reroots) {
       if (
         r == null ||
         r.path == null ||
-        !REROOT_PATH.matcher(r.path).matches() ||
+        !plainPath.matcher(r.path).matches() ||
         !r.path.toLowerCase().equals(r.key) ||
+        !ODQueryGraph.rerootInRange(prefix + r.key) ||
         r.objectName == null ||
         !PLAN_NAME.matcher(r.objectName).matches() ||
         !plainFields(r.fields) ||
-        !plainReroots(r.reroots, depth + 1)
+        !plainReroots(r.reroots, depth + 1, prefix + r.key + '.')
       ) {
         return false;
       }
