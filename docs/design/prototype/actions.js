@@ -113,14 +113,14 @@ function add(kind, html = samples[kind]) {
 }
 function changeTable(patch) {
   if (block()?.kind !== "repeat") return;
-  let { cols, sort, limit, head, stripes } = {
+  let { cols, sort, limit, head, stripes, source } = {
     ...tableInfo(block()),
     ...patch
   };
   if (!cols.length) return toast("Keep at least one column");
   if (cols.length > 6) return toast("Up to six columns fit this quote");
   update(
-    lineTable(cols, sort, limit, head, stripes),
+    lineTable(cols, sort, limit, head, stripes, source),
     "repeat",
     part === "table" ? "table" : "repeat"
   );
@@ -197,7 +197,7 @@ function insertField(k, raw) {
     t.focus();
     return;
   }
-  if (groups[2][3].some((r) => r[0] === k) && block()?.kind === "repeat") {
+  if (block()?.kind === "repeat" && groups[2]?.[3].some((r) => r[0] === k)) {
     let { cols } = tableInfo(block());
     changeTable({ cols: [...cols, [k, fields[k].name]] });
     return;
@@ -490,20 +490,14 @@ function showVersion(compare) {
 }
 function columnEditor(index) {
   currentColumn = +index;
-  let { cols } = tableInfo(block()),
-    col = cols[currentColumn] || ["ProductCode", "Product code"];
+  const { cols } = tableInfo(block()),
+    choices = studioModel.columnChoices(block()),
+    col = cols[currentColumn] || choices.at(-1) || ["Name", "Name"];
   modal(
     currentColumn < 0 ? "Add column" : "Edit column",
     '<div class="form">' +
       label("Header", txt("colTitle", col[1], 'maxlength="40"')) +
-      label(
-        "Field",
-        select(
-          "colField",
-          groups[2][3].map(([v, n]) => [v, n]),
-          col[0]
-        )
-      ) +
+      label("Field", select("colField", choices, col[0])) +
       label(
         "Position",
         select(

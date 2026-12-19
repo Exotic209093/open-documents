@@ -75,7 +75,7 @@ function run(action, anchor) {
       break;
     }
     case "leftTab":
-      leftTab = v;
+      leftTab = v === "Data" ? "Fields" : v;
       resources();
       $('[data-do="' + action + '"]')?.focus();
       break;
@@ -263,6 +263,7 @@ function run(action, anchor) {
       break;
     case "source":
       menu(anchor, [
+        ...studioModel.source(),
         ["showSource", "check", "Opportunity Line Items"],
         ["showSource", "list-search", "Browse child fields"]
       ]);
@@ -274,7 +275,7 @@ function run(action, anchor) {
       openGroups[2] = true;
       resources();
       toolbar();
-      $('[data-do="group:2"]').parentNode.scrollIntoView({ block: "center" });
+      $('[data-do="group:2"]')?.parentNode.scrollIntoView({ block: "center" });
       break;
     case "row":
       update(
@@ -295,7 +296,7 @@ function run(action, anchor) {
       if (a === "saveCol")
         cols.splice(+value("colPos"), 0, [
           value("colField"),
-          value("colTitle") || fields[value("colField")].name
+          value("colTitle") || value("colField")
         ]);
       close(false);
       changeTable({ cols });
@@ -448,11 +449,38 @@ function run(action, anchor) {
       if (saved === "Saving…") persist();
       location.href = "gallery.html";
       break;
+    case "modelBudget":
+      studioModel.showBudget();
+      break;
+    case "modelField":
+      studioModel.insert(v);
+      break;
+    case "modelLoop":
+    case "modelTable":
+    case "modelSource":
+      studioModel.repeat(v, a !== "modelLoop", a === "modelSource");
+      break;
+    case "switchModel":
+      modal(
+        "Switch model version",
+        studioModel.binding(),
+        button("bindModel", "", "Use in draft", "primary")
+      );
+      break;
+    case "bindModel":
+      mark();
+      studioModel.apply();
+      close(false);
+      render();
+      persist();
+      ($('[data-do="switchModel"]') || $("#search")).focus();
+      break;
     case "settings":
       modal(
         "Template settings",
         '<div class="form">' +
           label("Template name", txt("name", s.name, 'maxlength="55"')) +
+          studioModel.binding() +
           label("File name pattern", txt("filename", s.filename)) +
           label(
             "Description",
@@ -477,6 +505,7 @@ function run(action, anchor) {
       break;
     case "saveSettings":
       mark();
+      studioModel.apply();
       for (let k of ["name", "filename", "description", "subject", "body"])
         s[k] = value(k).trim() || (k === "name" ? s.name : "");
       s.active = $("[data-key=active]").checked;
@@ -555,6 +584,7 @@ document.addEventListener("change", async (e) => {
   }
   if (!k) return;
   if (dialog.contains(t)) {
+    if (k === "modelVersion") studioModel.checkVersion();
     if (k === "Original version" || k === "Compare with") {
       viewIndex = doc.versions.findIndex(
         (entry) => entry.n === Number(value("Original version"))
@@ -563,7 +593,8 @@ document.addEventListener("change", async (e) => {
       showVersion(true);
       $('[data-key="' + k + '"]', dialog).focus();
     }
-    if (k === "colField") $("[data-key=colTitle]").value = fields[v].name;
+    if (k === "colField")
+      $("[data-key=colTitle]").value = t.selectedOptions[0].text;
     return;
   }
   let b = block();

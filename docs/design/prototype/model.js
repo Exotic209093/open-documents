@@ -155,9 +155,10 @@ function lineTable(
   sort = "",
   limit = 0,
   head = true,
-  stripes = false
+  stripes = false,
+  source = "OpportunityLineItems"
 ) {
-  let expr = "OpportunityLineItems";
+  let expr = source;
   if (sort) expr = "(sortBy " + expr + ' "' + sort + '" "asc")';
   if (limit) expr = "(limit " + expr + " " + limit + ")";
   return (
@@ -440,6 +441,17 @@ examples.forEach((item, i) => {
           ][j];
   });
 });
+// The first published template versions illustrate pins to different releases.
+for (const [i, id, v] of [
+  [0, "quote", 3],
+  [1, "quote", 3],
+  [3, "welcome", 1],
+  [5, "renewal", 1],
+  [7, "quote", 2]
+]) {
+  examples[i].state.binding = { id, v };
+  examples[i].versions[0].state.binding = { id, v };
+}
 const library = loadData("library", structuredClone(examples));
 const params = new URLSearchParams(location.search);
 const key =
@@ -524,7 +536,10 @@ function tableInfo(b) {
   let headers = [...b.html.matchAll(/<th>(.*?)<\/th>/g)].map((m) => m[1]);
   return {
     cols: cols.map((k, i) => [k, headers[i] || fields[k]?.name || k]),
-    sort: b.html.match(/sortBy OpportunityLineItems "([^"]+)/)?.[1] || "",
+    source:
+      b.html.match(/{{#each (?:\(limit )?(?:\(sortBy )?([\w.$]+)/)?.[1] ||
+      "OpportunityLineItems",
+    sort: b.html.match(/sortBy [\w.$]+ "([^"]+)/)?.[1] || "",
     limit: +(b.html.match(/\(limit .*? (\d+)\)/)?.[1] || 0),
     head: headers.length > 0,
     stripes: b.html.includes("striped")

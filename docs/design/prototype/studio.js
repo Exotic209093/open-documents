@@ -79,7 +79,7 @@ function topNav() {
           "",
           "<span>SR</span><span>JL</span>",
           "people",
-          "Sam and Jo are editing this template"
+          "SRJL · Sam and Jo are editing this template"
         )
       : "") +
     ib(
@@ -172,7 +172,7 @@ function toolbar() {
           "",
           Math.round(zoom * 100) + "%" + more,
           "zoom",
-          "Zoom"
+          Math.round(zoom * 100) + "% · Zoom"
         )) +
     (panels[1] || preview()
       ? ""
@@ -212,7 +212,11 @@ function resources() {
   if (s.word) return wordPanels();
   left.innerHTML =
     '<div class="sideHead">' +
-    tabs(["Fields", "Outline", "Blocks"], leftTab, "leftTab") +
+    tabs(
+      [studioModel.bound() ? "Data" : "Fields", "Outline", "Blocks"],
+      leftTab === "Fields" && studioModel.bound() ? "Data" : leftTab,
+      "leftTab"
+    ) +
     ib("left", "layout-sidebar", "Hide resources") +
     "</div>" +
     (leftTab === "Fields"
@@ -241,7 +245,9 @@ function tree() {
   if (!el) return;
   if (leftTab === "Fields") {
     const q = search.trim().toLowerCase();
-    el.innerHTML =
+    el.innerHTML = studioModel.panel(q);
+    if (studioModel.strict()) return;
+    el.innerHTML +=
       groups
         .map(([name, ic, color, rows], i) => {
           let found = rows.filter((row) =>
@@ -344,9 +350,9 @@ function frameLabel(b) {
     return button(
       "pick:" + b.id,
       "repeat",
-      "Repeat <span>Opportunity Line Items</span>",
+      "Repeat <span>" + studioModel.sourceName(b) + "</span>",
       "frameTitle",
-      "Repeat Opportunity Line Items"
+      "Repeat " + studioModel.sourceName(b)
     );
   if (b.kind === "condition") {
     const [, op, k] = b.html.match(/{{#(if|unless) ([\w.$]+)}}/) || [];
@@ -359,7 +365,11 @@ function frameLabel(b) {
         (op === "unless" ? "empty" : "set") +
         "</span>",
       "frameTitle",
-      "Select condition"
+      "If " +
+        (fields[k]?.name || k) +
+        " is " +
+        (op === "unless" ? "empty" : "set") +
+        " · Select condition"
     );
   }
   return "";
@@ -455,7 +465,7 @@ function canvas() {
               "",
               s.size + " · " + s.orientation,
               "",
-              "Page settings"
+              s.size + " · " + s.orientation + " · Page settings"
             )) +
       "</div>" +
       sheet(
@@ -736,16 +746,17 @@ function inspector() {
           button(
             "source",
             "package",
-            "Opportunity Line Items" + more,
+            studioModel.sourceName(b) + more,
             "outline wide source",
-            "Select data source"
+            studioModel.sourceName(b) + " · Select data source"
           )
         ) +
+          studioModel.repeatInfo(b) +
           label(
             "Sort by",
             select(
               "sort",
-              [["", "Default order"], ...groups[2][3].map(([v, n]) => [v, n])],
+              [["", "Default order"], ...studioModel.columnChoices(b)],
               columns.sort
             )
           ) +
@@ -898,6 +909,7 @@ function status() {
     icon("cloud-check", 16) +
     esc(saved) +
     '</span><span class="grow"></span>' +
+    studioModel.budget() +
     (testing()
       ? studioTests.pageStatus()
       : button(
@@ -943,6 +955,7 @@ function status() {
         : "<p>No issues found in this template.</p>");
 }
 function render() {
+  studioModel.sync();
   topNav();
   $("#work").classList.toggle("testing", testing());
   left.setAttribute(
