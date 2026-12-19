@@ -1200,12 +1200,26 @@ public with sharing class ODGenerateController {
     'Failed',
     'Aborted'
   };
+  /**
+   * How long after a run's first job its other slice jobs may have been created. ODBulkRun
+   * enqueues every slice in one transaction, so they are milliseconds apart; the margin covers a
+   * slow transaction and CreatedDate's one-second resolution.
+   */
+  @TestVisible
+  private static final Integer RUN_WINDOW_SECONDS = 10;
+  /** Test seam: the jobs of the run, in place of the AsyncApexJob query. */
+  @TestVisible
+  private static List<AsyncApexJob> runJobsOverride;
 
   public class BatchProgress {
-    /** AsyncApexJob.Status, or null when the job is not the running user's. */
+    /**
+     * The run's status across all its jobs: the AsyncApexJob.Status of the first job that has
+     * not finished, else Failed, Aborted or Completed. Null when the job is not the running
+     * user's.
+     */
     @AuraEnabled
     public String jobStatus;
-    /** AsyncApexJob.ExtendedStatus (the first error of a failed chunk). */
+    /** The first AsyncApexJob.ExtendedStatus among the run's jobs (the first error of a failed chunk or slice). */
     @AuraEnabled
     public String jobError;
     @AuraEnabled
@@ -1313,8 +1327,10 @@ public with sharing class ODGenerateController {
   }
 
   /**
-   * Progress of a startBatch job: the latest generation per record among those the running user
-   * created for the template since the job started (all read in user mode).
+   * Progress of a startBatch run: the latest generation per record among those the running user
+   * created for the template since the run's first job started (all read in user mode). A
+   * parallel run has one job per slice (see runJobs): it is pending while any of them is, and
+   * reports the first error among them.
    */
   @AuraEnabled
   public static BatchProgress getBatchProgress(
@@ -1329,10 +1345,26 @@ public with sharing class ODGenerateController {
       p.total = ids.size();
       AsyncApexJob job = ownJob(jobId);
       Datetime since = Datetime.newInstanceGmt(1970, 1, 1);
+      Boolean jobsDone = true;
       if (job != null) {
-        p.jobStatus = job.Status;
-        p.jobError = job.ExtendedStatus;
         since = job.CreatedDate;
+        Set<String> ended = new Set<String>();
+        for (AsyncApexJob j : runJobs(job)) {
+          if (FINISHED_JOB_STATUSES.contains(j.Status)) {
+            ended.add(j.Status);
+          } else if (jobsDone) {
+            jobsDone = false;
+            p.jobStatus = j.Status;
+          }
+          if (p.jobError == null && String.isNotBlank(j.ExtendedStatus)) {
+            p.jobError = j.ExtendedStatus;
+          }
+        }
+        if (jobsDone) {
+          p.jobStatus = ended.contains('Failed')
+            ? 'Failed'
+            : (ended.contains('Aborted') ? 'Aborted' : 'Completed');
+        }
       }
       Set<String> wanted = new Set<String>();
       for (Id rid : ids) {
@@ -1378,9 +1410,7 @@ public with sharing class ODGenerateController {
           pending++;
         }
       }
-      Boolean jobDone = job == null
-        ? missing.isEmpty()
-        : FINISHED_JOB_STATUSES.contains(job.Status);
+      Boolean jobDone = job == null ? missing.isEmpty() : jobsDone;
       p.finished = jobDone && pending == 0;
       if (p.finished) {
         String reason = String.isBlank(p.jobError)
@@ -1435,7 +1465,7 @@ public with sharing class ODGenerateController {
     Id me = UserInfo.getUserId();
     try {
       List<AsyncApexJob> jobs = [
-        SELECT Id, Status, ExtendedStatus, CreatedDate
+        SELECT Id, Status, ExtendedStatus, CreatedDate, JobType, ApexClassId
         FROM AsyncApexJob
         WHERE Id = :jobId AND CreatedById = :me
         WITH USER_MODE
@@ -1444,6 +1474,45 @@ public with sharing class ODGenerateController {
       return jobs.isEmpty() ? null : jobs[0];
     } catch (QueryException e) {
       return null;
+    }
+  }
+
+  /**
+   * The jobs of the run that `first` started, oldest first. A batch run is that one job. A
+   * parallel run (ODBulkRun) is one Queueable per slice, all enqueued in one transaction and
+   * stored nowhere, so they are found as the running user's Queueables of the same class created
+   * from the first job's CreatedDate to RUN_WINDOW_SECONDS after it. A job chained later for the
+   * rest of a slice is not needed here: its documents are Queued rows, which keep the run pending.
+   * Another parallel run the same user starts within the window is counted with this one, which
+   * can only keep the run pending a little longer.
+   */
+  @TestVisible
+  private static List<AsyncApexJob> runJobs(AsyncApexJob first) {
+    if (runJobsOverride != null) {
+      return runJobsOverride;
+    }
+    if (first.JobType != 'Queueable') {
+      return new List<AsyncApexJob>{ first };
+    }
+    Id me = UserInfo.getUserId();
+    Datetime fromTime = first.CreatedDate;
+    Datetime toTime = fromTime.addSeconds(RUN_WINDOW_SECONDS);
+    try {
+      return [
+        SELECT Id, Status, ExtendedStatus, CreatedDate
+        FROM AsyncApexJob
+        WHERE
+          CreatedById = :me
+          AND JobType = 'Queueable'
+          AND ApexClassId = :first.ApexClassId
+          AND CreatedDate >= :fromTime
+          AND CreatedDate <= :toTime
+        WITH USER_MODE
+        ORDER BY CreatedDate, Id
+        LIMIT 200
+      ];
+    } catch (QueryException e) {
+      return new List<AsyncApexJob>{ first };
     }
   }
 
