@@ -56,6 +56,8 @@ If the template has a mistake (an unknown helper, a missing `{{/each}}`), Publis
 
 Visual mode is a word-processor view. Use the toolbar for headings (H1 to H3), paragraph, bold, italic, underline, bulleted and numbered lists, alignment, **Insert table**, **Insert image by URL**, **Page break**, **Header** and **Footer**. Click a field in the **Fields** list to drop its tag at the cursor. Tags show as text such as `{{Name}}` and print as values.
 
+You can also type `{{` to pick a field without leaving the text. A list of the object's fields opens at the cursor; keep typing to narrow it (`{{clo` finds Close Date), use the Up and Down arrows to move, and press Enter or Tab to insert the tag, formatted for the field type as the field picker does. Press Escape to close the list and keep what you typed. Pasted text never opens the list.
+
 Visual mode is best for letters and simple layouts. Switch to Code for anything detailed. Visual mode keeps your tags and CSS, but it may tidy the HTML.
 
 ### Code mode
