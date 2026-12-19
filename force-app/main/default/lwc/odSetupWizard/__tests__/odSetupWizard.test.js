@@ -13,6 +13,8 @@ import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymen
 import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
+import getActionPlacement from "@salesforce/apex/ODSetupController.getActionPlacement";
+import addActionToLayouts from "@salesforce/apex/ODSetupController.addActionToLayouts";
 import { loadEngine, engineInfo } from "c/odDocify";
 
 jest.mock("c/odDocify", () => ({
@@ -60,6 +62,30 @@ jest.mock(
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
+jest.mock(
+  "@salesforce/apex/ODSetupController.getActionPlacement",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODSetupController.addActionToLayouts",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+
+const layout = (objectName, layoutName, hasAction) => ({
+  objectName,
+  layoutFullName: `${objectName}-${encodeURIComponent(layoutName)}`,
+  layoutName,
+  hasAction
+});
+// One layout per object; Account already has the action.
+const PLACEMENTS = [
+  layout("Account", "Account Layout", true),
+  layout("Contact", "Contact Layout", false),
+  layout("Opportunity", "Opportunity Layout", false),
+  layout("Case", "Case Layout", false)
+];
 
 const STATUS = {
   adminCount: 1,
@@ -761,6 +787,126 @@ describe("c-od-setup-wizard", () => {
       expect(installSamples).toHaveBeenCalled();
       expect(installed).toHaveBeenCalled();
       expect(getStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it("lists each layout as Added or Not added and adds the action in one deployment", async () => {
+      jest.useFakeTimers();
+      getActionPlacement
+        .mockResolvedValueOnce(PLACEMENTS)
+        .mockResolvedValue(PLACEMENTS.map((p) => ({ ...p, hasAction: true })));
+      addActionToLayouts.mockResolvedValue("0Af000000000002AAA");
+      getDeploymentStatus
+        .mockResolvedValueOnce("Pending")
+        .mockResolvedValueOnce("Succeeded");
+      const el = await mount();
+      expect(states(el, ".od-nav-required")).toContain("action:todo");
+      // No step is left to check by hand.
+      expect($(el, ".od-setup-progress").textContent).toBe("5 steps to do");
+
+      await goTo(el, "action");
+      expect($(el, ".od-step-state").textContent).toBe("Not done");
+      expect($(el, ".od-action-summary").textContent).toContain(
+        "1 of 4 page layouts have the Generate Document action."
+      );
+      const rows = Array.from($$(el, ".od-action-layout"));
+      expect(rows.map((r) => r.dataset.added)).toEqual([
+        "true",
+        "false",
+        "false",
+        "false"
+      ]);
+      expect(
+        rows.map((r) => r.querySelector(".od-action-state").textContent)
+      ).toEqual(["Added", "Not added", "Not added", "Not added"]);
+      // The manual steps are folded under Other ways.
+      expect($(el, "details.od-action-other").open).toBe(false);
+
+      // Leave Case out, then add to the rest.
+      const caseCheck = $(
+        el,
+        'lightning-input.od-action-check[data-layout="Case-Case%20Layout"]'
+      );
+      caseCheck.checked = false;
+      caseCheck.dispatchEvent(new CustomEvent("change"));
+      click(el, "lightning-button.od-action-add");
+      await settle();
+      expect(addActionToLayouts).toHaveBeenCalledWith({
+        layoutFullNames: [
+          "Contact-Contact%20Layout",
+          "Opportunity-Opportunity%20Layout"
+        ]
+      });
+      expect($(el, "[data-deploy]").dataset.deploy).toBe("deploying");
+      expect($(el, "lightning-button.od-action-add").disabled).toBe(true);
+
+      jest.advanceTimersByTime(POLL_MS);
+      await settle(10);
+      expect($(el, "[data-deploy]").dataset.deploy).toBe("done");
+      expect(getActionPlacement).toHaveBeenCalledTimes(2);
+      expect($(el, ".od-step-state").textContent).toBe("Done");
+      expect($(el, ".od-action-summary").textContent).toContain(
+        "Every listed page layout has the Generate Document action (4 of 4)."
+      );
+      expect($(el, "lightning-button.od-action-add")).toBeNull();
+    });
+
+    it("counts the step as done when every layout has the action", async () => {
+      getStatus.mockResolvedValue(DONE_STATUS);
+      getActionPlacement.mockResolvedValue(
+        PLACEMENTS.map((p) => ({ ...p, hasAction: true }))
+      );
+      const el = await mount();
+      expect($(el, ".od-setup-progress").textContent).toBe("Setup complete");
+    });
+
+    it("shows a failed layout deployment", async () => {
+      getActionPlacement.mockResolvedValue(PLACEMENTS);
+      addActionToLayouts.mockResolvedValue("0Af000000000002AAA");
+      getDeploymentStatus.mockResolvedValue("Failed: Layout is locked");
+      const el = await mount();
+      await goTo(el, "action");
+      click(el, "lightning-button.od-action-add");
+      await settle(10);
+      expect($(el, "[data-deploy]").textContent).toBe(
+        "The action was not added: Layout is locked"
+      );
+      expect($(el, ".od-step-state").textContent).toBe("Not done");
+    });
+
+    it("keeps the manual steps open when the layouts can't be checked", async () => {
+      getActionPlacement.mockRejectedValue({
+        body: { message: "You need Customize Application." }
+      });
+      const el = await mount();
+      await goTo(el, "action");
+      expect($(el, ".od-action-manual").textContent).toContain(
+        "could not be checked from here"
+      );
+      expect($(el, "details.od-action-other").open).toBe(true);
+      expect($(el, ".od-action-layouts")).toBeNull();
+    });
+
+    it("explains when none of the standard layouts exist", async () => {
+      getActionPlacement.mockResolvedValue([]);
+      const el = await mount();
+      await goTo(el, "action");
+      expect($(el, ".od-step-state").textContent).toBe("Check by hand");
+      expect($(el, ".od-action-manual").textContent).toContain(
+        "None of the standard page layouts"
+      );
+    });
+
+    it("explains the list button with a link to each object", async () => {
+      const el = await mount();
+      await goTo(el, "action");
+      const links = Array.from($$(el, "a.od-search-layout-link"));
+      expect(links.map((a) => a.getAttribute("href"))).toEqual([
+        "/lightning/setup/ObjectManager/Account/view",
+        "/lightning/setup/ObjectManager/Contact/view",
+        "/lightning/setup/ObjectManager/Opportunity/view",
+        "/lightning/setup/ObjectManager/Case/view"
+      ]);
+      expect(el.shadowRoot.textContent).toContain("OD_Generate_Documents");
     });
 
     it("links to Object Manager for each object", async () => {

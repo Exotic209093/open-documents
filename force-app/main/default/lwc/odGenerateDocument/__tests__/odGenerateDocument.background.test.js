@@ -210,7 +210,8 @@ describe("c-od-generate-document with a record too large for a click", () => {
     expect(generateInBackground).toHaveBeenCalledWith({
       templateId: HTML.id,
       recordId: RECORD_ID,
-      watermark: null
+      watermark: null,
+      format: "PDF"
     });
     expect(start).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
@@ -243,8 +244,60 @@ describe("c-od-generate-document with a record too large for a click", () => {
     expect(generateInBackground).toHaveBeenCalledWith({
       templateId: HTML.id,
       recordId: RECORD_ID,
-      watermark: "DRAFT"
+      watermark: "DRAFT",
+      format: "PDF"
     });
+  });
+
+  it("sends the format chosen on the card with a document generated in the background", async () => {
+    generateInBackground.mockResolvedValue({
+      generationId: "a02000000000009AAA",
+      status: "Queued",
+      message: "Queued."
+    });
+    const el = mount();
+    await prepared(el);
+    $(el, ".od-format").dispatchEvent(
+      new CustomEvent("change", { detail: { value: "DOCX" } })
+    );
+    await settle();
+
+    generateButton(el).dispatchEvent(new CustomEvent("click"));
+    await settle();
+
+    expect(generateInBackground).toHaveBeenCalledWith({
+      templateId: HTML.id,
+      recordId: RECORD_ID,
+      watermark: null,
+      format: "DOCX"
+    });
+  });
+
+  it("reports the format the server saved, not the one asked for", async () => {
+    // Word output from an HTML template with the native renderer is saved as a PDF.
+    generateInBackground.mockResolvedValue({
+      generationId: "a02000000000009AAA",
+      contentVersionId: "068000000000009AAA",
+      contentDocumentId: "069000000000009AAA",
+      durationMs: 900,
+      status: "Succeeded",
+      message: "Generated Statement.pdf.",
+      fileName: "Statement.pdf"
+    });
+    const el = mount();
+    await prepared(el);
+    $(el, ".od-format").dispatchEvent(
+      new CustomEvent("change", { detail: { value: "DOCX" } })
+    );
+    await settle();
+    const generated = jest.fn();
+    el.addEventListener("generated", generated);
+
+    generateButton(el).dispatchEvent(new CustomEvent("click"));
+    await settle();
+
+    expect(root(el).dataset.odState).toBe("done");
+    expect(generated.mock.calls[0][0].detail.format).toBe("PDF");
   });
 
   it("shows the file when the server could generate it at once", async () => {

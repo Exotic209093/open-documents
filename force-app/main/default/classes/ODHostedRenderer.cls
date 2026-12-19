@@ -8,12 +8,21 @@
  * Response: 200 with the document bytes (optional headers X-Page-Count, and X-Watermark: applied
  *           when it drew the watermark), or an error status with a JSON body { "error": "..." }.
  *
+ * Charts (docs/contracts.md, Charts) are sent as SVG when GET /v1/health lists "charts" in
+ * `features` (service 1.2.0 and later), read once per transaction and Named Credential, and only
+ * for a document with a chart. Otherwise they are sent as their tables, with a warning.
+ *
  * Salesforce Files images are inlined as data URIs first (ODFileImages): the service has no
  * Salesforce session. 429, 503 and 504 raise RetryableException, as does a callout Salesforce
  * refuses because the transaction has uncommitted work; ODGenerationService queues those.
  */
 public with sharing class ODHostedRenderer implements ODRenderer {
   public static final String RENDER_PATH = '/v1/render';
+  public static final String HEALTH_PATH = '/v1/health';
+  /** The health `features` entry of a service that draws charts. */
+  public static final String CHARTS_FEATURE = 'charts';
+  public static final String CHARTS_AS_TABLES_WARNING = 'The hosted renderer service did not report that it draws charts, so they are shown as tables. Update it to version 1.2.0 or later.';
+  private static final Integer HEALTH_TIMEOUT_MS = 10000;
   /** The service's default OD_MAX_BODY_BYTES (10 MiB). */
   public static final Integer SERVICE_MAX_BODY_BYTES = 10485760;
   private static final Integer TIMEOUT_MS = 120000;
@@ -29,6 +38,9 @@ public with sharing class ODHostedRenderer implements ODRenderer {
   };
   private static final String DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   public static final String WATERMARK_MISSING_WARNING = 'The hosted renderer did not draw the watermark. Update the hosted service.';
+
+  /** Health `features` by Named Credential, read once per transaction. */
+  private static Map<String, Set<String>> featuresByCredential = new Map<String, Set<String>>();
 
   /** Total Files image bytes to inline, for tests. Null: derived from the body size limits. */
   @TestVisible
@@ -60,13 +72,14 @@ public with sharing class ODHostedRenderer implements ODRenderer {
     if (merged.warnings == null) {
       merged.warnings = new List<String>();
     }
+    String credential = s.Named_Credential__c.trim();
     String html = merged.html;
-    // The hosted service's engine does not draw SVG (docs/contracts.md, Charts).
-    if (ODChart.hasCharts(html)) {
+    // Older services lay out the SVG's text as stray words, so they get the tables.
+    if (
+      ODChart.hasCharts(html) && !features(credential).contains(CHARTS_FEATURE)
+    ) {
       html = ODChart.asTables(html);
-      merged.warnings.add(
-        'Charts are drawn by the in-browser renderer only, so the hosted renderer shows them as tables.'
-      );
+      merged.warnings.add(CHARTS_AS_TABLES_WARNING);
     }
     html = ODFileImages.inline(
       html,
@@ -74,7 +87,7 @@ public with sharing class ODHostedRenderer implements ODRenderer {
       maxImageBytes(merged.html)
     );
     HttpRequest req = new HttpRequest();
-    req.setEndpoint('callout:' + s.Named_Credential__c.trim() + RENDER_PATH);
+    req.setEndpoint('callout:' + credential + RENDER_PATH);
     req.setMethod('POST');
     req.setTimeout(TIMEOUT_MS);
     req.setHeader('Content-Type', 'application/json');
@@ -148,6 +161,42 @@ public with sharing class ODHostedRenderer implements ODRenderer {
 
   public String name() {
     return 'Hosted';
+  }
+
+  /**
+   * The `features` the service reports from GET /v1/health. Empty when health can't be read
+   * (a failed callout, an error status or another body): the render callout that follows reports
+   * a real connection problem.
+   */
+  private static Set<String> features(String credential) {
+    Set<String> found = featuresByCredential.get(credential);
+    if (found != null) {
+      return found;
+    }
+    found = new Set<String>();
+    try {
+      HttpRequest req = new HttpRequest();
+      req.setEndpoint('callout:' + credential + HEALTH_PATH);
+      req.setMethod('GET');
+      req.setTimeout(HEALTH_TIMEOUT_MS);
+      HttpResponse res = new Http().send(req);
+      if (res.getStatusCode() == 200) {
+        Object reported = ((Map<String, Object>) JSON.deserializeUntyped(
+            res.getBody()
+          ))
+          .get('features');
+        if (reported instanceof List<Object>) {
+          for (Object feature : (List<Object>) reported) {
+            found.add(String.valueOf(feature));
+          }
+        }
+      }
+    } catch (Exception e) {
+      // CalloutException, or a body that is not a JSON object.
+      found.clear();
+    }
+    featuresByCredential.put(credential, found);
+    return found;
   }
 
   /**

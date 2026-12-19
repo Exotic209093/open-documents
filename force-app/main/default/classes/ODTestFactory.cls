@@ -343,9 +343,32 @@ public class ODTestFactory {
     public String pageCountHeader = 'X-Page-Count';
     /** False acts as a service version that ignores the watermark. */
     public Boolean drawsWatermark = true;
+    /** Health `features`; null acts as a service version from before features (1.1.0). */
+    public List<String> features;
+    /** GET /v1/health status; anything but 200 answers with a JSON error. */
+    public Integer healthStatus = 200;
+    /** GET /v1/health calls answered. */
+    public Integer healthCalls = 0;
     public HTTPResponse respond(HttpRequest req) {
-      lastRequest = req;
       HttpResponse res = new HttpResponse();
+      if (req.getEndpoint().endsWith(ODHostedRenderer.HEALTH_PATH)) {
+        healthCalls++;
+        Map<String, Object> health = new Map<String, Object>{
+          'ok' => true,
+          'version' => features == null ? '1.1.0' : '1.2.0'
+        };
+        if (features != null) {
+          health.put('features', features);
+        }
+        res.setStatusCode(healthStatus);
+        res.setBody(
+          healthStatus == 200
+            ? JSON.serialize(health)
+            : '{"error":"Render worker is not ready"}'
+        );
+        return res;
+      }
+      lastRequest = req;
       res.setStatusCode(status);
       if (status == 200) {
         res.setHeader('Content-Type', 'application/pdf');
