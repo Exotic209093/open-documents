@@ -224,6 +224,64 @@ Output is saved as a Salesforce File (`ContentVersion`) linked to the record.
 
 Two permission sets: **Open Documents Admin** (manage templates, see every generation) and **Open Documents User** (read templates, generate, see own generations). Both grant the **Open Documents** Lightning app.
 
+## Data Models
+
+Status: design accepted 19 December 2026; the engine work is in progress. Contract text, marked upcoming until it is built, is in [contracts.md](contracts.md#upcoming-deeper-data-and-data-models).
+
+**Problem.** A template's data comes only from the field paths in its tags. Today the planner follows at most 5 lookups in a path and 2 levels of loops. It can't put a list on a looked-up record (`Account.Contacts` from an Opportunity), it gives only Name fields through polymorphic lookups, and it can't fetch records that aren't related to the root. Each template also works out its data again from scratch, so nothing is shared between templates.
+
+**Approach, in three layers:**
+
+1. **A level-by-level query engine.** The resolver runs a list of query steps, one level of the data tree at a time. Each step is one SOQL query for every record in the run, keyed by the Ids loaded at the level above. It is never one query per record. Up to 5 lookups ride in the query that owns them. Deeper chains re-query from the fifth lookup's Ids, at 1 query per 5 hops. This lifts the depth limits for existing tags without any schema change.
+2. **A budget planner and runtime guard.** Before running, the plan is estimated against the live governor limits (queries, rows, heap, CPU). The estimate picks synchronous, background or batch work with a computed scope. Before each step, a guard checks what is left, so a wrong estimate queues the generation instead of hitting a limit exception. The number of queries depends on the plan, not on the number of records.
+3. **Data Models.** These are reusable, versioned, named descriptions of a root object's data, stored as JSON. A model describes the relationships to follow in both directions, aliases, filters, sort and limit per relationship, records found by criteria (`$Data`), rollups, computed values, hierarchies and junctions. Templates bind to a model optionally, and every existing tag keeps working with or without one. The template still decides what is queried: a large model costs nothing for a small template.
+
+**Decided** (19 December 2026):
+
+- **Templates pin the data model version at publish.** The template version keeps the model version it was bound to. The plan compiled from the body, the file name pattern and that model version is stored in `Query_Tree__c`. Generation reads only the stored plan, so publishing a new model version never changes a published template. Template Studio offers **Update** when a newer model version exists.
+- **No Apex data provider.** Data still comes only from the org, through the query plan, in user mode with CRUD and FLS (see [Non-goals](#non-goals)). Customer Apex can't feed a node, because the package couldn't enforce user mode inside it.
+
+Accepted defaults (19 December 2026; open to change before the PR that builds each one):
+
+- The names are `$Data` (records found by criteria), `typeOf` (the object a lookup points to), `@depth` (level in a recursive list) and `link` (the junction row in a junction list).
+- The caps are 100 nodes per model, 50 lookups in a path, 10 levels of nested loops and a recursion depth of 100.
+- When a document's data is too large for a click, Generate may switch to background generation.
+- Strict models (only declared fields resolve) come later, not in the first model release.
+- Data Models is an app tab (`OD_Data_Models`), with a Data panel in Template Studio for bound templates.
+- The model JSON may store row-count statistics from test runs (counts only, never values) for the budget planner.
+- The relationship graph uses a custom SVG tidy-tree layout, with no third-party library.
+
+**Approved schema** (19 December 2026), added in a later PR, not by the engine work. No other field, object or metadata type is approved.
+
+| Object or field                                       | Fields                                                                                                     |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `Document_Data_Model__c`                              | Name, `Root_Object__c`, `Description__c`, `Active_Version__c`                                              |
+| `Document_Data_Model_Version__c` (child of the model) | `Data_Model__c`, `Version_Number__c`, `Status__c`, `Definition__c`, `Published_Date__c`, `Published_By__c` |
+| `Document_Template_Version__c.Data_Model_Version__c`  | Lookup to the model version: set on the draft, frozen at publish                                           |
+
+There is no `Locked__c` on models.
+
+**Depth ceiling, realistically.** The limits that matter are governor limits, so "50 deep" holds in some directions and not in others:
+
+| Dimension                                | Practical ceiling                                                     | Why                                                                                       |
+| ---------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Lookups in one path, recursive ancestors | 50 in a tag path, 100 for a recursive node. 1 query per 5 hops        | A 50-hop chain costs 10 queries, for 1 record or for 200                                  |
+| Objects (nodes) in one model             | 100                                                                   | Plan JSON must fit `Query_Tree__c` (131,072 characters). Typically 15–40 queries          |
+| Levels of nested lists                   | 10 (lint cap). Rows run out long before that                          | Rows multiply by the fan-out at every level                                               |
+| Resolved data in one document            | About 4,500 rows in a click, about 9,000 in the background (estimate) | Heap, not SOQL, is the binding limit. To be calibrated in a scratch org                   |
+| Queries in one transaction               | About 85 synchronous, 185 asynchronous                                | The 100 and 200 limits, minus queries reserved for saving, email, images, `$User`, `$Org` |
+
+So depth along lookups and hierarchies, and breadth across objects, can go well past 50. Nested child lists can't, because the 50,000-row and heap limits cap a single document at a few thousand resolved rows. A two-level list costs about 1 query; deeper lists cost about 1 query per two levels.
+
+**Phased plan.** Each item is a small pull request with its own tests and contract text.
+
+| Phase                       | Pull requests                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A: engine depth (no schema) | 1 level-by-level engine with identical output (Plan v2, same limits, equal or fewer queries); 2 design prototype screens; 3 loops nested to 10 levels; 4 lists on looked-up records; 5 lookup paths beyond 5 hops and the grammar's limits; 6 budget planner, runtime guard, chunked bulk merge, automatic batch scope; 7 polymorphic lookups (`TYPEOF`, `typeOf`); 8 field picker at any depth; 9 user guide                   |
+| B: Data Models              | 10 schema and definition parser; 11 model runtime (aliases, named lists, filters, sort, limit, binding and pinning); 12 `$Data`; 13 rollups and computed values; 14 recursive hierarchies, junctions, helper push-down; 15 controller and REST; 16–20 Data Models tab, builder, graph, preview and budget, schema search; 21 Studio integration; 22 export, import and CLI; 23 testing view; 24 (optional) republish dependants |
+
+Platform behaviour still to confirm in a scratch org before the PR that depends on it: heap and CPU per resolved row (before PR 6), a repeated child relationship in one query, nested subqueries in Apex, `TYPEOF` in user mode and inside subqueries (before PR 7), and `UserFieldAccess`.
+
 ## Hosted renderer
 
 - Stateless: nothing is written to disk and request bodies are never logged.
