@@ -104,6 +104,17 @@ const SAMPLES = [
     fileNamePattern: "Certificate - {{Name}}"
   },
   {
+    file: "mutual-nda",
+    name: "Mutual NDA",
+    rootObject: "Account",
+    description:
+      "Mutual non-disclosure agreement with signature, full name and date fields for DocuSign or Adobe Acrobat Sign.",
+    pageSize: "A4",
+    orientation: "Portrait",
+    marginMm: 20,
+    fileNamePattern: "Mutual NDA - {{Name}}"
+  },
+  {
     file: "case-summary",
     name: "Case Summary",
     rootObject: "Case",

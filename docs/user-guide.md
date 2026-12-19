@@ -413,4 +413,4 @@ Template for **Account** (a one-page statement):
 <p>Total value on record: {{currency (sum Opportunities "Amount")}}</p>
 ```
 
-The eight sample templates (install them from the Home page) are complete, tested designs for Opportunity (a quote, a proposal, an order confirmation and an invoice with tax), Account, Contact (a letter and a landscape certificate of completion) and Case. Copy one and change it.
+The nine sample templates (install them from the Home page) are complete, tested designs for Opportunity (a quote, a proposal, an order confirmation and an invoice with tax), Account (a statement and a [mutual NDA with e-signature fields](recipes.md#try-the-mutual-nda)), Contact (a letter and a landscape certificate of completion) and Case. Copy one and change it.

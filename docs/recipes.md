@@ -90,6 +90,15 @@ E-signature packages call their own service over HTTP. Salesforce refuses a call
 3. On that path, add a **Decision** so only the right template is sent, for example `{!$Record.Template_Version__r.Template__r.Name}` Equals `Opportunity Quote`. Generations made from the Generate Document button create rows too.
 4. Add the vendor's action (below). The record Id is `{!$Record.Record_Id__c}`. If you need the ContentVersion Id, add a **Get Records** on Content Version where `ContentDocumentId` Equals `{!$Record.Output_File_Id__c}` and `IsLatest` Equals true.
 
+### Try the Mutual NDA
+
+Install the sample templates and generate **Mutual NDA** from an **Account**. Use Account as the master object in the steps below and filter on the file prefix `Mutual NDA - `. Check both legal names and have counsel review the terms before sending. Recipient 1 represents the account on the left. Recipient 2 represents the company in your branding settings on the right.
+
+- In DocuSign, set the anchor strings for **Sign Here**, **Full Name** and **Date Signed** to `\s1\`, `\n1\` and `\d1\` for recipient 1 and `\s2\`, `\n2\` and `\d2\` for recipient 2. Preview the envelope and adjust the offsets so each tab sits just above its line.
+- Acrobat Sign reads the **signature**, **fullname** and **date** text tags for `signer1` and `signer2`. The template spells the braces as `&#123;` and `&#125;` so the PDF contains literal tags such as `{{Sig1_es_:signer1:signature}}` without invoking a merge helper.
+
+The markers are white text on white paper. Keep the fields on a white background and leave each tag on one line. Check all six fields in the signing service before sending. Open Documents does not assign the recipients or send the document for signature.
+
 ### DocuSign eSignature for Salesforce
 
 No code, with an envelope template (Docusign Apps Launcher 6.1 or later):
