@@ -1620,6 +1620,12 @@ public with sharing class ODMergeEngine {
           }
           return a.size() > 2 ? toText(eval(a[2], f)) : 'No';
         }
+        when 42 {
+          if (opts.xmlText) {
+            return xmlLeftOut('chart');
+          }
+          return chart(e, f);
+        }
         when else {
           // qr (the only remaining helper; the compiler rejects unknown names)
           if (opts.xmlText) {
@@ -1639,6 +1645,61 @@ public with sharing class ODMergeEngine {
           );
         }
       }
+    }
+
+    /** {{chart List "type" "LabelField" "ValueField"}} (docs/contracts.md, Charts). */
+    Object chart(ODTemplateCompiler.Expr e, Frame f) {
+      List<ODTemplateCompiler.Expr> a = e.args;
+      List<Object> rows = asList(eval(a[0], f));
+      String labelPath = (String) a[2].literal;
+      String valuePath = (String) a[3].literal;
+      List<String> labelSegs = labelPath.toLowerCase().split('\\.');
+      List<String> labelRaw = labelPath.split('\\.');
+      List<String> valueSegs = valuePath.toLowerCase().split('\\.');
+      List<String> valueRaw = valuePath.split('\\.');
+      String type = ((String) a[1].literal).toLowerCase();
+      Boolean pie = type == 'pie';
+      List<String> labels = new List<String>();
+      List<Decimal> values = new List<Decimal>();
+      // Rows past the chart's limit are not read; build() warns about them. A pie leaves out
+      // values of 0 or less, so only positive values count towards its limit.
+      Integer max = (pie ? ODChart.MAX_SLICES : ODChart.MAX_POINTS) + 1;
+      for (Object row : rows) {
+        if (labels.size() == max) {
+          break;
+        }
+        Decimal value = toDecimal(
+          walkPath(row, valueSegs, valueRaw, valuePath, false)
+        );
+        if (pie && (value == null || value <= 0)) {
+          continue;
+        }
+        Object label = walkPath(row, labelSegs, labelRaw, labelPath, false);
+        if (
+          label instanceof String &&
+          lastContainer != null &&
+          lastContainer.get('@type') instanceof String
+        ) {
+          String typeName = (String) lastContainer.get('@type');
+          String kind = ODQueryPlanner.fieldKind(typeName, lastField);
+          if (kind == 'picklist' || kind == 'multipicklist') {
+            label = pickLabel(
+              kind,
+              ODQueryPlanner.picklistLabels(typeName, lastField),
+              (String) label
+            );
+          }
+        }
+        labels.add(toText(label));
+        values.add(value);
+      }
+      clearLast();
+      Object brand = globals.get('brand');
+      String color = brand instanceof Map<String, Object>
+        ? toText(((Map<String, Object>) brand).get('primarycolor'))
+        : null;
+      String html = ODChart.build(type, labels, values, color, loc, warnings);
+      return String.isEmpty(html) ? (Object) '' : new SafeHtml(html);
     }
 
     /** Code 128 barcode placeholder; the in-browser renderer draws it, the native renderer drops it. */

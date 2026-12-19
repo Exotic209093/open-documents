@@ -99,6 +99,27 @@ private class ODMergeEngineXmlTextTest {
   }
 
   @IsTest
+  static void chartPrintsNothingWithAWarning() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Object> data = new Map<String, Object>{
+        'lines' => new List<Object>{
+          new Map<String, Object>{ 'name' => 'A', 'amount' => 10 }
+        }
+      };
+      String tag = '{{chart Lines "bar" "Name" "Amount"}}';
+      ODMergeEngine.Output o = xml('<w:t>[' + tag + ']</w:t>', data);
+      Assert.areEqual('<w:t>[]</w:t>', o.html);
+      Assert.areEqual(
+        new List<String>{
+          'The chart helper prints HTML, which a Word template can\'t hold, so it was left out.'
+        },
+        o.warnings
+      );
+      Assert.isTrue(html('<p>' + tag + '</p>', data).html.contains('<svg'));
+    }
+  }
+
+  @IsTest
   static void htmlHelpersPrintNothingWithAWarningNamingTheHelper() {
     System.runAs(ODTestFactory.adminUser()) {
       Map<String, Object> data = new Map<String, Object>{

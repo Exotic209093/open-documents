@@ -204,3 +204,17 @@ body {
   font-size: 7.5pt;
   color: #5c5c5c;
 }
+
+/* {{chart}}: an image in the in-browser renderer, a table in the native and hosted renderers. */
+.doc h2.chart-title {
+  font-size: 11pt;
+  margin: 6mm 0 2mm 0;
+  page-break-after: avoid;
+}
+.od-chart {
+  page-break-inside: avoid;
+}
+.od-chart-table td {
+  padding: 1mm 2mm 1mm 0;
+  border-bottom: 1px solid #e5e5e5;
+}

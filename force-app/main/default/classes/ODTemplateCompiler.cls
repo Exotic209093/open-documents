@@ -68,7 +68,8 @@ public with sharing class ODTemplateCompiler {
     'capitalize' => new List<Integer>{ 1, 1 },
     'lines' => new List<Integer>{ 1, 1 },
     'value' => new List<Integer>{ 1, 1 },
-    'yesno' => new List<Integer>{ 1, 3 }
+    'yesno' => new List<Integer>{ 1, 3 },
+    'chart' => new List<Integer>{ 4, 4 }
   };
 
   /** Helper name => integer code used by ODMergeEngine's dispatch (cheaper than string switches). */
@@ -113,7 +114,8 @@ public with sharing class ODTemplateCompiler {
     'capitalize' => 38,
     'lines' => 39,
     'value' => 40,
-    'yesno' => 41
+    'yesno' => 41,
+    'chart' => 42
   };
 
   // Correctly cased names of the camel-case helpers, for argument count errors.
@@ -583,7 +585,7 @@ public with sharing class ODTemplateCompiler {
       listCtx(e, ctx, out, uses);
       return;
     }
-    if (e.helper == 'sum' || e.helper == 'count') {
+    if (e.helper == 'sum' || e.helper == 'count' || e.helper == 'chart') {
       collectListArgs(e, listCtx(e.args[0], ctx, out, uses), ctx, out, uses);
       return;
     }
@@ -645,7 +647,8 @@ public with sharing class ODTemplateCompiler {
 
   /**
    * Arguments after the list: a quoted field name in second place belongs to the list's rows
-   * (sum, where, sortBy, groupBy); other arguments resolve where the helper is used.
+   * (sum, where, sortBy, groupBy), as do the third and fourth of chart; other arguments resolve
+   * where the helper is used.
    */
   private static void collectListArgs(
     Expr e,
@@ -659,8 +662,7 @@ public with sharing class ODTemplateCompiler {
       if (a.kind != EXPR_STRING) {
         collectExpr(a, ctx, out, uses);
       } else if (
-        i == 1 &&
-        e.helper != 'limit' &&
+        (e.helper == 'chart' ? i >= 2 : i == 1 && e.helper != 'limit') &&
         src != null &&
         !src.isGroup &&
         String.isNotBlank((String) a.literal)
@@ -1456,6 +1458,9 @@ public with sharing class ODTemplateCompiler {
           tpl.usesQr = true;
         } else if (e.helper == 'barcode') {
           tpl.usesBarcode = true;
+        } else if (e.helper == 'chart') {
+          // Charts use the brand colour.
+          tpl.globals.add('brand');
         }
         for (Expr a : e.args) {
           noteGlobals(a);
@@ -1601,6 +1606,8 @@ public with sharing class ODTemplateCompiler {
       }
       if (LIST_HELPERS.contains(name)) {
         checkListHelper(call);
+      } else if (name == 'chart') {
+        checkChart(call);
       }
       return call;
     }
@@ -1677,6 +1684,39 @@ public with sharing class ODTemplateCompiler {
           );
         }
         dir.literal = d;
+      }
+    }
+
+    /** {{chart List "type" "LabelField" "ValueField"}} (docs/contracts.md, Charts). */
+    private void checkChart(Expr call) {
+      String example = '{{chart OpportunityLineItems "bar" "Product2.Name" "TotalPrice"}}';
+      if (!isListExpr(call.args[0])) {
+        throw new ParseException(
+          'Helper "chart" needs a child list first, for example ' + example
+        );
+      }
+      Expr type = call.args[1];
+      String t = type.kind == EXPR_STRING
+        ? ((String) type.literal).toLowerCase()
+        : null;
+      if (!ODChart.TYPES.contains(t)) {
+        throw new ParseException(
+          'Helper "chart" draws "bar", "line" or "pie" in quotes, for example ' +
+          example
+        );
+      }
+      type.literal = t;
+      for (Integer i = 2; i < 4; i++) {
+        Expr field = call.args[i];
+        String fieldName = field.kind == EXPR_STRING
+          ? (String) field.literal
+          : null;
+        if (!isPathText(fieldName)) {
+          throw new ParseException(
+            'Helper "chart" needs the label and value field names in quotes, for example ' +
+            example
+          );
+        }
       }
     }
 
