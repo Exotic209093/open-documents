@@ -6,7 +6,8 @@
 //
 // samples.json is an array of
 //   { name, rootObject, description, pageSize, orientation, marginMm, fileNamePattern, bodyHtml, css }
-// with the HTML and CSS inlined. samples/templates/edge-cases.* is a test fixture and is not
+// or { name, templateType: "Block", description, bodyHtml } for reusable markup.
+// samples/templates/edge-cases.* is a test fixture and is not
 // included.
 //
 // Before writing, every template is checked against the tag language in docs/contracts.md:
@@ -26,6 +27,12 @@ const outFile = path.join(root, "samples", "samples.json");
 
 // Order is the order shown in the sample picker.
 const SAMPLES = [
+  {
+    file: "project-terms",
+    name: "Project Terms",
+    templateType: "Block",
+    description: "Shared review and change terms for Opportunity documents."
+  },
   {
     file: "opportunity-quote",
     name: "Opportunity Quote",
@@ -115,6 +122,17 @@ const SAMPLES = [
     fileNamePattern: "Mutual NDA - {{Name}}"
   },
   {
+    file: "project-brief",
+    name: "Project Brief",
+    rootObject: "Opportunity",
+    description:
+      "Project scope, fee, decision date and work plan with a reusable Project Terms content block.",
+    pageSize: "A4",
+    orientation: "Portrait",
+    marginMm: 20,
+    fileNamePattern: "Project Brief - {{Name}}"
+  },
+  {
     file: "case-summary",
     name: "Case Summary",
     rootObject: "Case",
@@ -183,7 +201,13 @@ function lineOf(text, index) {
   return text.slice(0, index).split("\n").length;
 }
 
-function validate(file, text) {
+const blockNames = new Set(
+  SAMPLES.filter((s) => s.templateType === "Block").map((s) =>
+    s.name.trim().replace(/\s/g, "_").toLowerCase()
+  )
+);
+
+function validate(file, text, isBlock) {
   const errors = [];
   const stack = [];
   const stripped = text.replace(/\{\{!--[\s\S]*?--\}\}/g, (m) =>
@@ -199,6 +223,15 @@ function validate(file, text) {
     const raw = (m[1] ?? m[2]).trim();
     if (!raw) {
       errors.push(`${where}: empty tag`);
+      continue;
+    }
+    if (m[2] !== undefined && raw.startsWith(">")) {
+      const name = raw.slice(1).trim();
+      if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) {
+        errors.push(`${where}: invalid content block name "${name}"`);
+      } else if (!blockNames.has(name.toLowerCase())) {
+        errors.push(`${where}: unknown content block "${name}"`);
+      }
       continue;
     }
     if (raw.startsWith("#")) {
@@ -241,7 +274,10 @@ function validate(file, text) {
   const leftover = stripped.replace(tag, "");
   const stray = /\{\{|\}\}/.exec(leftover);
   if (stray) errors.push(`${file}: stray "${stray[0]}" outside a tag`);
-  if (!/class="od-header"/.test(text) || !/class="od-footer"/.test(text)) {
+  if (
+    !isBlock &&
+    (!/class="od-header"/.test(text) || !/class="od-footer"/.test(text))
+  ) {
     errors.push(`${file}: missing od-header or od-footer`);
   }
   return errors;
@@ -255,8 +291,13 @@ const read = (name, ext) =>
   );
 
 const problems = [];
-for (const name of [...SAMPLES.map((s) => s.file), ...FIXTURES]) {
-  problems.push(...validate(`${name}.html`, read(name, "html")));
+for (const { file, templateType } of [
+  ...SAMPLES,
+  ...FIXTURES.map((file) => ({ file }))
+]) {
+  problems.push(
+    ...validate(`${file}.html`, read(file, "html"), templateType === "Block")
+  );
 }
 if (problems.length) {
   console.error(problems.join("\n"));
@@ -266,7 +307,7 @@ if (problems.length) {
 const output = SAMPLES.map(({ file, ...meta }) => ({
   ...meta,
   bodyHtml: read(file, "html"),
-  css: read(file, "css")
+  css: meta.templateType === "Block" ? undefined : read(file, "css")
 }));
 const json = `${JSON.stringify(output, null, 2)}\n`;
 
@@ -283,7 +324,7 @@ if (process.argv.includes("--check")) {
     );
     process.exit(1);
   }
-  console.log(`samples.json is up to date (${output.length} templates).`);
+  console.log(`samples.json is up to date (${output.length} samples).`);
 } else {
   writeFileSync(outFile, json);
   // The package installs samples from this static resource (ODSampleInstaller).
@@ -299,6 +340,6 @@ if (process.argv.includes("--check")) {
     json
   );
   console.log(
-    `Wrote samples/samples.json: ${output.length} templates, ${json.length} bytes.`
+    `Wrote samples/samples.json: ${output.length} samples, ${Buffer.byteLength(json)} bytes.`
   );
 }
