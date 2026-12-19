@@ -6,7 +6,7 @@ For Salesforce admins who install and look after Open Documents. Template author
 
 Open Documents merges a Salesforce record into an HTML template and turns the result into a PDF (or a Word file). Salesforce data stays in your org unless you turn on the optional hosted renderer.
 
-**Package type.** Until the AppExchange listing is live, Open Documents is distributed as an **unlocked package with no namespace**. The managed version for AppExchange will use the `opendocs` namespace. When you move to it, component names gain the prefix (`opendocs__Document_Template__c`, `opendocs:odGenerateDocument`, permission sets `opendocs__Open_Documents_Admin`), and your data and templates carry over only if you export and re-import them, because a managed package is a separate install from the unlocked one. Plan on installing the managed version in a sandbox first.
+**Package type.** Until the AppExchange listing is live, Open Documents is distributed as an **unlocked package with no namespace**. The managed version for AppExchange will use the `opendocs` namespace. When you move to it, component names gain the prefix (`opendocs__Document_Template__c`, `opendocs:odGenerateDocument`, permission sets `opendocs__Open_Documents_Admin`), and your data and templates carry over only if you export and re-import them (see [Moving templates between orgs](#moving-templates-between-orgs)), because a managed package is a separate install from the unlocked one. Plan on installing the managed version in a sandbox first.
 
 ## Install
 
@@ -67,6 +67,28 @@ To let template authors edit templates but not locked ones, give them a permissi
 Leave it blank to let everyone with access to Open Documents use the template. To set it up: Setup, **Custom Permissions**, **New** (for example `Generate_HR_Documents`), then add it to the permission sets of the users who need the template. Template Studio checks that the names exist when you save. Use the namespace prefix for a custom permission from another package (`ns__Name`).
 
 Template Studio is not filtered: authors still see and edit restricted templates. The restriction is about using a template, not record sharing: users with read access to Document Templates can still open the template record. If a template's content is confidential, make the object Private in sharing settings and share it as needed.
+
+## Moving templates between orgs
+
+Templates are records, not metadata, so deploys and change sets don't move them. To copy templates from a sandbox to production, or from the unlocked package to the managed one, export them to a template file and import that file in the other org.
+
+With the [`od` command-line tool](../cli/README.md), logged in to both orgs with the Salesforce CLI:
+
+```sh
+od export "Opportunity Quote" "Standard Terms" -o sandbox --out templates.json
+od import templates.json -o production
+```
+
+Or call the REST API directly: see [Export and import](#rest-api) under REST API below.
+
+- **What's in the file.** Each template's settings (object, page size, orientation, margin, file name pattern, preferred renderer, output format, email subject and body) and the HTML and CSS of its live version, or of its draft when it has never been published. Record Ids, the active and locked flags, required permissions and the email from address are left out, because they belong to the org. A file holds up to 50 templates.
+- **What import does.** Each template becomes a new, active template with one draft version. Nothing is published, and existing templates are never changed. A name that's already taken gets a ` (2)` suffix. Content blocks are imported first. A block whose name another block already has is skipped, so templates keep using the existing block.
+- **What gets skipped.** A template is skipped, with the reason, when its object doesn't exist in the target org, a setting has a value the org doesn't allow, or its body has template errors.
+- **Warnings.** Import warns about images or links that point at a File by Id (`068…`), because those Files don't exist in the other org: upload them again and update the reference. It also warns when a template includes a content block that isn't published in the target org. Publish blocks before the templates that use them.
+- **Not yet supported.** Word templates can't be exported, because their Word file lives in Files.
+- **Who can do it.** Export needs read access to the templates, and honours **Required Permissions**. Import needs the **Open Documents Admin** permission set.
+
+After importing, open each template in Template Studio, check it against a record and publish it.
 
 ## Setup wizard
 
@@ -351,6 +373,17 @@ curl -X POST "$INSTANCE/services/apexrest/opendocs/v1/templates/Quote/publish" -
 ```
 
 It returns `{ "versionId", "version", "w" }`, with warnings about fields in `w`. A template with errors is not published: the response is a 422 `TEMPLATE_ERRORS` that lists them in `e`. A 422 `NO_DRAFT` means there is no draft to publish, and a 409 `DRAFT_CONFLICT` that the draft changed since the `stamp` you sent.
+
+### Export and import: `POST /services/apexrest/opendocs/v1/transfer/…`
+
+```sh
+curl -X POST "$INSTANCE/services/apexrest/opendocs/v1/transfer/export" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"templates":["Opportunity Quote","Standard Terms"]}' > templates.json
+curl -X POST "$TARGET/services/apexrest/opendocs/v1/transfer/import" -H "Authorization: Bearer $TARGET_TOKEN" \
+  -H "Content-Type: application/json" --data-binary @templates.json
+```
+
+Export takes template names or Ids and returns the template file. A template the user can't see is a 404 `TEMPLATE_NOT_FOUND`, and a Word template, or more than 50, is a 400 `INVALID_REQUEST`. Import returns `{ "created": [{ "name", "originalName", "templateId", "versionId", "warnings" }], "skipped": [{ "name", "reasons" }] }`. A file that isn't a template file, or was made by a newer version of Open Documents, is a 400 `INVALID_FILE`. Import without the **Open Documents Admin** permission set is a 403 `NO_ACCESS`. See [Moving templates between orgs](#moving-templates-between-orgs).
 
 ### Describe: `GET /services/apexrest/opendocs/v1/describe/{path}`
 

@@ -25,6 +25,8 @@ To get an `od` command on your PATH, run `npm link` in `cli/`.
 | `od describe Opportunity -o my-org`                                         | Lists fields, lookups and child relationships; `--q amount` filters, `Opportunity.Account` follows a lookup |
 | `od lint quote -o my-org`                                                   | Checks the folder in the org; prints `file:line:col: severity: message`, exit 1 on errors                   |
 | `od grammar -o my-org`                                                      | Lists the helpers, blocks, loop variables and globals of the tag language, and the data limits              |
+| `od export "Opportunity Quote" -o my-org --out templates.json`              | Writes templates to a template file for another org                                                         |
+| `od import templates.json -o my-org`                                        | Creates draft templates from a template file                                                                |
 
 ### Pull, edit, push and publish
 
@@ -38,6 +40,17 @@ od publish quote -o my-org
 Pull reads the draft or latest version into a new or empty folder (by default, the template name). Keep the local `.od-stamp` with the folder while editing. Push lints first and saves a draft only if there are no errors. An unstamped folder from `od init` can create a new template. To update an existing template, start with pull.
 
 If someone else saved first, the conflict names the editor and time. Pull into a separate folder and reconcile the two copies. Use `od push quote --force -o my-org` only to deliberately replace the remote draft. Publish checks the stamp and publishes the **saved** draft, printing any field warnings. Push local edits first.
+
+### Move templates to another org
+
+```sh
+od export "Opportunity Quote" "Standard Terms" -o sandbox --out templates.json
+od import templates.json -o production
+```
+
+Export writes the live version of each template (otherwise its draft) and its settings to one [template file](../docs/contracts.md#export-and-import-templates), and never overwrites an existing file. Import creates each template as a new draft. A name that's already taken gets a ` (2)` suffix, and a content block whose name is taken is skipped, so the existing block stays. Import also warns about references to Files by Id (`068…`), which don't exist in the other org. Nothing is published, so review and publish each template in the target org. Word templates can't be exported yet.
+
+Use pull and push to edit a template as files. Use export and import to copy finished templates between orgs, for example from a sandbox to production, or from the unlocked package to the managed one.
 
 ### Preview a record
 

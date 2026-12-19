@@ -730,6 +730,64 @@ The package ships reports and a dashboard over the generation log. Folders are n
 - It creates one Draft version (number 1) with the HTML and CSS of the source's Draft, otherwise of its live version (`Active_Version__c`), otherwise of its latest version. A source with no versions gives a copy with none. Other versions, the stored Word file and published fields are not copied.
 - User mode throughout: the user needs read access to the source and its versions and create access to templates and versions (Open Documents Admin). A source that is missing or not shared with the user throws `Template not found, or you don't have access to it.`; without object access, user mode refuses the query. On any error nothing is created.
 
+### Export and import templates
+
+Templates are records, so deploys and change sets don't move them. A template file moves them between orgs (sandbox to production, or the unlocked package to the managed one). `ODTemplateTransfer` reads and writes it; the sample templates in `odSamples` use the same entry shape and parser.
+
+The file is one JSON object:
+
+```json
+{
+  "format": "open-documents-templates",
+  "formatVersion": 1,
+  "exportedAt": "2026-12-19T10:00:00.000Z",
+  "templates": [
+    {
+      "name": "Opportunity Quote",
+      "templateType": "HTML",
+      "rootObject": "Opportunity",
+      "description": null,
+      "pageSize": "A4",
+      "orientation": "Portrait",
+      "marginMm": 20,
+      "fileNamePattern": "Quote - {{Name}}",
+      "preferredRenderer": "Auto",
+      "outputFormat": "PDF",
+      "emailSubject": null,
+      "emailBody": null,
+      "bodyHtml": "<h1>{{Name}}</h1>",
+      "css": "h1 { color: #0176d3; }"
+    }
+  ]
+}
+```
+
+- Each entry holds the `Document_Template__c` settings above (`templateType` is `HTML` or `Block`) and one version's `bodyHtml` and `css`. Record Ids, `Active__c`, `Locked__c`, `Required_Permission__c` and `Email_From_Address__c` are left out: they belong to the org.
+- `ODTemplateTransfer.parse(json)` also reads a bare JSON array of entries, the `odSamples` form. Samples may add `docxBase64` (a Word sample's file); exports never have it.
+- `formatVersion` is 1. A file without `format` and `formatVersion`, with another `format`, or with a newer version is refused (`This file was made by a newer version of Open Documents (format version 2). Update Open Documents, then import it again.`).
+
+`ODTemplateController.exportTemplates(List<Id> templateIds)` returns the file as a JSON string.
+
+- Each template's body and CSS come from its live version (`Active_Version__c`), otherwise its Draft, otherwise its latest version. A template with no versions exports an empty body.
+- Templates come out in the order asked, each once. Reads run in user mode and honour `Required_Permission__c`. A template that is missing or that the user can't use throws `Template not found, or you don't have access to it: <Id>`. A Word template throws `Word templates can't be exported yet: <name>`, because the Word file lives in Files.
+- At most 50 templates per export (`ODTemplateTransfer.MAX_TEMPLATES`).
+
+`ODTemplateController.importTemplates(String json)` returns an `ImportResult`.
+
+- Every importable entry becomes a new template, active and unlocked, with one Draft version (number 1) holding its `bodyHtml` and `css`. Nothing is published and existing templates are never changed. Content blocks are created before documents.
+- A name that a template the user can see already has gets the first free suffix ` (2)`, ` (3)` and so on, cut so the whole name fits in 80 characters; two entries with the same name are suffixed the same way. Content blocks are the exception: templates include blocks by name, so a block whose name another content block already has is skipped and the existing block is kept.
+- An entry is skipped, with its reasons, when it has no name, no `bodyHtml`, a root object that doesn't exist in this org or that the user can't read, a `templateType` other than `HTML` or `Block`, a setting value that isn't one of its picklist's values (or a margin outside 0 to 999.9), or template errors (the compiler's first three, as `Line <n>, column <n>: <message>`). A failed insert skips the entry with the database's message; nothing of it is kept.
+- Warnings, which don't stop the import: a reference to a File by Id (`068…`) in the body or CSS (the File doesn't exist in this org, so upload it again and update the reference), and an include of a content block that has no published version in this org (publish the block before the template).
+- User mode throughout. A user without create access to templates and versions throws `Importing templates needs create access to templates and their versions, which the Open Documents Admin permission set grants.`; invalid JSON throws `The file is not a valid Open Documents template file.`; an empty `templates` list throws `The file has no templates.`; more than 50 entries throws.
+- `ImportResult`: `created` (list of `ImportedTemplate`: `name` as created, `originalName` from the file, `templateId`, `versionId`, `warnings`), `skipped` (list of `SkippedTemplate`: `name`, `reasons`).
+
+REST, both `POST`, errors `{ errorCode, message }`:
+
+- `/services/apexrest/opendocs/v1/transfer/export` with `{ "templates": ["<Id or name>", …] }` → 200 with the file. A name picks the template as `GET /templates/{name}` does. 400 `INVALID_REQUEST` for a missing or empty list, a Word template or more than 50; 404 `TEMPLATE_NOT_FOUND`; 403 `NO_ACCESS` without read access to templates.
+- `/services/apexrest/opendocs/v1/transfer/import` with the file as the body → 200 with the `ImportResult` (also when every entry was skipped). 400 `INVALID_FILE` for invalid JSON, a wrong or newer format, no templates or more than 50; 403 `NO_ACCESS` without create access.
+
+The CLI wraps them as `od export` and `od import` (see [Command-line tool](#command-line-tool)). `od pull` and `od push` stay the way to edit one template as files; export and import move whole templates, in bulk, between orgs.
+
 ### Concurrent edits
 
 Two authors (or two browser tabs) editing one template must not silently overwrite each other.
@@ -1516,6 +1574,8 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 | `od describe <path> -o <alias>`                                                                                                                                                         | the compact field list of an object or path (`GET /opendocs/v1/describe`)                                                                                                                                                               |
 | `od lint <dir> -o <alias>`                                                                                                                                                              | checks a template folder (`POST /opendocs/v1/lint`); exit 1 on errors                                                                                                                                                                   |
 | `od grammar -o <alias>`                                                                                                                                                                 | the tag grammar (`GET /opendocs/v1/grammar`)                                                                                                                                                                                            |
+| `od export <name>... -o <alias> [--out <file>]`                                                                                                                                         | writes a [template file](#export-and-import-templates) (`POST /opendocs/v1/transfer/export`) to a new file, default `templates.json`                                                                                                    |
+| `od import <file> -o <alias>`                                                                                                                                                           | creates draft templates from a template file (`POST /opendocs/v1/transfer/import`); exit 1 when none was created                                                                                                                        |
 
 - Exit codes: 0 success, 1 error (message on stderr as `Error: ...`), 2 usage error.
 - `--target-org` (`-o`) is required for every org command; there is no default org. It accepts an sf CLI alias or username (letters, digits and `. _ @ + -`, starting with a letter or digit).
@@ -1532,6 +1592,8 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 - `pull <name> [--dir <dir>]` reads the draft or latest HTML version into an empty folder (default the template name) and writes the version stamp to `.od-stamp`.
 - `push <dir> [--force]` lints first. Errors stop the save. PUT sends the folder settings and the last stamp, then updates `.od-stamp`. A missing stamp only allows creation. `--force` omits the stamp check. A conflict reports the server's editor and time and leaves the folder alone.
 - `publish <dir>` sends the stored stamp, prints the published version and field warnings and refreshes the stamp only if the same version is still current. With `--json`, pull prints the directory and stamp, push and publish print the REST response (a failed lint prints the lint report).
+- `export <name>...` takes one or more template names or Ids and writes the response, indented, to `--out` (default `templates.json`). It refuses a file that already exists (exit 1), so it never overwrites one. With `--json` it prints `{ file, templates }` (the count).
+- `import <file>` reads the file, refusing one that is missing or not JSON before calling the org, and posts it as is. It prints `Created: <name>` (with `(renamed from <original>)` after a name clash) and its `  Warning:` lines, `Skipped: <name>: <reasons>`, then a count line. Exit 1 when nothing was created. With `--json` it prints the `ImportResult`.
 
 - `preview <dir or name> --record <id> [--html [--out <file>]]` merges the local folder if it exists, otherwise looks up the named template and previews the published version by Id. Text goes to stdout. HTML goes to a new file (default `preview.html`). Warnings go to stderr. `--json` prints the preview result, replacing `out` with `file` for HTML.
 

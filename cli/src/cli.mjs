@@ -1,6 +1,7 @@
 // The od command. main() takes its dependencies so tests can stub sf and fetch.
 import { stat, writeFile } from "node:fs/promises";
 import { pull, push, publish } from "./sync.mjs";
+import { exportTemplates, importTemplates } from "./transfer.mjs";
 import { authoring, templatePath, describePath } from "./authoring.mjs";
 export { API } from "./authoring.mjs";
 import path from "node:path";
@@ -38,6 +39,9 @@ Commands:
   pull <name>          Fetch a template into an empty folder (--dir <dir>)
   push <dir>           Lint and save the draft (--force ignores conflicts)
   publish <dir>        Publish the saved draft and show field warnings
+  export <name>...     Write templates to a template file for another org
+                       (--out <file>, default templates.json)
+  import <file>        Create draft templates from a template file
   preview <dir|name>   Merge for --record <id> without saving in Salesforce.
                        --html writes preview.html (or --out <file>)
   generate <template>  Generate a document from a template (by name) for a
@@ -55,6 +59,7 @@ Options:
   -o, --target-org <alias>  sf CLI alias or username (required for org commands)
       --object <name>       Root object API name for init, such as Opportunity
       --q <text>            describe: keep only names containing the text
+      --out <file>          export: the file to write (never overwritten)
       --json                Print the result as JSON
       --allow-write         mcp: also serve the tools that change data
   -h, --help                Show this help
@@ -213,7 +218,7 @@ async function grammar(values, deps, secrets) {
   return values.json ? JSON.stringify(result) + "\n" : formatGrammar(result);
 }
 
-// args: how many positional arguments the command takes; usage: printed when some are
+// args: how many positional arguments the command takes (variadic: at least that many); usage: printed when some are
 // missing (a command without usage checks its own arguments); options: the OPTIONS it
 // accepts besides target-org, json and help.
 const COMMANDS = {
@@ -240,6 +245,19 @@ const COMMANDS = {
     run: publish,
     args: 1,
     usage: "od publish <dir> --target-org <alias>",
+    options: []
+  },
+  export: {
+    run: exportTemplates,
+    args: 1,
+    variadic: true,
+    usage: "od export <name>... --target-org <alias> [--out <file>]",
+    options: ["out"]
+  },
+  import: {
+    run: importTemplates,
+    args: 1,
+    usage: "od import <file> --target-org <alias>",
     options: []
   },
   preview: {
@@ -313,7 +331,7 @@ export async function main(argv, deps = {}) {
     write(io.stderr, `Usage: ${spec.usage}\nRun od --help for usage.\n`);
     return 2;
   }
-  if (extra.length > spec.args) {
+  if (!spec.variadic && extra.length > spec.args) {
     write(
       io.stderr,
       `Unexpected argument: ${extra[spec.args]}\nRun od --help for usage.\n`
