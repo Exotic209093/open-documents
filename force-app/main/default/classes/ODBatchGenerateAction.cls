@@ -55,7 +55,7 @@ public with sharing class ODBatchGenerateAction {
 
     @InvocableVariable(
       label='Batch Size'
-      description='Records per batch transaction, 1 to 20. Default 10. Use smaller sizes for large documents. Ignored when Save a File per Record is false.'
+      description='Records per batch transaction, 1 to 100. Default 10. Larger sizes finish a run of short documents sooner; documents that don\'t fit in one transaction are finished by a background job. Ignored when Save a File per Record is false.'
     )
     public Integer batchSize;
   }

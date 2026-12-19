@@ -112,7 +112,7 @@ The only derivable rate is Salesforce's own, about 42 per minute.
 **Method:**
 
 1. Create 1,000 Opportunities that each have 5 line items (copy `[OD Demo] Quote 5 lines`, or insert from a script, using the `[OD Demo]` prefix so cleanup finds them).
-2. Start `ODBatchGenerate` with the Opportunity Quote template, scope 20 (and again with scope 1, 5 and 10 to see the effect), for all 1,000 records.
+2. Start `ODBatchGenerate` with the Opportunity Quote template, scope 20 (and again with scope 1, 5, 10 and 100 to see the effect), for all 1,000 records.
 3. Throughput = 1,000 divided by the minutes between the first `Document_Generation__c.CreatedDate` and the last record reaching `Succeeded`. Query both from `Document_Generation__c`.
 4. Report documents per minute, failures, and the p95 per-document `Duration_ms__c`. Note the org's batch queue position at the start, because other jobs affect the result.
 5. Repeat three times on different days (queue and platform load vary). Report the median run and the spread.
@@ -385,6 +385,18 @@ Issue #165. `scripts/bench/bench-throughput.mjs --records 1000 --runs 3 --cleanu
 - One Queueable with 1,000 records is at the edge of the 60 s asynchronous CPU limit: one run failed before saving a row, and the two that finished took 205 and 297 s. Slices of 200 or fewer finished every time.
 - Issue #169, `--mode bulkrun` (one `ODBulkRun.start` call, `Bulk_Parallel_Jobs__c` set to 10, so 10 slices of 100), same org shape and template: **1,667** a minute (1,579–1,714), 35–38 s, 1,000 documents and 0 failures in each of 3 runs.
 
+### Batch scope 100 (19 December 2026)
+
+Issue #227 raised the scope limit of `ODBatchGenerate` from 20 to 100 (`MAX_SCOPE`; the default stays 10). `scripts/bench/bench-throughput.mjs --records 1000 --mode batch --jobs 1 --runs 3 --cleanup` at each scope, one after the other in the same Developer Edition scratch org (API 68.0) with nothing else running and no trace flag set: 1,000 "Contact Letter" documents, native renderer, one File each.
+
+| Scope | Chunks | Documents a minute, median (min to max) | Wall      | Failed documents |
+| ----- | ------ | --------------------------------------- | --------- | ---------------- |
+| 20    | 50     | 195 (190–205)                           | 293–316 s | 0                |
+| 100   | 10     | **221** (214–230)                       | 261–280 s | 0                |
+
+- Scope 100 is 1.13 times scope 20: ten chunks wait to be scheduled instead of fifty. The File insert still sets the pace (about 93% of a document's time; see [Per-stage and throughput baselines](#per-stage-and-throughput-baselines-15-december-2026)), so several jobs at once gain far more than a larger scope ([by job count](#bulk-throughput-by-job-count-15-december-2026)).
+- No chunk of 100 one-page letters reached the CPU or heap budget of `ODGenerationService.renderAll`, so nothing was handed to a chained `ODGenerationJob`. A chunk of long documents that would pass the budget saves the rest as `Queued` rows for that job instead of failing (`ODBatchGenerateTest.aChunkOf100OnALowCpuBudgetQueuesTheRemainder`).
+
 ### Template Studio preview (15 December 2026)
 
 Issue #166, baseline for issue #48 (preview latency). `scripts/bench/bench-studio.mjs --template "Opportunity Quote" --runs 7` (1 warm-up keystroke discarded), Developer edition scratch org (API 68.0) with the demo data and sample templates, `main` at db8b34b, headless Chromium 160 on Windows 11, home broadband. One space typed at the end of the **Code** editor (one row in the **CSS** editor) per run, timed from the keystroke to the preview's `data-status` becoming `ready`. Median / p95 in ms.
@@ -477,7 +489,7 @@ Throughput, 1,000 documents:
 
 | Run                                                              | Wall        | Documents a minute | Against one batch job |
 | ---------------------------------------------------------------- | ----------- | ------------------ | --------------------- |
-| 1 `ODBatchGenerate` job, scope 20 (today's maximum)              | 331 s       | **186**            | 1x                    |
+| 1 `ODBatchGenerate` job, scope 20 (the maximum then)             | 331 s       | **186**            | 1x                    |
 | 5 `ODBatchGenerate` jobs at once, scope 20                       | 75 s        | 800                | 4.3x                  |
 | 10 `ODGenerationJob` Queueables at once, 100 records each        | 36 s        | 1,667              | 9x                    |
 | 20 Queueables at once, 50 records each                           | 23 s        | 2,609              | 14x                   |
