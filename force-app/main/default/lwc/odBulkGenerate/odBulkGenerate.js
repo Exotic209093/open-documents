@@ -4,7 +4,96 @@ import getTemplatesForObject from "@salesforce/apex/ODGenerateController.getTemp
 import startBatch from "@salesforce/apex/ODGenerateController.startBatch";
 import getBatchProgress from "@salesforce/apex/ODGenerateController.getBatchProgress";
 import GENERATION_OBJECT from "@salesforce/schema/Document_Generation__c";
-import { reduceError } from "c/odUtils";
+import { formatLabel, reduceError } from "c/odUtils";
+import LABEL_OPEN_FILE from "@salesforce/label/c.OD_Common_OpenFile";
+import LABEL_BACK_TO_LIST from "@salesforce/label/c.OD_Common_BackToList";
+import LABEL_TITLE from "@salesforce/label/c.OD_Bulk_Title";
+import LABEL_NO_RECORDS from "@salesforce/label/c.OD_Bulk_NoRecords";
+import LABEL_SUMMARY_ONE from "@salesforce/label/c.OD_Bulk_SummaryOne";
+import LABEL_SUMMARY from "@salesforce/label/c.OD_Bulk_Summary";
+import LABEL_TOO_MANY from "@salesforce/label/c.OD_Bulk_TooMany";
+import LABEL_LOADING_TEMPLATES from "@salesforce/label/c.OD_Bulk_LoadingTemplates";
+import LABEL_TEMPLATES_ERROR from "@salesforce/label/c.OD_Bulk_TemplatesError";
+import LABEL_NO_TEMPLATES from "@salesforce/label/c.OD_Bulk_NoTemplates";
+import LABEL_TEMPLATE from "@salesforce/label/c.OD_Bulk_Template";
+import LABEL_TEMPLATE_PLACEHOLDER from "@salesforce/label/c.OD_Bulk_TemplatePlaceholder";
+import LABEL_TEMPLATE_WORD from "@salesforce/label/c.OD_Bulk_TemplateWord";
+import LABEL_INTRO from "@salesforce/label/c.OD_Bulk_Intro";
+import LABEL_ONE_FILE from "@salesforce/label/c.OD_Bulk_OneFile";
+import LABEL_ZIP from "@salesforce/label/c.OD_Bulk_Zip";
+import LABEL_COMBINED from "@salesforce/label/c.OD_Bulk_Combined";
+import LABEL_ZIP_TOO_MANY from "@salesforce/label/c.OD_Bulk_ZipTooMany";
+import LABEL_ZIP_TOO_MANY_WORD from "@salesforce/label/c.OD_Bulk_ZipTooManyWord";
+import LABEL_WORD_NO_COMBINED from "@salesforce/label/c.OD_Bulk_WordNoCombined";
+import LABEL_SKIP from "@salesforce/label/c.OD_Bulk_Skip";
+import LABEL_SKIP_NOTE from "@salesforce/label/c.OD_Bulk_SkipNote";
+import LABEL_GENERATE_ONE from "@salesforce/label/c.OD_Bulk_GenerateOne";
+import LABEL_GENERATE from "@salesforce/label/c.OD_Bulk_Generate";
+import LABEL_TEMPLATE_COLON from "@salesforce/label/c.OD_Bulk_TemplateColon";
+import LABEL_SUCCEEDED from "@salesforce/label/c.OD_Bulk_Succeeded";
+import LABEL_SKIPPED from "@salesforce/label/c.OD_Bulk_Skipped";
+import LABEL_FAILED from "@salesforce/label/c.OD_Bulk_Failed";
+import LABEL_QUEUED from "@salesforce/label/c.OD_Bulk_Queued";
+import LABEL_FAILURES from "@salesforce/label/c.OD_Bulk_Failures";
+import LABEL_VIEW_LOG from "@salesforce/label/c.OD_Bulk_ViewLog";
+import LABEL_ANOTHER from "@salesforce/label/c.OD_Bulk_Another";
+import LABEL_CHECK_AGAIN from "@salesforce/label/c.OD_Bulk_CheckAgain";
+import LABEL_FINISHED_SKIPPED from "@salesforce/label/c.OD_Bulk_FinishedSkipped";
+import LABEL_FINISHED_SKIPPED_FAILED from "@salesforce/label/c.OD_Bulk_FinishedSkippedFailed";
+import LABEL_FINISHED_FAILED from "@salesforce/label/c.OD_Bulk_FinishedFailed";
+import LABEL_FINISHED_ALL from "@salesforce/label/c.OD_Bulk_FinishedAll";
+import LABEL_CHECKING_ONE from "@salesforce/label/c.OD_Bulk_CheckingOne";
+import LABEL_CHECKING from "@salesforce/label/c.OD_Bulk_Checking";
+import LABEL_GENERATING_ONE from "@salesforce/label/c.OD_Bulk_GeneratingOne";
+import LABEL_GENERATING from "@salesforce/label/c.OD_Bulk_Generating";
+import LABEL_BUILDING_ZIP from "@salesforce/label/c.OD_Bulk_BuildingZip";
+import LABEL_BUILDING_COMBINED from "@salesforce/label/c.OD_Bulk_BuildingCombined";
+import LABEL_BUILDING_BOTH from "@salesforce/label/c.OD_Bulk_BuildingBoth";
+import LABEL_GENERATING_ZIP_ONE from "@salesforce/label/c.OD_Bulk_GeneratingZipOne";
+import LABEL_GENERATING_ZIP from "@salesforce/label/c.OD_Bulk_GeneratingZip";
+import LABEL_GENERATING_COMBINED_ONE from "@salesforce/label/c.OD_Bulk_GeneratingCombinedOne";
+import LABEL_GENERATING_COMBINED from "@salesforce/label/c.OD_Bulk_GeneratingCombined";
+import LABEL_GENERATING_BOTH_ONE from "@salesforce/label/c.OD_Bulk_GeneratingBothOne";
+import LABEL_GENERATING_BOTH from "@salesforce/label/c.OD_Bulk_GeneratingBoth";
+import LABEL_ZIP_ALL from "@salesforce/label/c.OD_Bulk_ZipAll";
+import LABEL_ZIP_ALL_ONE from "@salesforce/label/c.OD_Bulk_ZipAllOne";
+import LABEL_ZIP_ALL_COUNT from "@salesforce/label/c.OD_Bulk_ZipAllCount";
+import LABEL_COMBINED_PDF from "@salesforce/label/c.OD_Bulk_CombinedPdf";
+import LABEL_COMBINED_PDF_ONE from "@salesforce/label/c.OD_Bulk_CombinedPdfOne";
+import LABEL_COMBINED_PDF_COUNT from "@salesforce/label/c.OD_Bulk_CombinedPdfCount";
+import LABEL_DOWNLOAD_ZIP from "@salesforce/label/c.OD_Bulk_DownloadZip";
+import LABEL_DOWNLOAD_COMBINED from "@salesforce/label/c.OD_Bulk_DownloadCombined";
+import LABEL_OPEN_FILE_FOR from "@salesforce/label/c.OD_Bulk_OpenFileFor";
+import LABEL_OUTPUTS_SUMMARY from "@salesforce/label/c.OD_Bulk_OutputsSummary";
+import LABEL_MORE_OUTPUTS from "@salesforce/label/c.OD_Bulk_MoreOutputs";
+import LABEL_MORE_FAILURES from "@salesforce/label/c.OD_Bulk_MoreFailures";
+import LABEL_PROGRESS_ERROR from "@salesforce/label/c.OD_Bulk_ProgressError";
+
+/** Text the template reads as {label.name}. */
+const LABELS = {
+  openFile: LABEL_OPEN_FILE,
+  backToList: LABEL_BACK_TO_LIST,
+  title: LABEL_TITLE,
+  noRecords: LABEL_NO_RECORDS,
+  loadingTemplates: LABEL_LOADING_TEMPLATES,
+  template: LABEL_TEMPLATE,
+  templatePlaceholder: LABEL_TEMPLATE_PLACEHOLDER,
+  intro: LABEL_INTRO,
+  oneFile: LABEL_ONE_FILE,
+  zip: LABEL_ZIP,
+  combined: LABEL_COMBINED,
+  skip: LABEL_SKIP,
+  skipNote: LABEL_SKIP_NOTE,
+  templateColon: LABEL_TEMPLATE_COLON,
+  succeeded: LABEL_SUCCEEDED,
+  skipped: LABEL_SKIPPED,
+  failed: LABEL_FAILED,
+  queued: LABEL_QUEUED,
+  failures: LABEL_FAILURES,
+  viewLog: LABEL_VIEW_LOG,
+  another: LABEL_ANOTHER,
+  checkAgain: LABEL_CHECK_AGAIN
+};
 
 /** How often the progress view asks Apex for counts. */
 export const POLL_MS = 3000;
@@ -50,8 +139,9 @@ function recordUrl(id) {
   return id ? `/lightning/r/${id}/view` : null;
 }
 
-function plural(n, word) {
-  return `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+/** The label for a count: `one` for 1, else `many`; {0} is the formatted count. */
+function counted(n, one, many, ...rest) {
+  return formatLabel(n === 1 ? one : many, n.toLocaleString(), ...rest);
 }
 
 /**
@@ -62,6 +152,8 @@ function plural(n, word) {
  * download links show when it has finished.
  */
 export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
+  label = LABELS;
+
   /** Set by the wire when objectApiName comes from the page state or the property. */
   objectName;
   selectedIds = [];
@@ -170,12 +262,27 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
   }
 
   get summary() {
-    const n = this.count;
-    return `${n.toLocaleString()} ${this.objectName} record${n === 1 ? "" : "s"} selected.`;
+    return counted(
+      this.count,
+      LABEL_SUMMARY_ONE,
+      LABEL_SUMMARY,
+      this.objectName
+    );
+  }
+  get templateErrorMessage() {
+    return formatLabel(LABEL_TEMPLATES_ERROR, this.templateError);
+  }
+
+  get noTemplatesMessage() {
+    return formatLabel(LABEL_NO_TEMPLATES, this.objectName);
   }
 
   get tooManyMessage() {
-    return `You selected ${this.count.toLocaleString()} records. Select at most ${MAX_RECORDS.toLocaleString()} at a time.`;
+    return formatLabel(
+      LABEL_TOO_MANY,
+      this.count.toLocaleString(),
+      MAX_RECORDS.toLocaleString()
+    );
   }
 
   get showPicker() {
@@ -198,7 +305,10 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
 
   get templateOptions() {
     return this.templates.map((t) => ({
-      label: t.outputFormat === "DOCX" ? `${t.name} (Word)` : t.name,
+      label:
+        t.outputFormat === "DOCX"
+          ? formatLabel(LABEL_TEMPLATE_WORD, t.name)
+          : t.name,
       value: t.id
     }));
   }
@@ -244,20 +354,18 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
 
   /** Why an option can't be ticked, or null. */
   get consolidatedNote() {
-    const zip = this.zipTooMany
-      ? `One ZIP holds at most ${MAX_CONSOLIDATED_RECORDS.toLocaleString()} records, and you selected ${this.count.toLocaleString()}. Select fewer records to make a ZIP.`
-      : null;
-    if (this.wordTemplate) {
-      return zip
-        ? `${zip} A combined PDF needs an HTML template, and this is a Word template.`
-        : "A combined PDF needs an HTML template. This is a Word template, so only the ZIP is available.";
+    if (!this.zipTooMany) {
+      return this.wordTemplate ? LABEL_WORD_NO_COMBINED : null;
     }
-    return zip;
+    return formatLabel(
+      this.wordTemplate ? LABEL_ZIP_TOO_MANY_WORD : LABEL_ZIP_TOO_MANY,
+      MAX_CONSOLIDATED_RECORDS.toLocaleString(),
+      this.count.toLocaleString()
+    );
   }
 
   get generateLabel() {
-    const n = this.count;
-    return `Generate ${n.toLocaleString()} document${n === 1 ? "" : "s"}`;
+    return counted(this.count, LABEL_GENERATE_ONE, LABEL_GENERATE);
   }
 
   get starting() {
@@ -277,11 +385,9 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
     return t ? t.name : "";
   }
 
-  /** "a ZIP", "a combined PDF" or "a ZIP and a combined PDF" of the run, or "". */
+  /** The run also makes a ZIP, a combined PDF or both. */
   get runExtras() {
-    return [this.runZip && "a ZIP", this.runCombined && "a combined PDF"]
-      .filter(Boolean)
-      .join(" and ");
+    return this.runZip || this.runCombined;
   }
 
   get succeeded() {
@@ -325,36 +431,42 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
 
   get statusText() {
     if (this.finished && this.skipped) {
-      const parts = [
-        `${this.succeeded} generated`,
-        `${this.skipped} unchanged and skipped`
-      ];
-      if (this.failed) {
-        parts.push(`${this.failed} failed`);
-      }
-      return `Finished: ${parts.join(", ")}.`;
+      return formatLabel(
+        this.failed ? LABEL_FINISHED_SKIPPED_FAILED : LABEL_FINISHED_SKIPPED,
+        this.succeeded,
+        this.skipped,
+        this.failed
+      );
     }
     if (this.finished) {
       return this.failed
-        ? `Finished: ${this.succeeded} succeeded, ${this.failed} failed.`
-        : `Finished: all ${this.succeeded} documents were generated.`;
+        ? formatLabel(LABEL_FINISHED_FAILED, this.succeeded, this.failed)
+        : formatLabel(LABEL_FINISHED_ALL, this.succeeded);
     }
     const total = this.progress ? this.progress.total : this.count;
-    const extras = this.runExtras;
-    if (this.runSkip && !extras) {
-      return `Checking ${plural(total, "record")} and generating the documents that changed. You can leave this page; each file is saved to its record. Unchanged records are counted when the run ends.`;
+    if (this.runSkip && !this.runExtras) {
+      return counted(total, LABEL_CHECKING_ONE, LABEL_CHECKING);
     }
-    if (!extras) {
-      return `Generating ${plural(total, "document")}. You can leave this page; each file is saved to its record.`;
+    if (!this.runExtras) {
+      return counted(total, LABEL_GENERATING_ONE, LABEL_GENERATING);
     }
-    const theExtras =
-      this.runZip && this.runCombined
-        ? "the ZIP and combined PDF"
-        : extras.replace(/^a /, "the ");
+    const both = this.runZip && this.runCombined;
     if (this.buildingExtras) {
-      return `The documents are done. Building ${theExtras}; you can leave this page.`;
+      if (both) {
+        return LABEL_BUILDING_BOTH;
+      }
+      return this.runZip ? LABEL_BUILDING_ZIP : LABEL_BUILDING_COMBINED;
     }
-    return `Generating ${plural(total, "document")}, then ${extras} of them. You can leave this page; each file is saved to its record, and ${theExtras} to your own files.`;
+    if (both) {
+      return counted(total, LABEL_GENERATING_BOTH_ONE, LABEL_GENERATING_BOTH);
+    }
+    return this.runZip
+      ? counted(total, LABEL_GENERATING_ZIP_ONE, LABEL_GENERATING_ZIP)
+      : counted(
+          total,
+          LABEL_GENERATING_COMBINED_ONE,
+          LABEL_GENERATING_COMBINED
+        );
   }
 
   /** Every document is done and the run's ZIP or combined PDF is still being built. */
@@ -376,13 +488,19 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
       (this.finished && this.progress && this.progress.consolidated) || [];
     return list.map((c, i) => {
       const zip = c.format === "ZIP";
-      const records =
-        c.recordCount == null ? "" : ` (${plural(c.recordCount, "record")})`;
+      const plain = zip ? LABEL_ZIP_ALL : LABEL_COMBINED_PDF;
       return {
         key: c.generationId || `${c.format}-${i}`,
-        label: `${zip ? "ZIP of all files" : "Combined PDF"}${records}`,
+        label:
+          c.recordCount == null
+            ? plain
+            : counted(
+                c.recordCount,
+                zip ? LABEL_ZIP_ALL_ONE : LABEL_COMBINED_PDF_ONE,
+                zip ? LABEL_ZIP_ALL_COUNT : LABEL_COMBINED_PDF_COUNT
+              ),
         downloadUrl: c.downloadUrl || null,
-        downloadLabel: zip ? "Download ZIP" : "Download combined PDF",
+        downloadLabel: zip ? LABEL_DOWNLOAD_ZIP : LABEL_DOWNLOAD_COMBINED,
         message: c.message || null,
         failed: !c.downloadUrl
       };
@@ -405,7 +523,7 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
         fileUrl: o.contentDocumentId
           ? `/lightning/r/ContentDocument/${o.contentDocumentId}/view`
           : null,
-        fileLabel: `Open file for ${recordLabel}`
+        fileLabel: formatLabel(LABEL_OPEN_FILE_FOR, recordLabel)
       };
     });
   }
@@ -415,13 +533,16 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
   }
 
   get outputsSummary() {
-    return `Generated files (${this.outputs.length.toLocaleString()})`;
+    return formatLabel(
+      LABEL_OUTPUTS_SUMMARY,
+      this.outputs.length.toLocaleString()
+    );
   }
 
   get moreOutputs() {
     const shown = this.outputs.length;
     return this.succeeded > shown
-      ? `Showing the first ${shown} of ${this.succeeded} files. See the generation log for the rest.`
+      ? formatLabel(LABEL_MORE_OUTPUTS, shown, this.succeeded)
       : null;
   }
 
@@ -450,7 +571,7 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
   get moreFailures() {
     const shown = this.progress ? this.progress.failures.length : 0;
     return this.failed > shown
-      ? `Showing the first ${shown} of ${this.failed} failures. See the Document Generations tab for the rest.`
+      ? formatLabel(LABEL_MORE_FAILURES, shown, this.failed)
       : null;
   }
 
@@ -524,7 +645,7 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
       }
     } catch (e) {
       this._pollErrors++;
-      this.error = `Progress could not be loaded: ${reduceError(e)}`;
+      this.error = formatLabel(LABEL_PROGRESS_ERROR, reduceError(e));
       if (this._pollErrors >= MAX_POLL_ERRORS) {
         return;
       }

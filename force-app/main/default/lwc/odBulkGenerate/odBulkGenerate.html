@@ -1,19 +1,16 @@
 <template>
-  <lightning-card title="Generate Documents" icon-name="standard:document">
+  <lightning-card title={label.title} icon-name="standard:document">
     <template lwc:if={showHeaderBack}>
       <lightning-button
         slot="actions"
         class="od-back"
-        label="Back to list"
+        label={label.backToList}
         onclick={handleBack}
       ></lightning-button>
     </template>
     <div class="slds-p-horizontal_medium">
       <template lwc:if={noRecords}>
-        <p class="od-no-records slds-text-color_weak">
-          No records were selected. Go back to a list view, select the records
-          and press Generate Documents.
-        </p>
+        <p class="od-no-records slds-text-color_weak">{label.noRecords}</p>
       </template>
       <template lwc:elseif={tooMany}>
         <p class="od-too-many slds-text-color_error" role="alert">
@@ -27,27 +24,26 @@
           <div class="slds-is-relative od-picker">
             <template lwc:if={loadingTemplates}>
               <lightning-spinner
-                alternative-text="Loading templates"
+                alternative-text={label.loadingTemplates}
                 size="small"
               ></lightning-spinner>
             </template>
             <template lwc:if={templateError}>
               <p class="od-template-error slds-text-color_error" role="alert">
-                Templates could not be loaded: {templateError}
+                {templateErrorMessage}
               </p>
             </template>
             <template lwc:if={noTemplates}>
               <p class="od-no-templates slds-text-color_weak">
-                There are no active templates for {objectName} records that you
-                can use. Ask your admin to publish one.
+                {noTemplatesMessage}
               </p>
             </template>
             <template lwc:if={hasTemplates}>
               <lightning-combobox
                 class="od-template-picker"
                 name="template"
-                label="Template"
-                placeholder="Choose a template"
+                label={label.template}
+                placeholder={label.templatePlaceholder}
                 options={templateOptions}
                 value={selectedTemplateId}
                 onchange={handleTemplateChange}
@@ -63,8 +59,7 @@
               <p
                 class="slds-text-body_small slds-text-color_weak slds-m-top_small"
               >
-                One document per record is generated in the background and saved
-                to the record's Files.
+                {label.intro}
               </p>
               <fieldset
                 class="slds-form-element slds-m-top_small slds-m-bottom_small od-extras"
@@ -72,14 +67,14 @@
                 <legend
                   class="slds-form-element__legend slds-form-element__label"
                 >
-                  One file for the whole run
+                  {label.oneFile}
                 </legend>
                 <div class="slds-form-element__control">
                   <lightning-input
                     class="od-zip"
                     type="checkbox"
                     name="zip"
-                    label="Also make one ZIP"
+                    label={label.zip}
                     checked={wantsZip}
                     disabled={zipDisabled}
                     onchange={handleZipChange}
@@ -88,7 +83,7 @@
                     class="od-combined"
                     type="checkbox"
                     name="combinedPdf"
-                    label="Also make one combined PDF"
+                    label={label.combined}
                     checked={wantsCombined}
                     disabled={combinedDisabled}
                     onchange={handleCombinedChange}
@@ -106,7 +101,7 @@
                 class="od-skip"
                 type="checkbox"
                 name="skipUnchanged"
-                label="Skip records whose document is unchanged"
+                label={label.skip}
                 checked={skipChecked}
                 disabled={starting}
                 onchange={handleSkipChange}
@@ -114,9 +109,7 @@
               <p
                 class="od-skip-note slds-text-body_small slds-text-color_weak slds-m-bottom_small"
               >
-                A record is skipped when its document would be the same as the
-                last file generated for it from this template. If that file was
-                deleted, the document is generated again.
+                {label.skipNote}
               </p>
               <lightning-button
                 class="od-generate slds-m-top_small"
@@ -132,7 +125,7 @@
         <template lwc:if={showProgress}>
           <div class="od-progress">
             <p class="slds-m-bottom_x-small">
-              Template: <strong>{templateName}</strong>
+              {label.templateColon} <strong>{templateName}</strong>
             </p>
             <lightning-progress-bar
               value={percent}
@@ -140,21 +133,21 @@
             ></lightning-progress-bar>
             <dl class="od-counts slds-grid slds-wrap slds-m-vertical_small">
               <div class={countClasses.succeeded}>
-                <dt class="slds-text-title">Succeeded</dt>
+                <dt class="slds-text-title">{label.succeeded}</dt>
                 <dd class="slds-text-heading_medium">{succeeded}</dd>
               </div>
               <template lwc:if={runSkip}>
                 <div class={countClasses.skipped}>
-                  <dt class="slds-text-title">Skipped</dt>
+                  <dt class="slds-text-title">{label.skipped}</dt>
                   <dd class="slds-text-heading_medium">{skipped}</dd>
                 </div>
               </template>
               <div class={countClasses.failed}>
-                <dt class="slds-text-title">Failed</dt>
+                <dt class="slds-text-title">{label.failed}</dt>
                 <dd class="slds-text-heading_medium">{failed}</dd>
               </div>
               <div class={countClasses.queued}>
-                <dt class="slds-text-title">Queued</dt>
+                <dt class="slds-text-title">{label.queued}</dt>
                 <dd class="slds-text-heading_medium">{queued}</dd>
               </div>
             </dl>
@@ -163,7 +156,7 @@
             </p>
             <template lwc:if={hasFailures}>
               <h3 class="slds-text-heading_small slds-m-top_medium">
-                Failures
+                {label.failures}
               </h3>
               <ul class="od-failures slds-has-dividers_bottom-space">
                 <template for:each={failures} for:item="f">
@@ -193,7 +186,7 @@
             </template>
             <template lwc:if={hasConsolidated}>
               <h3 class="slds-text-heading_small slds-m-top_medium">
-                One file for the whole run
+                {label.oneFile}
               </h3>
               <ul class="od-consolidated slds-has-dividers_bottom-space">
                 <template for:each={consolidated} for:item="c">
@@ -240,7 +233,7 @@
                           class="od-output-file slds-col_bump-left slds-p-left_small"
                           href={o.fileUrl}
                           aria-label={o.fileLabel}
-                          >Open file</a
+                          >{label.openFile}</a
                         >
                       </template>
                     </li>
@@ -261,18 +254,18 @@
                   <lightning-button
                     class="od-done-back slds-m-right_x-small slds-m-bottom_x-small"
                     variant="brand"
-                    label="Back to list"
+                    label={label.backToList}
                     onclick={handleBack}
                   ></lightning-button>
                 </template>
                 <lightning-button
                   class="od-view-log slds-m-right_x-small slds-m-bottom_x-small"
-                  label="View in generation log"
+                  label={label.viewLog}
                   onclick={handleViewLog}
                 ></lightning-button>
                 <lightning-button
                   class="od-another slds-m-bottom_x-small"
-                  label="Generate with another template"
+                  label={label.another}
                   onclick={handleAnother}
                 ></lightning-button>
               </div>
@@ -280,7 +273,7 @@
             <template lwc:if={canRefresh}>
               <lightning-button
                 class="od-refresh slds-m-top_small"
-                label="Check progress again"
+                label={label.checkAgain}
                 onclick={handleRefresh}
               ></lightning-button>
             </template>
