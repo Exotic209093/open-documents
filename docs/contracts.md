@@ -1087,6 +1087,58 @@ The open template lives in the page reference, so Back, Forward, reload and copi
 - `c__new=1` (without `c__templateId`) opens the New template dialog, for links from Home, the Generate card or agents: `/lightning/n/OD_Template_Studio?c__new=1&c__object=Opportunity`. Optional `c__object=<API name>` preselects the dialog's object when the user can choose it (matched without regard to case); otherwise the dialog opens with no object chosen. The Studio first navigates to the plain tab, replacing the history entry, so reload and Back do not reopen the dialog; a repeat while the dialog is open is ignored. A created template then opens through `c__templateId`. `c__templateId` wins when both are present.
 - Callers build these references with `odUtils.templateStudioPageRef(templateId, { newTemplate, objectApiName })` rather than writing the state keys or tab URL themselves, so the keys stay in one place. `c__` state keys work the same in a namespaced package; the URL form above is for links outside Lightning components.
 
+### Navigation and deep links
+
+Where things live in the Open Documents app, and the URLs that open a given state. Admins, Flow builders and agents can link to these instead of describing clicks. In a namespaced package, prefix tab, component, object and list view API names with the namespace (`<ns>__OD_Template_Studio`, `<ns>__Document_Generation__c`); `c__` state keys stay as they are.
+
+**App tabs** (`Open_Documents` app, in this order):
+
+| Tab                  | API name                 | URL                                        | What it is                                                                                                   |
+| -------------------- | ------------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| Home                 | `OD_Home`                | `/lightning/n/OD_Home`                     | `odHome`: setup card, Activity, Continue editing, New template                                               |
+| Template Studio      | `OD_Template_Studio`     | `/lightning/n/OD_Template_Studio`          | `odTemplateStudio`: the gallery, or a template (see [Template Studio URL state](#template-studio-url-state)) |
+| Document Generations | `Document_Generation__c` | `/lightning/o/Document_Generation__c/list` | The generation log                                                                                           |
+| Document Packs       | `Document_Pack__c`       | `/lightning/o/Document_Pack__c/list`       | Document packs                                                                                               |
+
+`Document_Template__c` and `Document_Data_Model__c` have tabs too, but not in the app's navigation bar; templates are edited in the Studio.
+
+**Home** takes no URL state yet. Overview and Settings tabs (`c__tab`, `c__section`) are planned in #247; until then, link to `/lightning/n/OD_Home`.
+
+**Template Studio** (state on the `OD_Template_Studio` tab; build it with `odUtils.templateStudioPageRef`):
+
+| URL                                                              | Opens                                                                        |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `/lightning/n/OD_Template_Studio`                                | The gallery                                                                  |
+| `/lightning/n/OD_Template_Studio?c__templateId=<id>`             | That template, in the visual editor with the preview panel                   |
+| `…?c__templateId=<id>&c__mode=html` (or `css`)                   | The template with the HTML (or CSS) editor                                   |
+| `…?c__templateId=<id>&c__mode=test`                              | The template in test mode (test records, branch coverage, health)            |
+| `…?c__templateId=<id>&c__panel=details` (or `history`)           | The template with the Details (or History) panel                             |
+| `/lightning/n/OD_Template_Studio?c__new=1`                       | The New template dialog                                                      |
+| `/lightning/n/OD_Template_Studio?c__new=1&c__object=Opportunity` | The New template dialog with Opportunity chosen, when the user may choose it |
+
+**Bulk generation** (`odBulkGenerate`, opened by the **Generate Documents** list button through `ODListViewGenerate<Object>`):
+
+| URL                                                                                | Opens                                                                                                 |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `/lightning/cmp/c__odBulkGenerate?c__objectApiName=Account&c__recordIds=<id>,<id>` | The bulk page for those records (comma- or space-separated Ids; invalid and repeated Ids are dropped) |
+| `…&c__filterName=<list view API name>`                                             | The same, with **Back** returning to that list view of the object                                     |
+
+**Generation history for one record** (`odGenerationHistory`; **View all** on the Generate card):
+
+`/lightning/cmp/c__odGenerationHistory?c__recordId=<id>`
+
+**List views** (`/lightning/o/<object>/list?filterName=<API name>`):
+
+| Object                   | List views (API name: label)                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `Document_Generation__c` | `All`: All, `Created_Today`: Created today, `Failed`: Failed, `Running_or_Queued`: Running or queued |
+| `Document_Template__c`   | `All`: All, `Active`: Active                                                                         |
+| `Document_Pack__c`       | `All`: All                                                                                           |
+
+Home's Failed tile (#249) opens `Document_Generation__c` `Failed`; the bulk page's **View log** opens `Created_Today`.
+
+**Records:** `/lightning/r/<id>/view` opens any record. Inside the app, Account, Contact, Opportunity and Case use the `OD_*_Record_Page` pages with the Generate card. A generated file opens with the standard file preview (`standard__namedPage` `filePreview`, `selectedRecordId` = the ContentDocument Id) or at `/lightning/r/ContentDocument/<id>/view`.
+
 ### Screen flow component
 
 `odGenerateDocumentFlow` (label **Generate Document** in Flow Builder) renders `odGenerateDocument` with `variant="flow"`, so a screen flow keeps the in-browser engine, the native fallback and the [timing markup](#timing-markup-benchmark-contract) unchanged.
