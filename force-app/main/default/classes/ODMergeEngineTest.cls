@@ -1479,7 +1479,10 @@ private class ODMergeEngineTest {
       String active = Document_Template__c.Active__c.getDescribe().getName();
       String locked = Document_Template__c.Locked__c.getDescribe().getName();
       Map<String, Object> data = new Map<String, Object>{
-        '@type' => Document_Template__c.SObjectType.getDescribe().getName(),
+        '@type' => Document_Template__c.SObjectType.getDescribe(
+            SObjectDescribeOptions.DEFERRED
+          )
+          .getName(),
         renderer.getName().toLowerCase() => 'In_Browser',
         active.toLowerCase() => true,
         locked.toLowerCase() => false,

@@ -1886,8 +1886,10 @@ public with sharing class ODQueryPlanner {
   /**
    * Adds a TYPEOF clause for each polymorphic lookup to `items`. A WHEN branch is left out for an
    * object the running user can't read or that no longer exists, and names that aren't plain API
-   * names are skipped, so a stored plan can't add another object to the query. With no branch
-   * left, the lookup's Name fields are loaded plainly.
+   * names are skipped, so a stored plan can't add another object to the query. A branch field the
+   * running user can't read (hiddenField) is left out too, so the user-mode query doesn't fail on
+   * it; a branch with no field left loads the Id, which keeps the lookup's object type. With no
+   * branch left, the lookup's Name fields are loaded plainly.
    */
   private static void addTypeOf(List<String> items, List<PolyPlan> polys) {
     if (polys == null) {
@@ -1914,11 +1916,16 @@ public with sharing class ODQueryPlanner {
         ) {
           continue;
         }
-        clause +=
-          ' WHEN ' +
-          t.objectName +
-          ' THEN ' +
-          String.join(fields, ', ');
+        List<String> shown = new List<String>();
+        for (String f : fields) {
+          if (hiddenField(t.objectName, f) == null) {
+            shown.add(f);
+          }
+        }
+        if (shown.isEmpty()) {
+          shown.add('Id');
+        }
+        clause += ' WHEN ' + t.objectName + ' THEN ' + String.join(shown, ', ');
       }
       if (clause == '') {
         for (String f : elseFields) {
@@ -1955,6 +1962,49 @@ public with sharing class ODQueryPlanner {
       }
     }
     return out;
+  }
+
+  // Object name => field path => hiddenField's answer ('' when the path is readable).
+  private static Map<String, Map<String, String>> hiddenFields = new Map<String, Map<String, String>>();
+
+  /**
+   * The first field of `path` (a field of `objectName`, or lookups to one) that the running user
+   * can't read by describe, as `Object.Field` (Contract.Name), or null when the user can read the
+   * whole path. A path describe can't follow is left to the query. Kept for the transaction.
+   */
+  public static String hiddenField(String objectName, String path) {
+    Map<String, String> paths = hiddenFields.get(objectName);
+    if (paths == null) {
+      paths = new Map<String, String>();
+      hiddenFields.put(objectName, paths);
+    }
+    String hidden = paths.get(path);
+    if (hidden == null) {
+      hidden = '';
+      ObjectInfo cur = info(objectName);
+      List<String> segs = path.split('\\.');
+      for (Integer i = 0; cur != null && i < segs.size(); i++) {
+        Boolean isLast = i == segs.size() - 1;
+        Schema.DescribeFieldResult f = isLast
+          ? cur.field(segs[i])
+          : cur.parentRel(segs[i]);
+        if (f == null) {
+          break;
+        }
+        ObjectInfo next = isLast || f.getReferenceTo().size() != 1
+          ? null
+          : info(String.valueOf(f.getReferenceTo()[0]));
+        if (
+          !f.isAccessible() || (next != null && !next.describe.isAccessible())
+        ) {
+          hidden = cur.name + '.' + f.getName();
+          break;
+        }
+        cur = next;
+      }
+      paths.put(path, hidden);
+    }
+    return hidden == '' ? null : hidden;
   }
 
   /** True when the running user can query `objectName`. */

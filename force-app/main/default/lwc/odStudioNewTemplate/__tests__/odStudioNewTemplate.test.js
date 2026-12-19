@@ -1,10 +1,14 @@
 import { createElement } from "lwc";
 import OdStudioNewTemplate, {
   MAX_OBJECT_OPTIONS,
-  nameFromFileName
+  TEMPLATE_KINDS,
+  nameFromFileName,
+  readBase64,
+  wordTemplateFileError
 } from "c/odStudioNewTemplate";
 import listObjects from "@salesforce/apex/ODTemplateController.listObjects";
 import createTemplate from "@salesforce/apex/ODTemplateController.createTemplate";
+import createWordTemplate from "@salesforce/apex/ODTemplateController.createWordTemplate";
 import duplicateTemplate from "@salesforce/apex/ODTemplateController.duplicateTemplate";
 
 const mockClose = jest.fn();
@@ -26,6 +30,11 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODTemplateController.createTemplate",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.createWordTemplate",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -615,6 +624,189 @@ describe("c-od-studio-new-template", () => {
       expect(nameFromFileName("  Welcome__pack .docx")).toBe("Welcome pack");
       expect(nameFromFileName(`${"x".repeat(100)}.docx`)).toHaveLength(80);
       expect(nameFromFileName(undefined)).toBe("");
+    });
+  });
+
+  describe("Word template", () => {
+    const wordFile = (name = "Welcome_letter.docx", size = 24 * 1024) =>
+      new File([new Uint8Array(size)], name, {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      });
+
+    async function chooseWordTemplate(el) {
+      const radio = $(el, '.od-kind-input[data-kind="word"]');
+      radio.checked = true;
+      radio.dispatchEvent(new CustomEvent("change"));
+      await flush();
+      const input = $(el, ".od-word-file");
+      input.setCustomValidity = jest.fn();
+      input.reportValidity = jest.fn();
+      return input;
+    }
+
+    function chooseFile(input, file) {
+      input.dispatchEvent(
+        new CustomEvent("change", { detail: { files: [file] } })
+      );
+    }
+
+    async function pickObject(el, text) {
+      typeObject(el, text);
+      await flush();
+      key($(el, ".od-object"), "Enter");
+      await flush();
+    }
+
+    it("offers Word template and HTML template, each with its line; HTML is chosen first", async () => {
+      const el = mount();
+      await flush();
+      const options = $$(el, ".od-kind-option");
+      expect(
+        options.map((o) => o.querySelector(".od-kind-label").textContent)
+      ).toEqual(["Word template", "HTML template"]);
+      expect(options[0].querySelector(".od-kind-description").textContent).toBe(
+        TEMPLATE_KINDS[0].description
+      );
+      expect(TEMPLATE_KINDS[0].description).toContain("{{Account.Name}}");
+      expect($(el, '.od-kind-input[data-kind="html"]').checked).toBe(true);
+      expect(options[1].className).toContain("od-kind-option_selected");
+      // The HTML path is unchanged: Start from, page size, no Word template file.
+      expect($(el, ".od-start")).not.toBeNull();
+      expect($(el, ".od-page-size")).not.toBeNull();
+      expect($(el, ".od-word-file")).toBeNull();
+    });
+
+    it("asks for the object and a .docx only, not page settings or Start from", async () => {
+      const el = mount();
+      await flush();
+      const input = await chooseWordTemplate(el);
+      expect(input.label).toBe("Word document (.docx, up to 3 MB)");
+      expect(input.accept).toContain(".docx");
+      expect($(el, ".od-start")).toBeNull();
+      expect($(el, ".od-page-size")).toBeNull();
+      expect($(el, ".od-orientation")).toBeNull();
+      expect($(el, ".od-object")).not.toBeNull();
+      expect($$(el, ".od-kind-option")[0].className).toContain(
+        "od-kind-option_selected"
+      );
+    });
+
+    it("refuses a file that is not .docx or is over 3 MB before calling the server", async () => {
+      const el = mount();
+      await flush();
+      const input = await chooseWordTemplate(el);
+      chooseFile(input, { name: "Old.doc", size: 10 });
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith(
+        expect.stringContaining("Choose a Word document (.docx).")
+      );
+      chooseFile(input, { name: "Big.docx", size: 4 * 1024 * 1024 });
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith(
+        "Big.docx is 4.0 MB. A Word template can be up to 3 MB."
+      );
+      typeName(el, "Letter");
+      await pickObject(el, "acc");
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(createWordTemplate).not.toHaveBeenCalled();
+      expect(createTemplate).not.toHaveBeenCalled();
+    });
+
+    it("asks for a file before creating", async () => {
+      const el = mount();
+      await flush();
+      const input = await chooseWordTemplate(el);
+      typeName(el, "Letter");
+      await pickObject(el, "acc");
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith(
+        "Choose a Word document (.docx)."
+      );
+      expect(createWordTemplate).not.toHaveBeenCalled();
+    });
+
+    it("creates a Word template with the file and closes with its Id", async () => {
+      createWordTemplate.mockResolvedValue("a00000000000010AAA");
+      const el = mount();
+      await flush();
+      const input = await chooseWordTemplate(el);
+      const file = wordFile("Welcome_letter.docx", 6);
+      chooseFile(input, file);
+      await flush();
+      expect($(el, ".od-word-file-chosen").textContent).toContain(
+        "Welcome_letter.docx"
+      );
+      expect($(el, ".od-name").value).toBe("Welcome letter");
+      await pickObject(el, "acc");
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      await flush();
+      expect(createTemplate).not.toHaveBeenCalled();
+      expect(createWordTemplate).toHaveBeenCalledWith({
+        name: "Welcome letter",
+        rootObject: "Account",
+        fileName: "Welcome_letter.docx",
+        base64Docx: "AAAAAAAA"
+      });
+      expect(mockClose).toHaveBeenCalledWith("a00000000000010AAA");
+    });
+
+    it("shows the server's reason for a refused file and stays open", async () => {
+      createWordTemplate.mockRejectedValue({
+        body: {
+          message:
+            "The Word file can't be used as a template. The file contains macros."
+        }
+      });
+      const el = mount();
+      await flush();
+      const input = await chooseWordTemplate(el);
+      chooseFile(input, wordFile());
+      await flush();
+      await pickObject(el, "acc");
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      await flush();
+      expect($(el, ".od-create-error").textContent).toBe(
+        "The Word file can't be used as a template. The file contains macros."
+      );
+      expect(mockClose).not.toHaveBeenCalled();
+      expect($(el, ".od-create").disabled).toBe(false);
+    });
+
+    it("forgets the file when switching back to HTML template", async () => {
+      const el = mount();
+      await flush();
+      const input = await chooseWordTemplate(el);
+      chooseFile(input, wordFile());
+      await flush();
+      const html = $(el, '.od-kind-input[data-kind="html"]');
+      html.checked = true;
+      html.dispatchEvent(new CustomEvent("change"));
+      await flush();
+      expect($(el, ".od-word-file")).toBeNull();
+      await pickObject(el, "acc");
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(createTemplate).toHaveBeenCalledWith({
+        name: "Welcome letter",
+        rootObject: "Account",
+        pageSize: "A4",
+        orientation: "Portrait"
+      });
+      expect(mockClose).toHaveBeenCalledWith("a00000000000009AAA");
+    });
+
+    it("checks files and reads them as base64", async () => {
+      expect(
+        wordTemplateFileError({ name: "a.docx", size: 3 * 1024 * 1024 })
+      ).toBe("");
+      expect(wordTemplateFileError(undefined)).toContain("(.docx)");
+      await expect(readBase64(new File(["hi"], "a.docx"))).resolves.toBe(
+        "aGk="
+      );
     });
   });
 });

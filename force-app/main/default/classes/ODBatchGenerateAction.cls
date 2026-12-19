@@ -44,6 +44,12 @@ public with sharing class ODBatchGenerateAction {
     public Boolean perRecordFiles;
 
     @InvocableVariable(
+      label='Skip Unchanged Records'
+      description='True leaves out every record whose document would be the same as its last generated file of this template, so a repeated run only makes the documents that changed. A record whose last file was deleted is generated again. Default false.'
+    )
+    public Boolean skipUnchanged;
+
+    @InvocableVariable(
       label='Link Consolidated Files To'
       description='Optional Id of the record to attach the ZIP and combined PDF to, for example a Campaign. Leave blank to save them to the running user\'s own files.'
     )
@@ -116,6 +122,7 @@ public with sharing class ODBatchGenerateAction {
         opts.linkToId = i.linkToId;
         opts.fileName = i.fileName;
         opts.perRecordFiles = i.perRecordFiles != false;
+        opts.skipUnchanged = i.skipUnchanged == true;
         o.jobId = ODBulkRun.start(
           i.templateId,
           i.templateName,
@@ -139,7 +146,10 @@ public with sharing class ODBatchGenerateAction {
                   ? 'a ZIP and a combined PDF'
                   : (opts.zip ? 'a ZIP' : 'a combined PDF')) +
                 ' when they are done.'
-              : '.'));
+              : '.') +
+            (opts.skipUnchanged
+              ? ' Records whose document is unchanged are skipped.'
+              : ''));
       } catch (Exception e) {
         o.message = e.getMessage();
       }
@@ -153,7 +163,7 @@ public with sharing class ODBatchGenerateAction {
    * all inputs. By name, an active template is preferred, then the most recently changed, and one
    * the user may use over a restricted one, as generation does.
    */
-  private class WordTemplates {
+  private with sharing class WordTemplates {
     private Map<Id, Document_Template__c> byId = new Map<Id, Document_Template__c>();
     private Map<String, Document_Template__c> byName = new Map<String, Document_Template__c>();
 

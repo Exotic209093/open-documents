@@ -143,6 +143,7 @@ describe("c-od-recent-documents", () => {
     expect(rows[2].querySelector(".od-recent-when").textContent).toBe(
       "2 days ago"
     );
+    await expect(el).toBeAccessible();
   });
 
   it("opens the file preview on a plain click and keeps the link for new tabs", async () => {
@@ -203,6 +204,7 @@ describe("c-od-recent-documents", () => {
       "No documents generated yet."
     );
     expect($(el, "li")).toBeNull();
+    await expect(el).toBeAccessible();
   });
 
   it("shows a load error", async () => {
@@ -212,6 +214,7 @@ describe("c-od-recent-documents", () => {
     expect($(el, ".od-recent-error").textContent).toContain(
       "Insufficient access"
     );
+    await expect(el).toBeAccessible();
   });
 
   it("refreshes through refresh() and page refresh events, sharing a reload in flight", async () => {

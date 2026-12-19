@@ -106,7 +106,7 @@ public with sharing class ODNativeRenderer implements ODRenderer {
     if (ODChart.hasCharts(out)) {
       out = ODChart.asTables(out);
       warnings.add(
-        'Charts are drawn by the in-browser renderer only, so this PDF shows them as tables.'
+        'Charts are drawn by the in-browser and hosted renderers only, so this PDF shows them as tables.'
       );
     }
     Document_Settings__mdt s = ODSettings.get();

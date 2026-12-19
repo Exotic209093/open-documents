@@ -129,6 +129,7 @@ describe("c-od-data-model-gallery", () => {
     expect(el.shadowRoot.querySelector(".od-count").textContent).toBe(
       "3 models"
     );
+    await expect(el).toBeAccessible();
   });
 
   it("searches, filters by object and status, sorts and clears", async () => {
@@ -187,6 +188,7 @@ describe("c-od-data-model-gallery", () => {
     expect(el.shadowRoot.querySelector(".od-message").textContent).toContain(
       "No matching models"
     );
+    await expect(el).toBeAccessible();
   });
 
   it("shows the empty state with both ways to start", async () => {
@@ -194,6 +196,7 @@ describe("c-od-data-model-gallery", () => {
     const handler = jest.fn();
     el.addEventListener("new", handler);
     expect(el.shadowRoot.querySelector(".od-empty")).not.toBeNull();
+    await expect(el).toBeAccessible();
     el.shadowRoot.querySelector(".od-from-template").click();
     expect(handler.mock.calls[0][0].detail).toEqual({ fromTemplate: true });
     el.shadowRoot.querySelector(".od-new").click();

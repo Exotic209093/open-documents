@@ -89,6 +89,7 @@ describe("c-od-data-model-builder", () => {
     expect(problems[1].textContent).toContain("Model");
     expect(root.textContent).toContain("Used by 1 template");
     expect(root.textContent).toContain("Draft v3");
+    await expect(el).toBeAccessible();
   });
 
   it("fires back", async () => {
@@ -104,6 +105,7 @@ describe("c-od-data-model-builder", () => {
     expect(el.shadowRoot.querySelector('[role="alert"]').textContent).toBe(
       "Data model not found"
     );
+    await expect(el).toBeAccessible();
   });
 });
 

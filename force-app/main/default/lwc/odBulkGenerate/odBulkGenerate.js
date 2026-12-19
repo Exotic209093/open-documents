@@ -72,9 +72,12 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
   /** "Also make one ZIP" and "Also make one combined PDF", as ticked. */
   zipChecked = false;
   combinedChecked = false;
+  /** "Skip records whose document is unchanged", as ticked. */
+  skipChecked = false;
   /** What the running or finished run was started with. */
   runZip = false;
   runCombined = false;
+  runSkip = false;
   /** pick | starting | running | finished */
   phase = "pick";
   jobId;
@@ -289,6 +292,23 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
     return this.progress ? this.progress.failed : 0;
   }
 
+  /** Records left out as unchanged; the run reports them when it has finished. */
+  get skipped() {
+    return (this.progress && this.progress.skipped) || 0;
+  }
+
+  /** The count columns: four when the run skips unchanged records, else three. */
+  get countClasses() {
+    const size = this.runSkip ? "slds-size_1-of-4" : "slds-size_1-of-3";
+    const of = (name) => `slds-col ${size} od-count-${name}`;
+    return {
+      succeeded: of("succeeded"),
+      skipped: of("skipped"),
+      failed: of("failed"),
+      queued: of("queued")
+    };
+  }
+
   get queued() {
     return this.progress ? this.progress.queued : this.count;
   }
@@ -298,10 +318,22 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
     if (!total) {
       return 0;
     }
-    return Math.round(((this.succeeded + this.failed) / total) * 100);
+    return Math.round(
+      ((this.succeeded + this.failed + this.skipped) / total) * 100
+    );
   }
 
   get statusText() {
+    if (this.finished && this.skipped) {
+      const parts = [
+        `${this.succeeded} generated`,
+        `${this.skipped} unchanged and skipped`
+      ];
+      if (this.failed) {
+        parts.push(`${this.failed} failed`);
+      }
+      return `Finished: ${parts.join(", ")}.`;
+    }
     if (this.finished) {
       return this.failed
         ? `Finished: ${this.succeeded} succeeded, ${this.failed} failed.`
@@ -309,6 +341,9 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
     }
     const total = this.progress ? this.progress.total : this.count;
     const extras = this.runExtras;
+    if (this.runSkip && !extras) {
+      return `Checking ${plural(total, "record")} and generating the documents that changed. You can leave this page; each file is saved to its record. Unchanged records are counted when the run ends.`;
+    }
     if (!extras) {
       return `Generating ${plural(total, "document")}. You can leave this page; each file is saved to its record.`;
     }
@@ -433,6 +468,10 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
     this.combinedChecked = event.target.checked;
   }
 
+  handleSkipChange(event) {
+    this.skipChecked = event.target.checked;
+  }
+
   async handleGenerate() {
     if (this.generateDisabled) {
       return;
@@ -440,16 +479,19 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
     this.error = null;
     const zip = this.wantsZip;
     const combinedPdf = this.wantsCombined;
+    const skipUnchanged = this.skipChecked;
     this.phase = "starting";
     try {
       this.jobId = await startBatch({
         templateId: this.selectedTemplateId,
         recordIds: this.selectedIds,
         zip,
-        combinedPdf
+        combinedPdf,
+        skipUnchanged
       });
       this.runZip = zip;
       this.runCombined = combinedPdf;
+      this.runSkip = skipUnchanged;
       this.progress = null;
       this._pollErrors = 0;
       this.phase = "running";
@@ -469,7 +511,9 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
         recordIds: this.selectedIds,
         // The run is finished only once the files it asked for are saved.
         zip: this.runZip,
-        combinedPdf: this.runCombined
+        combinedPdf: this.runCombined,
+        // A skipped record gets no generation: the run counts it only when told it skips.
+        skipUnchanged: this.runSkip
       });
       this._pollErrors = 0;
       this.error = null;

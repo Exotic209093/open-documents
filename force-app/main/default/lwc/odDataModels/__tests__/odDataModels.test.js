@@ -104,6 +104,7 @@ describe("c-od-data-models", () => {
       el.shadowRoot.querySelector("c-od-data-model-gallery")
     ).not.toBeNull();
     expect(el.shadowRoot.querySelector("c-od-data-model-builder")).toBeNull();
+    await expect(el).toBeAccessible();
   });
 
   it("opens the model in c__modelId and goes back to the gallery", async () => {

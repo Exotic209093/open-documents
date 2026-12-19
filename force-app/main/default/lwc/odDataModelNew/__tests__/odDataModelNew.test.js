@@ -83,6 +83,7 @@ describe("c-od-data-model-new", () => {
       "Invoice__c"
     ]);
     expect(q(el, ".od-object").options[2].label).toBe("Invoice (Invoice__c)");
+    await expect(el).toBeAccessible();
   });
 
   it("requires a name and an object", async () => {
@@ -97,6 +98,7 @@ describe("c-od-data-model-new", () => {
       "Choose the object the model starts from."
     ]);
     expect(createModel).not.toHaveBeenCalled();
+    await expect(el).toBeAccessible();
   });
 
   it("creates a blank model and closes with its Id", async () => {
