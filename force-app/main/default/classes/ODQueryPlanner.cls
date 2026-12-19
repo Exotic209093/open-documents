@@ -150,6 +150,20 @@ public with sharing class ODQueryPlanner {
     public List<RerootPlan> reroots = new List<RerootPlan>();
     /** Polymorphic lookups on this node loaded with TYPEOF (see PolyPlan). */
     public List<PolyPlan> polys;
+    /**
+     * A data model's name for this list (HardwareLines), or null. The list's rows are under its
+     * lowercase form, and `key` ends with it instead of the relationship name.
+     */
+    public String alias;
+    /**
+     * From the data model node, as JSON text: its structured filter ({ "all" | "any": [...] }) and
+     * sort ([{ field, dir }]); and its rows per parent row. Null when the list has none. The SOQL
+     * is built from them when the step runs, with names checked against describe and values bound
+     * (filterSoql, orderSoql), so a stored plan can't widen what is queried.
+     */
+    public String filter;
+    public String sortBy;
+    public Integer rowLimit;
   }
 
   /** Cached describe data for one object. */
@@ -356,6 +370,10 @@ public with sharing class ODQueryPlanner {
     // builder per object type (a WHEN branch), by lowercase object name.
     Map<String, Map<String, Builder>> polys = new Map<String, Map<String, Builder>>();
     Map<String, String> polyNames = new Map<String, String>();
+    // The data model node of a list (alias, filter, sort, limit), or null.
+    ODDataModel.Node node;
+    // The data model nodes in scope on this node's records (the root's, or the list node's).
+    List<ODDataModel.Node> scope = new List<ODDataModel.Node>();
 
     Builder(ObjectInfo info, Integer level) {
       this.info = info;
@@ -390,6 +408,20 @@ public with sharing class ODQueryPlanner {
    * Throws ODException only when the root object doesn't exist.
    */
   public static Plan plan(String rootObject, Map<String, Set<String>> paths) {
+    return plan(rootObject, paths, null);
+  }
+
+  /**
+   * As plan(rootObject, paths), with the data model `model` (null for none): a loop over a list
+   * node's alias loads that node's relationship, and a list node's filter, sort and limit apply
+   * to its list (docs/contracts.md, Data models). Names the model doesn't define plan as before.
+   * A model for another root object is not used, with a warning.
+   */
+  public static Plan plan(
+    String rootObject,
+    Map<String, Set<String>> paths,
+    ODDataModel.Definition model
+  ) {
     ObjectInfo rootInfo = info(rootObject);
     if (rootInfo == null) {
       throw new ODException(
@@ -399,6 +431,21 @@ public with sharing class ODQueryPlanner {
     Plan p = new Plan();
     p.objectName = rootInfo.name;
     Builder root = new Builder(rootInfo, 0);
+    List<ODDataModel.Node> scope = new List<ODDataModel.Node>();
+    if (model != null && model.nodes != null) {
+      if (rootInfo.name.equalsIgnoreCase(model.root)) {
+        scope = model.nodes;
+        root.scope = scope;
+      } else {
+        p.warnings.add(
+          'The data model is for ' +
+            model.root +
+            ' records, not ' +
+            rootInfo.name +
+            ', so it is not used.'
+        );
+      }
+    }
     Map<String, Builder> byCtx = new Map<String, Builder>{ '' => root };
     Set<String> badCtx = new Set<String>();
 
@@ -410,7 +457,7 @@ public with sharing class ODQueryPlanner {
       if (String.isEmpty(ctx)) {
         continue;
       }
-      Builder b = walkContext(p, root, ctx);
+      Builder b = walkContext(p, root, ctx, scope);
       if (b == null) {
         badCtx.add(ctx.toLowerCase());
         continue;
@@ -433,22 +480,156 @@ public with sharing class ODQueryPlanner {
 
     p.polys = toPolyPlans(root);
     p.fields = root.fields;
-    Integer subqueries = 0;
+    Set<String> subqueries = new Set<String>();
     for (Builder c : root.childOrder) {
       // Mirrors ODQueryGraph.compile: the root step fetches the first ODQueryGraph.subqueryLimit()
-      // lists that hang off the root as subqueries.
-      Boolean asSubquery =
-        c.via == null &&
-        subqueries < ODQueryGraph.subqueryLimit();
-      if (asSubquery) {
-        subqueries++;
-      }
-      p.children.add(toChildPlan(c, asSubquery));
+      // lists that hang off the root as subqueries, each relationship once (SOQL can't follow one
+      // twice in a query).
+      p.children.add(toChildPlan(c, asSubquery(c, subqueries, true)));
     }
     p.reroots = toRerootPlans(root);
     p.v = ODQueryGraph.PLAN_FORMAT;
     p.steps = ODQueryGraph.compile(p);
+    Map<String, ChildPlan> nodes = ODQueryGraph.nodes(p);
+    List<String> nodePaths = new List<String>(nodes.keySet());
+    nodePaths.sort();
+    for (String path : nodePaths) {
+      String problem = listProblem(nodes.get(path));
+      if (problem != null) {
+        warnLoop(p, path, problem);
+      }
+    }
     return p;
+  }
+
+  /**
+   * Whether list `c` is fetched as a subquery of the query that loads its parent (`allowed`),
+   * counting it in `taken` (the lowercase relationship names already fetched there).
+   */
+  private static Boolean asSubquery(
+    Builder c,
+    Set<String> taken,
+    Boolean allowed
+  ) {
+    String rel = c.relationshipName.toLowerCase();
+    if (
+      !allowed ||
+      c.via != null ||
+      taken.size() >= ODQueryGraph.subqueryLimit() ||
+      taken.contains(rel)
+    ) {
+      return false;
+    }
+    taken.add(rel);
+    return true;
+  }
+
+  /** One segment of a loop context: the relationship it names and the data model node it uses. */
+  private class Seg {
+    String name;
+    ODDataModel.Node node;
+    Seg(String name, ODDataModel.Node node) {
+      this.name = name;
+      this.node = node;
+    }
+  }
+
+  /**
+   * The context's segments, with data model names replaced by the relationships they use. A list
+   * segment matches a children node in scope by alias, or by path when the node has no alias (the
+   * node then changes that relationship's list). A lookup segment matches a parent node in scope
+   * by path, and the nodes inside it come into scope. A list node's path is one child
+   * relationship; lookups before a list go in parent nodes.
+   */
+  private static List<Seg> segments(
+    ObjectInfo cur,
+    List<ODDataModel.Node> scope,
+    String ctx
+  ) {
+    List<Seg> out = new List<Seg>();
+    List<String> pending = new List<String>();
+    for (String seg : ctx.split('\\.')) {
+      ODDataModel.Node listed = cur == null || !pending.isEmpty()
+        ? null
+        : listNode(scope, seg);
+      if (listed != null && childObject(cur, listed.path) != null) {
+        out.add(
+          new Seg(cur.childRel(listed.path).getRelationshipName(), listed)
+        );
+        cur = childObject(cur, listed.path);
+        scope = nodesOf(listed);
+        continue;
+      }
+      out.add(new Seg(seg, null));
+      ObjectInfo ci = cur == null ? null : childObject(cur, seg);
+      if (ci != null) {
+        cur = ci;
+        scope = new List<ODDataModel.Node>();
+        pending.clear();
+        continue;
+      }
+      Schema.DescribeFieldResult rel = cur == null ? null : cur.parentRel(seg);
+      if (
+        rel == null ||
+        rel.getReferenceTo().size() != 1 ||
+        rel.isNamePointing()
+      ) {
+        cur = null;
+        continue;
+      }
+      cur = info(String.valueOf(rel.getReferenceTo()[0]));
+      pending.add(seg);
+      ODDataModel.Node parent = scopeNode(
+        scope,
+        'parent',
+        String.join(pending, '.'),
+        false
+      );
+      if (parent != null) {
+        scope = nodesOf(parent);
+        pending.clear();
+      }
+    }
+    return out;
+  }
+
+  /** The children node in `scope` a loop segment names: by alias, else an alias-less node by path. */
+  private static ODDataModel.Node listNode(
+    List<ODDataModel.Node> scope,
+    String seg
+  ) {
+    ODDataModel.Node byAlias = scopeNode(scope, 'children', seg, true);
+    return byAlias != null ? byAlias : scopeNode(scope, 'children', seg, false);
+  }
+
+  private static ODDataModel.Node scopeNode(
+    List<ODDataModel.Node> scope,
+    String kind,
+    String name,
+    Boolean byAlias
+  ) {
+    for (ODDataModel.Node n : scope) {
+      if (n == null || n.kind != kind || String.isBlank(n.path)) {
+        continue;
+      }
+      if (kind == 'children' && n.path.contains('.')) {
+        continue;
+      }
+      String have = byAlias
+        ? n.alias
+        : (String.isBlank(n.alias) ? n.path : null);
+      if (have != null && have.equalsIgnoreCase(name)) {
+        return n;
+      }
+    }
+    return null;
+  }
+
+  private static List<ODDataModel.Node> nodesOf(ODDataModel.Node n) {
+    return n == null ||
+      n.nodes == null
+      ? new List<ODDataModel.Node>()
+      : n.nodes;
   }
 
   /** Start of the warning for a loop nested more than MAX_LOOP_DEPTH levels. */
@@ -460,8 +641,14 @@ public with sharing class ODQueryPlanner {
    * before a child relationship make it a list on the looked-up record (`via`). Warns and returns
    * null when the context can't be loaded; then no builder is created for any part of it.
    */
-  private static Builder walkContext(Plan p, Builder root, String ctx) {
-    String problem = contextProblem(root, ctx);
+  private static Builder walkContext(
+    Plan p,
+    Builder root,
+    String ctx,
+    List<ODDataModel.Node> scope
+  ) {
+    List<Seg> segs = segments(root.info, scope, ctx);
+    String problem = contextProblem(root, ctx, segs);
     if (problem != null) {
       warnLoop(p, ctx, problem);
       return null;
@@ -470,8 +657,9 @@ public with sharing class ODQueryPlanner {
     ObjectInfo cur = root.info;
     List<String> lookups = new List<String>();
     List<ObjectInfo> lookupObjs = new List<ObjectInfo>();
-    for (String seg : ctx.split('\\.')) {
-      Builder next = child(b, lookups, lookupObjs, cur, seg);
+    for (Seg sg : segs) {
+      String seg = sg.name;
+      Builder next = child(b, lookups, lookupObjs, cur, seg, sg.node);
       if (next != null) {
         b = next;
         cur = next.info;
@@ -488,13 +676,18 @@ public with sharing class ODQueryPlanner {
   }
 
   /** Why a loop context can't be loaded, or null when it can (see walkContext). */
-  private static String contextProblem(Builder root, String ctx) {
+  private static String contextProblem(
+    Builder root,
+    String ctx,
+    List<Seg> segs
+  ) {
     Integer level = root.level;
     ObjectInfo cur = root.info;
     Integer lookups = 0;
     String lastLookup;
     String lookupFrom;
-    for (String seg : ctx.split('\\.')) {
+    for (Seg sg : segs) {
+      String seg = sg.name;
       if (level >= MAX_LOOP_DEPTH && cur.childRel(seg) != null) {
         return LOOP_DEPTH_WARNING + ' {{#each ' + ctx + '}} will be empty.';
       }
@@ -774,25 +967,32 @@ public with sharing class ODQueryPlanner {
     ChildPlan cp = new ChildPlan();
     cp.relationshipName = b.relationshipName;
     cp.via = b.via;
-    cp.key = ((b.via == null ? '' : b.via + '.') + b.relationshipName)
-      .toLowerCase();
+    cp.key = ((b.via == null ? '' : b.via + '.') + listName(b)).toLowerCase();
+    if (b.node != null) {
+      cp.alias = String.isBlank(b.node.alias) ? null : b.node.alias;
+      cp.filter = b.node.filter == null ? null : JSON.serialize(b.node.filter);
+      cp.sortBy = b.node.sortBy == null ? null : JSON.serialize(b.node.sortBy);
+      cp.rowLimit = b.node.rowLimit instanceof Integer
+        ? (Integer) b.node.rowLimit
+        : null;
+    }
     cp.objectName = b.info.name;
     cp.parentField = b.parentField;
     cp.polys = toPolyPlans(b);
     cp.fields = b.fields;
     cp.reroots = toRerootPlans(b);
-    Integer subqueries = 0;
+    Set<String> subqueries = new Set<String>();
     for (Builder c : b.childOrder) {
-      Boolean childSubquery =
-        !asSubquery &&
-        c.via == null &&
-        subqueries < ODQueryGraph.subqueryLimit();
-      if (childSubquery) {
-        subqueries++;
-      }
-      cp.children.add(toChildPlan(c, childSubquery));
+      cp.children.add(toChildPlan(c, asSubquery(c, subqueries, !asSubquery)));
     }
     return cp;
+  }
+
+  /** The name a list's rows are under: its data model alias, else its relationship name. */
+  private static String listName(Builder b) {
+    return b.node != null && String.isNotBlank(b.node.alias)
+      ? b.node.alias
+      : b.relationshipName;
   }
 
   /**
@@ -806,7 +1006,8 @@ public with sharing class ODQueryPlanner {
     List<String> lookups,
     List<ObjectInfo> lookupObjs,
     ObjectInfo cur,
-    String relName
+    String relName,
+    ODDataModel.Node node
   ) {
     ObjectInfo ci = childObject(cur, relName);
     if (ci == null) {
@@ -814,13 +1015,17 @@ public with sharing class ODQueryPlanner {
     }
     Schema.ChildRelationship cr = cur.childRel(relName);
     String via = lookups.isEmpty() ? null : String.join(lookups, '.');
-    String k = ((via == null ? '' : via + '.') + cr.getRelationshipName())
-      .toLowerCase();
+    String listName = node != null && String.isNotBlank(node.alias)
+      ? node.alias
+      : cr.getRelationshipName();
+    String k = ((via == null ? '' : via + '.') + listName).toLowerCase();
     if (parent.children.containsKey(k)) {
       return parent.children.get(k);
     }
     Builder b = new Builder(ci, parent.level + 1);
     b.relationshipName = cr.getRelationshipName();
+    b.node = node;
+    b.scope = nodesOf(node);
     b.parentField = String.valueOf(cr.getField());
     b.via = via;
     if (b.level >= 2 || via != null) {
@@ -842,6 +1047,32 @@ public with sharing class ODQueryPlanner {
       return;
     }
     List<String> segs = path.split('\\.');
+    ODDataModel.Node named = segs.size() == 1 &&
+      b.info.field(segs[0]) == null &&
+      b.info.parentRel(segs[0]) == null
+      ? listNode(b.scope, segs[0])
+      : null;
+    if (named != null && childObject(b.info, named.path) != null) {
+      // A list node's alias used as a value ({{count HardwareLines}}): load the list.
+      if (b.level >= MAX_LOOP_DEPTH) {
+        warn(
+          p,
+          ctx,
+          path,
+          '"' + segs[0] + '" is nested too deeply to load. It will be empty.'
+        );
+      } else {
+        child(
+          b,
+          new List<String>(),
+          new List<ObjectInfo>(),
+          b.info,
+          b.info.childRel(named.path).getRelationshipName(),
+          named
+        );
+      }
+      return;
+    }
     if (
       segs.size() == 1 &&
       b.info.field(segs[0]) == null &&
@@ -855,7 +1086,8 @@ public with sharing class ODQueryPlanner {
             new List<String>(),
             new List<ObjectInfo>(),
             b.info,
-            segs[0]
+            segs[0],
+            listNode(b.scope, segs[0])
           ) == null
         ) {
           warn(
@@ -1137,8 +1369,20 @@ public with sharing class ODQueryPlanner {
 
   /** Root step's query with the given first-level child lists as subqueries; bind :ids. */
   public static String rootSoql(Plan p, List<ChildPlan> subqueries) {
+    return rootSoql(p, subqueries, new Map<String, Object>());
+  }
+
+  /**
+   * As rootSoql(p, subqueries), adding the values the subqueries' data model filters bind to
+   * `binds` (problems: takeProblems()).
+   */
+  public static String rootSoql(
+    Plan p,
+    List<ChildPlan> subqueries,
+    Map<String, Object> binds
+  ) {
     return 'SELECT ' +
-      selectList(p.fields, p.polys, subqueries) +
+      selectList(p.fields, p.polys, subqueries, binds) +
       ' FROM ' +
       p.objectName +
       ' WHERE Id IN :ids';
@@ -1157,6 +1401,18 @@ public with sharing class ODQueryPlanner {
    * cap + 1 per row); bind variable :parentIds (the parent node's Ids), limit :lim.
    */
   public static String keyedSoql(ChildPlan c, List<ChildPlan> subqueries) {
+    return keyedSoql(c, subqueries, new Map<String, Object>());
+  }
+
+  /**
+   * As keyedSoql(c, subqueries), adding the values data model filters bind to `binds`. The list's
+   * own filter and sort apply to the whole query; its rows per parent are kept in the resolver.
+   */
+  public static String keyedSoql(
+    ChildPlan c,
+    List<ChildPlan> subqueries,
+    Map<String, Object> binds
+  ) {
     // The rows attach to their parents by parentField. Nodes from level 2 down plan it; a
     // first-level node keyed off the root (child lists past the subquery limit) does not.
     List<String> fields = c.fields;
@@ -1168,19 +1424,23 @@ public with sharing class ODQueryPlanner {
       fields = new List<String>(c.fields);
       fields.add(c.parentField);
     }
+    String filter = filterSoql(c, binds);
     return 'SELECT ' +
-      selectList(fields, c.polys, subqueries) +
+      selectList(fields, c.polys, subqueries, binds) +
       ' FROM ' +
       c.objectName +
       ' WHERE ' +
       c.parentField +
-      ' IN :parentIds LIMIT :lim';
+      ' IN :parentIds' +
+      (filter == null ? '' : ' AND (' + filter + ')') +
+      orderSoql(c) +
+      ' LIMIT :lim';
   }
 
   /** A re-root step's query: the re-root's fields of the records `:ids`. */
   public static String rerootSoql(RerootPlan r) {
     return 'SELECT ' +
-      selectList(r.fields, r.polys, null) +
+      selectList(r.fields, r.polys, null, null) +
       ' FROM ' +
       r.objectName +
       ' WHERE Id IN :ids';
@@ -1189,7 +1449,8 @@ public with sharing class ODQueryPlanner {
   private static String selectList(
     List<String> fields,
     List<PolyPlan> polys,
-    List<ChildPlan> subqueries
+    List<ChildPlan> subqueries,
+    Map<String, Object> binds
   ) {
     List<String> items = new List<String>(fields);
     addTypeOf(items, polys);
@@ -1197,18 +1458,422 @@ public with sharing class ODQueryPlanner {
       for (ChildPlan c : subqueries) {
         List<String> sub = new List<String>(c.fields);
         addTypeOf(sub, c.polys);
+        String filter = filterSoql(c, binds);
         items.add(
           '(SELECT ' +
             String.join(sub, ', ') +
             ' FROM ' +
             c.relationshipName +
+            (filter == null ? '' : ' WHERE ' + filter) +
+            orderSoql(c) +
             ' LIMIT ' +
-            (rowCap() + 1) +
+            subqueryLimit(c) +
             ')'
         );
       }
     }
     return String.join(items, ', ');
+  }
+
+  /**
+   * A subquery's LIMIT: the list's rows per parent row from its data model node, when that is
+   * within the row cap; otherwise one more than the cap, so a longer list can be reported.
+   */
+  public static Integer subqueryLimit(ChildPlan c) {
+    return c.rowLimit != null &&
+      c.rowLimit >= 1 &&
+      c.rowLimit <= rowCap()
+      ? c.rowLimit
+      : rowCap() + 1;
+  }
+
+  /** Rows of list `c` kept per parent row: its data model limit, at most the row cap. */
+  public static Integer rowsPerParent(ChildPlan c) {
+    return c.rowLimit != null &&
+      c.rowLimit >= 1 &&
+      c.rowLimit < rowCap()
+      ? c.rowLimit
+      : rowCap();
+  }
+
+  // ------------------------------------------------------------- data model filters and sort
+
+  private class ModelQueryException extends Exception {
+  }
+
+  /** Conditions in one list's filter, at most; groups nest at most this deep. */
+  private static final Integer MAX_CONDITIONS = 100;
+  private static final Integer MAX_FILTER_DEPTH = 10;
+  private static final Map<String, String> OPERATORS = new Map<String, String>{
+    'eq' => '=',
+    'ne' => '!=',
+    'gt' => '>',
+    'gte' => '>=',
+    'lt' => '<',
+    'lte' => '<=',
+    'in' => 'IN',
+    'notin' => 'NOT IN',
+    'like' => 'LIKE'
+  };
+
+  // Problems met building filters and sorts since the last takeProblems().
+  private static List<String> problems = new List<String>();
+
+  /**
+   * The problems met building data model filters and sorts since the last call, as warnings. A
+   * list whose filter can't be built is loaded empty; one whose sort can't be built is unsorted.
+   */
+  public static List<String> takeProblems() {
+    List<String> out = problems;
+    problems = new List<String>();
+    return out;
+  }
+
+  /** Why list `c`'s data model filter or sort can't run, or null when it can (or has none). */
+  public static String listProblem(ChildPlan c) {
+    try {
+      buildFilter(c, new Map<String, Object>());
+      buildOrder(c);
+      return null;
+    } catch (ModelQueryException e) {
+      return e.getMessage();
+    }
+  }
+
+  /**
+   * The SOQL condition for list `c`'s data model filter, or null when it has none. Field names
+   * come from describe and every value is bound in `binds`. When the filter can't be built, the
+   * condition matches no row (`Id = null`) and the problem is kept for takeProblems().
+   */
+  private static String filterSoql(ChildPlan c, Map<String, Object> binds) {
+    try {
+      return buildFilter(c, binds);
+    } catch (ModelQueryException e) {
+      problems.add(e.getMessage());
+      return 'Id = null';
+    }
+  }
+
+  /** ' ORDER BY …' for list `c`'s data model sort, or ''. A sort that can't be built is left out. */
+  private static String orderSoql(ChildPlan c) {
+    try {
+      return buildOrder(c);
+    } catch (ModelQueryException e) {
+      problems.add(e.getMessage());
+      return '';
+    }
+  }
+
+  /** Stored JSON text, parsed. */
+  private static Object untyped(String text) {
+    try {
+      return JSON.deserializeUntyped(text);
+    } catch (Exception e) {
+      throw new ModelQueryException('it is not valid JSON');
+    }
+  }
+
+  private static String listLabel(ChildPlan c) {
+    return String.isNotBlank(c.alias) ? c.alias : c.relationshipName;
+  }
+
+  private static String buildFilter(ChildPlan c, Map<String, Object> binds) {
+    if (c.filter == null) {
+      return null;
+    }
+    Integer[] count = new List<Integer>{ 0 };
+    try {
+      Object g = untyped(c.filter);
+      if (!(g instanceof Map<String, Object>)) {
+        throw new ModelQueryException(
+          'a filter is { "all": [...] } or { "any": [...] }'
+        );
+      }
+      return group((Map<String, Object>) g, c, binds, 0, count);
+    } catch (ModelQueryException e) {
+      throw new ModelQueryException(
+        'The filter on ' +
+          listLabel(c) +
+          ' can\'t run (' +
+          e.getMessage() +
+          '), so the list is empty.'
+      );
+    }
+  }
+
+  private static String group(
+    Map<String, Object> g,
+    ChildPlan c,
+    Map<String, Object> binds,
+    Integer depth,
+    Integer[] count
+  ) {
+    if (depth >= MAX_FILTER_DEPTH) {
+      throw new ModelQueryException('groups nest too deeply');
+    }
+    Boolean all = g.containsKey('all');
+    Object entries = all ? g.get('all') : g.get('any');
+    if (g.size() != 1 || !(entries instanceof List<Object>)) {
+      throw new ModelQueryException(
+        'a filter is { "all": [...] } or { "any": [...] }'
+      );
+    }
+    List<String> parts = new List<String>();
+    for (Object e : (List<Object>) entries) {
+      if (!(e instanceof Map<String, Object>)) {
+        throw new ModelQueryException('an entry is not a condition');
+      }
+      Map<String, Object> m = (Map<String, Object>) e;
+      parts.add(
+        m.containsKey('all') || m.containsKey('any')
+          ? group(m, c, binds, depth + 1, count)
+          : condition(m, c, binds, count)
+      );
+    }
+    if (parts.isEmpty()) {
+      throw new ModelQueryException('a group has no conditions');
+    }
+    return '(' + String.join(parts, all ? ' AND ' : ' OR ') + ')';
+  }
+
+  private static String condition(
+    Map<String, Object> m,
+    ChildPlan c,
+    Map<String, Object> binds,
+    Integer[] count
+  ) {
+    count[0]++;
+    if (count[0] > MAX_CONDITIONS) {
+      throw new ModelQueryException(
+        'more than ' + MAX_CONDITIONS + ' conditions'
+      );
+    }
+    if (m.containsKey('ref')) {
+      throw new ModelQueryException('ref is for records found by criteria');
+    }
+    Schema.DescribeFieldResult[] f = new List<Schema.DescribeFieldResult>{
+      null
+    };
+    String field = fieldPath(c.objectName, m.get('field'), f, false);
+    String op = m.get('op') instanceof String ? (String) m.get('op') : '';
+    if (op == 'isNull' || op == 'notNull') {
+      return field + (op == 'isNull' ? ' = null' : ' != null');
+    }
+    String soqlOp = OPERATORS.get(op.toLowerCase());
+    if (soqlOp == null) {
+      throw new ModelQueryException('unknown operator "' + op + '"');
+    }
+    Object v = m.get('value');
+    Object bound;
+    if (op == 'in' || op == 'notIn') {
+      if (!(v instanceof List<Object>)) {
+        throw new ModelQueryException(op + ' needs a list of values');
+      }
+      bound = bindList((List<Object>) v, f[0].getType());
+    } else if (op == 'like') {
+      if (!(v instanceof String)) {
+        throw new ModelQueryException('like needs text');
+      }
+      bound = (String) v;
+    } else {
+      bound = bindValue(v, f[0].getType());
+    }
+    String name = 'md' + binds.size();
+    while (binds.containsKey(name)) {
+      name += '_';
+    }
+    binds.put(name, bound);
+    return field + ' ' + soqlOp + ' :' + name;
+  }
+
+  private static String buildOrder(ChildPlan c) {
+    if (c.sortBy == null) {
+      return '';
+    }
+    try {
+      Object parsed = untyped(c.sortBy);
+      if (!(parsed instanceof List<Object>)) {
+        throw new ModelQueryException('a sort is a list of { field, dir }');
+      }
+      List<Object> sortBy = (List<Object>) parsed;
+      if (sortBy.isEmpty()) {
+        return '';
+      }
+      if (sortBy.size() > ODDataModel.MAX_SORT_KEYS) {
+        throw new ModelQueryException(
+          'more than ' + ODDataModel.MAX_SORT_KEYS + ' sort fields'
+        );
+      }
+      List<String> keys = new List<String>();
+      for (Object o : sortBy) {
+        Map<String, Object> m = o instanceof Map<String, Object>
+          ? (Map<String, Object>) o
+          : null;
+        Object dir = m == null ? null : m.get('dir');
+        if (m == null || (dir != null && dir != 'asc' && dir != 'desc')) {
+          throw new ModelQueryException('a sort entry is { field, dir }');
+        }
+        keys.add(
+          fieldPath(
+            c.objectName,
+            m.get('field'),
+            new List<Schema.DescribeFieldResult>{ null },
+            true
+          ) + (dir == 'desc' ? ' DESC' : ' ASC')
+        );
+      }
+      return ' ORDER BY ' + String.join(keys, ', ');
+    } catch (ModelQueryException e) {
+      throw new ModelQueryException(
+        'The sort on ' +
+          listLabel(c) +
+          ' can\'t run (' +
+          e.getMessage() +
+          '), so it is left unsorted.'
+      );
+    }
+  }
+
+  /**
+   * The SOQL path of a filter or sort field on `objectName`: lookups (single object, readable),
+   * then a field that can be filtered or sorted on, with names from describe. Sets `f[0]`.
+   */
+  private static String fieldPath(
+    String objectName,
+    Object path,
+    Schema.DescribeFieldResult[] f,
+    Boolean forSort
+  ) {
+    if (
+      !(path instanceof String) || !SOQL_PATH.matcher((String) path).matches()
+    ) {
+      throw new ModelQueryException('a field is a field path');
+    }
+    List<String> segs = ((String) path).split('\\.');
+    if (segs.size() > SOQL_HOPS) {
+      throw new ModelQueryException(path + ' goes through too many lookups');
+    }
+    ObjectInfo cur = info(objectName);
+    List<String> names = new List<String>();
+    for (Integer i = 0; cur != null && i < segs.size() - 1; i++) {
+      Schema.DescribeFieldResult rel = cur.parentRel(segs[i]);
+      if (
+        rel == null ||
+        rel.getReferenceTo().size() != 1 ||
+        rel.isNamePointing()
+      ) {
+        cur = null;
+        break;
+      }
+      names.add(rel.getRelationshipName());
+      cur = info(String.valueOf(rel.getReferenceTo()[0]));
+    }
+    Schema.DescribeFieldResult d = cur == null
+      ? null
+      : cur.field(segs[segs.size() - 1]);
+    if (d == null || !d.isAccessible()) {
+      throw new ModelQueryException(path + ' is not a field you can read');
+    }
+    if (forSort ? !d.isSortable() : !d.isFilterable()) {
+      throw new ModelQueryException(
+        path + (forSort ? ' can\'t be sorted on' : ' can\'t be filtered on')
+      );
+    }
+    names.add(d.getName());
+    f[0] = d;
+    return String.join(names, '.');
+  }
+
+  /** A filter value as the field's type: $Today, $Now and $User.Id are run-time values. */
+  private static Object bindValue(Object v, Schema.DisplayType t) {
+    if (v == '$Today') {
+      return t == Schema.DisplayType.DATETIME
+        ? (Object) Datetime.newInstance(
+            Date.today(),
+            Time.newInstance(0, 0, 0, 0)
+          )
+        : Date.today();
+    }
+    if (v == '$Now') {
+      return t == Schema.DisplayType.DATE
+        ? (Object) Date.today()
+        : Datetime.now();
+    }
+    if (v == '$User.Id') {
+      return UserInfo.getUserId();
+    }
+    if (v == null) {
+      return null;
+    }
+    if (v instanceof List<Object> || v instanceof Map<String, Object>) {
+      throw new ModelQueryException(
+        'a value is text, a number, true, false or null'
+      );
+    }
+    try {
+      switch on t {
+        when DATE {
+          return Date.valueOf((String) v);
+        }
+        when DATETIME {
+          return (Datetime) JSON.deserialize(
+            JSON.serialize((String) v),
+            Datetime.class
+          );
+        }
+        when CURRENCY, DOUBLE, PERCENT, INTEGER, LONG {
+          return Decimal.valueOf(String.valueOf(v));
+        }
+        when BOOLEAN {
+          return v instanceof Boolean ? v : Boolean.valueOf((String) v);
+        }
+        when else {
+          return String.valueOf(v);
+        }
+      }
+    } catch (Exception e) {
+      throw new ModelQueryException(
+        '"' + String.valueOf(v) + '" doesn\'t suit the field'
+      );
+    }
+  }
+
+  /** A typed list of filter values for IN and NOT IN. */
+  private static Object bindList(List<Object> values, Schema.DisplayType t) {
+    List<Date> dates = new List<Date>();
+    List<Datetime> times = new List<Datetime>();
+    List<Decimal> numbers = new List<Decimal>();
+    List<String> texts = new List<String>();
+    for (Object v : values) {
+      Object b = bindValue(v, t);
+      if (b instanceof Date) {
+        dates.add((Date) b);
+      } else if (b instanceof Datetime) {
+        times.add((Datetime) b);
+      } else if (b instanceof Decimal) {
+        numbers.add((Decimal) b);
+      } else if (b instanceof Boolean) {
+        throw new ModelQueryException(
+          'in needs values that aren\'t true or false'
+        );
+      } else {
+        texts.add((String) b);
+      }
+    }
+    switch on t {
+      when DATE {
+        return dates;
+      }
+      when DATETIME {
+        return times;
+      }
+      when CURRENCY, DOUBLE, PERCENT, INTEGER, LONG {
+        return numbers;
+      }
+      when else {
+        return texts;
+      }
+    }
   }
 
   private static final Pattern SOQL_NAME = Pattern.compile(
