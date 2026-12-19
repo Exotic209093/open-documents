@@ -13,13 +13,14 @@ export class RenderPool {
   #closing = false;
 
   constructor(
-    { workers, maxQueue, renderTimeout, allowRemoteImages },
+    { workers, maxQueue, renderTimeout, allowRemoteImages, budget },
     workerUrl = new URL("./render-worker.mjs", import.meta.url)
   ) {
     this.maxQueue = maxQueue;
     this.timeout = renderTimeout;
     this.workerUrl = workerUrl;
     this.allowRemoteImages = allowRemoteImages;
+    this.budget = budget;
     this.#slots = Array.from({ length: workers }, () => ({
       worker: null,
       ready: false,
@@ -35,7 +36,10 @@ export class RenderPool {
 
   #spawn(slot) {
     const worker = new Worker(this.workerUrl, {
-      workerData: { allowRemoteImages: this.allowRemoteImages },
+      workerData: {
+        allowRemoteImages: this.allowRemoteImages,
+        budget: this.budget
+      },
       env: {}
     });
     slot.worker = worker;

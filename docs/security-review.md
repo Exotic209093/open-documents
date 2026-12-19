@@ -32,6 +32,7 @@ record --> Apex merge (user mode) --> merged HTML --> renderer --> PDF/DOCX byte
 `odDocify` loads a WebAssembly build of the Docify engine from the `odDocify` static resource and renders in the user's browser. It runs inside **Lightning Web Security** (LWS), the namespace-isolated JavaScript sandbox that Lightning Experience uses. Notes for the reviewer:
 
 - The wasm module is fetched from the static resource with a same-origin `fetch` and compiled with `WebAssembly.instantiate` on the bytes. WebAssembly compilation is not `eval`: it does not run JavaScript from a string, and the package contains no `eval`, `new Function` or string-based timers.
+- Each in-browser render has the same budget as the hosted service (at most 2,000 pages, 1,000,000 DOM nodes and 50,000,000 decoded image pixels; `odDocify.RENDER_BUDGET`), so an oversized document fails with a message instead of exhausting the tab's memory.
 - The engine runs in the page's JavaScript realm, so it has the same access as any other LWC code. It does not fetch anything except the static resources and same-origin images.
 - Images the template references are fetched with `credentials: "same-origin"` from static resources, then drawn into the PDF. Images from Salesforce Files (`/sfc/servlet.shepherd/version/download/<id>`) are read in user mode through `ODFileImageController.getImage`, which returns only PNG, JPEG, GIF, BMP or WebP Files up to 3 MB that the user can already read. A ContentVersion over 3 MB is read through the upload bridge (below), also as the user. External image URLs are not fetched by the browser renderer.
 - The generated bindings file `lwc/odDocify/docifyGlue.js` is third-party generated code (see section 5).
@@ -82,7 +83,7 @@ The `od` command-line tool (`cli/`) and its MCP server (`od mcp`, [mcp.md](mcp.m
 
 ### The hosted render service
 
-The hosted renderer (`hosted/`, [hosted.md](hosted.md)) is a separate, optional container that the customer runs. It is not in the package. It runs the same Docify engine, authenticates each request with a bearer key the operator sets, keeps nothing on disk, and does not log request bodies. The org reaches it only through the Named Credential described above.
+The hosted renderer (`hosted/`, [hosted.md](hosted.md)) is a separate, optional container that the customer runs. It is not in the package. It runs the same Docify engine, authenticates each request with a bearer key the operator sets, keeps nothing on disk, and does not log request bodies. Each render has a budget (pages, DOM nodes and decoded image pixels; `OD_MAX_PAGES`, `OD_MAX_DOM_NODES`, `OD_MAX_IMAGE_PIXELS`), so one request with an image that decodes far larger than it is sent, or a runaway table, gets `422` instead of exhausting the worker's memory; a timeout replaces a worker that runs too long. The org reaches it only through the Named Credential described above.
 
 ### The browser extension
 

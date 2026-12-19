@@ -4,9 +4,11 @@ import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
+import { deflateSync } from "node:zlib";
 import { WasmLaidOut } from "../engine/docifyGlue.mjs";
 import { readBuildInfo } from "../src/build-info.mjs";
-import { readConfig } from "../src/config.mjs";
+import { DEFAULT_BUDGET, readConfig } from "../src/config.mjs";
+import { budgetError } from "../src/renderer.mjs";
 import { createService } from "../src/server.mjs";
 import { bar, pie } from "./chart-fixtures.mjs";
 import { wordFile } from "./word-file.mjs";
@@ -227,6 +229,96 @@ test("draws a watermark on every page and says so in a header", async (t) => {
     await render({ ...sample, watermark: "x".repeat(51) }),
     400
   );
+});
+
+/** A grey PNG of `width` × `height` pixels: tiny when compressed, large when decoded. */
+function bigPng(width, height) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (bytes) => {
+    let c = 0xffffffff;
+    for (const b of bytes) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bit depth
+  header[9] = 0; // greyscale
+  const rows = Buffer.alloc((width + 1) * height, 0x80);
+  for (let y = 0; y < height; y++) rows[y * (width + 1)] = 0; // filter: none
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(rows, { level: 9 })),
+    chunk("IEND", Buffer.alloc(0))
+  ]);
+}
+
+test("reads the render budget from the environment, with defaults", () => {
+  const base = { OD_API_KEYS: key };
+  assert.deepEqual(readConfig(base).budget, DEFAULT_BUDGET);
+  assert.deepEqual(
+    readConfig({
+      ...base,
+      OD_MAX_PAGES: "10",
+      OD_MAX_DOM_NODES: "500",
+      OD_MAX_IMAGE_PIXELS: "1000"
+    }).budget,
+    { maxPages: 10, maxDomNodes: 500, maxImagePixels: 1000 }
+  );
+  assert.throws(
+    () => readConfig({ ...base, OD_MAX_PAGES: "0" }),
+    /OD_MAX_PAGES/
+  );
+  assert.equal(
+    budgetError(
+      new Error(
+        "docify render failed: render budget exceeded: pages is 2001, over the limit of 2000"
+      )
+    ),
+    "The document is too large to render: 2,001 pages, over the limit of 2,000. Raise OD_MAX_PAGES on the service to allow more."
+  );
+  assert.equal(budgetError(new Error("something else")), null);
+});
+
+test("refuses a document over the image pixel budget with 422 and keeps serving", async (t) => {
+  const { render } = await launch(t, { OD_MAX_IMAGE_PIXELS: "1000000" });
+  const png = bigPng(2000, 2000);
+  assert.ok(png.length < 50_000, `${png.length} bytes compressed`);
+  const html = `<p>Big</p><img src="data:image/png;base64,${png.toString("base64")}" style="width: 100px">`;
+  const response = await render({ ...sample, html });
+  assert.equal(response.status, 422);
+  const { error } = await response.json();
+  assert.match(error, /4,000,000 image pixels, over the limit of 1,000,000/);
+  assert.match(error, /OD_MAX_IMAGE_PIXELS/);
+  // The same worker renders the next document.
+  await assertPdf(await render());
+});
+
+test("refuses a document over the page budget", async (t) => {
+  const { render } = await launch(t, { OD_MAX_PAGES: "1" });
+  const response = await render({
+    ...sample,
+    html: '<p>One</p><p style="break-before: page">Two</p>'
+  });
+  assert.equal(response.status, 422);
+  assert.match(
+    (await response.json()).error,
+    /over the limit of 1\. Raise OD_MAX_PAGES/
+  );
+  await assertPdf(await render());
 });
 
 test("returns the DOCX MIME type or an explicit 501 for the bundled engine", async (t) => {

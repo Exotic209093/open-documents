@@ -10,6 +10,7 @@ import {
   needsCjkFonts,
   pageSettings
 } from "./html.mjs";
+import { DEFAULT_BUDGET } from "./config.mjs";
 import { loadImages } from "./images.mjs";
 
 const {
@@ -18,13 +19,39 @@ const {
   WasmFont,
   WasmLaidOut,
   WasmPageOptions,
+  WasmRenderBudget,
   WasmRenderOptions,
   WasmWatermarkOptions
 } = glue;
 const engineFile = (name) =>
   readFileSync(new URL(`../engine/${name}`, import.meta.url));
 
-export function createRenderer(allowRemoteImages) {
+// What the engine's budget error names, and the variable that raises each limit.
+const BUDGET_KINDS = {
+  pages: ["pages", "OD_MAX_PAGES"],
+  domNodes: ["HTML elements", "OD_MAX_DOM_NODES"],
+  imagePixels: ["image pixels", "OD_MAX_IMAGE_PIXELS"]
+};
+const BUDGET_ERROR =
+  /render budget exceeded: (\w+) is (\d+), over the limit of (\d+)/;
+const grouped = (digits) => Number(digits).toLocaleString("en-US");
+
+/**
+ * A readable message for an engine "render budget exceeded" error, or null for any other error.
+ * It holds only the limit's name and numbers, never document content.
+ */
+export function budgetError(error) {
+  const match = BUDGET_ERROR.exec(String(error?.message ?? error));
+  if (!match) return null;
+  const [label, variable] = BUDGET_KINDS[match[1]] ?? [match[1], null];
+  return (
+    `The document is too large to render: ${grouped(match[2])} ${label}, ` +
+    `over the limit of ${grouped(match[3])}.` +
+    (variable ? ` Raise ${variable} on the service to allow more.` : "")
+  );
+}
+
+export function createRenderer(allowRemoteImages, budget = DEFAULT_BUDGET) {
   initSync({ module: engineFile("docify_wasm_bg.wasm") });
   const regular = new WasmFont(engineFile("Outfit-Regular.ttf"));
   const bold = new WasmFont(engineFile("Outfit-Bold.ttf"));
@@ -121,6 +148,16 @@ export function createRenderer(allowRemoteImages) {
       page.setMargins(margin, margin, margin, margin);
       options = new WasmRenderOptions();
       options.setPage(page);
+      // setBudget copies the limits, so the budget is freed at once.
+      const limits = new WasmRenderBudget();
+      try {
+        limits.setMaxPages(budget.maxPages);
+        limits.setMaxDomNodes(budget.maxDomNodes);
+        limits.setMaxImagePixels(budget.maxImagePixels);
+        options.setBudget(limits);
+      } finally {
+        limits.free();
+      }
       if (parts.header) options.setHeader(chromeBox(parts.header, opts), true);
       if (parts.footer) options.setFooter(chromeBox(parts.footer, opts), true);
       if (watermark) {

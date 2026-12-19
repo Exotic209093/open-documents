@@ -48,6 +48,13 @@ jest.mock(
       setFooter: jest.fn(),
       setDpi: jest.fn(),
       setWatermark: jest.fn(),
+      setBudget: jest.fn(),
+      free: jest.fn()
+    };
+    const budget = {
+      setMaxPages: jest.fn(),
+      setMaxDomNodes: jest.fn(),
+      setMaxImagePixels: jest.fn(),
       free: jest.fn()
     };
     const mark = {
@@ -100,9 +107,10 @@ jest.mock(
       WasmFont: jest.fn(() => ({})),
       WasmPageOptions: jest.fn(() => page),
       WasmRenderOptions: jest.fn(() => options),
+      WasmRenderBudget: jest.fn(() => budget),
       WasmPdfOptions: jest.fn(() => ({ setTitle: jest.fn(), free: jest.fn() })),
       WasmWatermarkOptions: jest.fn(() => mark),
-      __mocks: { laid, doc, options, page, mark }
+      __mocks: { laid, doc, options, page, mark, budget }
     };
   },
   { virtual: true }
@@ -119,6 +127,8 @@ import {
   renderPngPages,
   renderSvgPages,
   renderDocx,
+  RENDER_BUDGET,
+  renderBudgetMessage,
   importDocx,
   importedImages,
   docxBodyToTemplate,
@@ -523,6 +533,47 @@ describe("c-od-docify", () => {
       expect(laidOut).toContain("od-chart-img");
       expect(laidOut).not.toContain("<svg");
     });
+  });
+
+  it("sets the render budget on every render", async () => {
+    const { budget, options } = __mocks;
+    [budget.setMaxPages, budget.setMaxDomNodes, budget.setMaxImagePixels]
+      .concat([budget.free, options.setBudget])
+      .forEach((fn) => fn.mockClear());
+    await renderPdf(MERGED, {});
+    expect(budget.setMaxPages).toHaveBeenCalledWith(RENDER_BUDGET.maxPages);
+    expect(budget.setMaxDomNodes).toHaveBeenCalledWith(
+      RENDER_BUDGET.maxDomNodes
+    );
+    expect(budget.setMaxImagePixels).toHaveBeenCalledWith(
+      RENDER_BUDGET.maxImagePixels
+    );
+    expect(options.setBudget).toHaveBeenCalledWith(budget);
+    expect(budget.free).toHaveBeenCalled();
+    expect(RENDER_BUDGET.maxPages).toBeGreaterThan(359);
+  });
+
+  it("turns a render budget error into a plain message", async () => {
+    __mocks.doc.layout.mockImplementationOnce(() => {
+      throw new Error(
+        "docify render failed: render budget exceeded: imagePixels is 64000000, over the limit of 50000000"
+      );
+    });
+    await expect(renderPdf(MERGED, {})).rejects.toThrow(
+      "The document is too large to render in the browser: 64,000,000 image pixels, over the limit of 50,000,000."
+    );
+    __mocks.doc.layout.mockImplementationOnce(() => {
+      throw new Error("docify render failed: unexpected token");
+    });
+    await expect(renderDocx(MERGED, {})).rejects.toThrow("unexpected token");
+    expect(renderBudgetMessage(new Error("other"))).toBeNull();
+    expect(
+      renderBudgetMessage(
+        "render budget exceeded: pages is 2001, over the limit of 2000"
+      )
+    ).toBe(
+      "The document is too large to render in the browser: 2,001 pages, over the limit of 2,000."
+    );
   });
 
   it("renders Word output with the same layout", async () => {

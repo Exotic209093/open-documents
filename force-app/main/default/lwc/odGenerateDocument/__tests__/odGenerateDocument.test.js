@@ -452,6 +452,24 @@ describe("c-od-generate-document", () => {
     expect(step(el, "offer").dataset.ms).toBe("0");
   });
 
+  it("says why when the document is over the in-browser render budget", async () => {
+    // odDocify turns the engine's budget error into this message (renderBudgetMessage).
+    renderPdf.mockRejectedValue(
+      new Error(
+        "The document is too large to render in the browser: 2,001 pages, over the limit of 2,000."
+      )
+    );
+    const el = mount();
+    await settle();
+    clickGenerate(el);
+    await settle();
+
+    expect(generateNative).toHaveBeenCalled();
+    expect($(el, ".od-fallback").textContent).toContain(
+      "too large to render in the browser: 2,001 pages, over the limit of 2,000"
+    );
+  });
+
   it("reports an error when the basic renderer also fails", async () => {
     renderPdf.mockRejectedValue(new Error("layout overflow"));
     generateNative.mockRejectedValue({ body: { message: "Too big" } });
