@@ -1,3 +1,5 @@
+@import "c/odStudioStyles";
+
 .od-toolbar {
   border-bottom: 1px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
 }
@@ -14,21 +16,42 @@
     var(--slds-g-color-accent-1, var(--lwc-brandAccessible));
 }
 
+/* Merge tags: the field label (or the tag text) in the body font, in the tag role colours. */
 .od-surface .od-tag {
   display: inline-block;
-  padding: 0 0.25rem;
+  max-width: 100%;
+  padding: 0 0.3125rem;
   margin: 0 0.0625rem;
   border-radius: var(--slds-g-radius-border-2, 0.25rem);
-  border: 1px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
-  background: var(
-    --slds-g-color-surface-container-2,
-    var(--lwc-colorBackground)
-  );
-  color: var(--slds-g-color-on-surface-2, var(--lwc-colorTextDefault));
-  font-family: var(--slds-g-font-family-monospace, monospace);
-  font-size: 0.8125rem;
+  background: var(--od-tag);
+  color: var(--od-on-tag);
+  font-family: inherit;
+  font-size: 0.875em;
+  line-height: 1.5;
+  /* overflow: hidden puts an inline-block's baseline at its bottom edge */
+  vertical-align: bottom;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   user-select: all;
+  cursor: default;
+}
+
+/* Template comments: a small marker, not output, so it stays out of the tag colours. */
+.od-surface .od-tag_note {
+  padding: 0 0.25rem;
+  border: 1px dashed var(--od-line);
+  background: transparent;
+  color: var(--od-ink-weak);
+  font-size: 0.75em;
+}
+
+/* A field warning: the tag prints blank. The tooltip has the message. */
+.od-surface .od-tag_warning {
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.2em;
 }
 
 .od-surface table {

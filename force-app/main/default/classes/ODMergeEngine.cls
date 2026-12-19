@@ -1,7 +1,8 @@
 /**
  * Renders a compiled template against a data tree (Map<String, Object> with lowercase keys,
  * child relationships as List<Object>). Never throws on data: missing values render blank and
- * add a warning. Every {{ }} output is HTML-escaped; {{{ }}} output is sanitised.
+ * add a warning. Every {{ }} output is HTML-escaped; {{{ }}} output is sanitised. With
+ * Options.xmlText (Word parts) every value is printed as escaped text instead.
  */
 public with sharing class ODMergeEngine {
   private static final Set<String> ZERO_DECIMAL_CURRENCIES = new Set<String>{
@@ -138,6 +139,10 @@ public with sharing class ODMergeEngine {
     'behavior:'
   };
   private static final Pattern NON_ASCII = Pattern.compile('[^\\x00-\\x7F]');
+  /** Control characters XML 1.0 does not allow (tab, line feed and carriage return are allowed). */
+  private static final Pattern XML_FORBIDDEN = Pattern.compile(
+    '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]'
+  );
   private static final Pattern ENTITY = Pattern.compile(
     '&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?'
   );
@@ -150,6 +155,11 @@ public with sharing class ODMergeEngine {
 
   private static String cachedDecimalSep;
   private static String cachedDecimalLocale;
+  // $User and $Org don't change within a transaction: one query each, as ODBranding does for $Brand.
+  // Both queries run in user mode, so the maps are kept for one user (System.runAs in tests).
+  private static Map<String, Object> cachedUser;
+  private static Map<String, Object> cachedOrg;
+  private static Id cachedGlobalsUserId;
 
   /** Merge output. */
   public class Output {
@@ -165,6 +175,12 @@ public with sharing class ODMergeEngine {
     public String defaultCurrency;
     /** Requested locale; null (or one without formats) formats in the running user's locale. */
     public ODLocale locale;
+    /**
+     * Output goes into XML text (a Word part), not HTML. Every value loses the control characters
+     * XML forbids and is escaped as text, {{{ }}} included (one warning per tag); image, qr and
+     * barcode print nothing (one warning per helper); lines keeps its line breaks as text.
+     */
+    public Boolean xmlText = false;
   }
 
   /** Pre-escaped markup produced by helpers such as image and qr. */
@@ -230,7 +246,7 @@ public with sharing class ODMergeEngine {
 
   /**
    * Values for the $ variables the template uses: $Org, $User, $Brand, $Today, $Now, $Locale,
-   * $Language. Only the ones in `used` are loaded (each costs at most one query).
+   * $Language. Only the ones in `used` are loaded (each costs at most one query per transaction).
    */
   public static Map<String, Object> defaultGlobals(Set<String> used) {
     return defaultGlobals(used, null);
@@ -273,6 +289,37 @@ public with sharing class ODMergeEngine {
   }
 
   private static Map<String, Object> loadUser() {
+    checkGlobalsUser();
+    if (cachedUser == null) {
+      cachedUser = queryUser();
+    }
+    return cachedUser.clone();
+  }
+
+  private static Map<String, Object> loadOrg() {
+    checkGlobalsUser();
+    if (cachedOrg == null) {
+      cachedOrg = queryOrg();
+    }
+    return cachedOrg.clone();
+  }
+
+  private static void checkGlobalsUser() {
+    Id uid = UserInfo.getUserId();
+    if (cachedGlobalsUserId != uid) {
+      resetGlobalsCache();
+      cachedGlobalsUserId = uid;
+    }
+  }
+
+  @TestVisible
+  private static void resetGlobalsCache() {
+    cachedUser = null;
+    cachedOrg = null;
+    cachedGlobalsUserId = null;
+  }
+
+  private static Map<String, Object> queryUser() {
     Map<String, Object> m = new Map<String, Object>{
       'name' => UserInfo.getName(),
       'firstname' => UserInfo.getFirstName(),
@@ -300,7 +347,7 @@ public with sharing class ODMergeEngine {
     return m;
   }
 
-  private static Map<String, Object> loadOrg() {
+  private static Map<String, Object> queryOrg() {
     Map<String, Object> m = new Map<String, Object>{
       'name' => UserInfo.getOrganizationName(),
       'id' => UserInfo.getOrganizationId()
@@ -903,14 +950,31 @@ public with sharing class ODMergeEngine {
           }
         } else if (k == ODTemplateCompiler.NODE_VAR) {
           String s = display(n.expr, f);
-          if (lastSafe || !opts.escape) {
+          if (opts.xmlText) {
+            if (n.tripleStash == true) {
+              // A {{{ }}} compiled without HTML tracking (ODDocxMerge) is already escaped.
+              warnings.add(
+                '{{{' +
+                  tagLabel(n.expr) +
+                  '}}} was printed as text, because a Word template can\'t hold HTML.'
+              );
+            }
+            out.add(xmlValue(n, s));
+          } else if (lastSafe || !opts.escape) {
             out.add(s);
           } else {
             out.add(n.attr == null ? escapeHtml(s) : inTag(n, s));
           }
         } else if (k == ODTemplateCompiler.NODE_RAW) {
           String s = display(n.expr, f);
-          if (lastSafe || !opts.escape) {
+          if (opts.xmlText) {
+            warnings.add(
+              '{{{' +
+                tagLabel(n.expr) +
+                '}}} was printed as text, because a Word template can\'t hold HTML.'
+            );
+            out.add(xmlValue(n, s));
+          } else if (lastSafe || !opts.escape) {
             out.add(s);
           } else {
             out.add(n.attr == null ? sanitizeHtml(s) : inTag(n, s));
@@ -925,6 +989,32 @@ public with sharing class ODMergeEngine {
           run(t ? n.body : n.elseBody, f);
         }
       }
+    }
+
+    /** A value for XML text: control characters XML forbids removed, then escaped as text. */
+    String xmlValue(ODTemplateCompiler.Node n, String s) {
+      String v = String.isEmpty(s) || !XML_FORBIDDEN.matcher(s).find()
+        ? s
+        : XML_FORBIDDEN.matcher(s).replaceAll('');
+      return n.attr == null ? escapeHtml(v) : inTag(n, v);
+    }
+
+    /** The path of a tag for warnings, or the helper name when the tag calls one. */
+    String tagLabel(ODTemplateCompiler.Expr e) {
+      if (e.rawPath != null) {
+        return e.rawPath;
+      }
+      return e.helper != null ? e.helper : String.valueOf(e.literal);
+    }
+
+    /** XML text mode: a helper that only prints HTML prints nothing. */
+    String xmlLeftOut(String helper) {
+      warnings.add(
+        'The ' +
+          helper +
+          ' helper prints HTML, which a Word template can\'t hold, so it was left out.'
+      );
+      return '';
     }
 
     /**
@@ -1406,6 +1496,9 @@ public with sharing class ODMergeEngine {
           return evalText(a[0], f).toLowerCase();
         }
         when 19 {
+          if (opts.xmlText) {
+            return xmlLeftOut('image');
+          }
           String src = imageSrc(toText(eval(a[0], f)));
           if (src == null) {
             return '';
@@ -1434,6 +1527,9 @@ public with sharing class ODMergeEngine {
           );
         }
         when 26 {
+          if (opts.xmlText) {
+            return xmlLeftOut('barcode');
+          }
           return barcode(toText(eval(a[0], f)));
         }
         when 27 {
@@ -1501,6 +1597,9 @@ public with sharing class ODMergeEngine {
           if (String.isEmpty(s)) {
             return '';
           }
+          if (opts.xmlText) {
+            return s.replace('\r\n', '\n').replace('\r', '\n');
+          }
           return new SafeHtml(
             escapeHtml(s)
               .replace('\r\n', '\n')
@@ -1521,8 +1620,17 @@ public with sharing class ODMergeEngine {
           }
           return a.size() > 2 ? toText(eval(a[2], f)) : 'No';
         }
+        when 42 {
+          if (opts.xmlText) {
+            return xmlLeftOut('chart');
+          }
+          return chart(e, f);
+        }
         when else {
           // qr (the only remaining helper; the compiler rejects unknown names)
+          if (opts.xmlText) {
+            return xmlLeftOut('qr');
+          }
           String value = toText(eval(a[0], f));
           if (String.isEmpty(value)) {
             return '';
@@ -1537,6 +1645,61 @@ public with sharing class ODMergeEngine {
           );
         }
       }
+    }
+
+    /** {{chart List "type" "LabelField" "ValueField"}} (docs/contracts.md, Charts). */
+    Object chart(ODTemplateCompiler.Expr e, Frame f) {
+      List<ODTemplateCompiler.Expr> a = e.args;
+      List<Object> rows = asList(eval(a[0], f));
+      String labelPath = (String) a[2].literal;
+      String valuePath = (String) a[3].literal;
+      List<String> labelSegs = labelPath.toLowerCase().split('\\.');
+      List<String> labelRaw = labelPath.split('\\.');
+      List<String> valueSegs = valuePath.toLowerCase().split('\\.');
+      List<String> valueRaw = valuePath.split('\\.');
+      String type = ((String) a[1].literal).toLowerCase();
+      Boolean pie = type == 'pie';
+      List<String> labels = new List<String>();
+      List<Decimal> values = new List<Decimal>();
+      // Rows past the chart's limit are not read; build() warns about them. A pie leaves out
+      // values of 0 or less, so only positive values count towards its limit.
+      Integer max = (pie ? ODChart.MAX_SLICES : ODChart.MAX_POINTS) + 1;
+      for (Object row : rows) {
+        if (labels.size() == max) {
+          break;
+        }
+        Decimal value = toDecimal(
+          walkPath(row, valueSegs, valueRaw, valuePath, false)
+        );
+        if (pie && (value == null || value <= 0)) {
+          continue;
+        }
+        Object label = walkPath(row, labelSegs, labelRaw, labelPath, false);
+        if (
+          label instanceof String &&
+          lastContainer != null &&
+          lastContainer.get('@type') instanceof String
+        ) {
+          String typeName = (String) lastContainer.get('@type');
+          String kind = ODQueryPlanner.fieldKind(typeName, lastField);
+          if (kind == 'picklist' || kind == 'multipicklist') {
+            label = pickLabel(
+              kind,
+              ODQueryPlanner.picklistLabels(typeName, lastField),
+              (String) label
+            );
+          }
+        }
+        labels.add(toText(label));
+        values.add(value);
+      }
+      clearLast();
+      Object brand = globals.get('brand');
+      String color = brand instanceof Map<String, Object>
+        ? toText(((Map<String, Object>) brand).get('primarycolor'))
+        : null;
+      String html = ODChart.build(type, labels, values, color, loc, warnings);
+      return String.isEmpty(html) ? (Object) '' : new SafeHtml(html);
     }
 
     /** Code 128 barcode placeholder; the in-browser renderer draws it, the native renderer drops it. */

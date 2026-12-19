@@ -4,57 +4,6 @@ private class ODTemplateAccessTest {
   /** A 1 x 1 PNG. */
   private static final String PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
-  /**
-   * A user with every object and field permission of Open_Documents_Admin, but not the
-   * Manage Locked Templates custom permission: a template author who can't change locked templates.
-   */
-  private static User authorWithoutLockPermission() {
-    System.runAs(new User(Id = UserInfo.getUserId())) {
-      Id src = [
-        SELECT Id
-        FROM PermissionSet
-        WHERE Name = 'Open_Documents_Admin'
-        LIMIT 1
-      ]
-      .Id;
-      PermissionSet ps = new PermissionSet(
-        Name = 'OD_Test_Author',
-        Label = 'OD Test Author'
-      );
-      insert ps;
-      List<ObjectPermissions> ops = new List<ObjectPermissions>();
-      for (ObjectPermissions op : [
-        SELECT
-          SobjectType,
-          PermissionsRead,
-          PermissionsCreate,
-          PermissionsEdit,
-          PermissionsDelete,
-          PermissionsViewAllRecords,
-          PermissionsModifyAllRecords
-        FROM ObjectPermissions
-        WHERE ParentId = :src
-      ]) {
-        ObjectPermissions c = op.clone(false, true);
-        c.ParentId = ps.Id;
-        ops.add(c);
-      }
-      insert ops;
-      List<FieldPermissions> fps = new List<FieldPermissions>();
-      for (FieldPermissions fp : [
-        SELECT SobjectType, Field, PermissionsRead, PermissionsEdit
-        FROM FieldPermissions
-        WHERE ParentId = :src
-      ]) {
-        FieldPermissions c = fp.clone(false, true);
-        c.ParentId = ps.Id;
-        fps.add(c);
-      }
-      insert fps;
-    }
-    return ODTestFactory.user(new List<String>{ 'OD_Test_Author' }, null, null);
-  }
-
   private static Document_Template__c lockedTemplate(String name) {
     Document_Template__c t = ODTestFactory.template(name, 'Account', BODY);
     t.Locked__c = true;
@@ -71,7 +20,7 @@ private class ODTemplateAccessTest {
 
   @IsTest
   static void lockedTemplateRefusedWithoutPermission() {
-    User author = authorWithoutLockPermission();
+    User author = ODTestFactory.authorWithoutLockPermission();
     Document_Template__c locked;
     Document_Template__c open;
     Id draftId;
@@ -94,6 +43,7 @@ private class ODTemplateAccessTest {
         ODTemplateController.TemplateRow r : ODTemplateController.listTemplates()
       ) {
         listed = listed || (r.id == locked.Id && r.locked == true);
+        Assert.areEqual(r.id != locked.Id, r.canEdit, r.name);
       }
       Assert.isTrue(listed, 'the list shows the lock');
 
@@ -139,6 +89,14 @@ private class ODTemplateAccessTest {
       err = null;
       try {
         ODTemplateController.saveTemplateImage(locked.Id, 'logo', PNG_BASE64);
+      } catch (Exception e) {
+        err = e;
+      }
+      assertRefused(err, lockedMsg);
+
+      err = null;
+      try {
+        ODTemplateController.saveThumbnail(locked.Id, PNG_BASE64);
       } catch (Exception e) {
         err = e;
       }
@@ -207,6 +165,38 @@ private class ODTemplateAccessTest {
   }
 
   @IsTest
+  static void duplicatingALockedTemplateGivesAnUnlockedCopy() {
+    User author = ODTestFactory.authorWithoutLockPermission();
+    Document_Template__c locked;
+    System.runAs(ODTestFactory.adminUser()) {
+      locked = lockedTemplate('Branded Quote');
+    }
+    Id copyId;
+    System.runAs(author) {
+      copyId = ODTemplateController.duplicateTemplate(locked.Id, null);
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        copyId
+      );
+      Assert.areEqual('Copy of Branded Quote', d.template.name);
+      Assert.isFalse(d.template.locked, 'the copy is not locked');
+      Assert.isTrue(d.template.canEdit, 'the author can edit the copy');
+      Assert.isFalse(d.template.active);
+      Assert.areEqual(BODY, d.draft.bodyHtml);
+      // The copy is the author's to change.
+      ODTemplateController.saveDraft(copyId, '<p>mine</p>', null);
+    }
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c source = [
+        SELECT Locked__c, Active__c
+        FROM Document_Template__c
+        WHERE Id = :locked.Id
+      ];
+      Assert.isTrue(source.Locked__c, 'the source stays locked');
+      Assert.isTrue(source.Active__c);
+    }
+  }
+
+  @IsTest
   static void lockedTemplateAllowedWithPermission() {
     System.runAs(ODTestFactory.adminUser()) {
       Assert.isTrue(ODTemplateAccess.canManageLocked());
@@ -229,6 +219,9 @@ private class ODTemplateAccessTest {
       Assert.isTrue(d.template.locked);
       Assert.isTrue(d.template.canEdit);
       Assert.isTrue(d.template.canManageLocked);
+      ODTemplateController.TemplateRow row = ODTemplateController.listTemplates()[0];
+      Assert.isTrue(row.locked);
+      Assert.isTrue(row.canEdit, 'a manager can edit a locked template');
 
       Id draftId = ODTemplateController.saveDraft(tid, BODY, null);
       ODTemplateController.saveSourceDocx(

@@ -1,6 +1,6 @@
 /**
  * Shared helpers for the Open Documents Apex REST resources (ODGenerateRest,
- * ODGenerationStatusRest): JSON body parsing, typed field readers that name the field in their
+ * ODGenerationStatusRest, ODTemplateLintRest, ODTemplatesRest): JSON body parsing, typed field readers that name the field in their
  * 400 message, the last URL segment, and the JSON response writers. No data access.
  */
 public with sharing class ODRest {
@@ -64,6 +64,30 @@ public with sharing class ODRest {
       throw new FieldException('"' + key + '" must be true or false.');
     }
     return (Boolean) v;
+  }
+
+  /** An ISO 8601 date-time string (as JSON writes a Datetime), or null when it is missing or blank. */
+  public static Datetime datetimeField(Map<String, Object> body, String key) {
+    Object v = body.get(key);
+    String message =
+      '"' +
+      key +
+      '" must be a date and time, as an ISO 8601 string.';
+    if (v != null && !(v instanceof String)) {
+      throw new FieldException(message);
+    }
+    String s = (String) v;
+    if (String.isBlank(s)) {
+      return null;
+    }
+    try {
+      return (Datetime) JSON.deserialize(
+        JSON.serialize(s.trim()),
+        Datetime.class
+      );
+    } catch (Exception e) {
+      throw new FieldException(message);
+    }
   }
 
   /** The value as an Id, or null when it is blank or not an Id. */

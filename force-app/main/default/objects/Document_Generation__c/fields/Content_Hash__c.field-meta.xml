@@ -2,9 +2,9 @@
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>Content_Hash__c</fullName>
     <description
-  >SHA-256 (hex) of the merged HTML, output format and renderer of a Succeeded generation from ODGenerationService. Blank when the template uses $Now or $Today. Written by Open Documents.</description>
+  >SHA-256 (hex) of the merged HTML, output format, renderer and watermark of a Succeeded generation from ODGenerationService. Blank when the template uses $Now or $Today. Written by Open Documents.</description>
     <inlineHelpText
-  >A fingerprint of what this document was made from. Equal values mean the same merged content, output format and renderer.</inlineHelpText>
+  >A fingerprint of what this document was made from. Equal values mean the same merged content, output format, renderer and watermark.</inlineHelpText>
     <label>Content Hash</label>
     <length>64</length>
     <required>false</required>

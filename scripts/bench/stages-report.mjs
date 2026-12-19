@@ -12,15 +12,30 @@ export const STAGE_ORDER = [
   "toPdf",
   "fileInsert",
   "logInsert",
-  "previewDraftWarm"
+  "previewDraftWarm",
+  "previewDraft"
 ];
 
-/** Default sizes per operation: quote lines (merge, preview) or Contacts (bulk). */
+/** Default sizes per operation: quote lines (merge, preview, reuse) or Contacts (bulk). */
 export const DEFAULT_SIZES = {
   merge: [1, 25, 150, 1000],
   bulk: [20, 200, 1000],
-  preview: [1, 25, 150, 1000]
+  preview: [1, 25, 150, 1000],
+  reuse: [1, 25, 150, 1000]
 };
+
+/**
+ * An Apex string literal for `value` (backslashes and single quotes escaped, line breaks as \n),
+ * to put the plan an OP = 'plan' run printed into the PLAN line.
+ * @param {string} value
+ */
+export function apexString(value) {
+  return `'${String(value)
+    .replace(/\\/g, "\\\\")
+    .replace(/'/g, "\\'")
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")}'`;
+}
 
 /**
  * The OD_STAGES object from `sf apex run` output, or null. Only USER_DEBUG lines count: the log

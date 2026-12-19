@@ -181,6 +181,16 @@ private class ODGenerationServiceTest {
         ODGenerationService.contentHash(html, 'PDF', 'Hosted'),
         'the renderer is part of the hash'
       );
+      Assert.areNotEqual(
+        ODGenerationService.contentHash(html, 'PDF', 'Native'),
+        ODGenerationService.contentHash(html, 'PDF', 'Native', 'DRAFT'),
+        'the watermark is part of the hash'
+      );
+      Assert.areEqual(
+        ODGenerationService.contentHash(html, 'PDF', 'Native'),
+        ODGenerationService.contentHash(html, 'PDF', 'Native', ' '),
+        'a blank watermark hashes as none'
+      );
     }
   }
 
@@ -751,6 +761,55 @@ private class ODGenerationServiceTest {
     }
     public String name() {
       return 'Native';
+    }
+  }
+
+  @IsTest
+  static void watermarkIsTrimmedCheckedAndStoredForRetry() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Watermark Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Watermark',
+        'Account',
+        '{{Name}}'
+      );
+      ODTestFactory.FakeRenderer fake = new ODTestFactory.FakeRenderer();
+      ODGenerationService.rendererOverride = fake;
+      ODGenerationService.Request draft = req(t.Id, null, a.Id);
+      draft.watermark = '  DRAFT ';
+      ODGenerationService.Request blank = req(t.Id, null, a.Id);
+      blank.watermark = '   ';
+      ODGenerationService.Request longest = req(t.Id, null, a.Id);
+      longest.watermark = 'x'.repeat(ODGenerationService.MAX_WATERMARK_CHARS);
+      ODGenerationService.Request tooLong = req(t.Id, null, a.Id);
+      tooLong.watermark = longest.watermark + 'x';
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{ draft, blank, longest, tooLong }
+      );
+      Assert.isTrue(rs[0].success, rs[0].message);
+      Assert.isTrue(rs[1].success, rs[1].message);
+      Assert.isTrue(rs[2].success, rs[2].message);
+      Assert.areEqual('INVALID_REQUEST', rs[3].errorCode, rs[3].message);
+      Assert.areEqual(
+        'The watermark can be at most 50 characters.',
+        rs[3].message
+      );
+      Assert.areEqual(
+        new List<String>{ 'DRAFT', null, longest.watermark },
+        fake.watermarks
+      );
+
+      fake.fail = true;
+      ODGenerationService.Result failed = ODGenerationService.generate(draft);
+      Assert.areEqual('RENDER_FAILED', failed.errorCode, failed.message);
+      String stored = [
+        SELECT Request_Json__c
+        FROM Document_Generation__c
+        WHERE Id = :failed.generationId
+      ]
+      .Request_Json__c;
+      Assert.isTrue(stored.contains('"watermark":"  DRAFT "'), stored);
     }
   }
 

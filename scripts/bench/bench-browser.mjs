@@ -37,9 +37,11 @@
 //   root element with [data-od-state]   "done" on success, "error" on failure; also data-renderer
 //                                       ("In_Browser" | "Native") and data-pages (integer)
 //   a timeline with one element per step:
-//     [data-step="merge" | "render" | "save" | "total"]
+//     [data-step="merge" | "engine" | "render" | "offer" | "save" | "total"]
 //       data-ms      integer milliseconds, set when the step finishes
 //       data-status  "pending" | "running" | "done" | "error"
+//     engine, render and offer run from the click to the file in hand: waiting for the engine,
+//     the render, and preparing the file (local copy, base64) until it is on screen
 //   the root's data-od-state is "saving" while the rendered file is already in the user's hands
 //   and the Salesforce File is being saved; data-engine ("idle" | "loading" | "ready" | "failed")
 //   and data-engine-ms (engineInfo().loadMs) describe the render engine.
@@ -49,10 +51,17 @@
 // The measured wall time (clickToDoneMs) is taken in this script from the click on .od-generate to
 // the moment [data-od-state] becomes "done" or "error". It includes the step timeline plus UI work.
 // clickToReadyMs ends when the rendered file is in the user's hands ("saving" or "done").
+// The page records, on the same system clock, the click event (performance.timeOrigin +
+// event.timeStamp) and the moment the root's data-od-state turns "saving", "done" or "error". clickMs is
+// Playwright's time to click (it waits until the button is stable and can take the click, which a
+// page busy with a preview render delays); noticeMs is its time to see the change. Each sample's
+// attributedMs is clickMs + noticeMs + engine + render + offer, and attributedShare that sum as a
+// share of clickToReadyMs; the rest is time between the component's steps.
 
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { apexActionsOf, requestTiming } from "./aura-actions.mjs";
+import { attributeClickToReady, harnessTimes } from "./browser-timing.mjs";
 
 const { values: opt } = parseArgs({
   options: {
@@ -307,6 +316,34 @@ async function oneRun(page, recordUrl) {
   };
   if (opt.profile) page.on("requestfinished", onFinished);
 
+  // The page's own times for the click and for the file in hand, so the wall time can be split
+  // into Playwright's part and the component's steps. Runs in the page, outside Lightning's
+  // sandbox; the locator reaches the root inside the component's shadow tree.
+  await page
+    .locator(SELECTORS.root)
+    .first()
+    .evaluate((root) => {
+      const marks = { clickAt: null, readyAt: null };
+      window.__odBenchMarks = marks;
+      window.addEventListener(
+        "click",
+        (event) => {
+          marks.clickAt = performance.timeOrigin + event.timeStamp;
+        },
+        { capture: true, once: true }
+      );
+      const observer = new MutationObserver(() => {
+        const state = root.getAttribute("data-od-state");
+        if (["saving", "done", "error"].includes(state)) {
+          marks.readyAt = performance.timeOrigin + performance.now();
+          observer.disconnect();
+        }
+      });
+      observer.observe(root, {
+        attributes: true,
+        attributeFilter: ["data-od-state"]
+      });
+    });
   started = Date.now();
   await generate.click();
   await page
@@ -314,6 +351,11 @@ async function oneRun(page, recordUrl) {
     .first()
     .waitFor({ state: "attached", timeout: timeoutMs });
   const clickToReadyMs = Date.now() - started;
+  const harness = harnessTimes(
+    started,
+    clickToReadyMs,
+    await page.evaluate(() => window.__odBenchMarks)
+  );
   await page
     .locator(SELECTORS.finished)
     .first()
@@ -330,6 +372,8 @@ async function oneRun(page, recordUrl) {
   return {
     clickToReadyMs,
     clickToDoneMs,
+    ...harness,
+    ...attributeClickToReady(state.steps, clickToReadyMs, harness),
     ...state,
     ...(opt.profile ? { requests } : {})
   };
@@ -488,6 +532,10 @@ try {
       clickToReadyMs: summarise(ok.map((r) => r.clickToReadyMs)),
       clickToDoneMs: summarise(ok.map((r) => r.clickToDoneMs)),
       engineLoadMs: summarise(ok.map((r) => r.engineLoadMs)),
+      clickMs: summarise(ok.map((r) => r.clickMs)),
+      noticeMs: summarise(ok.map((r) => r.noticeMs)),
+      attributedMs: summarise(ok.map((r) => r.attributedMs)),
+      attributedShare: summarise(ok.map((r) => r.attributedShare)),
       steps,
       ...(opt.profile ? { apex: profileSummary(ok) } : {})
     },

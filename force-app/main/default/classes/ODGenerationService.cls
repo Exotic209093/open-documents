@@ -23,6 +23,11 @@ public with sharing class ODGenerationService {
   public static final String STATUS_FAILED = 'Failed';
   public static final String STATUS_QUEUED = 'Queued';
   public static final String STATUS_RUNNING = 'Running';
+  /**
+   * An in-browser generation whose record is merged but whose file is not saved yet (the Generate
+   * card prepares as soon as a template is chosen). Left out of metrics, history and bulk progress.
+   */
+  public static final String STATUS_PREPARED = 'Prepared';
   public static final String STATUS_CANCELLED = 'Cancelled';
   /** Busy answers (429, 503, 504) from the hosted renderer before a generation fails. */
   public static final Integer MAX_HOSTED_ATTEMPTS = 5;
@@ -55,6 +60,8 @@ public with sharing class ODGenerationService {
   private static Integer maxSyncDocuments;
   /** Length of Document_Generation__c.Request_Json__c. */
   public static final Integer REQUEST_JSON_MAX = 131072;
+  /** Longest Request.watermark, after trimming. */
+  public static final Integer MAX_WATERMARK_CHARS = 50;
   /** Hosted callout time after which no more hosted callouts start (Salesforce allows 120 s). */
   @TestVisible
   private static Integer hostedCalloutBudgetMs = 60000;
@@ -90,6 +97,8 @@ public with sharing class ODGenerationService {
     public String locale;
     /** Optional language for {{$Language}} (de or de_DE). Blank = the locale's language. */
     public String language;
+    /** Optional text drawn diagonally on every page, for example DRAFT. Blank = none. */
+    public String watermark;
   }
 
   public class Result {
@@ -389,6 +398,17 @@ public with sharing class ODGenerationService {
       if (it.tpl != null) {
         it.versionId = it.tpl.Active_Version__c;
       }
+      if (
+        it.error == null &&
+        r.watermark != null &&
+        r.watermark.trim().length() > MAX_WATERMARK_CHARS
+      ) {
+        fail(
+          it,
+          ERR_INVALID_REQUEST,
+          'The watermark can be at most ' + MAX_WATERMARK_CHARS + ' characters.'
+        );
+      }
       if (it.error == null) {
         try {
           it.locale = ODLocale.resolve(r.locale, r.language);
@@ -422,12 +442,27 @@ public with sharing class ODGenerationService {
     String format,
     String renderer
   ) {
+    return contentHash(html, format, renderer, null);
+  }
+
+  /**
+   * As contentHash(html, format, renderer), with the watermark the renderer draws on every page.
+   * A blank watermark gives the same hash as the three-argument form.
+   */
+  public static String contentHash(
+    String html,
+    String format,
+    String renderer,
+    String watermark
+  ) {
+    String head = format + '\n' + renderer + '\n';
+    if (String.isNotBlank(watermark)) {
+      head += 'Watermark: ' + watermark.trim() + '\n';
+    }
     return EncodingUtil.convertToHex(
       Crypto.generateDigest(
         'SHA-256',
-        Blob.valueOf(
-          format + '\n' + renderer + '\n' + (html == null ? '' : html)
-        )
+        Blob.valueOf(head + (html == null ? '' : html))
       )
     );
   }
@@ -715,6 +750,9 @@ public with sharing class ODGenerationService {
       }
       it.merged.outputFormat = it.format;
       it.merged.fileName = it.fileName;
+      it.merged.watermark = String.isBlank(it.req.watermark)
+        ? null
+        : it.req.watermark.trim();
       Integer c0 = Limits.getCpuTime();
       Integer q0 = Limits.getQueries();
       Long t0 = System.currentTimeMillis();
@@ -907,7 +945,8 @@ public with sharing class ODGenerationService {
           g.Content_Hash__c = contentHash(
             it.merged.html,
             it.format,
-            g.Renderer__c
+            g.Renderer__c,
+            it.merged.watermark
           );
         }
       }
@@ -1046,6 +1085,7 @@ public with sharing class ODGenerationService {
     r.packId = it.req.packId;
     r.locale = it.req.locale;
     r.language = it.req.language;
+    r.watermark = it.req.watermark;
     return r;
   }
 

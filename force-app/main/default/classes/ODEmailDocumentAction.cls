@@ -311,7 +311,11 @@ public with sharing class ODEmailDocumentAction {
   }
 
   private static String noFileMessage(Document_Generation__c g) {
-    if (g.Status__c == 'Queued' || g.Status__c == 'Running') {
+    if (
+      g.Status__c == 'Prepared' ||
+      g.Status__c == 'Queued' ||
+      g.Status__c == 'Running'
+    ) {
       return 'This document is still being generated (status ' +
         g.Status__c +
         '). Email it once the generation has succeeded.';
