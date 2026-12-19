@@ -3,10 +3,10 @@
  * headers and footers) are normalised with ODDocxNormalizer, joined into one source with a separator
  * that cannot occur in XML, and compiled once with ODTemplateCompiler (without HTML tracking). The data is planned and
  * resolved in user mode exactly as for an HTML template (ODQueryPlanner, ODDataResolver), the source
- * is rendered once with ODMergeEngine, and the result is split back into parts with indexOf. Line
- * feeds in values become <w:br/> in the run they are in. Pictures whose alt text is {{image …}} are
- * replaced through ODDocxImages; their expressions are appended to the source and rendered with it.
- * ODDocxPackage writes the file, copying every other part unchanged.
+ * is rendered once with ODMergeEngine in XML text mode (Options.xmlText), and the result is split back
+ * into parts with indexOf. Line feeds in values become <w:br/> in the run they are in. Pictures whose
+ * alt text is {{image …}} are replaced through ODDocxImages; their expressions are appended to the
+ * source and rendered with it. ODDocxPackage writes the file, copying every other part unchanged.
  *
  * ODDocxMerge.Result r = ODDocxMerge.fill(docxBlob, 'Account', accountId);
  */
@@ -87,11 +87,13 @@ public with sharing class ODDocxMerge {
         ODMergeService.recordGlobal(recordId, plan.objectName)
       );
     }
+    ODMergeEngine.Options mergeOptions = new ODMergeEngine.Options();
+    mergeOptions.xmlText = true;
     ODMergeEngine.Output o = ODMergeEngine.render(
       tpl,
       rec,
       globals,
-      new ODMergeEngine.Options()
+      mergeOptions
     );
 
     List<String> merged = splitParts(o.html, names.size() + images.size());
