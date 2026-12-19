@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomLabels xmlns="http://soap.sforce.com/2006/04/metadata">
+    <labels>
+        <fullName>OD_Common_Emailed</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Marks a generated document that was emailed</shortDescription>
+        <value>Emailed</value>
+    </labels>
+    <labels>
+        <fullName>OD_Common_OpenFile</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Link to a generated file that has no title</shortDescription>
+        <value>Open file</value>
+    </labels>
+    <labels>
+        <fullName>OD_Common_Refresh</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Refresh button (icon text and tooltip)</shortDescription>
+        <value>Refresh</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_ColCreated</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation history column: date and time generated</shortDescription>
+        <value>Created</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_ColCreatedBy</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation history column: user who generated</shortDescription>
+        <value>Created by</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_ColDuration</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation history column: time taken</shortDescription>
+        <value>Duration</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_ColError</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation history column: error message</shortDescription>
+        <value>Error</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_ColFile</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation history column: generated file</shortDescription>
+        <value>File</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_ColRenderer</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation history column: renderer used</shortDescription>
+        <value>Renderer</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_ColStatus</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation history column: generation status</shortDescription>
+        <value>Status</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_ColTemplate</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation history column: template name</shortDescription>
+        <value>Template</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_Empty</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation history with no documents</shortDescription>
+        <value>No documents have been generated for this record yet.</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_LoadError</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation history error; {0} is the reason</shortDescription>
+        <value>Generated documents could not be loaded: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_Loading</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Generation history spinner text</shortDescription>
+        <value>Loading generated documents</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_Title</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Generation history card title</shortDescription>
+        <value>Generated documents</value>
+    </labels>
+    <labels>
+        <fullName>OD_History_TitleCount</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation history card title; {0} is the number of documents</shortDescription>
+        <value>Generated documents ({0})</value>
+    </labels>
+</CustomLabels>

@@ -2,7 +2,7 @@
 
 Open-source document generation for Salesforce. Design a template once, then generate PDFs from any record: from a button, a Flow, an Agentforce agent, a batch job or the REST API.
 
-**Status:** feature-complete for a first release and installable as an unlocked package (0.2.0). Not yet on AppExchange; the managed package needs the `opendocs` namespace. Guides: [admin](docs/admin-guide.md), [user](docs/user-guide.md), [hosted renderer](docs/hosted.md), [Agentforce](docs/agentforce.md). Design: [architecture](docs/architecture.md). Performance: [benchmarks](docs/benchmarks.md).
+**Status:** feature-complete for a first release and installable as an unlocked package (0.2.0). Not yet on AppExchange; the managed package needs the `opendocs` namespace. Guides: [admin](docs/admin-guide.md), [user](docs/user-guide.md), [hosted renderer](docs/hosted.md), [Agentforce](docs/agentforce.md), [migrating from Conga Composer](docs/migrating-from-conga.md), [migrating from S-Docs](docs/migrating-from-sdocs.md). Design: [architecture](docs/architecture.md). Performance: [benchmarks](docs/benchmarks.md).
 
 ## See it
 

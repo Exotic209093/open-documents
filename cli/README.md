@@ -15,19 +15,21 @@ To get an `od` command on your PATH, run `npm link` in `cli/`.
 
 ## Commands
 
-| Command                                                                     | What it does                                                                                                |
-| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `od --help`                                                                 | Shows usage                                                                                                 |
-| `od whoami --target-org my-org`                                             | Shows the org ID and username for the alias                                                                 |
-| `od whoami -o my-org --json`                                                | The same as JSON: `{ "orgId", "username" }`                                                                 |
-| `od init quote --object Opportunity`                                        | Writes a starter template folder `quote/`                                                                   |
-| `od generate "Opportunity Quote" -o my-org --record 006... --out quote.pdf` | Generates a document and saves the file                                                                     |
-| `od describe Opportunity -o my-org`                                         | Lists fields, lookups and child relationships; `--q amount` filters, `Opportunity.Account` follows a lookup |
-| `od lint quote -o my-org`                                                   | Checks the folder in the org; prints `file:line:col: severity: message`, exit 1 on errors                   |
-| `od grammar -o my-org`                                                      | Lists the helpers, blocks, loop variables and globals of the tag language, and the data limits              |
-| `od export "Opportunity Quote" -o my-org --out templates.json`              | Writes templates to a template file for another org                                                         |
-| `od import templates.json -o my-org`                                        | Creates draft templates from a template file                                                                |
-| `od import Letter.docx --object Contact --dir letter`                       | Turns a Word file into a template folder, offline                                                           |
+| Command                                                                     | What it does                                                                                                 |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `od --help`                                                                 | Shows usage                                                                                                  |
+| `od whoami --target-org my-org`                                             | Shows the org ID and username for the alias                                                                  |
+| `od whoami -o my-org --json`                                                | The same as JSON: `{ "orgId", "username" }`                                                                  |
+| `od init quote --object Opportunity`                                        | Writes a starter template folder `quote/`                                                                    |
+| `od generate "Opportunity Quote" -o my-org --record 006... --out quote.pdf` | Generates a document and saves the file                                                                      |
+| `od describe Opportunity -o my-org`                                         | Lists fields, lookups and child relationships; `--q amount` filters, `Opportunity.Account` follows a lookup  |
+| `od lint quote -o my-org`                                                   | Checks the folder in the org; prints `file:line:col: severity: message`, exit 1 on errors                    |
+| `od grammar -o my-org`                                                      | Lists the helpers, blocks, loop variables and globals of the tag language, and the data limits               |
+| `od export "Opportunity Quote" -o my-org --out templates.json`              | Writes templates to a template file for another org                                                          |
+| `od import templates.json -o my-org`                                        | Creates draft templates from a template file                                                                 |
+| `od import Letter.docx --object Contact --dir letter`                       | Turns a Word file into a template folder, offline                                                            |
+| `od import quote.docx --from conga --object Opportunity -o my-org`          | Converts a Conga Composer Word template to an Open Documents Word template (a new file, nothing saved)       |
+| `od import quote.html --from sdocs --object Opportunity -o my-org`          | Converts the HTML source of an S-Docs template to a template folder (new files, nothing saved in Salesforce) |
 
 ### Pull, edit, push and publish
 
@@ -64,6 +66,22 @@ This turns a Word file (`.docx`, `.dotx`, `.docm`, `.dotm`) into a template fold
 The command prints the merge fields it found and the tags it had to rename, such as `«Account Name» -> {{Account_Name}}`, so you can map them by hand, plus the importer's warnings. Pictures stay inline as `data:` URIs in `template.html`; upload them to Files before you publish a large template (uploading from the CLI is a follow-up). The folder must be new or empty. Field names are not checked offline: run `od lint <dir> -o <alias>` next, then `od push`.
 
 Like `od preview --pdf`, it uses the engine files the hosted renderer extracts. Build them once from the repository root with `cd hosted && npm ci && npm run build`.
+
+### Convert a Conga Composer template
+
+```sh
+od import quote.docx --from conga --object Opportunity --map map.json -o my-org
+```
+
+Writes `quote.open-documents.docx` (or `--out`; never over an existing file) with the Conga merge fields rewritten as Open Documents tags, and prints what was converted, what to check and what was not converted. With `-o` it reads the object's fields from the org to match field names; it saves nothing in Salesforce. Without `-o` only the names in the `--map` file are converted. Upload the result in Template Studio as a Word template. The mapping, the map file and the limits are in [Migrating from Conga Composer](../docs/migrating-from-conga.md).
+
+### Convert an S-Docs template
+
+```sh
+od import quote.html --from sdocs --object Opportunity --map map.json -o my-org
+```
+
+Reads the HTML source of an S-Docs template and writes a template folder, `quote.open-documents` (or `--out`; never into a folder that has files), with the fields, render conditions and related lists rewritten as Open Documents tags. It prints the same kind of report. With `-o` it checks field names in the org (read only); without it names are kept as written. Then `od lint` and `od push` the folder. See [Migrating from S-Docs](../docs/migrating-from-sdocs.md).
 
 ### Preview a record
 

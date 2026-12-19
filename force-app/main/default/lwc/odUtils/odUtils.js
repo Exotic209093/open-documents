@@ -429,6 +429,20 @@ export function diffLines(oldText, newText) {
 }
 
 /**
+ * Fills a Custom Label's numbered placeholders: `formatLabel("Saved {0} of {1}", 2, 5)`.
+ * A placeholder with no value is left as it is, so a missing argument shows in the text.
+ * @param {string} label
+ * @param {...*} values
+ * @returns {string}
+ */
+export function formatLabel(label, ...values) {
+  return String(label ?? "").replace(/\{(\d+)\}/g, (placeholder, index) => {
+    const value = values[index];
+    return value === undefined || value === null ? placeholder : String(value);
+  });
+}
+
+/**
  * Which optional settings differ from their defaults, from `ODSetupController.getStatus().settings`:
  * `{ branding, rendering, email, log }`. The setup card and the Settings tab both show a section
  * as Customised or Default from this.
