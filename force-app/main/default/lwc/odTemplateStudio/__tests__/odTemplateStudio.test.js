@@ -1,14 +1,15 @@
 import { createElement } from "lwc";
 import OdTemplateStudio from "c/odTemplateStudio";
 import { conflictMessage, normalizeTemplate } from "c/odStudioDraft";
-import { fieldWarningPrompt, normalizeWarnings } from "c/odStudioProblems";
+import { normalizeWarnings } from "c/odStudioProblems";
 import LightningConfirm from "lightning/confirm";
 import getVersion from "@salesforce/apex/ODTemplateController.getVersion";
 import { CurrentPageReference } from "lightning/navigation";
 import { getRecord } from "lightning/uiRecordApi";
 import getTemplate from "@salesforce/apex/ODTemplateController.getTemplate";
 import saveDraft from "@salesforce/apex/ODTemplateController.saveDraft";
-import publishVersion from "@salesforce/apex/ODTemplateController.publishVersion";
+import publishReviewed from "@salesforce/apex/ODTemplateController.publishReviewed";
+import OdStudioPublish from "c/odStudioPublish";
 import validate from "@salesforce/apex/ODTemplateController.validate";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
 import describeFields from "@salesforce/apex/ODTemplateController.describeFields";
@@ -72,6 +73,10 @@ jest.mock("c/odStudioNewTemplate", () => ({
   __esModule: true,
   default: { open: jest.fn() }
 }));
+jest.mock("c/odStudioPublish", () => ({
+  __esModule: true,
+  default: { open: jest.fn() }
+}));
 jest.mock("lightning/confirm", () => ({
   __esModule: true,
   default: { open: jest.fn() }
@@ -82,7 +87,7 @@ jest.mock(
   { virtual: true }
 );
 jest.mock(
-  "@salesforce/apex/ODTemplateController.publishVersion",
+  "@salesforce/apex/ODTemplateController.publishReviewed",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -266,9 +271,15 @@ describe("c-od-template-studio", () => {
     window.localStorage.clear();
     getTemplate.mockResolvedValue(DETAIL);
     saveDraft.mockResolvedValue(DETAIL.draft.id);
-    publishVersion.mockResolvedValue({
+    publishReviewed.mockResolvedValue({
       versionId: DETAIL.draft.id,
       warnings: []
+    });
+    // The publish review closes with a note unless a test says otherwise.
+    OdStudioPublish.open.mockResolvedValue({
+      action: "publish",
+      note: "Note",
+      makeActive: false
     });
     validate.mockResolvedValue({ valid: true, errors: [], warnings: [] });
     listTemplates.mockResolvedValue([
@@ -701,11 +712,27 @@ describe("c-od-template-studio", () => {
     $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
     await drain(30);
     expect(saveDraft).toHaveBeenCalledTimes(1);
-    expect(publishVersion).toHaveBeenCalledWith({
+    expect(publishReviewed).toHaveBeenCalledWith({
       versionId: DETAIL.draft.id,
-      expectedStamp: STAMP
+      expectedStamp: STAMP,
+      note: "Note",
+      makeActive: false
     });
     expect(LightningConfirm.open).not.toHaveBeenCalled();
+    expect(OdStudioPublish.open).toHaveBeenCalledTimes(1);
+    expect(OdStudioPublish.open.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        size: "small",
+        label: "Publish version 2?",
+        templateName: "Quote",
+        versionNumber: 2,
+        liveVersionNumber: 1,
+        errors: [],
+        warnings: [],
+        showActivate: false,
+        nothingToPublish: false
+      })
+    );
     expect(getTemplate).toHaveBeenCalledTimes(2);
     expect(toast.mock.calls[0][0].detail).toEqual(
       expect.objectContaining({
@@ -716,7 +743,7 @@ describe("c-od-template-studio", () => {
     );
   });
 
-  it("refuses to publish a template with errors", async () => {
+  it("lists errors in the publish review and opens Problems from it", async () => {
     const toast = jest.fn();
     const el = await mountOpen();
     el.addEventListener("lightning__showtoast", toast);
@@ -725,16 +752,111 @@ describe("c-od-template-studio", () => {
       errors: [{ message: "Unknown helper foo", line: 2, column: 1 }],
       warnings: []
     });
+    OdStudioPublish.open.mockResolvedValue({ action: "review" });
     $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
     await drain(30);
-    expect(publishVersion).not.toHaveBeenCalled();
-    expect(toast.mock.calls[0][0].detail.message).toBe(
-      "Fix 1 template error before publishing."
-    );
+    expect(OdStudioPublish.open.mock.calls[0][0].errors).toEqual([
+      "Line 2, column 1: Unknown helper foo"
+    ]);
+    expect(publishReviewed).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
     // The problems list opens with the error in it.
     expect($status(el, ".od-problem")[0].textContent).toContain(
       "Unknown helper foo"
     );
+  });
+
+  it("counts the lines that change against the live version", async () => {
+    getVersion.mockResolvedValue({
+      id: DETAIL.versions[0].id,
+      versionNumber: 1,
+      bodyHtml: "<p>Hello {{Name}}</p>",
+      css: "p { margin: 0 }"
+    });
+    const el = await mountOpen();
+    $(el, "c-od-studio-code-editor").dispatchEvent(
+      editEvent("<p>Hello {{Name}}</p>\n<p>More</p>")
+    );
+    $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+    await drain(30);
+    expect(getVersion).toHaveBeenCalledWith({
+      versionId: DETAIL.versions[0].id
+    });
+    expect(OdStudioPublish.open.mock.calls[0][0].changes).toEqual([
+      { label: "HTML", added: 1, removed: 0 },
+      { label: "CSS", added: 0, removed: 0 }
+    ]);
+  });
+
+  it("has nothing to publish when the draft matches the live version", async () => {
+    getVersion.mockResolvedValue({
+      id: DETAIL.versions[0].id,
+      versionNumber: 1,
+      bodyHtml: DETAIL.draft.bodyHtml,
+      css: DETAIL.draft.css
+    });
+    OdStudioPublish.open.mockResolvedValue(undefined);
+    const el = await mountOpen();
+    $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+    await drain(30);
+    const review = OdStudioPublish.open.mock.calls[0][0];
+    expect(review.nothingToPublish).toBe(true);
+    expect(review.label).toBe("Nothing to publish");
+    expect(publishReviewed).not.toHaveBeenCalled();
+  });
+
+  it("offers to activate an inactive template and passes the choice", async () => {
+    getTemplate.mockResolvedValue({
+      ...DETAIL,
+      template: { ...DETAIL.template, Active__c: false }
+    });
+    OdStudioPublish.open.mockResolvedValue({
+      action: "publish",
+      note: "First release",
+      makeActive: true
+    });
+    const el = await mountOpen();
+    $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+    await drain(30);
+    expect(OdStudioPublish.open.mock.calls[0][0].showActivate).toBe(true);
+    expect(publishReviewed).toHaveBeenCalledWith({
+      versionId: DETAIL.draft.id,
+      expectedStamp: STAMP,
+      note: "First release",
+      makeActive: true
+    });
+  });
+
+  it("cancelling the review publishes nothing", async () => {
+    const toast = jest.fn();
+    OdStudioPublish.open.mockResolvedValue(undefined);
+    const el = await mountOpen();
+    el.addEventListener("lightning__showtoast", toast);
+    $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+    await drain(30);
+    expect(publishReviewed).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("opens the publish review with Ctrl+Shift+Enter, and refreshes with Ctrl+Enter", async () => {
+    const el = await mountOpen();
+    const press = (shiftKey) =>
+      $(el, ".od-studio").dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          ctrlKey: true,
+          shiftKey,
+          bubbles: true,
+          cancelable: true
+        })
+      );
+    press(false);
+    await drain(30);
+    expect(OdStudioPublish.open).not.toHaveBeenCalled();
+    press(true);
+    await drain(30);
+    expect(OdStudioPublish.open).toHaveBeenCalledTimes(1);
+    expect(publishReviewed).toHaveBeenCalledTimes(1);
   });
 
   describe("field warnings and helper arguments", () => {
@@ -809,40 +931,32 @@ describe("c-od-template-studio", () => {
       expect($(el, ".od-code-views").tabs[0].label).toBe("HTML (1)");
     });
 
-    it("asks before publishing a template with field warnings", async () => {
+    it("lists field warnings in the publish review", async () => {
       const toast = jest.fn();
       validate.mockResolvedValue({
         valid: true,
         errors: [],
         warnings: [UNKNOWN_FIELD, BAD_LOOP]
       });
-      LightningConfirm.open.mockResolvedValue(false);
       const el = await mountOpen();
       el.addEventListener("lightning__showtoast", toast);
-      $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
-      await drain(30);
-      expect(LightningConfirm.open).toHaveBeenCalledTimes(1);
-      const args = LightningConfirm.open.mock.calls[0][0];
-      expect(args.label).toBe("Publish with field warnings?");
-      expect(args.theme).toBe("warning");
-      expect(args.message).toContain("2 field warnings");
-      expect(args.message).toContain(
-        'Line 3, column 9: "LineItems" is not a child relationship'
-      );
-      // Cancel leaves the template unpublished, without an error.
-      expect(publishVersion).not.toHaveBeenCalled();
-      expect(toast).not.toHaveBeenCalled();
-
-      LightningConfirm.open.mockResolvedValue(true);
-      publishVersion.mockResolvedValue({
+      publishReviewed.mockResolvedValue({
         versionId: DETAIL.draft.id,
         warnings: [UNKNOWN_FIELD, BAD_LOOP]
       });
       $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
       await drain(30);
-      expect(publishVersion).toHaveBeenCalledWith({
+      expect(LightningConfirm.open).not.toHaveBeenCalled();
+      const review = OdStudioPublish.open.mock.calls[0][0];
+      expect(review.warnings).toHaveLength(2);
+      expect(review.warnings[1]).toContain(
+        'Line 3, column 9: "LineItems" is not a child relationship'
+      );
+      expect(publishReviewed).toHaveBeenCalledWith({
         versionId: DETAIL.draft.id,
-        expectedStamp: STAMP
+        expectedStamp: STAMP,
+        note: "Note",
+        makeActive: false
       });
       expect(toast.mock.calls[0][0].detail).toEqual(
         expect.objectContaining({
@@ -855,7 +969,7 @@ describe("c-od-template-studio", () => {
       );
     });
 
-    it("does not ask about native renderer warnings", async () => {
+    it("does not list native renderer warnings in the review", async () => {
       validate.mockResolvedValue({
         valid: true,
         errors: [],
@@ -864,23 +978,8 @@ describe("c-od-template-studio", () => {
       const el = await mountOpen();
       $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
       await drain(30);
-      expect(LightningConfirm.open).not.toHaveBeenCalled();
-      expect(publishVersion).toHaveBeenCalled();
-    });
-
-    it("lists at most five warnings in the confirm text", () => {
-      const many = Array.from({ length: 7 }, (_, i) => ({
-        ...UNKNOWN_FIELD,
-        line: i + 1
-      }));
-      const text = fieldWarningPrompt(many);
-      expect(text.split("\n")).toHaveLength(8);
-      expect(text).toContain("Line 5, column 12");
-      expect(text).not.toContain("Line 6, column 12");
-      expect(text).toContain("…and 2 more.");
-      expect(fieldWarningPrompt([UNKNOWN_FIELD])).toContain(
-        "1 field warning: these tags will print blank."
-      );
+      expect(OdStudioPublish.open.mock.calls[0][0].warnings).toEqual([]);
+      expect(publishReviewed).toHaveBeenCalled();
     });
   });
 
@@ -951,9 +1050,11 @@ describe("c-od-template-studio", () => {
       const el = await mountOpen();
       header(el).dispatchEvent(new CustomEvent("publish"));
       await drain(30);
-      expect(publishVersion).toHaveBeenCalledWith({
+      expect(publishReviewed).toHaveBeenCalledWith({
         versionId: DETAIL.draft.id,
-        expectedStamp: STAMP
+        expectedStamp: STAMP,
+        note: "Note",
+        makeActive: false
       });
     });
 
@@ -1875,13 +1976,15 @@ describe("c-od-template-studio", () => {
       const toast = jest.fn();
       const el = await mountOpen();
       el.addEventListener("lightning__showtoast", toast);
-      publishVersion.mockRejectedValueOnce(CONFLICT);
+      publishReviewed.mockRejectedValueOnce(CONFLICT);
       getTemplate.mockResolvedValueOnce(theirs());
       $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
       await drain(30);
-      expect(publishVersion).toHaveBeenCalledWith({
+      expect(publishReviewed).toHaveBeenCalledWith({
         versionId: DETAIL.draft.id,
-        expectedStamp: STAMP
+        expectedStamp: STAMP,
+        note: "Note",
+        makeActive: false
       });
       expect(toast.mock.calls[0][0].detail).toEqual(
         expect.objectContaining({ title: "Not published", variant: "error" })
@@ -2164,7 +2267,7 @@ describe("c-od-template-studio", () => {
 
       $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
       await drain(40);
-      expect(publishVersion).toHaveBeenCalled();
+      expect(publishReviewed).toHaveBeenCalled();
       expect(pageThumbnail).toHaveBeenCalledWith("data:image/png;base64,AAA");
       expect(saveThumbnail).toHaveBeenCalledTimes(1);
       expect(saveThumbnail).toHaveBeenCalledWith({

@@ -22,6 +22,9 @@
               ></lightning-formatted-date-time>
             </span>
           </template>
+          <template lwc:if={v.publishNote}>
+            <p class="od-version-note">{v.publishNote}</p>
+          </template>
           <span class="od-version-actions">
             <lightning-button
               class="od-version-view"

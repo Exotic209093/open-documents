@@ -8,7 +8,7 @@ import LightningConfirm from "lightning/confirm";
 import getTemplate from "@salesforce/apex/ODTemplateController.getTemplate";
 import getVersion from "@salesforce/apex/ODTemplateController.getVersion";
 import saveDraft from "@salesforce/apex/ODTemplateController.saveDraft";
-import publishVersion from "@salesforce/apex/ODTemplateController.publishVersion";
+import publishReviewed from "@salesforce/apex/ODTemplateController.publishReviewed";
 import validate from "@salesforce/apex/ODTemplateController.validate";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
@@ -17,14 +17,16 @@ import saveThumbnail from "@salesforce/apex/ODTemplateController.saveThumbnail";
 import { pageThumbnail } from "./thumbnail";
 import { storeImages } from "c/odStudioWordImport";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
+import OdStudioPublish from "c/odStudioPublish";
+import { summarize } from "c/odStudioDiff";
 import { DraftSession, normalizeTemplate } from "c/odStudioDraft";
 import {
   Validator,
-  fieldWarningPrompt,
   fieldWarningsOf,
   locatedFieldWarnings,
   normalizeWarnings,
-  problemList
+  problemList,
+  warningText
 } from "c/odStudioProblems";
 import {
   PANEL_PRESETS,
@@ -101,7 +103,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     saveDraft,
     getTemplate,
     getVersion,
-    publishVersion,
+    publishVersion: publishReviewed,
     getContent: () => ({ bodyHtml: this.bodyHtml, css: this.css }),
     onChange: (state) => {
       this._draftView = state;
@@ -1103,30 +1105,30 @@ export default class OdTemplateStudio extends NavigationMixin(
       await this.saveNow();
       this._draft.assertSaved("publish");
       await this.validateNow();
-      if (this.errors.length) {
-        const n = this.errors.length;
-        this.refs.status.openProblems();
-        throw new Error(
-          `Fix ${n} template error${n === 1 ? "" : "s"} before publishing.`
-        );
-      }
       if (!this.draftId) {
         throw new Error("There are no changes to publish.");
       }
-      // Field warnings don't block publishing, but the author confirms them first.
-      const fieldWarnings = fieldWarningsOf(this.validationWarnings);
-      if (fieldWarnings.length) {
-        const ok = await LightningConfirm.open({
-          label: "Publish with field warnings?",
-          message: fieldWarningPrompt(fieldWarnings),
-          theme: "warning"
-        });
-        if (!ok) {
-          return;
-        }
+      // Every publish passes through the review (#205); it returns the author's choices.
+      const review = await this.publishReview();
+      const choice = await OdStudioPublish.open({
+        size: "small",
+        label: review.nothingToPublish
+          ? "Nothing to publish"
+          : `Publish version ${review.versionNumber}?`,
+        ...review
+      });
+      if (choice && choice.action === "review") {
+        this.refs.status.openProblems();
+        return;
+      }
+      if (!choice || choice.action !== "publish") {
+        return;
       }
       const number = this.draftVersionNumber;
-      const result = await this._draft.publish();
+      const result = await this._draft.publish({
+        note: choice.note,
+        makeActive: !!choice.makeActive
+      });
       const warnings = normalizeWarnings(result && result.warnings);
       // Publishing changed the version, so take its new stamp.
       await this.reloadDetail(true);
@@ -1137,8 +1139,8 @@ export default class OdTemplateStudio extends NavigationMixin(
         : `${this.template.name} is live.`;
       if (warnings.length) {
         const n = warnings.length;
-        // Toast messages treat braces as placeholders, so the warnings stay in the list
-        // under the editor tabs instead of being quoted here.
+        // Toast messages treat braces as placeholders, so the warnings stay in Problems
+        // instead of being quoted here.
         this.toast(
           "Published with warnings",
           `${live} It has ${n} field warning${n === 1 ? "" : "s"}, listed in Problems.`,
@@ -1154,6 +1156,42 @@ export default class OdTemplateStudio extends NavigationMixin(
     } finally {
       this.publishing = false;
     }
+  }
+
+  /**
+   * What the publish review shows: line counts against the live version, problems, and whether
+   * the draft differs at all. A live version that can't load counts as no changes listed.
+   */
+  async publishReview() {
+    const content = this.content;
+    const liveId = this.activeVersionId;
+    let changes = [];
+    let nothingToPublish = false;
+    if (liveId) {
+      try {
+        const live = await this._draft.loadVersion(liveId);
+        changes = [
+          {
+            label: "HTML",
+            ...summarize(live.bodyHtml || "", content.bodyHtml)
+          },
+          { label: "CSS", ...summarize(live.css || "", content.css) }
+        ];
+        nothingToPublish = changes.every((c) => !c.added && !c.removed);
+      } catch {
+        changes = [];
+      }
+    }
+    return {
+      templateName: this.template.name,
+      versionNumber: this.draftVersionNumber,
+      liveVersionNumber: liveId ? this.liveVersionNumber : null,
+      changes,
+      errors: this.errors.map((e) => warningText({ ...e, source: "html" })),
+      warnings: fieldWarningsOf(this.validationWarnings).map(warningText),
+      showActivate: !this.templateActive,
+      nothingToPublish
+    };
   }
 
   // ---------- thumbnail ----------
@@ -1246,6 +1284,10 @@ export default class OdTemplateStudio extends NavigationMixin(
         return;
       }
       this._draft.forceSave();
+    } else if (event.key === "Enter" && event.shiftKey) {
+      // Ctrl/Cmd+Shift+Enter opens the publish review (#205).
+      event.preventDefault();
+      this.handlePublish();
     } else if (event.key === "Enter") {
       event.preventDefault();
       this.handleRefreshPreview();

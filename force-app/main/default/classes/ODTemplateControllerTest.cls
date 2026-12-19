@@ -2230,4 +2230,113 @@ private class ODTemplateControllerTest {
       'nothing was created'
     );
   }
+  @IsTest
+  static void publishReviewedStoresTheNoteAndActivates() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Reviewed',
+        'Account',
+        null,
+        null
+      );
+      ODTemplateController.saveSettings(
+        tid,
+        new Map<String, Object>{ 'Active__c' => false }
+      );
+      Id v1 = ODTemplateController.saveDraft(tid, '<p>{{Name}}</p>', null);
+      ODTemplateController.PublishResult res = ODTemplateController.publishReviewed(
+        v1,
+        null,
+        '  First release.  ',
+        true
+      );
+      Assert.areEqual(v1, res.versionId);
+      Document_Template_Version__c v = [
+        SELECT Status__c, Publish_Note__c
+        FROM Document_Template_Version__c
+        WHERE Id = :v1
+      ];
+      Assert.areEqual('Published', v.Status__c);
+      Assert.areEqual('First release.', v.Publish_Note__c);
+      Document_Template__c t = [
+        SELECT Active__c, Active_Version__c
+        FROM Document_Template__c
+        WHERE Id = :tid
+      ];
+      Assert.isTrue(t.Active__c, 'activate sets Active__c');
+      Assert.areEqual(v1, t.Active_Version__c);
+
+      // getTemplate lists the note with the version.
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        tid
+      );
+      Assert.areEqual(1, d.versions.size());
+      Assert.areEqual('First release.', d.versions[0].publishNote);
+
+      // A blank note leaves the field empty, and activate false leaves Active__c alone.
+      ODTemplateController.saveSettings(
+        tid,
+        new Map<String, Object>{ 'Active__c' => false }
+      );
+      Id v2 = ODTemplateController.saveDraft(tid, '<p>{{Name}} 2</p>', null);
+      ODTemplateController.publishReviewed(v2, null, '   ', false);
+      Assert.isNull(
+        [
+          SELECT Publish_Note__c
+          FROM Document_Template_Version__c
+          WHERE Id = :v2
+        ]
+        .Publish_Note__c
+      );
+      Assert.isFalse(
+        [SELECT Active__c FROM Document_Template__c WHERE Id = :tid].Active__c
+      );
+    }
+  }
+
+  @IsTest
+  static void publishReviewedRefusesALongNoteAndAStaleStamp() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Long note',
+        'Account',
+        null,
+        null
+      );
+      Id v1 = ODTemplateController.saveDraft(tid, '<p>{{Name}}</p>', null);
+      try {
+        ODTemplateController.publishReviewed(
+          v1,
+          null,
+          'x'.repeat(ODTemplateController.MAX_PUBLISH_NOTE + 1),
+          false
+        );
+        Assert.fail('A note over the limit should be refused.');
+      } catch (AuraHandledException e) {
+        Assert.areEqual(
+          ODTemplateController.PUBLISH_NOTE_TOO_LONG,
+          e.getMessage()
+        );
+      }
+      try {
+        ODTemplateController.publishReviewed(
+          v1,
+          Datetime.newInstance(2000, 1, 1),
+          'Stale',
+          false
+        );
+        Assert.fail('A stale stamp should be refused.');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().startsWith(ODTemplateController.DRAFT_CONFLICT),
+          e.getMessage()
+        );
+      }
+      Assert.areEqual(
+        'Draft',
+        [SELECT Status__c FROM Document_Template_Version__c WHERE Id = :v1]
+        .Status__c
+      );
+    }
+  }
 }

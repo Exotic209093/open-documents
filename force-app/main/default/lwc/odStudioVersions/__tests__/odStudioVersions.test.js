@@ -45,6 +45,19 @@ describe("c-od-studio-versions", () => {
     }
   });
 
+  it("shows a version's publish note under its date", () => {
+    const el = mount({
+      versions: [
+        VERSIONS[0],
+        { ...VERSIONS[1], publishNote: "Added the discount line" }
+      ]
+    });
+    expect(row(el, 1).querySelector(".od-version-note").textContent).toBe(
+      "Added the discount line"
+    );
+    expect(row(el, 0).querySelector(".od-version-note")).toBeNull();
+  });
+
   it("lists the draft with the other versions, newest first", () => {
     const el = mount();
     const rows = [...el.shadowRoot.querySelectorAll(".od-versions li")];
