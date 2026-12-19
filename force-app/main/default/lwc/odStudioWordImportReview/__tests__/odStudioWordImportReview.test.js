@@ -24,21 +24,17 @@ jest.mock("lightning/modal", () => {
     }
   };
 });
-jest.mock(
-  "c/odDocify",
-  () => ({
-    loadEngine: jest.fn(),
-    renderPdf: jest.fn(),
-    renderDocx: jest.fn(),
-    mergePdfs: jest.fn(),
-    importDocx: jest.fn(),
-    renderPngPages: jest.fn(),
-    engineInfo: jest.fn(),
-    uploadPdf: jest.fn(),
-    toBase64: jest.fn()
-  }),
-  { virtual: true }
-);
+jest.mock("c/odDocify", () => ({
+  loadEngine: jest.fn(),
+  renderPdf: jest.fn(),
+  renderDocx: jest.fn(),
+  mergePdfs: jest.fn(),
+  importDocx: jest.fn(),
+  renderPngPages: jest.fn(),
+  engineInfo: jest.fn(),
+  uploadPdf: jest.fn(),
+  toBase64: jest.fn()
+}));
 jest.mock(
   "@salesforce/apex/ODTemplateController.describeFields",
   () => ({ default: jest.fn() }),

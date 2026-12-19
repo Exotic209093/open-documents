@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <FlexiPage xmlns="http://soap.sforce.com/2006/04/metadata">
-    <description
-  >Open Documents home: getting started, health checks and usage.</description>
+    <description>Open Documents home: setup and usage.</description>
     <flexiPageRegions>
         <itemInstances>
             <componentInstance>

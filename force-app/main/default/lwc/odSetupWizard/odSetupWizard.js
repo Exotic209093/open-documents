@@ -1,4 +1,4 @@
-import { LightningElement } from "lwc";
+import { LightningElement, api } from "lwc";
 import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import getStatus from "@salesforce/apex/ODSetupController.getStatus";
 import searchUsers from "@salesforce/apex/ODSetupController.searchUsers";
@@ -85,6 +85,13 @@ const SLDS_DEFAULT_BRAND = "#0176d3";
  * step is done the card shows one line, "Setup complete", with a Review button.
  */
 export default class OdSetupWizard extends LightningElement {
+  /**
+   * Whether the user can generate documents, as the host page found out (odHome: whether
+   * getMetrics succeeded); undefined while unknown. Only changes the text shown when
+   * getStatus fails, so a user with Open Documents User is not told to get it.
+   */
+  @api canGenerate;
+
   brandTag = "{{$Brand.*}}";
   actionObjects = ACTION_OBJECTS.map((o) => ({
     ...o,
@@ -723,6 +730,30 @@ export default class OdSetupWizard extends LightningElement {
   get progressLabel() {
     const n = this.todoCount;
     return n ? `${n} step${n === 1 ? "" : "s"} to do` : "Setup complete";
+  }
+
+  /**
+   * Why the steps are not shown when getStatus fails. A user who can generate but not run
+   * setup (Open Documents User) is told so; the permission set hint is only for users the
+   * host page found cannot generate either.
+   */
+  get setupErrorMessage() {
+    const prefix = "Setup is for Open Documents admins.";
+    if (this.canGenerate === true) {
+      return /ODSetupController/.test(this.statusError || "")
+        ? `${prefix} You can generate documents; ask an admin if a setting needs to change.`
+        : `${prefix} ${this.statusError}`;
+    }
+    const hint =
+      this.canGenerate === false
+        ? " To generate documents, you need the Open Documents User or Open Documents Admin permission set."
+        : "";
+    return `${prefix} ${this.statusError}${hint}`;
+  }
+
+  /** An engine failure outside the steps, for when they are not shown (no setup access, or folded). */
+  get showEngineError() {
+    return this.engineState === "error" && !this.hasStatus;
   }
 
   /** The render engine's one-line status in the header; a failure becomes a step instead. */

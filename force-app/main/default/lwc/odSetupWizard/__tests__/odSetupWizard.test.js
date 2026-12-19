@@ -15,11 +15,10 @@ import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
 import { loadEngine, engineInfo } from "c/odDocify";
 
-jest.mock(
-  "c/odDocify",
-  () => ({ loadEngine: jest.fn(), engineInfo: jest.fn() }),
-  { virtual: true }
-);
+jest.mock("c/odDocify", () => ({
+  loadEngine: jest.fn(),
+  engineInfo: jest.fn()
+}));
 
 jest.mock(
   "@salesforce/apex/ODSetupController.getStatus",
@@ -356,6 +355,52 @@ describe("c-od-setup-wizard", () => {
       "Setup is for Open Documents admins."
     );
     expect($(el, "lightning-vertical-navigation")).toBeNull();
+  });
+
+  it("only tells users who cannot generate to get a permission set", async () => {
+    getStatus.mockRejectedValue({
+      body: {
+        message:
+          "You do not have access to the Apex class named 'ODSetupController'."
+      }
+    });
+    const el = await mount();
+    const text = () => $(el, ".od-setup-error").textContent;
+    expect(text()).not.toContain("permission set");
+
+    el.canGenerate = true;
+    await settle(1);
+    expect(text()).toBe(
+      "Setup is for Open Documents admins. You can generate documents; ask an admin if a setting needs to change."
+    );
+
+    el.canGenerate = false;
+    await settle(1);
+    expect(text()).toContain("'ODSetupController'");
+    expect(text()).toContain(
+      "you need the Open Documents User or Open Documents Admin permission set."
+    );
+  });
+
+  it("keeps other setup errors for users who can generate", async () => {
+    getStatus.mockRejectedValue({ body: { message: "Request timed out." } });
+    const el = createElement("c-od-setup-wizard", { is: OdSetupWizard });
+    el.canGenerate = true;
+    document.body.appendChild(el);
+    await settle();
+    expect($(el, ".od-setup-error").textContent).toBe(
+      "Setup is for Open Documents admins. Request timed out."
+    );
+  });
+
+  it("shows an engine failure when the steps are not shown", async () => {
+    getStatus.mockRejectedValue({
+      body: { message: "You do not have access to ODSetupController." }
+    });
+    loadEngine.mockRejectedValue(new Error("blocked by CSP"));
+    const el = await mount();
+    expect($(el, ".od-engine-status")).toBeNull();
+    expect($(el, ".od-engine-error").textContent).toContain("blocked by CSP");
   });
 
   describe("permissions", () => {
