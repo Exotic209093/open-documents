@@ -995,6 +995,11 @@ export default class OdTemplateStudio extends NavigationMixin(
     return this._draftView.saveError;
   }
 
+  /** When the draft was last saved; the header shows it as a relative time. */
+  get savedAt() {
+    return this._draftView.savedAt;
+  }
+
   get conflict() {
     return this._draftView.conflict;
   }

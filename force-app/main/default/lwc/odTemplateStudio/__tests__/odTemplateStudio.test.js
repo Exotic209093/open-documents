@@ -358,7 +358,9 @@ describe("c-od-template-studio", () => {
       css: "p { margin: 0 }",
       expectedStamp: STAMP
     });
-    expect($(el, ".od-save-state").textContent).toContain("Saved");
+    // the header gets the save time, so it shows when the draft was saved
+    expect($(el, ".od-save-state").textContent).toContain("Saved just now");
+    expect($(el, ".od-save-state").title).toMatch(/^Draft saved \S/);
     // the visual editor sees the code edit
     expect($(el, "c-od-studio-visual-editor").value).toBe("<p>AB</p>");
   });
