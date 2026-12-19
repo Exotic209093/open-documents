@@ -44,6 +44,8 @@ private class ODMaintenanceJobTest {
       );
       Document_Generation__c runningOld = gen('Running', 90, null);
       Document_Generation__c runningFresh = gen('Running', 5, null);
+      Document_Generation__c preparedOld = gen('Prepared', 90, null);
+      Document_Generation__c preparedFresh = gen('Prepared', 5, null);
       Document_Generation__c queuedOrphan = gen('Queued', 90, null);
       Document_Generation__c succeededOld = gen('Succeeded', 90, null);
       // A Queued row whose background job is still pending is left alone.
@@ -78,6 +80,13 @@ private class ODMaintenanceJobTest {
         after.get(runningOld.Id).Error__c
       );
       Assert.areEqual('Running', after.get(runningFresh.Id).Status__c);
+      // A Prepared row (page closed before Generate) is cancelled, not counted as a failure.
+      Assert.areEqual('Cancelled', after.get(preparedOld.Id).Status__c);
+      Assert.areEqual(
+        ODMaintenanceJob.CANCELLED_UNSAVED,
+        after.get(preparedOld.Id).Error__c
+      );
+      Assert.areEqual('Prepared', after.get(preparedFresh.Id).Status__c);
       Assert.areEqual('Failed', after.get(queuedOrphan.Id).Status__c);
       Assert.isTrue(
         after.get(queuedOrphan.Id)

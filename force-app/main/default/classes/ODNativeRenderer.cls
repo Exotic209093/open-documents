@@ -1,10 +1,11 @@
 /**
  * Native renderer: Salesforce's built-in PDF engine through Blob.toPdf (CSS 2.1 only).
  * Before rendering it moves running headers and footers to the top of the body (the engine
- * needs running elements before the content), drops QR codes and barcodes (with a warning) and checks
- * Salesforce Files images. Blob.toPdf loads /sfc/servlet.shepherd URLs itself, as the running user,
- * in synchronous and asynchronous Apex; it ignores data URI images (measured, API 68.0), so Files
- * images are left as URLs.
+ * needs running elements before the content), drops QR codes and barcodes and shows charts as
+ * tables (with a warning), and checks Salesforce Files images. Blob.toPdf loads
+ * /sfc/servlet.shepherd URLs itself, as the running user, in synchronous and asynchronous Apex;
+ * it ignores data URI images (measured, API 68.0), so Files images are left as URLs. A watermark
+ * (MergeResult.watermark) is a fixed element after <body>, which Blob.toPdf repeats on every page.
  */
 public with sharing class ODNativeRenderer implements ODRenderer {
   private static final Pattern QR_IMG = Pattern.compile(
@@ -29,12 +30,33 @@ public with sharing class ODNativeRenderer implements ODRenderer {
     'gif' => 'image/gif',
     'bmp' => 'image/bmp'
   };
+  /** Page width and height in mm, portrait. Unknown sizes use A4. */
+  private static final Map<String, List<Decimal>> PAGE_MM = new Map<String, List<Decimal>>{
+    'a4' => new List<Decimal>{ 210, 297 },
+    'a3' => new List<Decimal>{ 297, 420 },
+    'letter' => new List<Decimal>{ 215.9, 279.4 },
+    'legal' => new List<Decimal>{ 215.9, 355.6 }
+  };
+  private static final Pattern BODY_OPEN = Pattern.compile(
+    '(?i)<body\\b[^>]*>'
+  );
 
   public Blob render(ODMergeService.MergeResult merged) {
     if (merged.warnings == null) {
       merged.warnings = new List<String>();
     }
     String html = prepareHtml(merged.html, merged.warnings);
+    if (String.isNotBlank(merged.watermark)) {
+      html = addAfterBody(
+        html,
+        watermarkHtml(
+          merged.watermark,
+          merged.pageSize,
+          merged.orientation,
+          merged.marginMm
+        )
+      );
+    }
     try {
       return Blob.toPdf(html);
     } catch (Exception e) {
@@ -81,6 +103,12 @@ public with sharing class ODNativeRenderer implements ODRenderer {
         );
       }
     }
+    if (ODChart.hasCharts(out)) {
+      out = ODChart.asTables(out);
+      warnings.add(
+        'Charts are drawn by the in-browser renderer only, so this PDF shows them as tables.'
+      );
+    }
     Document_Settings__mdt s = ODSettings.get();
     if (
       s.Warn_On_Native_Fallback__c != false && MODERN_CSS.matcher(out).find()
@@ -95,6 +123,76 @@ public with sharing class ODNativeRenderer implements ODRenderer {
       checkFileImages(out, warnings);
     }
     return out;
+  }
+
+  /**
+   * A watermark for Blob.toPdf: a fixed element the size of the page area (repeated on every page,
+   * behind the content) holding the letters of `text`, upright, stepped along a 45 degree diagonal
+   * through its centre. The native engine can't rotate text. Empty for blank text.
+   */
+  public static String watermarkHtml(
+    String text,
+    String pageSize,
+    String orientation,
+    Decimal marginMm
+  ) {
+    if (String.isBlank(text)) {
+      return '';
+    }
+    String word = text.trim();
+    List<Decimal> size = PAGE_MM.get(
+      pageSize == null ? '' : pageSize.toLowerCase()
+    );
+    if (size == null) {
+      size = PAGE_MM.get('a4');
+    }
+    Boolean landscape = 'Landscape'.equalsIgnoreCase(orientation);
+    Decimal margin = marginMm == null ? 20 : Math.max(0, marginMm);
+    Decimal width = Math.max(20, (landscape ? size[1] : size[0]) - 2 * margin);
+    Decimal height = Math.max(20, (landscape ? size[0] : size[1]) - 2 * margin);
+    Integer n = word.length();
+    Decimal span = Math.min(width, height) * 0.8;
+    Decimal font = Math.min(40, span / n * 1.3);
+    List<String> letters = new List<String>();
+    for (Integer i = 0; i < n; i++) {
+      String ch = word.substring(i, i + 1);
+      if (String.isBlank(ch)) {
+        continue;
+      }
+      // Centre of letter i along the diagonal, from bottom left to top right.
+      Decimal offset = span * ((i + 0.5) / n - 0.5);
+      letters.add(
+        '<div style="position: absolute; left: ' +
+          mm(width / 2 + offset - font * 0.35) +
+          '; top: ' +
+          mm(height / 2 - offset - font * 0.5) +
+          ';">' +
+          ch.escapeHtml4() +
+          '</div>'
+      );
+    }
+    return '<div class="od-watermark" style="position: fixed; left: 0; top: 0; width: ' +
+      mm(width) +
+      '; height: ' +
+      mm(height) +
+      '; z-index: -1; color: #d9d9d9; font-family: Helvetica, Arial, sans-serif; font-weight: bold; font-size: ' +
+      mm(font) +
+      '; line-height: 1;">' +
+      String.join(letters, '') +
+      '</div>';
+  }
+
+  private static String mm(Decimal value) {
+    return value.setScale(1).stripTrailingZeros().toPlainString() + 'mm';
+  }
+
+  /** Inserts `element` just after the opening <body> tag, or at the start when there is none. */
+  private static String addAfterBody(String html, String element) {
+    Matcher m = BODY_OPEN.matcher(html);
+    if (!m.find()) {
+      return element + html;
+    }
+    return html.substring(0, m.end()) + element + html.substring(m.end());
   }
 
   /** The Salesforce Files image links in `html` (…/version/download/068… or …/document/download/069…), in order. */

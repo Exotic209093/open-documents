@@ -104,6 +104,7 @@ jest.mock(
 
 import {
   chromeBox,
+  drawCharts,
   extractChrome,
   loadEngine,
   engineInfo,
@@ -335,6 +336,18 @@ describe("c-od-docify", () => {
     expect(__mocks.options.setDpi).toHaveBeenCalledWith(192);
   });
 
+  it("draws PNG pages from startPage, still counting maxPages from the first page", async () => {
+    __mocks.laid.toPngPage.mockClear();
+    const result = await renderPngPages(
+      MERGED,
+      {},
+      { maxPages: 30, startPage: 1 }
+    );
+    expect(result.pageCount).toBe(3);
+    expect(result.pages).toHaveLength(2);
+    expect(__mocks.laid.toPngPage.mock.calls).toEqual([[1], [2]]);
+  });
+
   it("renders SVG pages", async () => {
     const result = await renderSvgPages(MERGED, {}, {});
     expect(result.pages).toHaveLength(3);
@@ -377,6 +390,109 @@ describe("c-od-docify", () => {
       2,
       60
     );
+  });
+
+  describe("charts", () => {
+    const chart = (mark = "") =>
+      `<div class="od-chart od-chart-bar"><svg class="od-chart-svg" xmlns="http://www.w3.org/2000/svg" width="480" height="240" viewBox="0 0 480 240"><rect x="1" y="1" width="10" height="10" fill="#0176d3"/>${mark}</svg><table class="od-chart-table" style="display:none"><tr><td>A</td><td>1</td></tr></table></div>`;
+    const page = (body) =>
+      `<!DOCTYPE html><html><head></head><body>${body}</body></html>`;
+    let RealImage;
+    let canvasSizes;
+
+    beforeEach(() => {
+      RealImage = global.Image;
+      // An image that loads unless its SVG holds "broken".
+      global.Image = class {
+        set src(value) {
+          this.value = value;
+          Promise.resolve().then(() => {
+            if (value.includes("broken")) {
+              this.onerror();
+            } else {
+              this.onload();
+            }
+          });
+        }
+        get src() {
+          return this.value;
+        }
+      };
+      canvasSizes = [];
+      jest
+        .spyOn(HTMLCanvasElement.prototype, "getContext")
+        .mockImplementation(function () {
+          canvasSizes.push([this.width, this.height]);
+          return { drawImage: jest.fn() };
+        });
+      jest
+        .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+        .mockImplementation(() => "data:image/png;base64,AAAA");
+    });
+
+    afterEach(() => {
+      global.Image = RealImage;
+      jest.restoreAllMocks();
+    });
+
+    it("draws each chart's SVG to a PNG image at twice its size", async () => {
+      const warnings = [];
+      const html = await drawCharts(page(chart() + chart()), warnings);
+      expect(html).not.toContain("<svg");
+      expect(
+        html.match(
+          /<img class="od-chart-img" src="data:image\/png;base64,AAAA" alt="Chart" style="width:480px;height:240px">/g
+        )
+      ).toHaveLength(2);
+      expect(canvasSizes).toEqual([
+        [960, 480],
+        [960, 480]
+      ]);
+      // The fallback table stays hidden.
+      expect(html).toContain(
+        '<table class="od-chart-table" style="display:none">'
+      );
+      expect(warnings).toEqual([]);
+    });
+
+    it("uses the chart's aria-label as the image's alt text", async () => {
+      const html = await drawCharts(
+        page(
+          chart().replace(
+            'viewBox="0 0 480 240"',
+            'viewBox="0 0 480 240" role="img" aria-label="Bar chart: A &amp; B 1; C 2"'
+          )
+        ),
+        []
+      );
+      expect(html).toContain('alt="Bar chart: A &amp; B 1; C 2"');
+    });
+
+    it("shows the table when a chart can't be drawn", async () => {
+      const warnings = [];
+      const html = await drawCharts(
+        page(chart("<desc>broken</desc>")),
+        warnings
+      );
+      expect(html).not.toContain("<svg");
+      expect(html).not.toContain("od-chart-img");
+      expect(html).toContain('<table class="od-chart-table"><tbody>');
+      expect(warnings).toEqual([
+        "A chart could not be drawn, so it is shown as a table."
+      ]);
+    });
+
+    it("leaves documents without charts as they are", async () => {
+      const html = page("<p>No charts</p>");
+      expect(await drawCharts(html, [])).toBe(html);
+    });
+
+    it("lays out the drawn image, not the SVG", async () => {
+      await renderPdf(page(chart()), {});
+      const laidOut = WasmDocument.mock.calls[0][0];
+      expect(laidOut).toContain("od-chart-img");
+      expect(laidOut).not.toContain("<svg");
+    });
   });
 
   it("renders Word output with the same layout", async () => {

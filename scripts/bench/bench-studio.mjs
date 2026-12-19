@@ -32,13 +32,17 @@
 //                                    "rendering" (engine drawing the pages) | "ready" | "error"
 //   .od-timings [data-timing]        "query" | "merge" | "render" | "roundtrip"; the shown time is
 //                                    the <strong> text ("85 ms" or "1.2 s")
+//   .od-preview-panel[data-pages-drawn]  pages shown; at "ready" the first 2, the rest follow when idle
 //   .od-pages img.od-page            one per page drawn
 //   .od-studio[data-save-state]      "idle" | "dirty" | "saving" | "saved" | "error" | "conflict"
 // Measured per keystroke, in the page with performance.now():
 //   keystrokeToReadyMs   key typed to data-status "ready"
-//   waitBeforeCallMs     key typed to "merging" (the Studio's debounce)
-//   serverRoundTripMs    "merging" to "rendering" (the Apex round trip)
-//   drawMs               "rendering" to "ready" (engine load if needed, layout and PNG pages)
+//   waitBeforeCallMs     key typed to "merging" (the Studio's debounce); to "rendering" when the
+//                        preview is redrawn from the last merge without Apex (CSS edits)
+//   serverRoundTripMs    "merging" to "rendering" (the Apex round trip); 0 without Apex
+//   drawMs               "rendering" to "ready" (engine load if needed, layout and the first PNG pages)
+//   pagesAtReady         data-pages-drawn at "ready"; pagesDrawn is the count once the timings are read
+//   apexCalled           whether the keystroke called previewDraft ("merging" was shown)
 
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
@@ -217,25 +221,31 @@ async function oneKeystroke(page, area) {
         merging: null,
         rendering: null,
         ready: null,
-        error: null
+        error: null,
+        pagesAtReady: null
       };
       window.__odStudioBench = marks;
       const observer = new MutationObserver(() => {
         const s = el.dataset.status;
         const t = performance.now();
         if (s === "merging" && marks.merging === null) marks.merging = t;
+        // A CSS edit redraws from the last merge: "rendering" with no "merging" before it.
         if (
           s === "rendering" &&
-          marks.merging !== null &&
+          marks.t0 !== null &&
           marks.rendering === null
         ) {
           marks.rendering = t;
         }
         if (s === "ready" && marks.rendering !== null && marks.ready === null) {
           marks.ready = t;
+          marks.pagesAtReady = Number(el.dataset.pagesDrawn) || null;
           observer.disconnect();
         }
-        if (s === "error" && marks.merging !== null) {
+        if (
+          s === "error" &&
+          (marks.merging !== null || marks.rendering !== null)
+        ) {
           marks.error = t;
           observer.disconnect();
         }
@@ -276,6 +286,7 @@ async function oneKeystroke(page, area) {
   }
   return {
     ...sampleFromMarks(marks),
+    pagesAtReady: marks.pagesAtReady,
     pagesDrawn: await page.locator(SELECTORS.pages).count(),
     shown
   };
@@ -354,7 +365,7 @@ try {
       result = { error: scrub(error.message).split("\n")[0] };
     }
     process.stderr.write(
-      `${isWarmup ? "warmup" : "run"} ${isWarmup ? i + 1 : i - warmup + 1}/${isWarmup ? warmup : runs}: ${result.error ?? `${result.keystrokeToReadyMs} ms (wait ${result.waitBeforeCallMs}, Apex ${result.serverRoundTripMs}, draw ${result.drawMs}, ${result.pagesDrawn} pages)`}\n`
+      `${isWarmup ? "warmup" : "run"} ${isWarmup ? i + 1 : i - warmup + 1}/${isWarmup ? warmup : runs}: ${result.error ?? `${result.keystrokeToReadyMs} ms (wait ${result.waitBeforeCallMs}, Apex ${result.serverRoundTripMs}, draw ${result.drawMs}, ${result.pagesAtReady} then ${result.pagesDrawn} pages)`}\n`
     );
     if (!isWarmup) measured.push(result);
     await waitForSaved(page);
@@ -374,6 +385,7 @@ try {
     warmupRuns: warmup,
     runs: measured.length,
     succeeded: ok.length,
+    pagesAtReady: [...new Set(col((r) => r.pagesAtReady))],
     pagesDrawn: [...new Set(col((r) => r.pagesDrawn))],
     pageSummary:
       (
@@ -385,6 +397,7 @@ try {
       waitBeforeCallMs: summarise(col((r) => r.waitBeforeCallMs)),
       serverRoundTripMs: summarise(col((r) => r.serverRoundTripMs)),
       drawMs: summarise(col((r) => r.drawMs)),
+      apexCalls: ok.filter((r) => r.apexCalled).length,
       shown: Object.fromEntries(
         ["queryMs", "mergeMs", "renderMs", "roundTripMs"].map((k) => [
           k,

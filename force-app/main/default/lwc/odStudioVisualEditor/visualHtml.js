@@ -2,6 +2,7 @@
  * Converts template HTML to and from the visual editor's DOM.
  *
  * - Merge tags in text become non-editable chips: <span class="od-tag" data-od-tag="{{Name}}">.
+ *   A chip shows the field's label where it can (decorateChips); data-od-tag keeps the tag.
  * - Merge tags that sit directly inside table structure (for example {{#each}} between <tbody>
  *   and <tr>) would be moved out of the table by the HTML parser. They are kept as comments
  *   (<!--od:{{#each Lines}}-->) while in the visual editor and restored on the way out.
@@ -56,18 +57,190 @@ export function restoreTableTags(html) {
   );
 }
 
+// A merge path: Name, Account.Name, $Org.Name, @index, ../Name.
+const PATH_SRC = "(?:\\.\\.\\/)*[A-Za-z_$@][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*";
+const LITERAL_SRC = "\"[^\"{}]*\"|'[^'{}]*'|-?\\d+(?:\\.\\d+)?";
+// {{Path}}, and {{helper Path literal…}} for the formatting helpers that take one field.
+const VALUE_TAG_RE = new RegExp(
+  `^\\{\\{\\s*(?:(currency|date|percent|number)\\s+)?(${PATH_SRC})((?:\\s+(?:${LITERAL_SRC}))*)\\s*\\}\\}$`
+);
+const RAW_VALUE_TAG_RE = new RegExp(
+  `^\\{\\{\\{\\s*(${PATH_SRC})\\s*\\}\\}\\}$`
+);
+const BLOCK_RE = /^\{\{\s*([#/])\s*([\w-]+)\s*([\s\S]*?)\s*\}\}$/;
+const LOOP_LIST_RE = /^[A-Za-z_][\w]*$/;
+const KEYWORDS = new Set(["else", "this"]);
+
 /**
- * Builds a chip element for one merge tag.
+ * What a chip shows for a merge tag. A simple value tag ({{Path}}, {{{Path}}}, or currency,
+ * date, percent or number of one path) shows the field's label, or its path when the label
+ * is not known, with the helper in words: "Close Date (date)". A comment tag shows a note
+ * marker. Any other tag shows its text.
+ * @param {string} tag the raw tag, e.g. {{date CloseDate "d MMMM yyyy"}}
+ * @param {function(string): (string|null|undefined)} [labelFor] field label by merge path
+ * @returns {{kind: "field"|"note"|"tag", text: string, path?: string}}
+ */
+export function describeTag(tag, labelFor) {
+  const raw = String(tag || "");
+  if (/^\{\{!/.test(raw)) {
+    return { kind: "note", text: "Note" };
+  }
+  const value = VALUE_TAG_RE.exec(raw);
+  const rawValue = value ? null : RAW_VALUE_TAG_RE.exec(raw);
+  const helper = value ? value[1] : null;
+  const path = value ? value[2] : rawValue && rawValue[1];
+  const hasArgs = !!(value && value[3]);
+  if (!path || KEYWORDS.has(path) || (hasArgs && !helper)) {
+    return { kind: "tag", text: raw };
+  }
+  const label = (labelFor && labelFor(path)) || path;
+  return {
+    kind: "field",
+    text: helper ? `${label} (${helper})` : label,
+    path
+  };
+}
+
+/**
+ * The loop context a block tag opens: the child relationship path of {{#each Rel}} inside
+ * the current context, the same context for other blocks ({{#if}}, {{#unless}}), or null
+ * (unknown) for a loop over anything but a relationship name.
+ * @param {string|null} context "" at the root, "Rel" or "Rel.Child" in loops, null unknown
+ * @param {string} name block helper name
+ * @param {string} args the rest of the tag
+ */
+function innerContext(context, name, args) {
+  if (name !== "each") {
+    return context;
+  }
+  if (context === null || !LOOP_LIST_RE.test(args)) {
+    return null;
+  }
+  return context ? `${context}.${args}` : args;
+}
+
+function setIfChanged(el, name, value) {
+  if (el.getAttribute(name) !== value) {
+    el.setAttribute(name, value);
+  }
+}
+
+/**
+ * Sets a chip's text, tooltip and classes from its tag. The stored tag (data-od-tag) is
+ * what fromVisual writes back, so the shown text never reaches the template HTML.
+ * @param {HTMLElement} chip
+ * @param {function(string): (string|null|undefined)} [labelFor] field label by merge path
+ * @param {string} [warning] field warning text for this tag
+ */
+export function decorateChip(chip, labelFor, warning) {
+  const tag = chip.getAttribute("data-od-tag") || "";
+  const shown = describeTag(tag, labelFor);
+  if (chip.textContent !== shown.text) {
+    chip.textContent = shown.text;
+  }
+  setIfChanged(chip, "title", warning ? `${warning}\n${tag}` : tag);
+  setIfChanged(
+    chip,
+    "class",
+    `od-tag od-tag_${shown.kind}${warning ? " od-tag_warning" : ""}`
+  );
+}
+
+/**
+ * Decorates every chip under root in document order, following the {{#each}} blocks (chips
+ * and the comments protectTableTags leaves) so a path inside a loop is read on the child
+ * relationship. Run it after the chips change place and when labels or warnings change.
+ * @param {Element} root the visual editor surface
+ * @param {{labelFor?: function(string, string): (string|null|undefined),
+ *   warnings?: Map<string, string>}} [options] labelFor(path, context) gives a field label
+ *   (context "" at the root, "OpportunityLineItems" in that loop); warnings by raw tag
+ */
+export function decorateChips(root, options) {
+  if (!root) {
+    return;
+  }
+  const opts = options || {};
+  const doc = root.ownerDocument || root;
+  const walker = doc.createTreeWalker(
+    root,
+    1 | 128 /* NodeFilter.SHOW_ELEMENT | SHOW_COMMENT */
+  );
+  const stack = [];
+  let context = "";
+  const labelFor = (path) => {
+    return opts.labelFor && context !== null
+      ? opts.labelFor(path, context)
+      : null;
+  };
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    let tag = null;
+    if (node.nodeType === 8) {
+      const m = /^od:([\s\S]*)$/.exec(node.nodeValue);
+      tag = m ? m[1].replace(/\\-\\-/g, "--") : null;
+    } else if (node.hasAttribute("data-od-tag")) {
+      tag = node.getAttribute("data-od-tag");
+      decorateChip(node, labelFor, opts.warnings && opts.warnings.get(tag));
+    }
+    const block = tag && BLOCK_RE.exec(tag);
+    if (block && block[1] === "#") {
+      stack.push(context);
+      context = innerContext(context, block[2], block[3]);
+    } else if (block && stack.length) {
+      context = stack.pop();
+    }
+  }
+}
+
+/**
+ * Maps located field warnings to the raw text of the merge tag each one points into.
+ * @param {string} html the template HTML the warnings were found in
+ * @param {{message: string, line?: number, column?: number}[]} warnings
+ * @returns {Map<string, string>} warning text by raw tag (several joined by new lines)
+ */
+export function tagWarnings(html, warnings) {
+  const result = new Map();
+  const source = String(html || "");
+  const located = (warnings || []).filter((w) => w && w.line > 0);
+  if (!located.length) {
+    return result;
+  }
+  const lineStarts = [0];
+  for (let i = source.indexOf("\n"); i >= 0; i = source.indexOf("\n", i + 1)) {
+    lineStarts.push(i + 1);
+  }
+  const spans = [];
+  source.replace(TAG_RE, (tag, offset) => {
+    spans.push({ tag, start: offset, end: offset + tag.length });
+    return tag;
+  });
+  located.forEach((w) => {
+    if (w.line > lineStarts.length) {
+      return;
+    }
+    const offset = lineStarts[w.line - 1] + Math.max(1, w.column || 1) - 1;
+    const span = spans.find((s) => offset >= s.start && offset < s.end);
+    if (span && w.message) {
+      const before = result.get(span.tag);
+      if (!before || !before.split("\n").includes(w.message)) {
+        result.set(span.tag, before ? `${before}\n${w.message}` : w.message);
+      }
+    }
+  });
+  return result;
+}
+
+/**
+ * Builds a chip element for one merge tag. It shows the field path until decorateChips
+ * gives it a label.
  * @param {Document} doc
  * @param {string} tag
  * @returns {HTMLElement}
  */
 export function createChip(doc, tag) {
   const chip = doc.createElement("span");
-  chip.className = "od-tag";
   chip.setAttribute("contenteditable", "false");
   chip.setAttribute("data-od-tag", tag);
-  chip.textContent = tag;
+  decorateChip(chip);
   return chip;
 }
 
@@ -482,3 +655,325 @@ export function tableHtml(rows, cols) {
 
 export const PAGE_BREAK_HTML =
   '<div style="page-break-after: always"></div><p><br></p>';
+
+// Elements that start their own line: the visual editor puts the ones it adds on a new line.
+const BLOCK_ELEMENTS = new Set([
+  "address",
+  "article",
+  "aside",
+  "blockquote",
+  "caption",
+  "dd",
+  "div",
+  "dl",
+  "dt",
+  "figcaption",
+  "figure",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "hr",
+  "li",
+  "main",
+  "nav",
+  "ol",
+  "p",
+  "pre",
+  "section",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "tr",
+  "ul"
+]);
+const SPACE_ONLY = /^[ \t\n\r\f]*$/;
+
+/** True for an element that starts its own line (p, div, table, li...). */
+export function isBlockElement(node) {
+  return (
+    !!node &&
+    node.nodeType === 1 &&
+    BLOCK_ELEMENTS.has(node.localName.toLowerCase())
+  );
+}
+
+/** A block element, or a merge tag kept as a comment in table structure ({{#each}} rows). */
+function isLineNode(node) {
+  return (
+    isBlockElement(node) ||
+    (!!node && node.nodeType === 8 && node.nodeValue.startsWith(COMMENT_PREFIX))
+  );
+}
+
+function keepsWhitespace(el) {
+  const name = el.localName ? el.localName.toLowerCase() : "";
+  return (
+    name === "pre" ||
+    name === "textarea" ||
+    (!!el.style && /^pre/.test(el.style.whiteSpace || ""))
+  );
+}
+
+function lineBreak(doc, depth) {
+  return doc.createTextNode(`\n${"  ".repeat(Math.max(depth, 0))}`);
+}
+
+/** Whitespace between nodes that already holds a line break, such as the template's own indent. */
+function isLineSpace(node) {
+  return (
+    !!node &&
+    node.nodeType === 3 &&
+    SPACE_ONLY.test(node.nodeValue) &&
+    node.nodeValue.includes("\n")
+  );
+}
+
+/** Starts a new line before `el` unless one already does; existing line breaks are kept as they are. */
+function breakBefore(root, el, depth) {
+  const prev = el.previousSibling;
+  if (!prev && el.parentNode === root) {
+    return; // the start of the document
+  }
+  if (
+    isLineSpace(prev) ||
+    (prev && prev.nodeType === 3 && /\n[ \t]*$/.test(prev.nodeValue))
+  ) {
+    return;
+  }
+  const text = lineBreak(el.ownerDocument, depth);
+  if (prev && prev.nodeType === 3 && SPACE_ONLY.test(prev.nodeValue)) {
+    prev.nodeValue = text.nodeValue;
+  } else {
+    el.parentNode.insertBefore(text, el);
+  }
+}
+
+/**
+ * Puts a block element the visual editor added, and the blocks and table loop tags inside it,
+ * on their own lines, indented two spaces per level below `root`, so the Code tab stays readable after a Visual
+ * edit. Only line breaks that are missing are added; whitespace between blocks does not change
+ * how the document looks. Content of pre and white-space: pre elements is left as it is.
+ * @param {Element} root the editor surface
+ * @param {Node} node a node inside root
+ */
+export function breakBlockLines(root, node) {
+  if (!isLineNode(node)) {
+    return;
+  }
+  for (let n = node.parentNode; n && n !== root; n = n.parentNode) {
+    if (keepsWhitespace(n)) {
+      return;
+    }
+  }
+  let depth = 0;
+  for (let n = node.parentNode; n && n !== root; n = n.parentNode) {
+    depth++;
+  }
+  breakBefore(root, node, depth);
+  if (node.nodeType === 1 && !keepsWhitespace(node)) {
+    Array.from(node.childNodes).forEach((child) =>
+      breakBlockLines(root, child)
+    );
+  }
+  const parent = node.parentNode;
+  if (isLineNode(node.nextSibling)) {
+    breakBefore(root, node.nextSibling, depth);
+  } else if (!node.nextSibling && parent !== root && isBlockElement(parent)) {
+    parent.appendChild(lineBreak(node.ownerDocument, depth - 1));
+  }
+}
+
+function hasVisibleContent(frag) {
+  return (
+    !SPACE_ONLY.test(frag.textContent || "") ||
+    !!frag.querySelector("img, hr, table, [data-od-tag], .od-page, .od-pages")
+  );
+}
+
+function isStyledDiv(el) {
+  return (
+    el.localName.toLowerCase() === "div" &&
+    Array.from(el.attributes).some((attr) => !attr.name.startsWith("lwc-"))
+  );
+}
+
+/** A div with a class or style that wraps other blocks or sits at the top of the document. */
+function isStyledWrapper(root, el) {
+  return (
+    isStyledDiv(el) &&
+    (el.parentNode === root ||
+      Array.from(el.childNodes).some((child) => isBlockElement(child)))
+  );
+}
+
+/** Removes the whitespace at the end of a run of moved content and returns it. */
+function takeTrailingSpace(frag) {
+  let space = "";
+  let last = frag.lastChild;
+  while (last && last.nodeType === 3) {
+    const value = last.nodeValue;
+    const trimmed = value.replace(/[ \t\n\r\f]+$/, "");
+    space = value.slice(trimmed.length) + space;
+    if (trimmed) {
+      last.nodeValue = trimmed;
+      break;
+    }
+    const prev = last.previousSibling;
+    last.remove();
+    last = prev;
+  }
+  return space;
+}
+
+function isLineBreakOrSpace(node) {
+  return (
+    (node.nodeType === 3 && SPACE_ONLY.test(node.nodeValue)) ||
+    (node.nodeType === 1 && node.localName.toLowerCase() === "br")
+  );
+}
+
+function caretAt(doc, node) {
+  const caret = doc.createRange();
+  caret.setStart(node, 0);
+  caret.collapse(true);
+  return caret;
+}
+
+/**
+ * Enter at the end of a single-line styled div inside a wrapper (such as
+ * <div class="note muted">) adds a paragraph after it rather than a copy of the div.
+ */
+function paragraphAfterLine(root, block, range) {
+  const parent = block.parentNode;
+  if (
+    !isStyledDiv(block) ||
+    !parent ||
+    parent === root ||
+    !isStyledWrapper(root, parent) ||
+    Array.from(block.childNodes).some((child) => isBlockElement(child))
+  ) {
+    return null;
+  }
+  const doc = block.ownerDocument;
+  const rest = doc.createRange();
+  rest.setStart(range.startContainer, range.startOffset);
+  rest.setEnd(block, block.childNodes.length);
+  if (hasVisibleContent(rest.cloneContents())) {
+    return null;
+  }
+  const para = doc.createElement("p");
+  para.appendChild(doc.createElement("br"));
+  parent.insertBefore(para, block.nextSibling);
+  breakBlockLines(root, para);
+  return caretAt(doc, para);
+}
+
+/**
+ * Handles Enter when the caret is in text directly inside a styled wrapper div (such as
+ * <div class="doc" style="...">). Browsers split the div there, which copies the wrapper and its
+ * styles; instead, the text after the caret moves into a new paragraph inside the same div.
+ * Enter at the end of a single-line styled div inside a wrapper adds a paragraph after that div.
+ * @param {Element} root the editor surface
+ * @param {Range} range the caret
+ * @returns {Range|null} the new caret, or null to let the browser handle Enter
+ */
+export function paragraphInWrapper(root, range) {
+  if (!root || !range || !range.collapsed) {
+    return null;
+  }
+  // Walk up by parentNode: synthetic shadow's contains() misses nodes the browser made.
+  let block = null;
+  let n = range.startContainer;
+  while (n && n !== root) {
+    if (!block && isBlockElement(n)) {
+      block = n;
+    }
+    n = n.parentNode;
+  }
+  if (!n || !block) {
+    return null;
+  }
+  if (!isStyledWrapper(root, block)) {
+    return paragraphAfterLine(root, block, range);
+  }
+  // The run of inline content around the caret, between the block children of the div.
+  let before;
+  let after;
+  if (range.startContainer === block) {
+    before = block.childNodes[range.startOffset - 1] || null;
+    after = block.childNodes[range.startOffset] || null;
+  } else {
+    let child = range.startContainer;
+    while (child.parentNode !== block) {
+      child = child.parentNode;
+    }
+    before = child.previousSibling;
+    after = child.nextSibling;
+  }
+  while (before && !isBlockElement(before)) {
+    before = before.previousSibling;
+  }
+  while (after && !isBlockElement(after)) {
+    after = after.nextSibling;
+  }
+  const doc = block.ownerDocument;
+  const lead = doc.createRange();
+  if (before) {
+    lead.setStartAfter(before);
+  } else {
+    lead.setStart(block, 0);
+  }
+  lead.setEnd(range.startContainer, range.startOffset);
+  const leadHasContent = hasVisibleContent(lead.cloneContents());
+
+  const tail = doc.createRange();
+  tail.setStart(range.startContainer, range.startOffset);
+  if (after) {
+    tail.setEndBefore(after);
+  } else {
+    tail.setEnd(block, block.childNodes.length);
+  }
+  const moved = tail.extractContents();
+  const tailHasContent = hasVisibleContent(moved);
+  // The template's line break after the run stays where it is, after the new paragraph.
+  const trailing = takeTrailingSpace(moved);
+  if (!tailHasContent) {
+    // Nothing visible moves: drop spaces and line breaks, keep comments and empty placeholders.
+    Array.from(moved.childNodes)
+      .filter(isLineBreakOrSpace)
+      .forEach((child) => child.remove());
+  }
+
+  const para = doc.createElement("p");
+  para.appendChild(moved);
+  if (!tailHasContent) {
+    para.appendChild(doc.createElement("br"));
+  }
+  let ref = after;
+  if (trailing.includes("\n")) {
+    ref = block.insertBefore(doc.createTextNode(trailing), after);
+  } else {
+    const prev = after ? after.previousSibling : block.lastChild;
+    if (isLineSpace(prev)) {
+      ref = prev; // the closing tag's indent stays after the new paragraph
+    }
+  }
+  block.insertBefore(para, ref);
+  if (!leadHasContent && tailHasContent) {
+    // Enter at the start of the line leaves an empty paragraph above it.
+    const empty = doc.createElement("p");
+    empty.appendChild(doc.createElement("br"));
+    block.insertBefore(empty, para);
+    breakBlockLines(root, empty);
+  }
+  breakBlockLines(root, para);
+  return caretAt(doc, para);
+}
