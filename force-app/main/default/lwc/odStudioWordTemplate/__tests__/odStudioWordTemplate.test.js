@@ -282,4 +282,16 @@ describe("c-od-studio-word-template", () => {
     );
     expect(checklist({ hasFile: false })).toEqual([]);
   });
+
+  it("offers the fields to copy, with the picker in copy mode", async () => {
+    checkWord.mockResolvedValue(OK);
+    const el = mount({ rootObject: "Account" });
+    await flush();
+    const picker = $(el, "c-od-studio-field-picker");
+    expect(picker.mode).toBe("copy");
+    expect(picker.rootObject).toBe("Account");
+    expect($(el, "#od-word-fields-title, .od-word-fields h3").textContent).toBe(
+      "Copy tags"
+    );
+  });
 });

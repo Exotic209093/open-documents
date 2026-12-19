@@ -9,6 +9,21 @@
       onchange={handleSearch}
     ></lightning-input>
 
+    <template lwc:if={isCopyMode}>
+      <p class="od-copy-help slds-text-body_small slds-text-color_weak">
+        Copy a tag, then paste it in Word where the value goes.
+      </p>
+      <p class="od-copy-status slds-text-body_small" role="status">
+        {copyStatus}
+      </p>
+      <textarea
+        lwc:ref="buffer"
+        class="od-copy-buffer"
+        tabindex="-1"
+        aria-hidden="true"
+      ></textarea>
+    </template>
+
     <template lwc:if={showPickObject}>
       <p class="slds-text-color_weak slds-p-vertical_small">
         Choose a template to see its fields.
@@ -35,42 +50,75 @@
       <ul aria-label="Fields">
         <template for:each={rows} for:item="row">
           <li key={row.key} class="od-field-row" data-path={row.path}>
-            <button
-              class="slds-button od-field slds-grid slds-grid_vertical-align-center"
-              style={row.indentStyle}
-              data-key={row.key}
-              title={row.title}
-              aria-expanded={row.ariaExpanded}
-              onclick={handleRowClick}
-            >
-              <template lwc:if={row.isReference}>
-                <lightning-icon
-                  class="slds-m-right_xx-small"
-                  icon-name={row.toggleIcon}
-                  size="xx-small"
-                  alternative-text=""
-                ></lightning-icon>
-              </template>
-              <template lwc:elseif={row.isChild}>
-                <lightning-icon
-                  class="slds-m-right_xx-small"
-                  icon-name="utility:table"
-                  size="xx-small"
-                  alternative-text=""
-                ></lightning-icon>
-              </template>
-              <span class="slds-col slds-truncate od-field-text">
-                <span class="od-field-label">{row.label}</span>
-                <span
-                  class="od-field-hint slds-text-body_small slds-text-color_weak slds-truncate"
-                >
-                  {row.hint}</span
-                >
-              </span>
-              <span class="slds-badge slds-badge_lightest od-type"
-                >{row.typeLabel}</span
+            <div class="od-field-line">
+              <button
+                class="slds-button od-field slds-grid slds-grid_vertical-align-center"
+                style={row.indentStyle}
+                data-key={row.key}
+                title={row.title}
+                aria-expanded={row.ariaExpanded}
+                onclick={handleRowClick}
               >
-            </button>
+                <template lwc:if={row.isReference}>
+                  <lightning-icon
+                    class="slds-m-right_xx-small"
+                    icon-name={row.toggleIcon}
+                    size="xx-small"
+                    alternative-text=""
+                  ></lightning-icon>
+                </template>
+                <template lwc:elseif={row.isChild}>
+                  <lightning-icon
+                    class="slds-m-right_xx-small"
+                    icon-name="utility:table"
+                    size="xx-small"
+                    alternative-text=""
+                  ></lightning-icon>
+                </template>
+                <span class="slds-col slds-truncate od-field-text">
+                  <span class="od-field-label">{row.label}</span>
+                  <span
+                    class="od-field-hint slds-text-body_small slds-text-color_weak slds-truncate"
+                  >
+                    {row.hint}</span
+                  >
+                </span>
+                <span class="slds-badge slds-badge_lightest od-type"
+                  >{row.typeLabel}</span
+                >
+              </button>
+              <template lwc:if={row.copyable}>
+                <lightning-button-icon
+                  class="od-copy"
+                  icon-name="utility:copy"
+                  variant="bare"
+                  size="small"
+                  alternative-text={row.copyLabel}
+                  title={row.copyLabel}
+                  data-key={row.key}
+                  onclick={handleCopyClick}
+                ></lightning-button-icon>
+                <lightning-button-menu
+                  class="od-copy-menu"
+                  icon-name="utility:chevrondown"
+                  icon-size="x-small"
+                  variant="bare"
+                  menu-alignment="auto"
+                  alternative-text={row.menuLabel}
+                  title={row.menuLabel}
+                  data-key={row.key}
+                  onselect={handleCopyMenu}
+                >
+                  <template for:each={row.copyItems} for:item="item">
+                    <lightning-menu-item
+                      key={item.value}
+                      value={item.value}
+                      label={item.label}
+                    ></lightning-menu-item>
+                  </template>
+                </lightning-button-menu>
+              </template>
+            </div>
             <template lwc:if={row.loading}>
               <p
                 class="slds-text-body_small slds-text-color_weak"

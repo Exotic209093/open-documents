@@ -247,3 +247,72 @@ export function pickColumns(fields, objectApiName) {
     ...ranked
   ].slice(0, 4);
 }
+
+// ---------- tags to copy into Word (#221) ----------
+
+/** A column's tag in Word: as tagFor, but never {{{ }}}, which Word templates refuse. */
+export function wordCellTag(path, type) {
+  const tag = tagFor(path, type);
+  return tag.startsWith("{{{") ? `{{${path}}}` : tag;
+}
+
+/**
+ * Formatted variants of a field's tag for its type, each `{ label, text }`: dates, currency,
+ * numbers, percentages and checkboxes. Empty for other types.
+ * @param {string} path full merge path
+ * @param {string} type field type from describeFields
+ */
+export function wordVariants(path, type) {
+  const t = String(type || "").toLowerCase();
+  if (t === "date" || t === "datetime") {
+    return [
+      { label: "Date, 5 March 2027", text: `{{date ${path} "d MMMM yyyy"}}` },
+      { label: "Date, 05/03/2027", text: `{{date ${path} "dd/MM/yyyy"}}` },
+      { label: "Date, the reader's short date", text: `{{date ${path}}}` }
+    ];
+  }
+  if (t === "currency") {
+    return [{ label: "Currency", text: `{{currency ${path}}}` }];
+  }
+  if (t === "double" || t === "integer" || t === "long") {
+    return [
+      { label: "Number, no decimals", text: `{{number ${path} 0}}` },
+      { label: "Number, 2 decimals", text: `{{number ${path} 2}}` }
+    ];
+  }
+  if (t === "percent") {
+    return [{ label: "Percent", text: `{{percent ${path}}}` }];
+  }
+  if (t === "boolean") {
+    return [{ label: "Yes or No", text: `{{yesno ${path} "Yes" "No"}}` }];
+  }
+  return [];
+}
+
+/** A condition to paste on lines of its own: {{#if Path}}, an empty line, {{/if}}. */
+export function wordCondition(path) {
+  return `{{#if ${path}}}\n\n{{/if}}`;
+}
+
+function columnTags(columns) {
+  const cols =
+    columns && columns.length ? columns : [{ apiName: "Name", type: "string" }];
+  return cols.map((c) => wordCellTag(c.apiName, c.type));
+}
+
+/**
+ * One Word table row that repeats for each child record, as tab-separated cell text: the first
+ * cell starts with {{#each Rel}} and the last ends with {{/each}}. Pasted into a table row, each
+ * tab moves to the next cell.
+ */
+export function wordTableRow(relationshipName, columns) {
+  const cells = columnTags(columns);
+  cells[0] = `{{#each ${relationshipName}}}${cells[0]}`;
+  cells[cells.length - 1] = `${cells[cells.length - 1]}{{/each}}`;
+  return cells.join("\t");
+}
+
+/** A paragraph loop: {{#each Rel}}, the fields on one line, {{/each}}, each on a line of its own. */
+export function wordList(relationshipName, columns) {
+  return `{{#each ${relationshipName}}}\n${columnTags(columns).join(" ")}\n{{/each}}`;
+}
