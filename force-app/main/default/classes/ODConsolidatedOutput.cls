@@ -16,9 +16,13 @@ public with sharing class ODConsolidatedOutput {
   /** Share of the free heap the ZIP's files may use (the archive is copied once more on save). */
   @TestVisible
   private static Decimal zipHeapRatio = 0.4;
-  /** Share of the free heap the combined PDF's merged HTML may use. */
+  /**
+   * Share of the free heap the combined PDF's merged HTML may use. Joining the bodies into one
+   * page holds them twice, so the build peaks at about 2.05 times their size (measured in
+   * docs/benchmarks.md): 0.35 leaves over a quarter of the free heap for everything else.
+   */
   @TestVisible
-  private static Decimal htmlHeapRatio = 0.2;
+  private static Decimal htmlHeapRatio = 0.35;
   /** Records merged per query set for the combined PDF. */
   @TestVisible
   private static Integer mergeChunk = 50;
