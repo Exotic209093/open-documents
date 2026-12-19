@@ -171,6 +171,36 @@ public with sharing class ODTemplateController {
     public String lastModifiedByName;
   }
 
+  /** A field a Word template's tags read: its tag and the list it is read in. */
+  public class WordField {
+    /** {{Path}} for a field, {{#each Name}} for a list. */
+    @AuraEnabled
+    public String tag;
+    /** The list the tag is in (ODTemplateCompiler context, such as OpportunityLineItems); null at the top. */
+    @AuraEnabled
+    public String context;
+  }
+
+  /** A Word template version's file and the check of its tags, for Template Studio (checkWord). */
+  public class WordCheck {
+    /** False when the version has no Word file, or its File can't be read. */
+    @AuraEnabled
+    public Boolean hasFile;
+    /** ContentDocument Id of the file. */
+    @AuraEnabled
+    public Id contentDocumentId;
+    @AuraEnabled
+    public String fileName;
+    @AuraEnabled
+    public Integer fileSize;
+    /** ODDocxLint.validateFile of the file; empty when it is valid. */
+    @AuraEnabled
+    public List<ODDocxLint.Finding> findings;
+    /** The fields and lists the tags read, in context then path order; empty when a finding is an error. */
+    @AuraEnabled
+    public List<WordField> fields;
+  }
+
   /** What saveDraft saved: the Draft version and its new stamp. */
   public class DraftSaveResult {
     @AuraEnabled
@@ -1179,6 +1209,97 @@ public with sharing class ODTemplateController {
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
+  }
+
+  /**
+   * The Word file of a Word template version and the check of its tags (user mode): the file's
+   * ContentDocument Id, name and size, validateWord's findings and, when no finding is an error,
+   * the fields and lists the tags read (ODDocxMerge.fieldPaths). A version without a readable file
+   * gives hasFile false and no findings. Errors: version not found or not visible, and
+   * NOT_WORD_TEMPLATE.
+   */
+  @AuraEnabled
+  public static WordCheck checkWord(Id versionId) {
+    try {
+      List<Document_Template_Version__c> vs = [
+        SELECT
+          Id,
+          Source_Docx_Id__c,
+          Template__r.Root_Object__c,
+          Template__r.Template_Type__c
+        FROM Document_Template_Version__c
+        WHERE Id = :versionId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (vs.isEmpty()) {
+        throw new ODException(
+          'Version not found, or you don\'t have access to it.'
+        );
+      }
+      if (!isWord(vs[0].Template__r)) {
+        throw new ODException(NOT_WORD_TEMPLATE);
+      }
+      WordCheck c = new WordCheck();
+      c.hasFile = false;
+      c.findings = new List<ODDocxLint.Finding>();
+      c.fields = new List<WordField>();
+      Id docId = ODDocxMerge.toDocumentId(vs[0].Source_Docx_Id__c);
+      Blob docx = docId == null
+        ? null
+        : ODDocxMerge.loadFiles(new Set<String>{ docId }).get(docId);
+      if (docx == null) {
+        return c;
+      }
+      c.hasFile = true;
+      c.contentDocumentId = docId;
+      for (ContentDocument d : [
+        SELECT Title, FileExtension, ContentSize
+        FROM ContentDocument
+        WHERE Id = :docId
+        WITH USER_MODE
+      ]) {
+        c.fileName =
+          d.Title +
+          (String.isBlank(d.FileExtension) ? '' : '.' + d.FileExtension);
+        c.fileSize = d.ContentSize;
+      }
+      c.findings = ODDocxLint.validateFile(
+        docx,
+        vs[0].Template__r.Root_Object__c
+      );
+      if (!ODDocxLint.hasErrors(c.findings)) {
+        c.fields = wordFields(ODDocxMerge.fieldPaths(docx));
+      }
+      return c;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** Field paths by context as tags: each list as {{#each Name}} before the fields read in it. */
+  private static List<WordField> wordFields(Map<String, Set<String>> paths) {
+    List<String> contexts = new List<String>(paths.keySet());
+    contexts.sort();
+    List<WordField> out = new List<WordField>();
+    for (String ctx : contexts) {
+      if (String.isNotBlank(ctx)) {
+        Integer dot = ctx.lastIndexOf('.');
+        WordField eachTag = new WordField();
+        eachTag.tag = '{{#each ' + ctx.substring(dot + 1) + '}}';
+        eachTag.context = dot < 0 ? null : ctx.left(dot);
+        out.add(eachTag);
+      }
+      List<String> sorted = new List<String>(paths.get(ctx));
+      sorted.sort();
+      for (String path : sorted) {
+        WordField f = new WordField();
+        f.tag = '{{' + path + '}}';
+        f.context = String.isBlank(ctx) ? null : ctx;
+        out.add(f);
+      }
+    }
+    return out;
   }
 
   /**
