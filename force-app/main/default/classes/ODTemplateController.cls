@@ -1877,6 +1877,26 @@ public with sharing class ODTemplateController {
     }
   }
 
+  /**
+   * Test mode: merges an unsaved draft for one test record as previewDraft does, with the limits
+   * the merge used and the branches the record took (ODStudioTestRun). A failed merge comes back
+   * in `error`, so one bad record doesn't stop a run.
+   */
+  @AuraEnabled
+  public static ODStudioTestRun.Result testDraft(
+    String bodyHtml,
+    String css,
+    String rootObject,
+    Id recordId,
+    String plan
+  ) {
+    try {
+      return ODStudioTestRun.run(bodyHtml, css, rootObject, recordId, plan);
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
   // ------------------------------------------------------------------ schema helpers
 
   /**

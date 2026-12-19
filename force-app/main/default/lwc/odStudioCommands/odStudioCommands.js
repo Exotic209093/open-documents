@@ -23,7 +23,7 @@ export function filterCommands(commands, query) {
  * The Studio's commands, in display order: every header action and the views, or only New
  * template in the gallery. The Studio runs them by id (odTemplateStudio runCommand).
  * @param {object} state { open, readOnly, canUndo, canRedo, panelOpen, previewShown, hasDraft,
- *   hasLive }
+ *   hasLive, testing }
  * @returns {object[]} [{ id, group, label, icon, shortcut, hint, disabled }]
  */
 export function studioCommands(state = {}) {
@@ -51,6 +51,7 @@ export function studioCommands(state = {}) {
     command("visual", "Editor", "Visual editor", "utility:edit"),
     command("html", "Editor", "Edit HTML", "utility:insert_tag_field"),
     command("css", "Editor", "Edit CSS", "utility:brush"),
+    command("test", "Editor", "Test mode", "utility:task"),
     command("undo", "Editor", "Undo", "utility:undo", {
       shortcut: "Ctrl+Z",
       disabled: readOnly || !state.canUndo,
@@ -66,9 +67,13 @@ export function studioCommands(state = {}) {
       disabled: readOnly,
       hint: editHint
     }),
-    command("refresh", "Preview", "Refresh preview", "utility:refresh", {
-      shortcut: "Ctrl+Enter"
-    }),
+    command(
+      "refresh",
+      "Preview",
+      state.testing ? "Run tests" : "Refresh preview",
+      "utility:refresh",
+      { shortcut: "Ctrl+Enter" }
+    ),
     command(
       "panel",
       "Preview",

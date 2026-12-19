@@ -158,7 +158,7 @@ describe("c-od-studio-header", () => {
     expect(publish.textContent).toContain("Publishing…");
   });
 
-  it("switches between Visual and Code with pressed states", async () => {
+  it("switches between Visual, Code and Test with pressed states", async () => {
     const el = mount({ mode: "visual" });
     const [visual, code, test] = el.shadowRoot.querySelectorAll(".od-mode");
     expect(visual.getAttribute("aria-pressed")).toBe("true");
@@ -172,10 +172,14 @@ describe("c-od-studio-header", () => {
     el.mode = "code";
     await flush();
     expect(code.getAttribute("aria-pressed")).toBe("true");
-    // Test is a placeholder for now: announced as unavailable, fires nothing.
-    expect(test.getAttribute("aria-disabled")).toBe("true");
+    expect(test.getAttribute("aria-pressed")).toBe("false");
     test.click();
-    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler.mock.calls[1][0].detail).toEqual({ mode: "test" });
+    el.mode = "test";
+    await flush();
+    expect(test.getAttribute("aria-pressed")).toBe("true");
+    expect(visual.getAttribute("aria-pressed")).toBe("false");
+    expect(code.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("toggles the preview", async () => {
