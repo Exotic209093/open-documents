@@ -59,7 +59,7 @@ Cheapest first:
 
 ```sh
 npm ci                 # also installs the husky pre-commit hook (lint-staged: Prettier + ESLint on staged files)
-npm run verify         # prettier:verify, lint, check:permissions (permission set coverage), test:scripts, test
+npm run verify         # prettier:verify, lint, check:permissions (permission set coverage), check:resources (static resources under 5 MB), test:scripts, test
 npm run scan           # Code Analyzer vs docs/code-analyzer-baseline.json; needs the code-analyzer plugin, required before a package version
 sf project deploy start --source-dir force-app --target-org od-<task>
 sf apex run test --target-org od-<task> --code-coverage --result-format human --wait 10

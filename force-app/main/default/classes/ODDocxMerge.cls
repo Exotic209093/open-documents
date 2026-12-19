@@ -1,7 +1,7 @@
 /**
  * Fills a Word template (.docx) for one record. The mergeable parts (word/document.xml, then the
  * headers and footers) are normalised with ODDocxNormalizer, joined into one source with a separator
- * that cannot occur in XML, and compiled once with ODTemplateCompiler. The data is planned and
+ * that cannot occur in XML, and compiled once with ODTemplateCompiler (without HTML tracking). The data is planned and
  * resolved in user mode exactly as for an HTML template (ODQueryPlanner, ODDataResolver), the source
  * is rendered once with ODMergeEngine, and the result is split back into parts with indexOf. Line
  * feeds in values become <w:br/> in the run they are in. Pictures whose alt text is {{image …}} are
@@ -47,8 +47,11 @@ public with sharing class ODDocxMerge {
       sources.add(ODDocxNormalizer.normalise(pkg.readText(name)));
     }
     ODDocxImages images = ODDocxImages.prepare(pkg, names, sources);
+    // Tags in a normalised part sit in element text or quoted attributes, where escaping is enough,
+    // so HTML tracking is skipped ({{{ }}} is escaped too).
     ODTemplateCompiler.Template tpl = ODTemplateCompiler.compile(
-      String.join(sources, SEPARATOR) + images.source(SEPARATOR)
+      String.join(sources, SEPARATOR) + images.source(SEPARATOR),
+      false
     );
     sources = null;
     if (!tpl.isValid()) {

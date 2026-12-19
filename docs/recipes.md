@@ -1,12 +1,13 @@
 # Flow recipes
 
-Three ways to use Open Documents from Flow without writing code:
+Four ways to use Open Documents from Flow without writing code:
 
 1. [Generate a document when a record changes](#generate-a-document-when-a-record-changes)
 2. [Send the generated file for e-signature](#send-the-generated-file-for-e-signature) (DocuSign or Adobe Acrobat Sign)
 3. [Review and approve a document before it is sent](#review-and-approve-a-document-before-it-is-sent)
+4. [Generate and email documents on a schedule](#generate-and-email-documents-on-a-schedule) (monthly statements)
 
-Recipes 1 and 3 come with example metadata in [`samples/flows/`](../samples/flows/). It is not part of the package: deploy it only if you want it.
+Recipes 1, 3 and 4 come with example metadata in [`samples/flows/`](../samples/flows/). It is not part of the package: deploy it only if you want it.
 
 | File in `samples/flows/`                                                 | What it is                                                                         |
 | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
@@ -18,6 +19,7 @@ Recipes 1 and 3 come with example metadata in [`samples/flows/`](../samples/flow
 | `objects/Opportunity/fields/OD_Quote_Approval__c.field-meta.xml`         | Recipe 3: picklist the approval process sets (`In Review`, `Approved`, `Rejected`) |
 | `workflows/Opportunity.workflow-meta.xml`                                | Recipe 3: the three field updates the approval process uses                        |
 | `permissionsets/OD_Quote_Review.permissionset-meta.xml`                  | Recipe 3: read access to `OD_Quote_Approval__c`                                    |
+| `flows/OD_Monthly_Account_Statements.flow-meta.xml`                      | Recipe 4: emails every customer account its statement on the first of the month    |
 
 Prerequisites: Open Documents installed, the sample templates installed (Open Documents home page, **Install sample templates**), and the Salesforce CLI. From the repository root:
 
@@ -25,7 +27,7 @@ Prerequisites: Open Documents installed, the sample templates installed (Open Do
 sf project deploy start --source-dir samples/flows --target-org <org>
 ```
 
-The flows deploy as **Draft**, so nothing runs until you open each one in Flow Builder, check the template name and click **Activate**. They use the **Opportunity Quote** sample template; change the `TemplateName` constant to use your own.
+The flows deploy as **Draft**, so nothing runs until you open each one in Flow Builder, check the template name and click **Activate**. Recipes 1 and 3 use the **Opportunity Quote** sample template and recipe 4 the **Account Statement** one; change the `TemplateName` constant to use your own.
 
 ## Generate a document when a record changes
 
@@ -214,3 +216,38 @@ To approve the generation row instead of the opportunity, put the approval proce
 ### Checked
 
 14 December 2026, Developer Edition scratch org, API 68.0, sample deployed and activated, no hosted renderer. An opportunity with a primary contact moved to Proposal/Price Quote: the quote was generated (Succeeded, Native, 979 ms) and the approval request went to the owner's manager, with nothing emailed. After approval, OD Quote Approval became Approved and the send flow emailed the file to the primary contact; the generation's `Emailed_To__c` and `Emailed_At__c` were set.
+
+## Generate and email documents on a schedule
+
+Example: on the first of every month, generate the **Account Statement** for every customer account, save it to the account's Files and email it to the account's contact. This is what Conga Batch and PDF Butler's BULK Butler are usually scheduled for; in Open Documents it is a schedule-triggered flow that calls the **Generate Document** action. No Apex is needed.
+
+### Build it
+
+1. Setup, **Flows**, **New Flow**, **Schedule-Triggered Flow**.
+2. **Set a Schedule**: a start date and time, **Frequency** **Daily**. Flow schedules can only be Once, Daily or Weekly, so the flow runs daily and step 4 stops it on every day but the first.
+3. **Choose Object**: Account. **Condition requirements**: All conditions are met, `Type` Starts With `Customer`. Each account that matches gets its own run (interview) of the flow. Formula conditions are not allowed here.
+4. Add a **Formula** resource `IsStatementDay`, data type Boolean: `DAY({!$Flow.CurrentDate}) = 1`. Add a **Decision** with one outcome, `{!IsStatementDay}` Equals `True`; the default outcome ends the flow.
+5. On that outcome, **Get Records**: Contact where `AccountId` Equals `{!$Record.Id}` and `Email` Is Null `False`, sorted by `CreatedDate` ascending, first record only. Then a **Decision**: if the contact's `Email` is not blank, an **Assignment** adds it to a text collection variable `Recipients`.
+6. Both paths go to an **Action**: category **Open Documents**, **Generate Document**. Set:
+   - **Template Name**: `Account Statement` (or **Template Id**).
+   - **Record Id**: `{!$Record.Id}`.
+   - **Email To**: `{!Recipients}`. An empty collection saves the file without emailing it. Blank subject and body use the template's own (Template Studio, Settings).
+7. Save and activate.
+
+The sample flow `OD_Monthly_Account_Statements` is exactly these steps. It deploys as Draft with a start date of 1 January 2027 at 06:00 UTC; change the date and time before activating. Change the `1` in `IsStatementDay` to send on another day; for a day that some months lack (29 to 31), use a formula such as `DAY({!$Flow.CurrentDate} + 1) = 1` (the last day of the month).
+
+### How it runs
+
+- **As whom.** The `Document_Generation__c` rows, the files and the emails are created by the user the scheduled flow runs as. In the scratch-org check below that was the administrator who deployed and activated the flow. Check the **Created By** of the first run's generations in your org, and give that user the **Open Documents User** permission set and read access to the accounts and contacts.
+- **In bulk.** Salesforce runs the interviews in batches of up to 200 records and sends each batch to the action in one call. Open Documents renders while CPU and heap allow and saves the rest as **Queued** generations that a background job finishes and emails, so a large run is spread over several transactions.
+- **Limits.** Every matching account starts an interview every day, including the days the decision stops it at once. Salesforce allows 250,000 schedule-triggered interviews per 24 hours, or 200 per user license if that is more. Each emailed statement counts against the org's daily single email limit. With thousands of accounts, narrow the conditions in step 3 or use **Generate Documents in Bulk** (below).
+- **Failures.** Each generation, including a failed one, is logged as a `Document_Generation__c` row, with the email address in `Emailed_To__c` once sent. Flow errors are emailed to the flow's last modifier (or the Apex exception email recipients).
+- **Email.** Turn on email (Setup, **Deliverability**, **All email**) and set a default From address; see the [admin guide](admin-guide.md#email-deliverability).
+
+### Without email: Generate Documents in Bulk
+
+To generate without emailing, or to get one ZIP or one combined PDF of the whole run, use a schedule-triggered flow **without an object** (it runs once per schedule, not once per record): the `IsStatementDay` decision, **Get Records** for all customer accounts, a **Loop** that adds each `Id` to a text collection, then the **Generate Documents in Bulk** action with that collection as **Record Ids**. It starts one `ODBatchGenerate` job, which saves each file to its record and optionally a ZIP and a combined PDF (up to 500 records) linked to a record you choose. It does not email.
+
+### Checked
+
+15 December 2026, Developer Edition scratch org, API 68.0, no hosted renderer. The sample deployed as Draft. A copy activated with the start time three minutes ahead and the day in `IsStatementDay` set to that day ran on time: three accounts with `Type` starting `Customer` each got a Succeeded `Document_Generation__c` row (Native renderer, 463 to 630 ms) and a PDF named `Statement - <account name>` in their Files; the two with a contact email were emailed (`Emailed_To__c` set), the one without was not; a `Prospect` account got nothing. A `Monthly` frequency and a formula entry condition were both rejected on deploy, which is why the sample runs daily with a decision.

@@ -12,6 +12,11 @@
         <valueSetDefinition>
             <sorted>false</sorted>
             <value>
+                <fullName>Prepared</fullName>
+                <default>false</default>
+                <label>Prepared</label>
+            </value>
+            <value>
                 <fullName>Queued</fullName>
                 <default>true</default>
                 <label>Queued</label>

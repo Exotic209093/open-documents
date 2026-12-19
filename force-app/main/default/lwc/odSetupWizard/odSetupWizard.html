@@ -63,9 +63,16 @@
       </template>
       <template lwc:if={statusError}>
         <p class="od-setup-error slds-text-color_weak" role="status">
-          Setup is for Open Documents admins. {statusError} To generate
-          documents, you need the Open Documents User or Open Documents Admin
-          permission set.
+          {setupErrorMessage}
+        </p>
+      </template>
+      <!-- Without the steps (no setup access, or folded) an engine failure still shows here. -->
+      <template lwc:if={showEngineError}>
+        <p
+          class="od-engine-error slds-text-color_error slds-m-vertical_x-small"
+          role="alert"
+        >
+          {engineDetail}
         </p>
       </template>
 
