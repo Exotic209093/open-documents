@@ -976,7 +976,7 @@ private class ODTemplateControllerTest {
       Assert.isTrue(r.valid);
       Assert.areEqual('barcode', r.warnings[0].feature);
       Assert.isTrue(
-        r.warnings[0].message.contains('Barcodes'),
+        r.warnings[0].message.contains('barcodes'),
         String.valueOf(r.warnings)
       );
     }

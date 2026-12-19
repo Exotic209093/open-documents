@@ -199,8 +199,8 @@ public with sharing class ODNativeCompat {
     )
   };
 
-  private static final String QR_MESSAGE = 'QR codes are drawn by the in-browser and hosted renderers. The native renderer leaves them out.';
-  private static final String BARCODE_MESSAGE = 'Barcodes are drawn by the in-browser and hosted renderers. The native renderer leaves them out.';
+  private static final String QR_MESSAGE = 'The native renderer draws QR codes at a fixed size (4 px a module) and ignores CSS sizes on img.od-qr; values over 213 bytes are left out.';
+  private static final String BARCODE_MESSAGE = 'The native renderer draws barcodes at a fixed size (2 px a module, 60 px tall) and ignores CSS sizes on img.od-barcode.';
   private static final String CHART_MESSAGE = 'Charts are drawn by the in-browser renderer and hosted renderer service 1.2.0 or later. The native renderer and older hosted services show them as tables.';
 
   private static final Pattern HTML_COMMENTS = Pattern.compile(
