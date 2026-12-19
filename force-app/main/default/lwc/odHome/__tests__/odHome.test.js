@@ -21,19 +21,15 @@ jest.mock("lightning/navigation", () => {
   NavigationMixin.GenerateUrl = GenerateUrl;
   return { NavigationMixin };
 });
-jest.mock(
-  "c/odDocify",
-  () => ({
-    loadEngine: jest.fn(),
-    renderPdf: jest.fn(),
-    renderSvgPages: jest.fn(),
-    renderPngPages: jest.fn(),
-    engineInfo: jest.fn(),
-    uploadPdf: jest.fn(),
-    toBase64: jest.fn()
-  }),
-  { virtual: true }
-);
+jest.mock("c/odDocify", () => ({
+  loadEngine: jest.fn(),
+  renderPdf: jest.fn(),
+  renderSvgPages: jest.fn(),
+  renderPngPages: jest.fn(),
+  engineInfo: jest.fn(),
+  uploadPdf: jest.fn(),
+  toBase64: jest.fn()
+}));
 jest.mock(
   "@salesforce/apex/ODGenerateController.getMetrics",
   () => ({ default: jest.fn() }),
@@ -169,7 +165,7 @@ describe("c-od-home", () => {
     await flush();
 
     expect(inWizard(el, ".od-setup-progress").textContent).toBe(
-      "Setup complete"
+      "Setup complete, 1 to check by hand"
     );
     expect(inWizard(el, ".od-engine-status").textContent).toContain("412 ms");
     expect(inWizard(el, "lightning-button.od-setup-review")).not.toBeNull();
@@ -258,6 +254,27 @@ describe("c-od-home", () => {
     expect(el.shadowRoot.querySelector("lightning-card.od-usage").title).toBe(
       "Usage"
     );
+  });
+
+  it("tells an Open Documents User that setup is for admins and shows an engine failure", async () => {
+    getStatus.mockRejectedValue({
+      body: {
+        message:
+          "You do not have access to the Apex class named 'ODSetupController'."
+      }
+    });
+    loadEngine.mockRejectedValue(new Error("WebAssembly is blocked"));
+    const el = mount();
+    await flush();
+
+    const message = inWizard(el, ".od-setup-error").textContent;
+    expect(message).toContain("Setup is for Open Documents admins.");
+    expect(message).toContain("You can generate documents");
+    expect(message).not.toContain("permission set");
+    expect(inWizard(el, ".od-engine-error").textContent).toContain(
+      "The in-browser engine did not load: WebAssembly is blocked."
+    );
+    expect(el.shadowRoot.querySelector(".od-stats")).not.toBeNull();
   });
 
   it("shows an empty usage card when nothing has been generated", async () => {

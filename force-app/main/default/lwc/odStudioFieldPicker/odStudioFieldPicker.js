@@ -145,7 +145,10 @@ export default class OdStudioFieldPicker extends LightningElement {
     let columns = [];
     if (node.referenceTo) {
       try {
-        columns = pickColumns(await loadFields(node.referenceTo));
+        columns = pickColumns(
+          await loadFields(node.referenceTo),
+          node.referenceTo
+        );
       } catch {
         columns = [];
       }
