@@ -1,0 +1,15 @@
+.od-settings-loading {
+  min-height: 4rem;
+}
+
+.od-swatch {
+  display: block;
+  width: 2.5rem;
+  height: 2.5rem;
+  background-color: var(--slds-g-color-accent-1, var(--lwc-brandPrimary));
+}
+
+.od-brand-logo {
+  max-height: 2.5rem;
+  max-width: 8rem;
+}

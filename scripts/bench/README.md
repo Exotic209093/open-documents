@@ -184,9 +184,63 @@ Read the numbers with care:
 - The result depends on how much asynchronous capacity the org has free. Salesforce runs at most 5 batch jobs at once and does not publish how many Queueables run in parallel; other jobs in the org, and other orgs on the same instance, change the result. Run each case three times and report the spread.
 - Rows from other generations of the same template started during a run are counted with it, so do not generate with that template while the benchmark runs.
 
+## Max line items (2,500 to 25,000 lines in one document)
+
+`bench-max-lines.mjs` measures the Apex side of metric 4 above the demo data's 1,000 lines. It needs the demo data and the sample templates, and Max Child Rows (Document Settings) at least as high as the largest size, or the list is cut off.
+
+```sh
+node scripts/bench/bench-max-lines.mjs --org od-bench --lines 2500,5000,7500,10000 --seed --runs 3 > lines.json
+```
+
+- `--seed` creates `[OD Demo] Quote <N> lines` for each size first (`bench-lines-seed.apex`, 2,000 lines a transaction, so 10,000 lines take five).
+- For each size and run it runs `bench-lines.apex` in a transaction of its own, once per operation (`--ops prepare,native`): `prepare` is `ODGenerateController.prepare`, the server half of an in-browser generation; `native` is `ODGenerationService.generate` with the native renderer.
+- The output has `cpuMs`, `heapBytes`, `queryRows`, `queries`, `htmlChars`, `rows` and `pdfBytes` for each, with the median. A limit error can't be caught in Apex, so it is reported as `failure` for that size and the others still run.
+- When `native` is `Queued` (the data is too large for a synchronous transaction) the script waits up to `--wait-s` for the background job and reports its generation as `background`.
+
+For the in-browser renderer, run `bench-browser.mjs` on the same records with a longer limit:
+
+```sh
+node scripts/bench/bench-browser.mjs --org od-bench --record-name "[OD Demo] Quote 10000 lines" \
+  --template "Opportunity Quote" --app Open_Documents --runs 3 --timeout-ms 300000 > browser-10000.json
+```
+
+## Record page load (cost of the Generate component)
+
+`bench-page-load.mjs` measures metric 8: what the Generate component adds to a record page. It opens the record in a fresh browser context (cold) and again in the same context (warm), and times the navigation until the record header and the first detail field are on screen.
+
+```sh
+node scripts/bench/bench-page-load.mjs --org od-bench --record-name "[OD Demo] Quote 25 lines" --runs 30 --label with > with.json
+```
+
+To compare, take the `odGenerateDocument` component off the record page (for Opportunity, `flexipages/OD_Opportunity_Record_Page`), deploy only that page to the org, run again with `--label without`, then deploy the shipped page again. Do not commit the edited page.
+
+The output has `cold` and `warm` summaries (`readyMs`, `componentMs`, `idleMs` with min, median and max; `requests`, `transferBytes`, `engineRequests`, `engineBytes`; `apex` with the calls per method) and every run in `samples`. `engineBytes` must be 0. Page loads vary by a second and more between runs, so use 30 runs and compare the fastest quarter as well as the median.
+
+## Time to first document (fresh org)
+
+`bench-first-document.mjs` measures metric 1 in a new scratch org. Use a new org for each run and delete it afterwards.
+
+```sh
+sf org create scratch --definition-file config/project-scratch-def.json --alias od-first --target-dev-hub <dev-hub> --duration-days 1
+node scripts/bench/bench-first-document.mjs --org od-first --package <04t id> > first-1.json
+sf org delete scratch --target-org od-first --no-prompt
+```
+
+A new org's domain can take a few minutes to resolve; if the login fails, wait and run it again (leave out `--package` once the package is installed).
+
+What it does, in order:
+
+1. Before the stopwatch: `bench-first-document-seed.apex` creates an Account and an Opportunity with three line items (or pass `--record-id`), then `sf package install` (`installS`).
+2. The stopwatch starts. The permission set by CLI (`--permset`, default `Open_Documents_Admin`), log in, open the Open Documents app.
+3. Clicks, each counted: **Install sample templates**, the Opportunities tab, the list view picker and **All Opportunities** when the record is not in the list shown, the record, the template picker, the template (`--template`, default Opportunity Quote), **Generate**.
+4. The stopwatch stops when the Generate component reports done (`totalS`; `steps` has each part).
+5. After the stopwatch it looks for the File on the record by query (`fileSaved`, `fileBytes`). The exit code is 1 when the document did not finish or no File was found.
+
+When the app has no Opportunities tab, the record is opened by its address and the output says `recordOpenedBy: "url"`; the clicks a user needs to get there are then not counted. `--samples-installed` skips the first click in an org that has the sample templates already.
+
 ## Measuring the other benchmarks
 
-`docs/benchmarks.md` lists the exact method for each metric, including the ones these scripts do not cover (time to first document, engine download size).
+`docs/benchmarks.md` lists the exact method for each metric, including the ones these scripts do not cover (engine download size, and bulk throughput through the hosted renderer, which needs a deployed render service).
 
 ## Agent token budgets
 

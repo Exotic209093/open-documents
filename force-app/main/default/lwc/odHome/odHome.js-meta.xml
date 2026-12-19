@@ -4,7 +4,7 @@
     <isExposed>true</isExposed>
     <masterLabel>Open Documents Home</masterLabel>
     <description
-  >Setup card (with the render engine status) and usage metrics for Open Documents.</description>
+  >Open Documents home: an Overview tab (setup card, activity) and a Settings tab.</description>
     <targets>
         <target>lightning__AppPage</target>
         <target>lightning__HomePage</target>

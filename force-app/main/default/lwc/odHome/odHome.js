@@ -1,5 +1,5 @@
 import { LightningElement, wire } from "lwc";
-import { NavigationMixin } from "lightning/navigation";
+import { CurrentPageReference, NavigationMixin } from "lightning/navigation";
 import { getObjectInfo } from "lightning/uiObjectInfoApi";
 import TEMPLATE_OBJECT from "@salesforce/schema/Document_Template__c";
 import GENERATION_OBJECT from "@salesforce/schema/Document_Generation__c";
@@ -35,6 +35,16 @@ export function recentTemplates(rows, forUserId, limit = RECENT_LIMIT) {
     .sort((a, b) => b.at - a.at)
     .slice(0, limit)
     .map(({ row }) => row);
+}
+
+/** The Home tabs; `c__tab` in the page state opens one (docs/contracts.md, "Navigation and deep links"). */
+export const TABS = { overview: "overview", settings: "settings" };
+
+/** The tab a `c__tab` value names; anything else is Overview. */
+export function tabName(value) {
+  return String(value || "").toLowerCase() === TABS.settings
+    ? TABS.settings
+    : TABS.overview;
 }
 
 /** The shipped generation log list view that the Failed tile opens. */
@@ -94,6 +104,22 @@ function isPlainClick(event) {
 
 export default class OdHome extends NavigationMixin(LightningElement) {
   docsUrl = DOCS_URL;
+
+  activeTab = TABS.overview;
+  /** The Settings section to show (`c__section`, or a settings link on the setup card). */
+  settingsSection;
+  /** Settings load when the tab is first opened, not with the page. */
+  settingsOpened = false;
+
+  /** `c__tab=settings` opens the Settings tab, and `c__section` one of its sections. */
+  @wire(CurrentPageReference)
+  wiredPageRef(pageRef) {
+    const state = (pageRef && pageRef.state) || {};
+    if (state.c__section) {
+      this.settingsSection = state.c__section;
+    }
+    this.openTab(tabName(state.c__tab));
+  }
 
   metrics;
   metricsError;
@@ -165,6 +191,35 @@ export default class OdHome extends NavigationMixin(LightningElement) {
     const id = event.currentTarget.dataset.id;
     if (id) {
       this[NavigationMixin.Navigate](templateStudioPageRef(id));
+    }
+  }
+
+  openTab(tab) {
+    this.activeTab = tab;
+    if (tab === TABS.settings) {
+      this.settingsOpened = true;
+    }
+  }
+
+  handleTabActive(event) {
+    this.openTab(tabName(event.target.value));
+  }
+
+  /** A settings link on the setup card: open that section of the Settings tab. */
+  handleOpenSettings(event) {
+    this.settingsSection = event.detail && event.detail.section;
+    this.openTab(TABS.settings);
+  }
+
+  handleSettingsSection(event) {
+    this.settingsSection = event.detail.section;
+  }
+
+  /** A setting was saved: the setup card shows Default or Customised from the same values. */
+  handleSettingsSaved() {
+    const wizard = this.template.querySelector("c-od-setup-wizard");
+    if (wizard) {
+      wizard.refresh();
     }
   }
 

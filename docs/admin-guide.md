@@ -92,22 +92,27 @@ After importing, open each template in Template Studio, check it against a recor
 
 ## Setup wizard
 
-Open the **Open Documents** app and look at the **Home** page. The **Set up Open Documents** card at the top is the only setup checklist, and it covers the one-time settings, so you do not need to edit metadata by hand. Below it, **Usage** shows numbers for the last 30 days (documents, average, median, p95 time).
+Open the **Open Documents** app and look at the **Home** page. It has two tabs: **Overview**, with the setup card and activity, and **Settings**, with the settings you come back to. The **Set up Open Documents** card at the top of Overview is the only setup checklist, so you do not need to edit metadata by hand. Below it, **Usage** shows numbers for the last 30 days (documents, average, median, p95 time).
 
 The card's header shows whether the render engine loaded in this browser and how many **Required steps** are left, for example **2 steps to do, 1 to check by hand** (the Generate action can't be detected, so it is never counted as done). Once they are done it folds to one line, **Setup complete, 1 to check by hand**, with a **Review** button that opens the steps again. The required steps are:
 
 - **Permissions.** Search users and assign **Open Documents Admin** or **Open Documents User**. You need the Manage Users or Assign Permission Sets permission to do this.
 - **Templates.** Install the sample templates, or create your own in Template Studio.
 - **Generate action.** Links to each object's page layouts. Salesforce code can't check layouts, so this step shows **Check by hand** and is not counted (see [Add the Generate Document action to your layouts](#add-the-generate-document-action-to-your-layouts)).
-- **Generation log.** How many days to keep Document Generation records, when to mark unfinished generations failed, and a **Schedule daily** button for the maintenance job (see [Data retention and privacy](#data-retention-and-privacy)).
+- **Generation log.** A **Schedule daily** button for the maintenance job, and a link to the retention settings (see [Data retention and privacy](#data-retention-and-privacy)).
 - **First document.** Done once a document has been generated and saved in the org.
 - **Render engine.** Appears only when the in-browser engine fails to load, with the reason. Until it loads, documents use the basic server renderer.
 
-The **Settings** group is optional. Each shows **Default** or **Customised**, and the defaults are fine for most orgs:
+Under the steps, the **Settings** links (Branding, Rendering, Email) each show **Default** or **Customised** and open that section of the Settings tab.
+
+### Settings
+
+The **Settings** tab on Home is always two clicks away, whether or not setup is complete: open the tab, then pick a section. Settings are optional, and the defaults are fine for most orgs. To link straight to a section, add `?c__tab=settings&c__section=email` (or `branding`, `rendering`, `log`) to the Home tab's address.
 
 - **Branding.** Overrides for company name, logo URL and primary colour (see Branding below). Without them, templates use your org's Lightning theme.
 - **Rendering.** Turn on the hosted renderer, enter the Named Credential API name, and press **Test connection** (see below). The same step has **Publish an event when a document finishes** (on by default; see Generation events).
 - **Email.** It tells you whether your org can send email, and sets the default From address, the allowed recipient domains, whether automation may send email, and activity logging (see Email deliverability).
+- **Generation log.** How many days to keep Document Generation records, when to mark unfinished generations failed, and the same **Schedule daily** button as the setup step.
 
 Settings are saved to the `Document_Settings.Default` custom metadata record through a metadata deployment, so they take a few seconds to apply. The page shows when the save succeeded or failed.
 
@@ -150,7 +155,7 @@ The package also includes a **Generate Documents** list button for Account, Cont
 1. Setup, **Object Manager**, pick the object, **Search Layouts for Salesforce Classic**.
 2. Edit the **List View** layout. Under **Custom Buttons**, move **Generate Documents** to **Selected Buttons**. Save.
 
-The button appears on every list view of that object (Lightning uses this layout too). Users need the **Open Documents User** permission set, which grants the four Visualforce pages behind the button (`ODListViewGenerate<Object>`). A run takes at most 2,000 records and uses one batch Apex job (10 records per transaction). Server-side generation uses the hosted renderer when it is on, otherwise the native renderer, so check that the template looks right in the native renderer first.
+The button appears on every list view of that object (Lightning uses this layout too). Users need the **Open Documents User** permission set, which grants the four Visualforce pages behind the button (`ODListViewGenerate<Object>`). A run takes at most 2,000 records and uses one batch Apex job. The job takes up to 50 records per transaction, fewer when the template loads a lot of data for each record. Server-side generation uses the hosted renderer when it is on, otherwise the native renderer, so check that the template looks right in the native renderer first.
 
 For another object, copy one of the pages, for example `ODListViewGenerateAccount`, change `standardController` to your object, and create a list button on that object: **Display Type** List Button, **Display Checkboxes** on, **Content Source** Visualforce Page, your page.
 
@@ -238,7 +243,7 @@ A template looks the same from a button and from a Flow only when both use the s
 
 The hosted renderer is optional and off by default. It receives the merged HTML (and any images already inlined in it) over HTTPS, renders it in memory and returns the file. It stores nothing.
 
-Follow [hosted.md](hosted.md): run the container, create the External Credential and Named Credential, then in Document Settings turn on **Hosted Renderer** and enter the Named Credential API name. Press **Test connection** in the setup wizard to call the service's health endpoint.
+Follow [hosted.md](hosted.md): run the container, create the External Credential and Named Credential, then in Document Settings turn on **Hosted Renderer** and enter the Named Credential API name. Press **Test connection** on Home, **Settings**, **Rendering** to call the service's health endpoint.
 
 ## Email deliverability
 
@@ -255,7 +260,7 @@ Open Documents sends one email per request with the file attached, and logs the 
 Without a From address, an email comes from the user who sends it. For automation that is whoever started the Flow, batch or agent session, which is rarely what customers should see. To send quotes and statements from a shared address such as billing@ or sales@:
 
 1. Setup, **Organization-Wide Addresses**. Add the address, choose which profiles may use it (or allow all profiles), and click the link in the verification email Salesforce sends to it.
-2. Enter the address as the default **From address** in the setup wizard's **Email** step, or per template in Template Studio, **Details**, **Email from**. A template's address wins over the default.
+2. Enter the address as the default **From address** on Home, **Settings**, **Email**, or per template in Template Studio, **Details**, **Email from**. A template's address wins over the default.
 3. In Template Studio, press **Send test email**. It sends a short message to you from the address in the form, so you can check it before saving.
 
 If the address is not an Org-Wide Email Address, is not verified yet, or the sender's profile may not use it, the email still goes out, from the sender, and the result message says why (for example `The org-wide address "billing@example.com" is not verified yet, so the email was sent from your own address.`). The email panel shows the From address before a user sends, or `From: you (...)` with the reason when the configured address can't be used.
@@ -264,11 +269,11 @@ If the address is not an Org-Wide Email Address, is not verified yet, or the sen
 
 The Generate Document and Email Generated Document actions take `emailCc` and `emailBcc` lists (at most 25 addresses each, and 100 To addresses). BCC addresses are not logged: `Emailed_To__c` and the actions' `recipients` output list only To and CC, and the message gives the number of BCC recipients.
 
-Turn on **Log each email as an activity on the record** in the wizard's Email step to put every document email on the record's activity timeline. Salesforce allows it for Contacts and Leads (the email is logged on the person, who is not added as a recipient) and for records of objects that have activities enabled, such as Accounts, Opportunities and Cases. Emails about Users, or objects without activities, are sent but not logged.
+Turn on **Log each email as an activity on the record** on Home, **Settings**, **Email** to put every document email on the record's activity timeline. Salesforce allows it for Contacts and Leads (the email is logged on the person, who is not added as a recipient) and for records of objects that have activities enabled, such as Accounts, Opportunities and Cases. Emails about Users, or objects without activities, are sent but not logged.
 
 ### Safeguards: allowed domains and email from automation
 
-Any Open Documents user can email a generated document, and Flow, REST, batch jobs and Agentforce can email it to the addresses they are given. Two settings in the wizard's **Email** step limit that:
+Any Open Documents user can email a generated document, and Flow, REST, batch jobs and Agentforce can email it to the addresses they are given. Two settings on Home, **Settings**, **Email** limit that:
 
 - **Allowed recipient domains.** A comma-separated list such as `example.com, .example.org`. Every To, CC and BCC address must be in one of the domains; otherwise the email is not sent and the message names the refused addresses. `example.com` allows only that domain; a leading dot (`.example.org`) allows the domain and all its subdomains (`eu.example.org`). Matching ignores case. Leave the list blank to allow any domain.
 - **Let Flow, REST, batch jobs and Agentforce email documents.** On by default. Turn it off and automation can still generate documents, but not email them: the action returns `emailed` false and says why. Users can still email from the Generate Document panel, within the allowed domains.
@@ -457,7 +462,7 @@ The event is published after the generation is committed. Queued generations pub
 4. Add the action you need: **Send Email**, **Post to Chatter** on `{!$Record.Record_Id__c}`, or a DocuSign or Adobe Sign action with `{!$Record.Content_Document_Id__c}`.
 5. Save and activate.
 
-Platform-event-triggered flows run as the Automated Process user. To stop publishing (for example to save platform event allocations), clear **Publish an event when a document finishes** in the setup wizard's rendering step, or `Publish_Events__c` on the Default Document Settings record.
+Platform-event-triggered flows run as the Automated Process user. To stop publishing (for example to save platform event allocations), clear **Publish an event when a document finishes** on Home, **Settings**, **Rendering**, or `Publish_Events__c` on the Default Document Settings record.
 
 ## Limits
 
@@ -515,7 +520,7 @@ On the Home page, the header of the **Set up Open Documents** card shows how lon
 
 Large PDFs are uploaded by the `ODUploadBridge` Visualforce page, which the generate component loads in a hidden frame. Check:
 
-- The user can open the page: give them access in a profile or permission set (Setup, Visualforce Pages, **Security**). _(The shipped permission sets do not grant it yet. Until they do, add it to a permission set you assign to users.)_
+- The user can open the page: give them access in a profile or permission set (Setup, Visualforce Pages, **Security**). Both Open Documents permission sets grant it, so a user with either one already has it.
 - **Clickjack and framing settings.** The bridge is framed by your Lightning page. If your org sets **Clickjack protection** (Setup, Session Settings) so that Visualforce pages cannot be framed by other domains, the browser blocks the frame and the upload times out. Add your Lightning domain (`<mydomain>.lightning.force.com`) to **Trusted Domains for Inline Frames** in Session Settings, and make sure **CSP Trusted Sites** does not block frames from your Visualforce domain (`<mydomain>--c.vf.force.com`). This fix has not been tested in an org with strict framing rules, so confirm the setting names in your release and keep any change as narrow as you can.
 - The user has the **API Enabled** permission and can create Files. The bridge uses the REST API with the user's own session.
 - Documents under 3 MB do not use the bridge. A quick test is to generate a small document: if that works and a big one fails, the bridge is the issue.
@@ -581,7 +586,7 @@ What Open Documents stores:
 
 Document Generation records are private: users see their own, and Open Documents Admin sees all of them. The stored request is cleared as soon as a generation succeeds.
 
-**Retention.** Set **Keep generations for (days)** in the setup wizard's **Generation log** step (`Generation_Retention_Days__c` in Document Settings), then press **Schedule daily**. The maintenance job (`ODMaintenanceJob`) then runs every day at 02:00 as you, and:
+**Retention.** Set **Keep generations for (days)** on Home, **Settings**, **Generation log** (`Generation_Retention_Days__c` in Document Settings), then press **Schedule daily**. The maintenance job (`ODMaintenanceJob`) then runs every day at 02:00 as you, and:
 
 - deletes Document Generation records created more than that many days ago, whatever their status. They go to the Recycle Bin, which Salesforce empties after 15 days;
 - marks generations still **Running** after **Abandoned after (minutes)** (default 60) as Failed, with an error that starts `Abandoned:`. These are in-browser generations whose tab was closed or lost its connection after **Generate** was pressed. Queued generations with no background job are marked the same way, and keep their request so you can still retry them. Generations still **Prepared** that long (the Generate card opened, but the page closed before a file was saved) are marked Cancelled; they never count in the Home usage figures or Generation History.
