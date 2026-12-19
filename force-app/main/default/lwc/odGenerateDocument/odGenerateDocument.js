@@ -11,6 +11,7 @@ import completeUploaded from "@salesforce/apex/ODGenerateController.completeUplo
 import fail from "@salesforce/apex/ODGenerateController.fail";
 import start from "@salesforce/apex/ODGenerateController.start";
 import generateNative from "@salesforce/apex/ODGenerateController.generateNative";
+import generateWord from "@salesforce/apex/ODGenerateController.generateWord";
 import getPacks from "@salesforce/apex/ODGenerateController.getPacks";
 import preparePack from "@salesforce/apex/ODGenerateController.preparePack";
 import {
@@ -57,7 +58,9 @@ const STATUS_ICONS = {
   pending: { icon: "utility:clock", variant: "", alt: "Waiting" },
   running: { icon: "utility:sync", variant: "", alt: "Running" },
   done: { icon: "utility:success", variant: "success", alt: "Done" },
-  error: { icon: "utility:error", variant: "error", alt: "Failed" }
+  error: { icon: "utility:error", variant: "error", alt: "Failed" },
+  // Steps a run doesn't use (a Word template has no engine or render); left out of the timeline.
+  skipped: { icon: "utility:dash", variant: "", alt: "Skipped" }
 };
 
 const MIME_TYPES = {
@@ -269,7 +272,11 @@ export default class OdGenerateDocument extends NavigationMixin(
    * picker or the preview. Starts loading and compiling the engine so it is ready by the click.
    */
   handleIntent() {
-    this.startEngine();
+    if (
+      !this.isWordTemplate(this._waitingTemplateId || this.selectedTemplateId)
+    ) {
+      this.startEngine();
+    }
     if (this._waitingTemplateId) {
       // The remembered template merges now; its preview renders when the merge is done.
       this.selectTemplate(this._waitingTemplateId);
@@ -288,7 +295,9 @@ export default class OdGenerateDocument extends NavigationMixin(
    */
   handlePickerIntent() {
     if (this._waitingTemplateId) {
-      this.startEngine();
+      if (!this.isWordTemplate(this._waitingTemplateId)) {
+        this.startEngine();
+      }
       return;
     }
     this.handleIntent();
@@ -473,6 +482,10 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (this.isPack(templateId)) {
       return "PDF";
     }
+    if (this.isWordTemplate(templateId)) {
+      // The card fills a Word template on the server, which makes Word files only.
+      return "DOCX";
+    }
     const template = this.templates.find((t) => t.id === templateId);
     return normalizeFormat(
       this.defaultFormat || (template && template.outputFormat)
@@ -481,7 +494,10 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   handleTemplateChange(event) {
     // Choosing a template is a signal of intent; an automatic choice (one template) is not.
-    this.startEngine();
+    // A Word template is filled on the server and needs no engine.
+    if (!this.isWordTemplate(event.detail.value)) {
+      this.startEngine();
+    }
     this.selectTemplate(event.detail.value);
   }
 
@@ -491,6 +507,14 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   isPack(id) {
     return this.packs.some((p) => p.id === id);
+  }
+
+  /** A Word template: filled and saved on the server (generateWord), with no engine or preview. */
+  isWordTemplate(id) {
+    return (
+      !!id &&
+      this.templates.some((t) => t.id === id && t.templateType === "Word")
+    );
   }
 
   handleRetryPrepare() {
@@ -543,6 +567,10 @@ export default class OdGenerateDocument extends NavigationMixin(
       this.format = this.formatFor(templateId);
     }
     this.selectedTemplateId = templateId;
+    if (this.isWordTemplate(templateId)) {
+      this.selectWordTemplate();
+      return;
+    }
     this.preparing = true;
     this.prepareError = null;
     this.previewState = "idle";
@@ -597,6 +625,34 @@ export default class OdGenerateDocument extends NavigationMixin(
         `The record data could not be merged: ${this.prepareError}`,
         null
       );
+    }
+  }
+
+  /**
+   * A Word template has nothing to merge or render in the browser: Generate fills and saves the Word
+   * file on the server in one call. No generation record is made until then.
+   */
+  selectWordTemplate() {
+    ++this._prepareSeq;
+    this.format = "DOCX";
+    this.prepared = { word: true, generationId: null, merge: null };
+    this._completed = false;
+    this.prepareWallMs = 0;
+    this.preparing = false;
+    this.prepareError = null;
+    this.clearPreview();
+    this.previewState = "unavailable";
+    this.previewNote =
+      "Word templates have no preview here. Generate fills your Word file and saves it to the record.";
+    ["engine", "render", "offer"].forEach((key) =>
+      this.setStep(key, "skipped")
+    );
+    if (this.autoGenerate && !this._autoStarted) {
+      this._autoStarted = true;
+      this.handleGenerate();
+    } else if (this._generateWhenPrepared) {
+      this._generateWhenPrepared = false;
+      this.handleGenerate();
     }
   }
 
@@ -657,7 +713,7 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   async renderPreview() {
     const prepared = this.prepared;
-    if (!prepared) {
+    if (!prepared || prepared.word) {
       return;
     }
     if (!this._enginePromise) {
@@ -746,12 +802,19 @@ export default class OdGenerateDocument extends NavigationMixin(
         // Generate once the merge (started by this click or by pointer over Generate) is done.
         this._generateWhenPrepared = true;
       }
-      return;
+      // A remembered Word template is ready at once (nothing to merge first): generate on this click.
+      if (!(this.prepared && this.prepared.word)) {
+        return;
+      }
     }
     if (!this.prepared || this.running || this._completed) {
       return;
     }
     const prepared = this.prepared;
+    if (prepared.word) {
+      await this.generateWordFile(clickedAt);
+      return;
+    }
     const merge = prepared.merge || {};
     this.running = true;
     this.odState = "running";
@@ -1052,6 +1115,46 @@ export default class OdGenerateDocument extends NavigationMixin(
     }
   }
 
+  /** Fills the Word template and saves the file on the server; the engine is not used. */
+  async generateWordFile(clickedAt) {
+    this.running = true;
+    this.odState = "running";
+    this.generateError = null;
+    this.result = null;
+    this.renderer = "Native";
+    this.setStep("merge", "running");
+    this.setStep("save", "pending");
+    this.setStep("total", "running");
+    const started = now();
+    try {
+      const res = await generateWord({
+        templateId: this.selectedTemplateId,
+        recordId: this._recordId
+      });
+      const ms = now() - started;
+      // The server fills and saves in one call.
+      this.setStep("merge", "done", ms);
+      this.setStep("save", "done", 0);
+      this.finish(res, {
+        format: "DOCX",
+        fileName: (res && res.fileName) || null,
+        sizeBytes: null,
+        pageCount: null,
+        uploaded: false,
+        savePath: "native",
+        clickedAt
+      });
+    } catch (error) {
+      this.setStep("merge", "error");
+      this.setStep("total", "error");
+      this.generateError = `The Word file could not be generated: ${reduceError(error)}`;
+      this._completed = true;
+      this.odState = "error";
+      this.running = false;
+      this.reportFailure(this.generateError, null);
+    }
+  }
+
   finish(res, info) {
     this._completed = true;
     rememberLastTemplate(this.objectApiName, this.selectedTemplateId);
@@ -1086,7 +1189,10 @@ export default class OdGenerateDocument extends NavigationMixin(
       })
     );
     // Generated without a preview (clicked with no earlier intent): show it now the engine is free.
-    if (this.previewState === "deferred") {
+    if (
+      this.previewState === "deferred" &&
+      !this.isWordTemplate(this.selectedTemplateId)
+    ) {
       this.renderPreview();
     }
   }
@@ -1298,6 +1404,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     return (
       !!this.selectedTemplateId &&
       !this.isPackSelected &&
+      !this.isWordTemplate(this.selectedTemplateId) &&
       !this.defaultFormat &&
       !this.prepareError &&
       !this.result
@@ -1482,42 +1589,44 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   get timeline() {
-    return this.steps.map((s) => {
-      const icon = STATUS_ICONS[s.status];
-      let detail = "";
-      if (s.key === "merge" && this.prepared && this.prepared.merge) {
-        const merges = this.prepared.pack
-          ? this.prepared.pack.parts
-          : [this.prepared.merge];
-        const sum = (key) => merges.reduce((n, m) => n + (m[key] || 0), 0);
-        const prefix = this.prepared.pack ? `${merges.length} parts: ` : "";
-        detail = `${prefix}query ${formatMs(sum("queryMs"))}, merge ${formatMs(sum("mergeMs"))}`;
-      } else if (s.key === "render" && this.renderer) {
-        detail = rendererLabel(this.renderer);
-        if (this.prepared && this.prepared.pack && s.status === "done") {
-          detail += ` · joined in ${formatMs(this.joinMs)}`;
+    return this.steps
+      .filter((s) => s.status !== "skipped")
+      .map((s) => {
+        const icon = STATUS_ICONS[s.status];
+        let detail = "";
+        if (s.key === "merge" && this.prepared && this.prepared.merge) {
+          const merges = this.prepared.pack
+            ? this.prepared.pack.parts
+            : [this.prepared.merge];
+          const sum = (key) => merges.reduce((n, m) => n + (m[key] || 0), 0);
+          const prefix = this.prepared.pack ? `${merges.length} parts: ` : "";
+          detail = `${prefix}query ${formatMs(sum("queryMs"))}, merge ${formatMs(sum("mergeMs"))}`;
+        } else if (s.key === "render" && this.renderer) {
+          detail = rendererLabel(this.renderer);
+          if (this.prepared && this.prepared.pack && s.status === "done") {
+            detail += ` · joined in ${formatMs(this.joinMs)}`;
+          }
+        } else if (s.key === "save" && this.isSaving) {
+          detail = "Your file is ready; saving it to Salesforce Files";
+        } else if (s.key === "save" && this.renderer === "Native") {
+          detail = "Saved by the server";
+        } else if (s.key === "save" && this.result && this.result.uploaded) {
+          detail = "Uploaded directly (over 3 MB)";
         }
-      } else if (s.key === "save" && this.isSaving) {
-        detail = "Your file is ready; saving it to Salesforce Files";
-      } else if (s.key === "save" && this.renderer === "Native") {
-        detail = "Saved by the server";
-      } else if (s.key === "save" && this.result && this.result.uploaded) {
-        detail = "Uploaded directly (over 3 MB)";
-      }
-      return {
-        ...s,
-        isRunning: s.status === "running",
-        iconName: icon.icon,
-        iconVariant: icon.variant,
-        iconAlt: icon.alt,
-        msLabel: s.ms === null ? "" : formatMs(s.ms),
-        msAttr: s.ms === null ? null : String(s.ms),
-        detail,
-        itemClass: `od-step od-step_${s.status} slds-grid slds-grid_vertical-align-center slds-p-vertical_xx-small${
-          s.key === "total" ? " od-step_total" : ""
-        }`
-      };
-    });
+        return {
+          ...s,
+          isRunning: s.status === "running",
+          iconName: icon.icon,
+          iconVariant: icon.variant,
+          iconAlt: icon.alt,
+          msLabel: s.ms === null ? "" : formatMs(s.ms),
+          msAttr: s.ms === null ? null : String(s.ms),
+          detail,
+          itemClass: `od-step od-step_${s.status} slds-grid slds-grid_vertical-align-center slds-p-vertical_xx-small${
+            s.key === "total" ? " od-step_total" : ""
+          }`
+        };
+      });
   }
 
   /** Per-part rows under the timeline while a pack renders. */
