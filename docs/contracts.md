@@ -392,6 +392,8 @@ public static DescribeTarget describeTarget(String objectApiName); // the walk d
 
 Visual mode (`odStudioVisualEditor`, `visualHtml.js` `toVisualFragment`) sanitises template HTML (the source text, then the parsed tree) before it enters the page: it drops `script`, `iframe`, `frame`, `frameset`, `object`, `embed`, `applet`, `base`, `link`, `meta`, `form` and `noscript` elements, every `on*` and `srcdoc` attribute, and attributes whose value is a `javascript:`, `vbscript:` or non-image `data:` URL, keeps `<style>` blocks and merge-tag chips, and shows a warning when anything was dropped (an edit in Visual mode then saves the template without it); Code mode shows the stored HTML unchanged.
 
+Visual mode keeps the template's own line breaks and indentation. Blocks it adds (toolbar and field picker inserts, paragraphs made with Enter) start on their own line, indented two spaces per level, with `{{#each}}` tags between table rows on lines of their own (`breakBlockLines`). Enter in text directly inside a styled wrapper div (`<div class="doc" style="...">`) adds a `<p>` inside that div instead of splitting it into a copy, and Enter at the end of a single-line styled div inside such a wrapper (`<div class="note muted">`) adds a `<p>` after it (`paragraphInWrapper`); Shift+Enter still adds a line break. Line breaks already in the template are kept as they are. These edits change the DOM directly, so the browser's undo (Ctrl+Z) does not undo them, as with toolbar inserts.
+
 Shapes (all `@AuraEnabled` fields):
 
 - `TemplateRow`: `id, name, rootObject, description, active, activeVersionNumber, lastModified, locked, requiredPermission, hasDraft, draftVersionNumber, lastEdited, lastEditedByName, outputFormat, pageSize, orientation, thumbnailVersionId`
