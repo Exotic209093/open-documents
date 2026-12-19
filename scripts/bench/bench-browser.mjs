@@ -42,6 +42,8 @@
 //       data-status  "pending" | "running" | "done" | "error"
 //     engine, render and offer run from the click to the file in hand: waiting for the engine,
 //     the render, and preparing the file (local copy, base64) until it is on screen
+//     (with data-rendered-ahead="true" on the root the render ran before the click: the file
+//     was rendered ahead and kept, and the render step shows what that render took)
 //   the root's data-od-state is "saving" while the rendered file is already in the user's hands
 //   and the Salesforce File is being saved; data-engine ("idle" | "loading" | "ready" | "failed")
 //   and data-engine-ms (engineInfo().loadMs) describe the render engine.
@@ -54,9 +56,11 @@
 // The page records, on the same system clock, the click event (performance.timeOrigin +
 // event.timeStamp) and the moment the root's data-od-state turns "saving", "done" or "error". clickMs is
 // Playwright's time to click (it waits until the button is stable and can take the click, which a
-// page busy with a preview render delays); noticeMs is its time to see the change. Each sample's
-// attributedMs is clickMs + noticeMs + engine + render + offer, and attributedShare that sum as a
-// share of clickToReadyMs; the rest is time between the component's steps.
+// page busy with a preview render delays); noticeMs is its time to see the change; pageMs is the
+// rest, the click event to the file in hand on the page's own clock. Each sample's attributedMs is
+// clickMs + noticeMs + engine + render + offer (without render when it ran before the click), and
+// attributedShare that sum as a share of clickToReadyMs; the rest is time between the
+// component's steps.
 
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
@@ -233,6 +237,7 @@ async function readState(page) {
   return {
     state: await root.getAttribute("data-od-state"),
     renderer: await root.getAttribute("data-renderer"),
+    renderedAhead: (await root.getAttribute("data-rendered-ahead")) === "true",
     pages: pages === null || pages === "" ? null : Number(pages),
     engine: await root.getAttribute("data-engine"),
     engineLoadMs:
@@ -373,7 +378,12 @@ async function oneRun(page, recordUrl) {
     clickToReadyMs,
     clickToDoneMs,
     ...harness,
-    ...attributeClickToReady(state.steps, clickToReadyMs, harness),
+    ...attributeClickToReady(
+      state.steps,
+      clickToReadyMs,
+      harness,
+      state.renderedAhead
+    ),
     ...state,
     ...(opt.profile ? { requests } : {})
   };
@@ -526,6 +536,7 @@ try {
     succeeded: ok.length,
     hoverMs,
     renderer: [...new Set(ok.map((r) => r.renderer))],
+    renderedAhead: ok.filter((r) => r.renderedAhead).length,
     pages: [...new Set(ok.map((r) => r.pages))],
     idleCheck: idle,
     summary: {
@@ -534,6 +545,7 @@ try {
       engineLoadMs: summarise(ok.map((r) => r.engineLoadMs)),
       clickMs: summarise(ok.map((r) => r.clickMs)),
       noticeMs: summarise(ok.map((r) => r.noticeMs)),
+      pageMs: summarise(ok.map((r) => r.pageMs)),
       attributedMs: summarise(ok.map((r) => r.attributedMs)),
       attributedShare: summarise(ok.map((r) => r.attributedShare)),
       steps,

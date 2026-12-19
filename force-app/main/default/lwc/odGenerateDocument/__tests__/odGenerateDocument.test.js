@@ -1078,8 +1078,9 @@ describe("c-od-generate-document", () => {
       });
       expect($(el, "lightning-combobox.od-template-picker")).toBeNull();
       expect($(el, ".od-preset-name").textContent).toBe("Invoice");
-      // Without autoGenerate the user still presses Generate.
-      expect(renderPdf).not.toHaveBeenCalled();
+      // Without autoGenerate the user still presses Generate: nothing is started or saved.
+      expect(start).not.toHaveBeenCalled();
+      expect(complete).not.toHaveBeenCalled();
       expect($(el, "lightning-button.od-generate").disabled).toBe(false);
     });
 
@@ -1171,7 +1172,9 @@ describe("c-od-generate-document", () => {
       );
       await settle();
       expect(prepare).toHaveBeenCalledTimes(2);
-      expect(renderPdf).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(complete).toHaveBeenCalledTimes(1);
+      expect($(el, ".od-root").dataset.odState).toBe("idle");
     });
 
     it("reports busy while merging and generating", async () => {

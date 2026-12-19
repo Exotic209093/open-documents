@@ -305,6 +305,24 @@ Issue #230. Before this change about 200 ms of the 217 ms from the click to the 
 
 The missing 200 to 600 ms was mostly the benchmark itself: Playwright waiting for the busy page before it could click (up to 393 ms), then 25 to 165 ms to notice the result. Of the component's own time, the render is 25 to 50 ms and preparing the file about 20 ms. Waiting for the engine is about 10 to 40 ms when choosing the template already started it, and about 250 ms when the click is the first signal of intent. So rendering the document before the click would save at most the render and the engine wait: about 40 to 80 ms when the engine is already started, and about 300 ms when it is not.
 
+### Rendering ahead of the click (19 December 2026)
+
+Issue #231. Once the preview is drawn, `odGenerateDocument` renders the file in the browser's idle time and keeps it; the click offers the kept file and starts the save. Nothing is saved or logged before the click, and the kept file is dropped when the template, the format, the watermark or the record changes.
+
+`node scripts/bench/bench-browser.mjs --hover-ms 1000 --channel chrome`, Developer edition scratch org (API 68.0) with the demo data, Chrome 159 on Windows 11, `Opportunity Quote`. The component from `main` (commit 30686f5) and from this change were deployed in turn to the same org, twice (main, change, main, change): 7 measured runs for the 1-line quote and 5 for the 1,000-line quote after 1 warm-up, each on a freshly loaded record page. Medians in ms, first round / second round. `pageMs` is new in the script: from the click event to the file on screen on the page's own clock, so without Playwright's wait before the click (`clickMs`) and its delay in noticing the result (`noticeMs`).
+
+| Document                     | Component | Rendered ahead | Click to file in hand | In the page (`pageMs`) | `clickMs` | `noticeMs` |
+| ---------------------------- | --------- | -------------- | --------------------- | ---------------------- | --------- | ---------- |
+| Quote, 1 line, 1 page        | `main`    | no             | 75 / 174              | 38 / 98                | 19 / 27   | 16 / 39    |
+| Quote, 1 line, 1 page        | change    | 7 of 7, 7 of 7 | 69 / 83               | **25 / 31**            | 21 / 21   | 23 / 31    |
+| Quote, 1,000 lines, 74 pages | `main`    | no             | 1,048 / 1,192         | 774 / 666              | 154 / 369 | 110 / 26   |
+| Quote, 1,000 lines, 74 pages | change    | 3 of 5, 5 of 5 | 442 / 144             | **83 / 84**            | 39 / 30   | 40 / 26    |
+
+- **1-line quote.** In the page the click now takes 25 to 31 ms (the slowest of 14 runs: 61 ms). The script's own figure is 69 to 83 ms, because about 45 to 50 ms of it is Playwright's click and its notice of the result, which a person does not have. So the 50 ms target of the issue is met on the page's clock and not by the script's wall-clock figure. The 217 ms of the issue was measured before #230; on this machine `main` now takes 75 to 174 ms.
+- **1,000-line quote.** A click that finds the file ready takes about 83 ms in the page: 13 to 15 ms until the handler has the file and about 65 ms to copy the 74-page PDF and put it on screen. In the first round 2 of the 5 clicks came before the preview was drawn (the merge alone takes about 0.8 s of the 1 s hover), so nothing had been rendered and those clicks took 665 and 849 ms in the page, as on `main`.
+- **Cost.** The render runs on the page's main thread, as the preview does: 6 to 20 ms for the 1-line quote (about 80 ms in 2 of 14 runs) and about 200 ms for the 1,000-line quote (measured ahead of the click; 530 ms on the click on `main`, where it competes with the preview). It is requested with `requestIdleCallback` (200 ms timeout). A click during the render waits for it; nothing is rendered twice.
+- **No intent, no download.** `--idle-check-ms 8000` on the change: 0 engine requests and 0 engine bytes in 8 s on a record page that nobody touches (3 runs).
+
 ### Data that leaves the org (14 December 2026)
 
 `scripts/bench/bench-network.mjs`, fresh Developer edition scratch org (API 68.0) with the package source at commit 6239c97, demo data and the sample templates, headless Chromium 160 on Windows 11 with an empty cache. The browser context recorded every request from opening the record page to 5 s after the document was saved (about 200 per run; requests made while logging in are not recorded because they carry the session token). The script also searched the URL and body of every request for the record's data: its Id (15 and 18 characters), Name, and line item names and descriptions.

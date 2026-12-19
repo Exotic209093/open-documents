@@ -47,6 +47,8 @@ export const SLOW_ENGINE_MS = 300;
 export const ENGINE_TIMEOUT_MS = 20000;
 /** Text of the Draft watermark option, drawn diagonally on every page. */
 export const DRAFT_WATERMARK = "DRAFT";
+/** Longest the render ahead of the click waits for the browser to be idle. */
+export const RENDER_AHEAD_IDLE_TIMEOUT_MS = 200;
 
 const STEP_DEFS = [
   { key: "merge", label: "Merge" },
@@ -206,6 +208,8 @@ export default class OdGenerateDocument extends NavigationMixin(
   renderer;
   fallbackReason;
   generateError;
+  /** True when the run used the file rendered before the click (renderAhead). */
+  renderedAhead = false;
   odState = "idle";
   warningsOpen = false;
   /** Set when a document too large for a click was queued by generateInBackground. */
@@ -226,6 +230,11 @@ export default class OdGenerateDocument extends NavigationMixin(
   /** Generate as soon as the selected template is merged (Generate clicked while it waited). */
   _generateWhenPrepared = false;
   _generateQueueable = false;
+  /**
+   * The output rendered ahead of the click, for one merge, format and watermark (see renderAhead):
+   * { prepared, format, watermark, idle | timer (not started yet), promise, out, renderMs }.
+   */
+  _ahead;
 
   @api
   get recordId() {
@@ -235,7 +244,17 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (value === this._recordId) {
       return;
     }
+    const changed = !!this._recordId;
     this._recordId = value;
+    if (changed && !this.running) {
+      // The merge, and any file rendered ahead from it, belong to the previous record.
+      this.releasePrepared("The record changed.");
+      this.resetRun();
+      this.clearPreview();
+      this.previewState = "idle";
+      this.selectedTemplateId = null;
+      this._completed = false;
+    }
     // Quick actions set recordId after connectedCallback.
     if (this._connected && value) {
       this.loadTemplates();
@@ -510,11 +529,18 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   handleFormatChange(event) {
     this.format = normalizeFormat(event.detail.value);
+    // A file rendered ahead is in the old format. Choosing a format is itself intent.
+    this.discardAhead();
+    if (this.previewState === "ready") {
+      this.renderAhead();
+    }
   }
 
   /** Redraws a preview already on screen so it shows the watermark as the file will. */
   handleWatermarkChange(event) {
     this.draftWatermark = !!event.target.checked;
+    // A file rendered ahead has the old watermark; the redrawn preview renders it again.
+    this.discardAhead();
     if (
       this.prepared &&
       !this.prepared.word &&
@@ -715,6 +741,7 @@ export default class OdGenerateDocument extends NavigationMixin(
       this.failQuietly(this.prepared.generationId, `Cancelled: ${reason}`);
     }
     this.prepared = null;
+    this.discardAhead();
   }
 
   failQuietly(generationId, error) {
@@ -733,6 +760,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this._offerStarted = undefined;
     this.result = null;
     this.renderer = null;
+    this.renderedAhead = false;
     this.fallbackReason = null;
     this.generateError = null;
     this.odState = "idle";
@@ -814,11 +842,117 @@ export default class OdGenerateDocument extends NavigationMixin(
       this.previewState = this.previewPages.length ? "ready" : "unavailable";
       if (!this.previewPages.length) {
         this.previewNote = "The engine returned no pages to preview.";
+      } else {
+        this.renderAhead();
       }
     } catch (error) {
       this.previewState = "unavailable";
       this.previewNote = `No preview: ${reduceError(error)}`;
     }
+  }
+
+  // ---------- render ahead of the click ----------
+
+  /**
+   * Renders the output for the current merge, format and watermark before Generate is clicked and
+   * keeps it in memory, so the click can offer the file at once. It runs only once a preview is drawn,
+   * which needs a signal of intent (the engine never starts without one), and waits for the
+   * browser to be idle so the preview is painted first: the engine works on the main thread.
+   * Nothing is saved or logged until the click. A pack renders its parts on the click.
+   */
+  renderAhead() {
+    const prepared = this.prepared;
+    const format = this.format;
+    const watermark = this.watermark;
+    if (
+      !prepared ||
+      prepared.word ||
+      prepared.pack ||
+      prepared.background ||
+      this.running ||
+      this._completed ||
+      this.engineState !== "ready"
+    ) {
+      return;
+    }
+    const kept = this._ahead;
+    if (
+      kept &&
+      kept.prepared === prepared &&
+      kept.format === format &&
+      kept.watermark === watermark
+    ) {
+      return;
+    }
+    this.discardAhead();
+    const ahead = { prepared, format, watermark };
+    const merge = prepared.merge || {};
+    const options = this.optionsFor(merge);
+    const run = () => {
+      ahead.idle = undefined;
+      ahead.timer = undefined;
+      if (this._ahead !== ahead || this.running) {
+        return;
+      }
+      const started = now();
+      const render = format === "DOCX" ? renderDocx : renderPdf;
+      ahead.promise = Promise.resolve()
+        .then(() => render(merge.html, options))
+        .then((out) => {
+          if (out && out.bytes && out.bytes.length) {
+            ahead.out = out;
+            ahead.renderMs = Math.round(
+              out.ms !== undefined ? out.ms : now() - started
+            );
+          }
+        })
+        .catch(() => {
+          // Nothing is kept: the click renders again and reports the error.
+        });
+    };
+    if (typeof window !== "undefined" && window.requestIdleCallback) {
+      ahead.idle = window.requestIdleCallback(run, {
+        timeout: RENDER_AHEAD_IDLE_TIMEOUT_MS
+      });
+    } else {
+      // eslint-disable-next-line @lwc/lwc/no-async-operation
+      ahead.timer = setTimeout(run, 0);
+    }
+    this._ahead = ahead;
+  }
+
+  /** Drops the file rendered ahead (another template, format, watermark or record), or its pending start. */
+  discardAhead() {
+    const ahead = this._ahead;
+    if (!ahead) {
+      return;
+    }
+    this._ahead = null;
+    if (ahead.idle !== undefined && window.cancelIdleCallback) {
+      window.cancelIdleCallback(ahead.idle);
+    }
+    clearTimeout(ahead.timer);
+  }
+
+  /**
+   * The file rendered ahead for this merge, format and watermark, as { out, renderMs }, or null when there
+   * is none (the click renders). A render still running is awaited: the engine is single-threaded,
+   * so a second render would only queue behind it. The kept file is handed over once.
+   */
+  async takeAhead(prepared, format) {
+    const ahead = this._ahead;
+    this.discardAhead();
+    if (
+      !ahead ||
+      ahead.prepared !== prepared ||
+      ahead.format !== format ||
+      ahead.watermark !== this.watermark ||
+      !ahead.promise
+    ) {
+      return null;
+    }
+    await ahead.promise;
+    return ahead.out ? { out: ahead.out, renderMs: ahead.renderMs } : null;
   }
 
   clearPreview() {
@@ -901,7 +1035,14 @@ export default class OdGenerateDocument extends NavigationMixin(
     const isDocx = format === "DOCX";
     let out;
     let renderMs;
-    if (this.engineState === "ready") {
+    const ahead = await this.takeAhead(prepared, format);
+    if (ahead) {
+      // Rendered before the click: the render step shows what that render took.
+      out = ahead.out;
+      renderMs = ahead.renderMs;
+      this.renderedAhead = true;
+      this.addRenderNotes(out);
+    } else if (this.engineState === "ready") {
       const started = now();
       try {
         out = isDocx
@@ -1749,6 +1890,9 @@ export default class OdGenerateDocument extends NavigationMixin(
           detail = `${prefix}query ${formatMs(sum("queryMs"))}, merge ${formatMs(sum("mergeMs"))}`;
         } else if (s.key === "render" && this.renderer) {
           detail = rendererLabel(this.renderer);
+          if (this.renderedAhead && s.status === "done") {
+            detail += " · ready before the click";
+          }
           if (this.prepared && this.prepared.pack && s.status === "done") {
             detail += ` · joined in ${formatMs(this.joinMs)}`;
           }
@@ -1913,6 +2057,10 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   get rendererAttr() {
     return this.renderer || null;
+  }
+
+  get renderedAheadAttr() {
+    return this.renderedAhead ? "true" : null;
   }
 
   get engineMsAttr() {
