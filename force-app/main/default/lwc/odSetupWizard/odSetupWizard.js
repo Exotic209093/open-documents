@@ -11,12 +11,156 @@ import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import { loadEngine, engineInfo } from "c/odDocify";
 import {
   customisedSettings,
+  formatLabel,
   formatMs,
   now,
   objectLayoutsUrl,
   reduceError,
   samplesInstalledToast
 } from "c/odUtils";
+import LABEL_TITLE from "@salesforce/label/c.OD_Setup_Title";
+import LABEL_REVIEW from "@salesforce/label/c.OD_Setup_Review";
+import LABEL_CHECK_AGAIN from "@salesforce/label/c.OD_Setup_CheckAgain";
+import LABEL_CHECKING from "@salesforce/label/c.OD_Setup_Checking";
+import LABEL_REQUIRED_STEPS from "@salesforce/label/c.OD_Setup_RequiredSteps";
+import LABEL_SETTINGS from "@salesforce/label/c.OD_Setup_Settings";
+import LABEL_ENGINE_HELP from "@salesforce/label/c.OD_Setup_EngineHelp";
+import LABEL_OWN_ACCESS from "@salesforce/label/c.OD_Setup_OwnAccess";
+import LABEL_FIND_PEOPLE from "@salesforce/label/c.OD_Setup_FindPeople";
+import LABEL_FIND_PEOPLE_PLACEHOLDER from "@salesforce/label/c.OD_Setup_FindPeoplePlaceholder";
+import LABEL_NO_USERS from "@salesforce/label/c.OD_Setup_NoUsers";
+import LABEL_BADGE_ADMIN from "@salesforce/label/c.OD_Setup_BadgeAdmin";
+import LABEL_BADGE_USER from "@salesforce/label/c.OD_Setup_BadgeUser";
+import LABEL_GIVE_USER from "@salesforce/label/c.OD_Setup_GiveUser";
+import LABEL_GIVE_ADMIN from "@salesforce/label/c.OD_Setup_GiveAdmin";
+import LABEL_ACCESS_HELP from "@salesforce/label/c.OD_Setup_AccessHelp";
+import LABEL_SAMPLES_HELP from "@salesforce/label/c.OD_Setup_SamplesHelp";
+import LABEL_LAYOUT_ADDED from "@salesforce/label/c.OD_Setup_LayoutAdded";
+import LABEL_LAYOUT_NOT_ADDED from "@salesforce/label/c.OD_Setup_LayoutNotAdded";
+import LABEL_ADD_TO_LAYOUTS from "@salesforce/label/c.OD_Setup_AddToLayouts";
+import LABEL_OTHER_WAYS from "@salesforce/label/c.OD_Setup_OtherWays";
+import LABEL_OTHER_STEP1 from "@salesforce/label/c.OD_Setup_OtherStep1";
+import LABEL_OTHER_STEP2 from "@salesforce/label/c.OD_Setup_OtherStep2";
+import LABEL_OTHER_STEP3 from "@salesforce/label/c.OD_Setup_OtherStep3";
+import LABEL_PAGE_LAYOUTS from "@salesforce/label/c.OD_Setup_PageLayouts";
+import LABEL_DYNAMIC_ACTIONS_HELP from "@salesforce/label/c.OD_Setup_DynamicActionsHelp";
+import LABEL_BULK_HEADING from "@salesforce/label/c.OD_Setup_BulkHeading";
+import LABEL_BULK_HELP from "@salesforce/label/c.OD_Setup_BulkHelp";
+import LABEL_OBJECT_MANAGER from "@salesforce/label/c.OD_Setup_ObjectManager";
+import LABEL_FIRST_DOCUMENT_HELP from "@salesforce/label/c.OD_Setup_FirstDocumentHelp";
+import LABEL_LOG_HELP from "@salesforce/label/c.OD_Setup_LogHelp";
+import LABEL_NEXT_RUN from "@salesforce/label/c.OD_Setup_NextRun";
+import LABEL_JOB_HELP from "@salesforce/label/c.OD_Setup_JobHelp";
+import LABEL_CHANGE_RETENTION from "@salesforce/label/c.OD_Setup_ChangeRetention";
+import LABEL_STEP_ENGINE from "@salesforce/label/c.OD_Setup_StepEngine";
+import LABEL_STEP_PERMISSIONS from "@salesforce/label/c.OD_Setup_StepPermissions";
+import LABEL_STEP_TEMPLATES from "@salesforce/label/c.OD_Setup_StepTemplates";
+import LABEL_STEP_ACTION from "@salesforce/label/c.OD_Setup_StepAction";
+import LABEL_STEP_LOG from "@salesforce/label/c.OD_Setup_StepLog";
+import LABEL_STEP_FIRST_DOCUMENT from "@salesforce/label/c.OD_Setup_StepFirstDocument";
+import LABEL_STEP_BRANDING from "@salesforce/label/c.OD_Setup_StepBranding";
+import LABEL_STEP_RENDERING from "@salesforce/label/c.OD_Setup_StepRendering";
+import LABEL_STEP_EMAIL from "@salesforce/label/c.OD_Setup_StepEmail";
+import LABEL_STATE_DONE from "@salesforce/label/c.OD_Setup_StateDone";
+import LABEL_STATE_NOT_DONE from "@salesforce/label/c.OD_Setup_StateNotDone";
+import LABEL_STATE_PROBLEM from "@salesforce/label/c.OD_Setup_StateProblem";
+import LABEL_STATE_MANUAL from "@salesforce/label/c.OD_Setup_StateManual";
+import LABEL_STATE_DEFAULT from "@salesforce/label/c.OD_Setup_StateDefault";
+import LABEL_STATE_CUSTOMISED from "@salesforce/label/c.OD_Setup_StateCustomised";
+import LABEL_ENGINE_LOADING from "@salesforce/label/c.OD_Setup_EngineLoading";
+import LABEL_ENGINE_LOADED from "@salesforce/label/c.OD_Setup_EngineLoaded";
+import LABEL_ENGINE_FAILED from "@salesforce/label/c.OD_Setup_EngineFailed";
+import LABEL_ACCESS_GIVEN_TITLE from "@salesforce/label/c.OD_Setup_AccessGivenTitle";
+import LABEL_ACCESS_USER_ONE from "@salesforce/label/c.OD_Setup_AccessUserOne";
+import LABEL_ACCESS_USER_MANY from "@salesforce/label/c.OD_Setup_AccessUserMany";
+import LABEL_ACCESS_ADMIN_ONE from "@salesforce/label/c.OD_Setup_AccessAdminOne";
+import LABEL_ACCESS_ADMIN_MANY from "@salesforce/label/c.OD_Setup_AccessAdminMany";
+import LABEL_ACCESS_NOT_GIVEN from "@salesforce/label/c.OD_Setup_AccessNotGiven";
+import LABEL_SAVED_IN from "@salesforce/label/c.OD_Setup_SavedIn";
+import LABEL_ACTION_NOT_ADDED from "@salesforce/label/c.OD_Setup_ActionNotAdded";
+import LABEL_DEPLOYMENT_FAILED from "@salesforce/label/c.OD_Setup_DeploymentFailed";
+import LABEL_DEPLOYMENT_SLOW from "@salesforce/label/c.OD_Setup_DeploymentSlow";
+import LABEL_ADDING_ACTION from "@salesforce/label/c.OD_Setup_AddingAction";
+import LABEL_DEPLOYING_LAYOUTS from "@salesforce/label/c.OD_Setup_DeployingLayouts";
+import LABEL_ALREADY_HAS_ACTION from "@salesforce/label/c.OD_Setup_AlreadyHasAction";
+import LABEL_SCHEDULED_TITLE from "@salesforce/label/c.OD_Setup_ScheduledTitle";
+import LABEL_SCHEDULED_MESSAGE from "@salesforce/label/c.OD_Setup_ScheduledMessage";
+import LABEL_NOT_SCHEDULED from "@salesforce/label/c.OD_Setup_NotScheduled";
+import LABEL_SAMPLES_FAILED from "@salesforce/label/c.OD_Setup_SamplesFailed";
+import LABEL_SETTING_LINK from "@salesforce/label/c.OD_Setup_SettingLink";
+import LABEL_TO_DO_ONE from "@salesforce/label/c.OD_Setup_ToDoOne";
+import LABEL_TO_DO_MANY from "@salesforce/label/c.OD_Setup_ToDoMany";
+import LABEL_COMPLETE from "@salesforce/label/c.OD_Setup_Complete";
+import LABEL_TO_DO_ONE_MANUAL from "@salesforce/label/c.OD_Setup_ToDoOneManual";
+import LABEL_TO_DO_MANY_MANUAL from "@salesforce/label/c.OD_Setup_ToDoManyManual";
+import LABEL_COMPLETE_MANUAL from "@salesforce/label/c.OD_Setup_CompleteManual";
+import LABEL_ADMINS_ONLY from "@salesforce/label/c.OD_Setup_AdminsOnly";
+import LABEL_ADMINS_ONLY_CAN_GENERATE from "@salesforce/label/c.OD_Setup_AdminsOnlyCanGenerate";
+import LABEL_ADMINS_ONLY_NEEDS_ACCESS from "@salesforce/label/c.OD_Setup_AdminsOnlyNeedsAccess";
+import LABEL_SHOW_STEPS from "@salesforce/label/c.OD_Setup_ShowSteps";
+import LABEL_HIDE_STEPS from "@salesforce/label/c.OD_Setup_HideSteps";
+import LABEL_GENERATED_YES from "@salesforce/label/c.OD_Setup_GeneratedYes";
+import LABEL_GENERATED_NO from "@salesforce/label/c.OD_Setup_GeneratedNo";
+import LABEL_ACCESS_ONE_ONE from "@salesforce/label/c.OD_Setup_AccessOneOne";
+import LABEL_ACCESS_ONE_MANY from "@salesforce/label/c.OD_Setup_AccessOneMany";
+import LABEL_ACCESS_MANY_ONE from "@salesforce/label/c.OD_Setup_AccessManyOne";
+import LABEL_ACCESS_MANY_MANY from "@salesforce/label/c.OD_Setup_AccessManyMany";
+import LABEL_SELECT_USER from "@salesforce/label/c.OD_Setup_SelectUser";
+import LABEL_SELECTED_COUNT from "@salesforce/label/c.OD_Setup_SelectedCount";
+import LABEL_SELECT_PEOPLE from "@salesforce/label/c.OD_Setup_SelectPeople";
+import LABEL_ADD_ACTION_TO from "@salesforce/label/c.OD_Setup_AddActionTo";
+import LABEL_ACTION_ALL from "@salesforce/label/c.OD_Setup_ActionAll";
+import LABEL_ACTION_SOME from "@salesforce/label/c.OD_Setup_ActionSome";
+import LABEL_ACTION_MANUAL_NONE from "@salesforce/label/c.OD_Setup_ActionManualNone";
+import LABEL_ACTION_MANUAL_UNREAD from "@salesforce/label/c.OD_Setup_ActionManualUnread";
+import LABEL_TEMPLATES_ONE from "@salesforce/label/c.OD_Setup_TemplatesOne";
+import LABEL_TEMPLATES_MANY from "@salesforce/label/c.OD_Setup_TemplatesMany";
+import LABEL_TEMPLATES_ONE_SAMPLES from "@salesforce/label/c.OD_Setup_TemplatesOneSamples";
+import LABEL_TEMPLATES_MANY_SAMPLES from "@salesforce/label/c.OD_Setup_TemplatesManySamples";
+import LABEL_NO_TEMPLATES from "@salesforce/label/c.OD_Setup_NoTemplates";
+import LABEL_INSTALL_MISSING from "@salesforce/label/c.OD_Setup_InstallMissing";
+import LABEL_INSTALL_SAMPLES from "@salesforce/label/c.OD_Setup_InstallSamples";
+import LABEL_LOG_SCHEDULED from "@salesforce/label/c.OD_Setup_LogScheduled";
+import LABEL_LOG_NOT_SCHEDULED from "@salesforce/label/c.OD_Setup_LogNotScheduled";
+import LABEL_SCHEDULE_DONE from "@salesforce/label/c.OD_Setup_ScheduleDone";
+import LABEL_SCHEDULE_DAILY from "@salesforce/label/c.OD_Setup_ScheduleDaily";
+
+/** Text the template reads as {label.name}. */
+const LABELS = {
+  title: LABEL_TITLE,
+  review: LABEL_REVIEW,
+  checkAgain: LABEL_CHECK_AGAIN,
+  checking: LABEL_CHECKING,
+  requiredSteps: LABEL_REQUIRED_STEPS,
+  settings: LABEL_SETTINGS,
+  engineHelp: LABEL_ENGINE_HELP,
+  ownAccess: LABEL_OWN_ACCESS,
+  findPeople: LABEL_FIND_PEOPLE,
+  findPeoplePlaceholder: LABEL_FIND_PEOPLE_PLACEHOLDER,
+  noUsers: LABEL_NO_USERS,
+  badgeAdmin: LABEL_BADGE_ADMIN,
+  badgeUser: LABEL_BADGE_USER,
+  giveUser: LABEL_GIVE_USER,
+  giveAdmin: LABEL_GIVE_ADMIN,
+  accessHelp: LABEL_ACCESS_HELP,
+  samplesHelp: LABEL_SAMPLES_HELP,
+  layoutAdded: LABEL_LAYOUT_ADDED,
+  addToLayouts: LABEL_ADD_TO_LAYOUTS,
+  otherWays: LABEL_OTHER_WAYS,
+  otherStep1: LABEL_OTHER_STEP1,
+  otherStep2: LABEL_OTHER_STEP2,
+  otherStep3: LABEL_OTHER_STEP3,
+  pageLayouts: LABEL_PAGE_LAYOUTS,
+  dynamicActionsHelp: LABEL_DYNAMIC_ACTIONS_HELP,
+  bulkHeading: LABEL_BULK_HEADING,
+  bulkHelp: LABEL_BULK_HELP,
+  objectManager: LABEL_OBJECT_MANAGER,
+  firstDocumentHelp: LABEL_FIRST_DOCUMENT_HELP,
+  logHelp: LABEL_LOG_HELP,
+  nextRun: LABEL_NEXT_RUN,
+  jobHelp: LABEL_JOB_HELP,
+  changeRetention: LABEL_CHANGE_RETENTION
+};
 
 export const SEARCH_DELAY_MS = 300;
 export const POLL_MS = 1000;
@@ -43,24 +187,27 @@ export function objectManagerUrl(objectApiName) {
  * (odSettings); here each is a link that reads Default or Customised, never Not done.
  */
 const STEPS = [
-  { name: "engine", label: "Render engine", required: true },
-  { name: "permissions", label: "Permissions", required: true },
-  { name: "templates", label: "Templates", required: true },
-  { name: "action", label: "Generate action", required: true },
-  { name: "maintenance", label: "Generation log", required: true },
-  { name: "generated", label: "First document", required: true },
-  { name: "branding", label: "Branding", required: false },
-  { name: "rendering", label: "Rendering", required: false },
-  { name: "email", label: "Email", required: false }
+  { name: "engine", label: LABEL_STEP_ENGINE, required: true },
+  { name: "permissions", label: LABEL_STEP_PERMISSIONS, required: true },
+  { name: "templates", label: LABEL_STEP_TEMPLATES, required: true },
+  { name: "action", label: LABEL_STEP_ACTION, required: true },
+  { name: "maintenance", label: LABEL_STEP_LOG, required: true },
+  { name: "generated", label: LABEL_STEP_FIRST_DOCUMENT, required: true },
+  { name: "branding", label: LABEL_STEP_BRANDING, required: false },
+  { name: "rendering", label: LABEL_STEP_RENDERING, required: false },
+  { name: "email", label: LABEL_STEP_EMAIL, required: false }
 ];
 
 const STATE_VIEW = {
-  done: { iconName: "utility:success", stateLabel: "Done" },
-  todo: { iconName: "utility:routing_offline", stateLabel: "Not done" },
-  error: { iconName: "utility:error", stateLabel: "Problem" },
-  manual: { iconName: "utility:info", stateLabel: "Check by hand" },
-  default: { iconName: "utility:settings", stateLabel: "Default" },
-  custom: { iconName: "utility:edit", stateLabel: "Customised" }
+  done: { iconName: "utility:success", stateLabel: LABEL_STATE_DONE },
+  todo: {
+    iconName: "utility:routing_offline",
+    stateLabel: LABEL_STATE_NOT_DONE
+  },
+  error: { iconName: "utility:error", stateLabel: LABEL_STATE_PROBLEM },
+  manual: { iconName: "utility:info", stateLabel: LABEL_STATE_MANUAL },
+  default: { iconName: "utility:settings", stateLabel: LABEL_STATE_DEFAULT },
+  custom: { iconName: "utility:edit", stateLabel: LABEL_STATE_CUSTOMISED }
 };
 
 /**
@@ -79,6 +226,8 @@ export default class OdSetupWizard extends LightningElement {
    * getStatus fails, so a user with Open Documents User is not told to get it.
    */
   @api canGenerate;
+
+  label = LABELS;
 
   actionObjects = ACTION_OBJECTS.map((o) => ({
     ...o,
@@ -190,14 +339,14 @@ export default class OdSetupWizard extends LightningElement {
           ? info.loadMs
           : now() - started;
       this.engineState = "done";
-      this.engineDetail = `Render engine loaded in ${formatMs(ms)}`;
+      this.engineDetail = formatLabel(LABEL_ENGINE_LOADED, formatMs(ms));
       if (this.activeStep === "engine") {
         // The step goes away once the engine loads.
         this.activeStep = "permissions";
       }
     } catch (error) {
       this.engineState = "error";
-      this.engineDetail = `The in-browser engine did not load: ${reduceError(error)}. Documents use the basic server renderer until it loads.`;
+      this.engineDetail = formatLabel(LABEL_ENGINE_FAILED, reduceError(error));
       if (!this._stepChosen) {
         this._stepChosen = true;
         this.activeStep = "engine";
@@ -304,22 +453,29 @@ export default class OdSetupWizard extends LightningElement {
     try {
       await assignPermissionSet({ userIds, which });
       const n = userIds.length;
-      this.toast(
-        "Access given",
-        `${n} user${n === 1 ? "" : "s"} now ${n === 1 ? "has" : "have"} Open Documents ${which} access.`,
-        "success"
-      );
+      const given =
+        which === "Admin"
+          ? n === 1
+            ? LABEL_ACCESS_ADMIN_ONE
+            : LABEL_ACCESS_ADMIN_MANY
+          : n === 1
+            ? LABEL_ACCESS_USER_ONE
+            : LABEL_ACCESS_USER_MANY;
+      this.toast(LABEL_ACCESS_GIVEN_TITLE, formatLabel(given, n), "success");
       this.selectedUserIds = [];
       await Promise.all([this.runSearch(), this.loadStatus()]);
     } catch (error) {
-      this.toast("Access not given", reduceError(error), "error");
+      this.toast(LABEL_ACCESS_NOT_GIVEN, reduceError(error), "error");
     } finally {
       this.assigning = false;
     }
   }
 
-  /** Polls a page layout deployment until it finishes, then checks setup again. */
-  poll(deploymentId, started, attempt, what) {
+  /**
+   * Polls a page layout deployment until it finishes, then checks setup again. `failed` is the
+   * label for a failure, with {0} for the reason.
+   */
+  poll(deploymentId, started, attempt, failed) {
     return new Promise((resolve) => {
       const tick = async (n) => {
         let result;
@@ -331,17 +487,22 @@ export default class OdSetupWizard extends LightningElement {
         const text = String(result || "Pending");
         if (text === "Succeeded") {
           this.deployState = "done";
-          this.deployMessage = `Saved in ${formatMs(now() - started)}.`;
+          this.deployMessage = formatLabel(
+            LABEL_SAVED_IN,
+            formatMs(now() - started)
+          );
           await this.loadStatus();
           resolve();
         } else if (text.startsWith("Failed")) {
           this.deployState = "error";
-          this.deployMessage = `${what}: ${text.replace(/^Failed:?\s*/, "") || "the deployment failed."}`;
+          this.deployMessage = formatLabel(
+            failed,
+            text.replace(/^Failed:?\s*/, "") || LABEL_DEPLOYMENT_FAILED
+          );
           resolve();
         } else if (n + 1 >= POLL_LIMIT) {
           this.deployState = "error";
-          this.deployMessage =
-            "The deployment is taking longer than usual. Check Deployment Status in Setup, then refresh.";
+          this.deployMessage = LABEL_DEPLOYMENT_SLOW;
           resolve();
         } else {
           // eslint-disable-next-line @lwc/lwc/no-async-operation
@@ -357,13 +518,9 @@ export default class OdSetupWizard extends LightningElement {
     try {
       const info = (await scheduleMaintenance()) || {};
       this.status = { ...this.status, maintenance: info };
-      this.toast(
-        "Log maintenance scheduled",
-        "It runs every day as you, and tidies the generation log.",
-        "success"
-      );
+      this.toast(LABEL_SCHEDULED_TITLE, LABEL_SCHEDULED_MESSAGE, "success");
     } catch (error) {
-      this.toast("Not scheduled", reduceError(error), "error");
+      this.toast(LABEL_NOT_SCHEDULED, reduceError(error), "error");
     } finally {
       this.scheduling = false;
     }
@@ -387,23 +544,26 @@ export default class OdSetupWizard extends LightningElement {
     this.addingAction = true;
     this.savingSection = "action";
     this.deployState = "saving";
-    this.deployMessage = "Adding the action…";
+    this.deployMessage = LABEL_ADDING_ACTION;
     const started = now();
     try {
       const deploymentId = await addActionToLayouts({ layoutFullNames });
       if (deploymentId) {
         this.deployState = "deploying";
-        this.deployMessage = "Deploying the page layouts…";
-        await this.poll(deploymentId, started, 0, "The action was not added");
+        this.deployMessage = LABEL_DEPLOYING_LAYOUTS;
+        await this.poll(deploymentId, started, 0, LABEL_ACTION_NOT_ADDED);
       } else {
         // Every layout already had it.
         this.deployState = "done";
-        this.deployMessage = "The layouts already have the action.";
+        this.deployMessage = LABEL_ALREADY_HAS_ACTION;
         await this.loadStatus();
       }
     } catch (error) {
       this.deployState = "error";
-      this.deployMessage = `The action was not added: ${reduceError(error)}`;
+      this.deployMessage = formatLabel(
+        LABEL_ACTION_NOT_ADDED,
+        reduceError(error)
+      );
     } finally {
       this.addingAction = false;
     }
@@ -419,7 +579,7 @@ export default class OdSetupWizard extends LightningElement {
       await this.loadStatus();
       this.dispatchEvent(new CustomEvent("samplesinstalled"));
     } catch (error) {
-      this.toast("Samples could not be installed", reduceError(error), "error");
+      this.toast(LABEL_SAMPLES_FAILED, reduceError(error), "error");
     } finally {
       this.installing = false;
     }
@@ -497,7 +657,7 @@ export default class OdSetupWizard extends LightningElement {
       .filter((s) => !s.required)
       .map((s) => ({
         ...s,
-        linkLabel: `${s.label} settings, ${s.stateLabel}`
+        linkLabel: formatLabel(LABEL_SETTING_LINK, s.label, s.stateLabel)
       }));
   }
 
@@ -522,10 +682,17 @@ export default class OdSetupWizard extends LightningElement {
   get progressLabel() {
     const n = this.todoCount;
     const m = this.manualCount;
-    const checked = n
-      ? `${n} step${n === 1 ? "" : "s"} to do`
-      : "Setup complete";
-    return m ? `${checked}, ${m} to check by hand` : checked;
+    if (!n) {
+      return m ? formatLabel(LABEL_COMPLETE_MANUAL, m) : LABEL_COMPLETE;
+    }
+    if (m) {
+      return formatLabel(
+        n === 1 ? LABEL_TO_DO_ONE_MANUAL : LABEL_TO_DO_MANY_MANUAL,
+        n,
+        m
+      );
+    }
+    return formatLabel(n === 1 ? LABEL_TO_DO_ONE : LABEL_TO_DO_MANY, n);
   }
 
   /**
@@ -534,17 +701,17 @@ export default class OdSetupWizard extends LightningElement {
    * host page found cannot generate either.
    */
   get setupErrorMessage() {
-    const prefix = "Setup is for Open Documents admins.";
     if (this.canGenerate === true) {
       return /ODSetupController/.test(this.statusError || "")
-        ? `${prefix} You can generate documents; ask an admin if a setting needs to change.`
-        : `${prefix} ${this.statusError}`;
+        ? LABEL_ADMINS_ONLY_CAN_GENERATE
+        : formatLabel(LABEL_ADMINS_ONLY, this.statusError);
     }
-    const hint =
+    return formatLabel(
       this.canGenerate === false
-        ? " To generate documents, you need the Open Documents User or Open Documents Admin permission set."
-        : "";
-    return `${prefix} ${this.statusError}${hint}`;
+        ? LABEL_ADMINS_ONLY_NEEDS_ACCESS
+        : LABEL_ADMINS_ONLY,
+      this.statusError
+    );
   }
 
   /** An engine failure outside the steps, for when they are not shown (no setup access, or folded). */
@@ -555,7 +722,7 @@ export default class OdSetupWizard extends LightningElement {
   /** The render engine's one-line status in the header; a failure becomes a step instead. */
   get engineStatusLabel() {
     if (this.engineState === "checking") {
-      return "Loading the render engine…";
+      return LABEL_ENGINE_LOADING;
     }
     return this.engineState === "done" ? this.engineDetail : "";
   }
@@ -635,20 +802,29 @@ export default class OdSetupWizard extends LightningElement {
   }
 
   get toggleLabel() {
-    return this.isCollapsed ? "Show setup steps" : "Hide setup steps";
+    return this.isCollapsed ? LABEL_SHOW_STEPS : LABEL_HIDE_STEPS;
   }
 
   // permissions view
 
   get generatedSummary() {
     return this.status && this.status.hasGenerated
-      ? "Documents have been generated in this org."
-      : "No document has been generated yet.";
+      ? LABEL_GENERATED_YES
+      : LABEL_GENERATED_NO;
   }
 
   get accessSummary() {
     const c = this.counts;
-    return `${c.admins} admin${c.admins === 1 ? "" : "s"} and ${c.users} user${c.users === 1 ? "" : "s"} have Open Documents access.`;
+    const oneUser = c.users === 1;
+    const summary =
+      c.admins === 1
+        ? oneUser
+          ? LABEL_ACCESS_ONE_ONE
+          : LABEL_ACCESS_ONE_MANY
+        : oneUser
+          ? LABEL_ACCESS_MANY_ONE
+          : LABEL_ACCESS_MANY_MANY;
+    return formatLabel(summary, c.admins, c.users);
   }
 
   get userRows() {
@@ -656,7 +832,7 @@ export default class OdSetupWizard extends LightningElement {
     return this.users.map((u) => ({
       ...u,
       checked: selected.has(u.id),
-      checkLabel: `Select ${u.name}`
+      checkLabel: formatLabel(LABEL_SELECT_USER, u.name)
     }));
   }
 
@@ -679,7 +855,7 @@ export default class OdSetupWizard extends LightningElement {
 
   get selectedLabel() {
     const n = this.selectedUserIds.length;
-    return n ? `${n} selected` : "Select people to give them access";
+    return n ? formatLabel(LABEL_SELECTED_COUNT, n) : LABEL_SELECT_PEOPLE;
   }
 
   // deployment status
@@ -720,9 +896,9 @@ export default class OdSetupWizard extends LightningElement {
       ...p,
       hasAction: !!p.hasAction,
       checked: !p.hasAction && !unselected.has(p.layoutFullName),
-      stateLabel: p.hasAction ? "Added" : "Not added",
+      stateLabel: p.hasAction ? LABEL_LAYOUT_ADDED : LABEL_LAYOUT_NOT_ADDED,
       title: `${p.objectName}: ${p.layoutName}`,
-      checkLabel: `Add the action to ${p.layoutName}`
+      checkLabel: formatLabel(LABEL_ADD_ACTION_TO, p.layoutName)
     }));
   }
 
@@ -744,15 +920,15 @@ export default class OdSetupWizard extends LightningElement {
     const rows = this.placementRows;
     const added = rows.filter((r) => r.hasAction).length;
     return added === rows.length
-      ? `Every listed page layout has the Generate Document action (${rows.length} of ${rows.length}).`
-      : `${added} of ${rows.length} page layouts have the Generate Document action. Add it to the rest in one step:`;
+      ? formatLabel(LABEL_ACTION_ALL, rows.length)
+      : formatLabel(LABEL_ACTION_SOME, added, rows.length);
   }
 
   /** Without the layouts (no access, or none of the standard names) the manual steps stay open. */
   get actionManualIntro() {
     return Array.isArray(this.placements)
-      ? "None of the standard page layouts of Account, Contact, Opportunity or Case were found. Add the Generate Document action to your own layouts by hand:"
-      : "The page layouts could not be checked from here. Add the Generate Document action to each layout your users work with:";
+      ? LABEL_ACTION_MANUAL_NONE
+      : LABEL_ACTION_MANUAL_UNREAD;
   }
 
   get showOtherWays() {
@@ -763,15 +939,24 @@ export default class OdSetupWizard extends LightningElement {
 
   get templatesSummary() {
     const n = this.counts.templates;
-    return n
-      ? `${n} template${n === 1 ? "" : "s"} in Template Studio${this.status.hasSamples ? ", including the samples" : ""}.`
-      : "No templates yet.";
+    if (!n) {
+      return LABEL_NO_TEMPLATES;
+    }
+    const one = n === 1;
+    const summary = this.status.hasSamples
+      ? one
+        ? LABEL_TEMPLATES_ONE_SAMPLES
+        : LABEL_TEMPLATES_MANY_SAMPLES
+      : one
+        ? LABEL_TEMPLATES_ONE
+        : LABEL_TEMPLATES_MANY;
+    return formatLabel(summary, n);
   }
 
   get installLabel() {
     return this.status && this.status.hasSamples
-      ? "Install missing samples"
-      : "Install sample templates";
+      ? LABEL_INSTALL_MISSING
+      : LABEL_INSTALL_SAMPLES;
   }
 
   // generation log view
@@ -783,8 +968,8 @@ export default class OdSetupWizard extends LightningElement {
 
   get maintenanceSummary() {
     return this.maintenance.scheduled
-      ? "Log maintenance is scheduled to run every day."
-      : "Log maintenance is not scheduled.";
+      ? LABEL_LOG_SCHEDULED
+      : LABEL_LOG_NOT_SCHEDULED;
   }
 
   get hasNextRun() {
@@ -792,7 +977,9 @@ export default class OdSetupWizard extends LightningElement {
   }
 
   get scheduleLabel() {
-    return this.maintenance.scheduled ? "Scheduled" : "Schedule daily";
+    return this.maintenance.scheduled
+      ? LABEL_SCHEDULE_DONE
+      : LABEL_SCHEDULE_DAILY;
   }
 
   get scheduleDisabled() {
