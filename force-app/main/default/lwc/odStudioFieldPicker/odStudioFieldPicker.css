@@ -23,3 +23,29 @@
   flex-direction: column;
   min-width: 0;
 }
+
+.od-field-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.od-field-line > .od-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.od-copy-status {
+  min-height: 1.25rem;
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
+/* Rendered, so it can be selected for the copy fallback, but never seen. */
+.od-copy-buffer {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}

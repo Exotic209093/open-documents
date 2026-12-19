@@ -35,315 +35,348 @@
       </template>
     </div>
 
-    <!-- The only setup checklist on Home; it folds to one line once setup is complete. -->
-    <div class="od-setup slds-m-bottom_medium">
-      <c-od-setup-wizard
-        can-generate={canGenerate}
-        onrefresh={handleSetupRefresh}
-      ></c-od-setup-wizard>
-    </div>
-
-    <template lwc:if={showRecent}>
-      <lightning-card
-        class="od-recent slds-m-bottom_medium"
-        title="Continue editing"
-        icon-name="utility:edit_form"
+    <lightning-tabset class="od-tabs" active-tab-value={activeTab}>
+      <lightning-tab
+        class="od-tab-overview"
+        data-tab="overview"
+        label="Overview"
+        value="overview"
+        onactive={handleTabActive}
       >
-        <ul class="od-recent-list slds-has-dividers_top-space">
-          <template for:each={recentRows} for:item="row">
-            <li key={row.id} class="slds-item slds-p-horizontal_medium">
-              <div
-                class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center slds-wrap"
-              >
-                <div class="slds-grid slds-grid_vertical-align-center">
-                  <button
-                    class="od-open-template slds-button slds-text-heading_small"
-                    data-id={row.id}
-                    aria-label={row.ariaLabel}
-                    onclick={handleOpenTemplate}
-                  >
-                    {row.name}
-                  </button>
-                  <template lwc:if={row.hasDraft}>
-                    <lightning-badge
-                      class="od-recent-draft slds-m-left_x-small"
-                      label="Draft"
-                    ></lightning-badge>
-                  </template>
-                </div>
-                <!-- An expression keeps its spaces; static text next to elements is trimmed. -->
-                <p
-                  class="od-recent-meta slds-text-body_small slds-text-color_weak"
-                >
-                  {row.metaPrefix}<lightning-relative-date-time
-                    value={row.lastEdited}
-                  ></lightning-relative-date-time>
-                </p>
-              </div>
-            </li>
-          </template>
-        </ul>
-      </lightning-card>
-    </template>
+        <!-- The only setup checklist on Home; it folds to one line once setup is complete. -->
+        <div class="od-setup slds-m-bottom_medium">
+          <c-od-setup-wizard
+            can-generate={canGenerate}
+            onrefresh={handleSetupRefresh}
+            onopensettings={handleOpenSettings}
+          ></c-od-setup-wizard>
+        </div>
 
-    <lightning-card
-      class="od-activity"
-      title={activityTitle}
-      icon-name="utility:metrics"
-    >
-      <span slot="actions" class="slds-text-body_small slds-text-color_weak"
-        >{windowLabel}</span
-      >
-      <div class="slds-p-horizontal_medium">
-        <template lwc:if={hasMetrics}>
-          <div class="od-stats slds-grid slds-wrap slds-gutters_x-small">
-            <div
-              class="slds-col slds-size_1-of-3 slds-m-bottom_small"
-              data-stat="total"
-            >
-              <div class="slds-box slds-box_small slds-text-align_center">
-                <p class="slds-text-title">Documents</p>
-                <p class="od-stat-value slds-text-heading_medium">
-                  {totalLabel}
-                </p>
-              </div>
-            </div>
-            <div
-              class="slds-col slds-size_1-of-3 slds-m-bottom_small"
-              data-stat="failed"
-            >
-              <div class="slds-box slds-box_small slds-text-align_center">
-                <p class="slds-text-title">Failed</p>
-                <p class="od-stat-value slds-text-heading_medium">
-                  <a
-                    class="od-failed-link"
-                    href={failedListUrl}
-                    aria-label={failedAriaLabel}
-                    onclick={handleOpenFailed}
-                    >{failedLabel}</a
+        <template lwc:if={showRecent}>
+          <lightning-card
+            class="od-recent slds-m-bottom_medium"
+            title="Continue editing"
+            icon-name="utility:edit_form"
+          >
+            <ul class="od-recent-list slds-has-dividers_top-space">
+              <template for:each={recentRows} for:item="row">
+                <li key={row.id} class="slds-item slds-p-horizontal_medium">
+                  <div
+                    class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center slds-wrap"
                   >
-                </p>
-              </div>
-            </div>
-            <div
-              class="slds-col slds-size_1-of-3 slds-m-bottom_small"
-              data-stat="p50"
-            >
-              <div class="slds-box slds-box_small slds-text-align_center">
-                <p class="slds-text-title">Median time</p>
-                <p class="od-stat-value slds-text-heading_medium">
-                  {medianLabel}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <template lwc:if={hasRecentGenerations}>
-            <h3 class="slds-text-heading_small slds-m-bottom_x-small">
-              Recent documents
-            </h3>
-            <ul class="od-activity-list slds-has-dividers_bottom-space">
-              <template for:each={recentGenerations} for:item="row">
-                <li
-                  key={row.id}
-                  class="od-activity-row slds-item slds-grid slds-grid_vertical-align-center slds-wrap"
-                  data-id={row.id}
-                  data-status={row.status}
-                >
-                  <lightning-icon
-                    class="od-activity-status slds-m-right_x-small"
-                    icon-name={row.statusIcon}
-                    variant={row.statusVariant}
-                    alternative-text={row.status}
-                    title={row.statusTitle}
-                    size="xx-small"
-                  ></lightning-icon>
-                  <div class="slds-col slds-truncate">
-                    <span class="od-activity-template slds-text-title_bold"
-                      >{row.templateLabel}</span
-                    >
-                    <template lwc:if={row.hasRecord}>
-                      <span class="slds-text-color_weak"> · </span>
-                      <a
-                        class="od-activity-record"
-                        href={row.recordUrl}
-                        data-record-id={row.recordId}
-                        onclick={handleOpenRecord}
-                        >{row.recordLabel}</a
+                    <div class="slds-grid slds-grid_vertical-align-center">
+                      <button
+                        class="od-open-template slds-button slds-text-heading_small"
+                        data-id={row.id}
+                        aria-label={row.ariaLabel}
+                        onclick={handleOpenTemplate}
                       >
-                    </template>
-                  </div>
-                  <span
-                    class="od-activity-meta slds-text-body_small slds-text-color_weak slds-m-horizontal_x-small"
-                    title={row.whenTitle}
-                    >{row.meta}</span
-                  >
-                  <template lwc:if={row.hasFile}>
-                    <a
-                      class="od-activity-file slds-text-body_small"
-                      href={row.fileUrl}
-                      data-document-id={row.contentDocumentId}
-                      aria-label={row.fileAriaLabel}
-                      onclick={handleOpenFile}
-                      >Open file</a
+                        {row.name}
+                      </button>
+                      <template lwc:if={row.hasDraft}>
+                        <lightning-badge
+                          class="od-recent-draft slds-m-left_x-small"
+                          label="Draft"
+                        ></lightning-badge>
+                      </template>
+                    </div>
+                    <!-- An expression keeps its spaces; static text next to elements is trimmed. -->
+                    <p
+                      class="od-recent-meta slds-text-body_small slds-text-color_weak"
                     >
-                  </template>
+                      {row.metaPrefix}<lightning-relative-date-time
+                        value={row.lastEdited}
+                      ></lightning-relative-date-time>
+                    </p>
+                  </div>
                 </li>
               </template>
             </ul>
-          </template>
-          <template lwc:else>
-            <div class="od-no-usage slds-m-bottom_small">
-              <p class="slds-text-color_weak">No documents generated yet.</p>
-              <p class="slds-text-body_small slds-text-color_weak">
-                Open an Account, Contact, Opportunity or Case record and use the
-                Generate Document action. Documents appear here after that.
-              </p>
-            </div>
-          </template>
+          </lightning-card>
+        </template>
 
-          <template lwc:if={hasGenerations}>
-            <div
-              class="od-performance slds-section slds-m-top_small"
-              data-open={performanceOpen}
-            >
-              <h3 class="slds-section__title">
-                <button
-                  class="od-performance-toggle slds-button slds-section__title-action"
-                  aria-expanded={performanceExpanded}
-                  aria-controls="od-performance-body"
-                  onclick={handleTogglePerformance}
+        <lightning-card
+          class="od-activity"
+          title={activityTitle}
+          icon-name="utility:metrics"
+        >
+          <span slot="actions" class="slds-text-body_small slds-text-color_weak"
+            >{windowLabel}</span
+          >
+          <div class="slds-p-horizontal_medium">
+            <template lwc:if={hasMetrics}>
+              <div class="od-stats slds-grid slds-wrap slds-gutters_x-small">
+                <div
+                  class="slds-col slds-size_1-of-3 slds-m-bottom_small"
+                  data-stat="total"
                 >
-                  <lightning-icon
-                    class="slds-m-right_x-small"
-                    icon-name={performanceIcon}
-                    size="x-small"
-                  ></lightning-icon>
-                  <span class="slds-truncate">Performance details</span>
-                </button>
-              </h3>
-              <div
-                id="od-performance-body"
-                class="od-performance-body slds-p-horizontal_small"
-                hidden={performanceHidden}
-              >
-                <dl
-                  class="od-perf-stats slds-grid slds-wrap slds-m-bottom_small"
-                >
-                  <template for:each={performanceStats} for:item="stat">
-                    <div
-                      key={stat.key}
-                      class="slds-col slds-size_1-of-2 slds-medium-size_1-of-4"
-                      data-stat={stat.key}
-                    >
-                      <dt class="slds-text-body_small slds-text-color_weak">
-                        {stat.label}
-                      </dt>
-                      <dd class="od-stat-value">{stat.value}</dd>
-                    </div>
-                  </template>
-                </dl>
-                <template lwc:if={sampledNote}>
-                  <p class="slds-text-body_small slds-text-color_weak">
-                    {sampledNote}
-                  </p>
-                </template>
-                <div class="slds-grid slds-wrap slds-gutters_small">
-                  <div
-                    class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2"
-                  >
-                    <h4 class="slds-text-title_bold slds-m-vertical_x-small">
-                      By renderer
-                    </h4>
-                    <ul class="od-by-renderer">
-                      <template for:each={byRenderer} for:item="row">
-                        <li key={row.key} class="slds-m-bottom_x-small">
-                          <div class="slds-grid slds-grid_align-spread">
-                            <span>{row.label}</span>
-                            <span class="od-count">{row.count}</span>
-                          </div>
-                          <lightning-progress-bar
-                            value={row.percent}
-                            size="x-small"
-                          ></lightning-progress-bar>
-                        </li>
-                      </template>
-                    </ul>
-                  </div>
-                  <div
-                    class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2"
-                  >
-                    <h4 class="slds-text-title_bold slds-m-vertical_x-small">
-                      By status
-                    </h4>
-                    <ul class="od-by-status">
-                      <template for:each={byStatus} for:item="row">
-                        <li key={row.key} class="slds-m-bottom_x-small">
-                          <div class="slds-grid slds-grid_align-spread">
-                            <span>{row.label}</span>
-                            <span class="od-count">{row.count}</span>
-                          </div>
-                          <lightning-progress-bar
-                            value={row.percent}
-                            size="x-small"
-                          ></lightning-progress-bar>
-                        </li>
-                      </template>
-                    </ul>
+                  <div class="slds-box slds-box_small slds-text-align_center">
+                    <p class="slds-text-title">Documents</p>
+                    <p class="od-stat-value slds-text-heading_medium">
+                      {totalLabel}
+                    </p>
                   </div>
                 </div>
-
-                <template lwc:if={hasSlowest}>
-                  <h4
-                    class="slds-text-title_bold slds-m-top_medium slds-m-bottom_x-small"
-                  >
-                    Slowest 5
-                  </h4>
-                  <ol class="od-slowest slds-list_ordered">
-                    <template for:each={slowest} for:item="row">
-                      <li key={row.id} class="slds-m-bottom_xx-small">
-                        <span class="od-slow-ms">{row.durationLabel}</span>
-                        · {row.templateName} · {row.rendererText} ·
-                        <lightning-formatted-date-time
-                          value={row.createdDate}
-                          year="numeric"
-                          month="short"
-                          day="numeric"
-                          hour="2-digit"
-                          minute="2-digit"
-                        ></lightning-formatted-date-time>
-                        <template lwc:if={row.hasFile}>
-                          ·
-                          <button
-                            class="slds-button od-open-file"
-                            data-id={row.contentDocumentId}
-                            onclick={handleOpenSlowFile}
-                          >
-                            Open file
-                          </button>
-                        </template>
-                      </li>
-                    </template>
-                  </ol>
-                </template>
+                <div
+                  class="slds-col slds-size_1-of-3 slds-m-bottom_small"
+                  data-stat="failed"
+                >
+                  <div class="slds-box slds-box_small slds-text-align_center">
+                    <p class="slds-text-title">Failed</p>
+                    <p class="od-stat-value slds-text-heading_medium">
+                      <a
+                        class="od-failed-link"
+                        href={failedListUrl}
+                        aria-label={failedAriaLabel}
+                        onclick={handleOpenFailed}
+                        >{failedLabel}</a
+                      >
+                    </p>
+                  </div>
+                </div>
+                <div
+                  class="slds-col slds-size_1-of-3 slds-m-bottom_small"
+                  data-stat="p50"
+                >
+                  <div class="slds-box slds-box_small slds-text-align_center">
+                    <p class="slds-text-title">Median time</p>
+                    <p class="od-stat-value slds-text-heading_medium">
+                      {medianLabel}
+                    </p>
+                  </div>
+                </div>
               </div>
-            </div>
-          </template>
-        </template>
-        <template lwc:elseif={metricsError}>
-          <p class="od-metrics-error slds-text-color_error" role="alert">
-            Activity could not be loaded: {metricsError}
-          </p>
-        </template>
-        <template lwc:else>
-          <div class="od-metrics-loading slds-is-relative">
-            <lightning-spinner
-              alternative-text="Loading activity"
-              size="small"
-            ></lightning-spinner>
+
+              <template lwc:if={hasRecentGenerations}>
+                <h3 class="slds-text-heading_small slds-m-bottom_x-small">
+                  Recent documents
+                </h3>
+                <ul class="od-activity-list slds-has-dividers_bottom-space">
+                  <template for:each={recentGenerations} for:item="row">
+                    <li
+                      key={row.id}
+                      class="od-activity-row slds-item slds-grid slds-grid_vertical-align-center slds-wrap"
+                      data-id={row.id}
+                      data-status={row.status}
+                    >
+                      <lightning-icon
+                        class="od-activity-status slds-m-right_x-small"
+                        icon-name={row.statusIcon}
+                        variant={row.statusVariant}
+                        alternative-text={row.status}
+                        title={row.statusTitle}
+                        size="xx-small"
+                      ></lightning-icon>
+                      <div class="slds-col slds-truncate">
+                        <span class="od-activity-template slds-text-title_bold"
+                          >{row.templateLabel}</span
+                        >
+                        <template lwc:if={row.hasRecord}>
+                          <span class="slds-text-color_weak"> · </span>
+                          <a
+                            class="od-activity-record"
+                            href={row.recordUrl}
+                            data-record-id={row.recordId}
+                            onclick={handleOpenRecord}
+                            >{row.recordLabel}</a
+                          >
+                        </template>
+                      </div>
+                      <span
+                        class="od-activity-meta slds-text-body_small slds-text-color_weak slds-m-horizontal_x-small"
+                        title={row.whenTitle}
+                        >{row.meta}</span
+                      >
+                      <template lwc:if={row.hasFile}>
+                        <a
+                          class="od-activity-file slds-text-body_small"
+                          href={row.fileUrl}
+                          data-document-id={row.contentDocumentId}
+                          aria-label={row.fileAriaLabel}
+                          onclick={handleOpenFile}
+                          >Open file</a
+                        >
+                      </template>
+                    </li>
+                  </template>
+                </ul>
+              </template>
+              <template lwc:else>
+                <div class="od-no-usage slds-m-bottom_small">
+                  <p class="slds-text-color_weak">
+                    No documents generated yet.
+                  </p>
+                  <p class="slds-text-body_small slds-text-color_weak">
+                    Open an Account, Contact, Opportunity or Case record and use
+                    the Generate Document action. Documents appear here after
+                    that.
+                  </p>
+                </div>
+              </template>
+
+              <template lwc:if={hasGenerations}>
+                <div
+                  class="od-performance slds-section slds-m-top_small"
+                  data-open={performanceOpen}
+                >
+                  <h3 class="slds-section__title">
+                    <button
+                      class="od-performance-toggle slds-button slds-section__title-action"
+                      aria-expanded={performanceExpanded}
+                      aria-controls="od-performance-body"
+                      onclick={handleTogglePerformance}
+                    >
+                      <lightning-icon
+                        class="slds-m-right_x-small"
+                        icon-name={performanceIcon}
+                        size="x-small"
+                      ></lightning-icon>
+                      <span class="slds-truncate">Performance details</span>
+                    </button>
+                  </h3>
+                  <div
+                    id="od-performance-body"
+                    class="od-performance-body slds-p-horizontal_small"
+                    hidden={performanceHidden}
+                  >
+                    <dl
+                      class="od-perf-stats slds-grid slds-wrap slds-m-bottom_small"
+                    >
+                      <template for:each={performanceStats} for:item="stat">
+                        <div
+                          key={stat.key}
+                          class="slds-col slds-size_1-of-2 slds-medium-size_1-of-4"
+                          data-stat={stat.key}
+                        >
+                          <dt class="slds-text-body_small slds-text-color_weak">
+                            {stat.label}
+                          </dt>
+                          <dd class="od-stat-value">{stat.value}</dd>
+                        </div>
+                      </template>
+                    </dl>
+                    <template lwc:if={sampledNote}>
+                      <p class="slds-text-body_small slds-text-color_weak">
+                        {sampledNote}
+                      </p>
+                    </template>
+                    <div class="slds-grid slds-wrap slds-gutters_small">
+                      <div
+                        class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2"
+                      >
+                        <h4
+                          class="slds-text-title_bold slds-m-vertical_x-small"
+                        >
+                          By renderer
+                        </h4>
+                        <ul class="od-by-renderer">
+                          <template for:each={byRenderer} for:item="row">
+                            <li key={row.key} class="slds-m-bottom_x-small">
+                              <div class="slds-grid slds-grid_align-spread">
+                                <span>{row.label}</span>
+                                <span class="od-count">{row.count}</span>
+                              </div>
+                              <lightning-progress-bar
+                                value={row.percent}
+                                size="x-small"
+                              ></lightning-progress-bar>
+                            </li>
+                          </template>
+                        </ul>
+                      </div>
+                      <div
+                        class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2"
+                      >
+                        <h4
+                          class="slds-text-title_bold slds-m-vertical_x-small"
+                        >
+                          By status
+                        </h4>
+                        <ul class="od-by-status">
+                          <template for:each={byStatus} for:item="row">
+                            <li key={row.key} class="slds-m-bottom_x-small">
+                              <div class="slds-grid slds-grid_align-spread">
+                                <span>{row.label}</span>
+                                <span class="od-count">{row.count}</span>
+                              </div>
+                              <lightning-progress-bar
+                                value={row.percent}
+                                size="x-small"
+                              ></lightning-progress-bar>
+                            </li>
+                          </template>
+                        </ul>
+                      </div>
+                    </div>
+
+                    <template lwc:if={hasSlowest}>
+                      <h4
+                        class="slds-text-title_bold slds-m-top_medium slds-m-bottom_x-small"
+                      >
+                        Slowest 5
+                      </h4>
+                      <ol class="od-slowest slds-list_ordered">
+                        <template for:each={slowest} for:item="row">
+                          <li key={row.id} class="slds-m-bottom_xx-small">
+                            <span class="od-slow-ms">{row.durationLabel}</span>
+                            · {row.templateName} · {row.rendererText} ·
+                            <lightning-formatted-date-time
+                              value={row.createdDate}
+                              year="numeric"
+                              month="short"
+                              day="numeric"
+                              hour="2-digit"
+                              minute="2-digit"
+                            ></lightning-formatted-date-time>
+                            <template lwc:if={row.hasFile}>
+                              ·
+                              <button
+                                class="slds-button od-open-file"
+                                data-id={row.contentDocumentId}
+                                onclick={handleOpenSlowFile}
+                              >
+                                Open file
+                              </button>
+                            </template>
+                          </li>
+                        </template>
+                      </ol>
+                    </template>
+                  </div>
+                </div>
+              </template>
+            </template>
+            <template lwc:elseif={metricsError}>
+              <p class="od-metrics-error slds-text-color_error" role="alert">
+                Activity could not be loaded: {metricsError}
+              </p>
+            </template>
+            <template lwc:else>
+              <div class="od-metrics-loading slds-is-relative">
+                <lightning-spinner
+                  alternative-text="Loading activity"
+                  size="small"
+                ></lightning-spinner>
+              </div>
+            </template>
           </div>
+        </lightning-card>
+      </lightning-tab>
+      <lightning-tab
+        class="od-tab-settings"
+        data-tab="settings"
+        label="Settings"
+        value="settings"
+        onactive={handleTabActive}
+      >
+        <template lwc:if={settingsOpened}>
+          <c-od-settings
+            section={settingsSection}
+            onsectionchange={handleSettingsSection}
+            onsaved={handleSettingsSaved}
+          ></c-od-settings>
         </template>
-      </div>
-    </lightning-card>
+      </lightning-tab>
+    </lightning-tabset>
   </div>
 </template>

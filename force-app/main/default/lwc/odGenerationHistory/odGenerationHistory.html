@@ -4,14 +4,14 @@
       slot="actions"
       class="od-refresh"
       icon-name="utility:refresh"
-      alternative-text="Refresh"
-      title="Refresh"
+      alternative-text={label.refresh}
+      title={label.refresh}
       onclick={handleRefresh}
     ></lightning-button-icon>
     <div class="slds-is-relative" lwc:ref="box">
       <template lwc:if={isLoading}>
         <lightning-spinner
-          alternative-text="Loading generated documents"
+          alternative-text={label.loading}
           size="small"
         ></lightning-spinner>
       </template>
@@ -20,14 +20,14 @@
           class="od-error slds-p-horizontal_medium slds-text-color_error"
           role="alert"
         >
-          Generated documents could not be loaded: {error}
+          {errorMessage}
         </p>
       </template>
       <template lwc:if={isEmpty}>
         <p
           class="od-empty slds-p-horizontal_medium slds-p-vertical_small slds-text-color_weak"
         >
-          No documents have been generated for this record yet.
+          {label.empty}
         </p>
       </template>
       <template lwc:if={showList}>
@@ -72,7 +72,7 @@
                     alternative-text=""
                     size="xx-small"
                   ></lightning-icon>
-                  <span>Emailed</span>
+                  <span>{label.emailed}</span>
                   <template lwc:if={row.emailedDate}>
                     <lightning-formatted-date-time
                       class="slds-m-left_xx-small"
