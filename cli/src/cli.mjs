@@ -1,5 +1,5 @@
 // The od command. main() takes its dependencies so tests can stub sf and fetch.
-import { stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { pull, push, publish } from "./sync.mjs";
 import { exportTemplates, importTemplates } from "./transfer.mjs";
 import { authoring, templatePath, describePath } from "./authoring.mjs";
@@ -28,6 +28,13 @@ import {
 } from "./report.mjs";
 import { DEFAULT_TIMEOUT_SECONDS, generate, SF_ID } from "./generate.mjs";
 import { mcp } from "./mcp.mjs";
+import {
+  folderFromImport,
+  formatImport,
+  isWordFile,
+  loadImporter,
+  loadWordModule
+} from "./word.mjs";
 
 export const HELP = `od: the Open Documents command-line tool
 
@@ -41,7 +48,9 @@ Commands:
   publish <dir>        Publish the saved draft and show field warnings
   export <name>...     Write templates to a template file for another org
                        (--out <file>, default templates.json)
-  import <file>        Create draft templates from a template file
+  import <file>        Create draft templates from a template file, or turn a
+                       Word file (.docx) into a template folder, offline
+                       (--object <name> --dir <dir>)
   preview <dir|name>   Merge for --record <id> without saving in Salesforce.
                        --html writes preview.html (or --out <file>)
   generate <template>  Generate a document from a template (by name) for a
@@ -113,6 +122,63 @@ async function whoami(values, deps, secrets) {
   return values.json
     ? JSON.stringify(result) + "\n"
     : `Org ID:   ${result.orgId}\nUsername: ${result.username}\n`;
+}
+
+// od import <file.docx> --object <name> --dir <dir>: a Word file becomes a template folder,
+// offline. Any other file is a template file for the org (transfer.mjs).
+async function importFile(values, deps, secrets, context) {
+  const [file] = context.args;
+  if (!isWordFile(file)) {
+    if (values.object !== undefined || values.dir !== undefined)
+      throw new OdError(
+        "--object and --dir are for Word files (.docx, .dotx, .docm, .dotm).",
+        2
+      );
+    return importTemplates(values, deps, secrets, context);
+  }
+  if (!values.object)
+    throw new OdError(
+      "Missing --object: a Word import needs the root object.",
+      2
+    );
+  if (!values.dir)
+    throw new OdError("Missing --dir: the folder to write the template to.", 2);
+  const cwd = deps.cwd || process.cwd();
+  const target = path.resolve(cwd, values.dir);
+  if (!(await isEmptyDir(target)))
+    throw new OdError(
+      `${values.dir} is not empty; choose a new or empty folder.`
+    );
+  let bytes;
+  try {
+    bytes = await readFile(path.resolve(cwd, file));
+  } catch (error) {
+    if (error.code === "ENOENT") throw new OdError(`${file} was not found.`);
+    throw error;
+  }
+  const importDocx = await (deps.loadImporter || loadImporter)();
+  const { templateFromImport } = await loadWordModule();
+  const template = templateFromImport(importDocx(new Uint8Array(bytes)));
+  const name =
+    path.basename(file, path.extname(file)).trim().slice(0, 80) ||
+    "Imported template";
+  await writeTemplateFolder(
+    target,
+    folderFromImport(template, { name, rootObject: values.object })
+  );
+  if (values.json)
+    return (
+      JSON.stringify({
+        dir: values.dir,
+        tags: template.tags,
+        warnings: template.warnings,
+        images: template.images.length,
+        pageSize: template.pageSize,
+        orientation: template.orientation,
+        marginMm: template.marginMm
+      }) + "\n"
+    );
+  return formatImport(values.dir, template);
 }
 
 // Writes template.html, template.css and template.json; refuses a folder that has files.
@@ -255,10 +321,11 @@ const COMMANDS = {
     options: ["out"]
   },
   import: {
-    run: importTemplates,
+    run: importFile,
     args: 1,
-    usage: "od import <file> --target-org <alias>",
-    options: []
+    usage:
+      "od import <file> --target-org <alias>\n       od import <file.docx> --object <name> --dir <dir>",
+    options: ["object", "dir"]
   },
   preview: {
     run: preview,

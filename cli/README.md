@@ -27,6 +27,7 @@ To get an `od` command on your PATH, run `npm link` in `cli/`.
 | `od grammar -o my-org`                                                      | Lists the helpers, blocks, loop variables and globals of the tag language, and the data limits              |
 | `od export "Opportunity Quote" -o my-org --out templates.json`              | Writes templates to a template file for another org                                                         |
 | `od import templates.json -o my-org`                                        | Creates draft templates from a template file                                                                |
+| `od import Letter.docx --object Contact --dir letter`                       | Turns a Word file into a template folder, offline                                                           |
 
 ### Pull, edit, push and publish
 
@@ -51,6 +52,18 @@ od import templates.json -o production
 Export writes the live version of each template (otherwise its draft) and its settings to one [template file](../docs/contracts.md#export-and-import-templates), and never overwrites an existing file. Import creates each template as a new draft. A name that's already taken gets a ` (2)` suffix, and a content block whose name is taken is skipped, so the existing block stays. Import also warns about references to Files by Id (`068…`), which don't exist in the other org. Nothing is published, so review and publish each template in the target org. Word templates can't be exported yet.
 
 Use pull and push to edit a template as files. Use export and import to copy finished templates between orgs, for example from a sandbox to production, or from the unlocked package to the managed one.
+
+### Import a Word file
+
+```sh
+od import "Welcome Letter.docx" --object Contact --dir letter
+```
+
+This turns a Word file (`.docx`, `.dotx`, `.docm`, `.dotm`) into a template folder (`template.html`, `template.css` and `template.json`) without an org. It runs the same Docify importer and the same conversion as Word import in Template Studio. Word `MERGEFIELD`s and `«Field»` or `{{Field}}` text become `{{Field}}` tags, tags that Word formatting split are joined, headers and footers become `.od-header` and `.od-footer`, and `PAGE` and `NUMPAGES` fields become page numbers. Page size, orientation and the smallest margin come from the file. The template's name is the file name.
+
+The command prints the merge fields it found and the tags it had to rename, such as `«Account Name» -> {{Account_Name}}`, so you can map them by hand, plus the importer's warnings. Pictures stay inline as `data:` URIs in `template.html`; upload them to Files before you publish a large template (uploading from the CLI is a follow-up). The folder must be new or empty. Field names are not checked offline: run `od lint <dir> -o <alias>` next, then `od push`.
+
+Like `od preview --pdf`, it uses the engine files the hosted renderer extracts. Build them once from the repository root with `cd hosted && npm ci && npm run build`.
 
 ### Preview a record
 
