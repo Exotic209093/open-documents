@@ -291,6 +291,156 @@ public with sharing class ODDataModel {
     return false;
   }
 
+  // ------------------------------------------------------------------ binding and pinning
+
+  /** The data model a template version is bound to (ODTemplateController.getTemplate). */
+  public class Binding {
+    @AuraEnabled
+    public Id modelId;
+    @AuraEnabled
+    public String name;
+    @AuraEnabled
+    public Id versionId;
+    @AuraEnabled
+    public Integer versionNumber;
+    /** The model's highest published version number: newer than versionNumber offers Update. */
+    @AuraEnabled
+    public Integer latestVersionNumber;
+  }
+
+  /**
+   * The data model template version `templateVersionId` is bound to (user mode), or null when it
+   * is unbound or the user can't read the binding or the model.
+   */
+  public static Binding binding(Id templateVersionId) {
+    if (templateVersionId == null) {
+      return null;
+    }
+    try {
+      List<Document_Template_Version__c> tvs = [
+        SELECT
+          Data_Model_Version__c,
+          Data_Model_Version__r.Version_Number__c,
+          Data_Model_Version__r.Data_Model__c,
+          Data_Model_Version__r.Data_Model__r.Name
+        FROM Document_Template_Version__c
+        WHERE Id = :templateVersionId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (tvs.isEmpty() || tvs[0].Data_Model_Version__c == null) {
+        return null;
+      }
+      Document_Data_Model_Version__c mv = tvs[0].Data_Model_Version__r;
+      if (mv == null || mv.Data_Model__c == null) {
+        return null;
+      }
+      Binding b = new Binding();
+      b.modelId = mv.Data_Model__c;
+      b.name = mv.Data_Model__r.Name;
+      b.versionId = tvs[0].Data_Model_Version__c;
+      b.versionNumber = mv.Version_Number__c?.intValue();
+      for (AggregateResult ar : [
+        SELECT MAX(Version_Number__c) latest
+        FROM Document_Data_Model_Version__c
+        WHERE Data_Model__c = :b.modelId AND Status__c = 'Published'
+        WITH USER_MODE
+      ]) {
+        Object latest = ar.get('latest');
+        b.latestVersionNumber = latest == null
+          ? b.versionNumber
+          : ((Decimal) latest).intValue();
+      }
+      return b;
+    } catch (QueryException e) {
+      return null;
+    }
+  }
+
+  /**
+   * The definition of data model version `versionId` (user mode), for planning a template pinned
+   * to it. Null when there is none, the user can't read it, or it can't be read as a definition.
+   */
+  public static Definition pinned(Id versionId) {
+    if (versionId == null) {
+      return null;
+    }
+    try {
+      List<Document_Data_Model_Version__c> vs = [
+        SELECT Definition__c
+        FROM Document_Data_Model_Version__c
+        WHERE Id = :versionId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      return vs.isEmpty() || String.isBlank(vs[0].Definition__c)
+        ? null
+        : parse(vs[0].Definition__c);
+    } catch (QueryException e) {
+      return null;
+    } catch (ModelException e) {
+      return null;
+    }
+  }
+
+  /**
+   * The definition to pin when publishing a template version bound to data model version
+   * `versionId` for `rootObject` records (null when unbound). Throws ODException when the model
+   * version is missing or unreadable, not published, for another object, or has errors.
+   */
+  public static Definition forPublish(Id versionId, String rootObject) {
+    if (versionId == null) {
+      return null;
+    }
+    List<Document_Data_Model_Version__c> vs;
+    try {
+      vs = [
+        SELECT Status__c, Definition__c, Data_Model__r.Root_Object__c
+        FROM Document_Data_Model_Version__c
+        WHERE Id = :versionId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+    } catch (QueryException e) {
+      vs = new List<Document_Data_Model_Version__c>();
+    }
+    if (vs.isEmpty()) {
+      throw new ODException(
+        'The data model version this draft uses was not found, or you don\'t have access to it.'
+      );
+    }
+    Document_Data_Model_Version__c v = vs[0];
+    if (v.Status__c != 'Published') {
+      throw new ODException(
+        'This draft uses a data model version that is not published. Bind it to a published version first.'
+      );
+    }
+    String modelRoot = v.Data_Model__r?.Root_Object__c;
+    if (String.isBlank(modelRoot) || !modelRoot.equalsIgnoreCase(rootObject)) {
+      throw new ODException(
+        'The data model is for ' +
+          modelRoot +
+          ' records, not ' +
+          rootObject +
+          '. Bind the draft to a model for ' +
+          rootObject +
+          '.'
+      );
+    }
+    Definition d;
+    try {
+      d = parse(v.Definition__c);
+    } catch (ModelException e) {
+      throw new ODException(e.getMessage());
+    }
+    if (hasErrors(validate(d))) {
+      throw new ODException(
+        'The data model version this draft uses has errors. Fix them in a new model version first.'
+      );
+    }
+    return d;
+  }
+
   /**
    * The problems in `d`, errors and warnings, in definition order (docs/contracts.md, Data models,
    * Validation). Names are checked against describes as the running user sees them.
