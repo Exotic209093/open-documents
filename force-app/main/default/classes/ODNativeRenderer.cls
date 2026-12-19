@@ -1,8 +1,8 @@
 /**
  * Native renderer: Salesforce's built-in PDF engine through Blob.toPdf (CSS 2.1 only).
  * Before rendering it moves running headers and footers to the top of the body (the engine
- * needs running elements before the content), drops QR codes and barcodes and shows charts as
- * tables (with a warning), and checks Salesforce Files images. Blob.toPdf loads
+ * needs running elements before the content), draws QR codes and barcodes as tables (ODBarcodes),
+ * shows charts as tables (with a warning), and checks Salesforce Files images. Blob.toPdf loads
  * /sfc/servlet.shepherd URLs itself, as the running user, in synchronous and asynchronous Apex;
  * it ignores data URI images (measured, API 68.0), so Files images are left as URLs. A watermark
  * (MergeResult.watermark) is a fixed element after <body>, which Blob.toPdf repeats on every page.
@@ -20,6 +20,9 @@ public with sharing class ODNativeRenderer implements ODRenderer {
   private static final Pattern FILE_URL = Pattern.compile(
     '/sfc/servlet\\.shepherd/(version|document)/download/((?:068|069)[A-Za-z0-9]{12,15})'
   );
+  /** QR codes and barcodes are drawn while the transaction has used less than this share of its CPU. */
+  @TestVisible
+  private static Decimal codeCpuShare = 0.5;
   /** Largest Files image (and total per document) that is inlined. */
   public static final Integer MAX_INLINE_IMAGE_BYTES = 3000000;
   /** File types Blob.toPdf draws, with their MIME types. */
@@ -86,22 +89,10 @@ public with sharing class ODNativeRenderer implements ODRenderer {
   ) {
     String out = html == null ? '' : html;
     if (out.contains('od-qr')) {
-      Matcher m = QR_IMG.matcher(out);
-      if (m.find()) {
-        out = QR_IMG.matcher(out).replaceAll('');
-        warnings.add(
-          'QR codes are drawn only by the in-browser renderer, so they were left out of this PDF.'
-        );
-      }
+      out = drawCodes(out, QR_IMG, 'data-od-qr', true, warnings);
     }
     if (out.contains('od-barcode')) {
-      Matcher m = BARCODE_IMG.matcher(out);
-      if (m.find()) {
-        out = m.replaceAll('');
-        warnings.add(
-          'Barcodes are drawn by the in-browser and hosted renderers only, so they were left out of this PDF.'
-        );
-      }
+      out = drawCodes(out, BARCODE_IMG, 'data-od-barcode', false, warnings);
     }
     if (ODChart.hasCharts(out)) {
       out = ODChart.asTables(out);
@@ -123,6 +114,95 @@ public with sharing class ODNativeRenderer implements ODRenderer {
       checkFileImages(out, warnings);
     }
     return out;
+  }
+
+  /**
+   * Replaces each QR code (`qr` true) or barcode placeholder the merge engine wrote
+   * (`<img class="od-qr" data-od-qr="…">`, `<img class="od-barcode" data-od-barcode="…">`) with
+   * the code drawn as a table (ODBarcodes). A value that can't be encoded, and every code once
+   * the transaction has used codeCpuShare of its CPU limit, is left out with one warning.
+   */
+  private static String drawCodes(
+    String html,
+    Pattern img,
+    String attr,
+    Boolean qr,
+    List<String> warnings
+  ) {
+    Matcher m = img.matcher(html);
+    List<String> parts = new List<String>();
+    Map<String, String> drawn = new Map<String, String>();
+    Integer last = 0;
+    Integer unencodable = 0;
+    Integer noTime = 0;
+    Integer cpuBudget = (Integer) (Limits.getLimitCpuTime() * codeCpuShare);
+    while (m.find()) {
+      parts.add(html.substring(last, m.start()));
+      last = m.end();
+      String value = attributeValue(m.group(0), attr);
+      String code = drawn.get(value);
+      if (code == null && String.isNotEmpty(value)) {
+        if (Limits.getCpuTime() > cpuBudget) {
+          noTime++;
+          continue;
+        }
+        code = qr ? ODBarcodes.qrHtml(value) : ODBarcodes.code128Html(value);
+        if (code != null) {
+          drawn.put(value, code);
+        }
+      }
+      if (code == null) {
+        unencodable++;
+      } else {
+        parts.add(code);
+      }
+    }
+    if (parts.isEmpty()) {
+      return html;
+    }
+    parts.add(html.substring(last));
+    String what = qr ? 'QR code' : 'barcode';
+    if (unencodable > 0) {
+      warnings.add(
+        qr
+          ? 'A QR code in a PDF from the native renderer holds at most ' +
+            ODBarcodes.QR_MAX_BYTES +
+            ' bytes, so a longer value was left out.'
+          : 'A barcode in a PDF from the native renderer holds only letters, digits, spaces and ' +
+            'printable punctuation (ASCII), so a value with other characters was left out.'
+      );
+    }
+    if (noTime > 0) {
+      warnings.add(
+        'The PDF ran short of CPU time, so ' +
+          noTime +
+          ' ' +
+          what +
+          (noTime == 1 ? ' was' : 's were') +
+          ' left out.'
+      );
+    }
+    return String.join(parts, '');
+  }
+
+  /** The unescaped value of attribute `name` in an element written by the merge engine. */
+  @TestVisible
+  private static String attributeValue(String element, String name) {
+    Integer at = element.indexOf(name + '="');
+    if (at < 0) {
+      return null;
+    }
+    Integer start = at + name.length() + 2;
+    Integer stop = element.indexOf('"', start);
+    if (stop < 0) {
+      return null;
+    }
+    return element.substring(start, stop)
+      .replace('&quot;', '"')
+      .replace('&#39;', '\'')
+      .replace('&lt;', '<')
+      .replace('&gt;', '>')
+      .replace('&amp;', '&');
   }
 
   /**

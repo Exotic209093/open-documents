@@ -84,7 +84,7 @@ private class ODNativeRendererTest {
   }
 
   @IsTest
-  static void movesRunningElementsDropsQrAndWarnsOnModernCss() {
+  static void movesRunningElementsDrawsQrAndWarnsOnModernCss() {
     System.runAs(ODTestFactory.adminUser()) {
       List<String> warnings = new List<String>();
       String html = ODNativeRenderer.prepareHtml(
@@ -99,9 +99,10 @@ private class ODNativeRendererTest {
         ),
         html
       );
-      Assert.isFalse(html.contains('od-qr'), html);
+      Assert.isFalse(html.contains('<img class="od-qr"'), html);
+      Assert.isTrue(html.contains(ODBarcodes.qrHtml('v')), html);
       String all = String.join(warnings, ' ');
-      Assert.isTrue(all.contains('QR codes'), all);
+      Assert.isFalse(all.contains('QR code'), all);
       Assert.isTrue(all.contains('flexbox or grid'), all);
 
       ODSettings.testOverride = new Document_Settings__mdt(
@@ -231,19 +232,52 @@ private class ODNativeRendererTest {
   }
 
   @IsTest
-  static void dropsBarcodesWithWarning() {
+  static void leavesCodesOutWhenCpuRunsShort() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODNativeRenderer.codeCpuShare = 0;
+      List<String> warnings = new List<String>();
+      String html = ODNativeRenderer.prepareHtml(
+        '<body><img class="od-qr" src="od-qr:1" data-od-qr="a" alt="QR code">' +
+        '<img class="od-qr" src="od-qr:2" data-od-qr="b" alt="QR code"></body>',
+        warnings
+      );
+      Assert.areEqual('<body></body>', html);
+      Assert.areEqual(
+        new List<String>{
+          'The PDF ran short of CPU time, so 2 QR codes were left out.'
+        },
+        warnings
+      );
+    }
+  }
+
+  @IsTest
+  static void drawsBarcodesAndLeavesOutWhatCantBeEncoded() {
     System.runAs(ODTestFactory.adminUser()) {
       List<String> warnings = new List<String>();
       String html = ODNativeRenderer.prepareHtml(
-        '<html><body><p>x</p><img class="od-barcode" src="od-bc:1" data-od-barcode="A1" alt="Barcode"></body></html>',
+        '<html><body><p>x</p><img class="od-barcode" src="od-bc:1" data-od-barcode="A1 &amp; &lt;b&gt;" alt="Barcode">' +
+          '<img class="od-barcode" src="od-bc:2" data-od-barcode="A1 &amp; &lt;b&gt;" alt="Barcode">' +
+          '<img class="od-barcode" src="od-bc:3" data-od-barcode="tab\there" alt="Barcode">' +
+          '<img class="od-qr" src="od-qr:1" data-od-qr="' +
+          'q'.repeat(ODBarcodes.QR_MAX_BYTES + 1) +
+          '" alt="QR code"></body></html>',
         warnings
       );
-      Assert.isFalse(html.contains('od-barcode'), html);
+      Assert.isFalse(html.contains('<img'), html);
       Assert.isTrue(html.contains('<p>x</p>'));
-      Assert.isTrue(
-        String.join(warnings, ' ').contains('Barcodes'),
-        warnings[0]
+      String bar = ODBarcodes.code128Html('A1 & <b>');
+      Assert.areEqual(
+        2,
+        html.countMatches(bar),
+        'the same value is drawn twice'
       );
+      Assert.areEqual(2, html.countMatches('od-barcode-native'), html);
+      Assert.isFalse(html.contains('od-qr-native'), html);
+      String all = String.join(warnings, ' ');
+      Assert.areEqual(2, warnings.size(), all);
+      Assert.isTrue(all.contains('ASCII'), all);
+      Assert.isTrue(all.contains(String.valueOf(ODBarcodes.QR_MAX_BYTES)), all);
 
       List<String> none = new List<String>();
       ODNativeRenderer.prepareHtml('<body>od-barcode in text</body>', none);

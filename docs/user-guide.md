@@ -333,7 +333,7 @@ See the Images section below: `{{image …}}`.
 | `{{qr Id}}`                           | A QR code of the value (here the record Id).                                                                      |
 | `{{barcode Name}}` **(next release)** | A Code 128 barcode of the value. Plain characters (ASCII) only. Other characters print nothing and add a warning. |
 
-Both are drawn by the in-browser and hosted renderers. The native renderer leaves them out and warns. Control the size with CSS: `img.od-qr { width: 30mm; height: 30mm; }` and `img.od-barcode { height: 12mm; }`.
+Every renderer draws both. Control the size with CSS: `img.od-qr { width: 30mm; height: 30mm; }` and `img.od-barcode { height: 12mm; }`. The native renderer (automation without a hosted renderer) ignores those sizes: it draws a QR code at 4 px a module (a record URL is about 45 mm wide) and a barcode 60 px tall, and its QR codes hold at most 213 bytes.
 
 ### Charts **(next release)**
 
@@ -452,7 +452,7 @@ The in-browser and hosted renderers (the same engine) draw modern CSS. The nativ
 - For multi-line text from a field (an address or a description), use `{{lines Description}}`, or add `white-space: pre-line` to its class, so line breaks show.
 - Add `body { overflow-wrap: break-word; }` so long words and URLs do not run off the page.
 - Use `page-break-inside: avoid` on table rows, totals and signature blocks.
-- Put QR codes and barcodes only in templates that are generated in the browser or by a hosted renderer. The native renderer leaves them out.
+- QR codes and barcodes from the native renderer have a fixed size; leave room for them rather than sizing them with CSS.
 - Keep the page count in mind: very long tables (thousands of rows) are fine, but each list is capped at 5,000 rows.
 - Chinese, Japanese and Korean text prints in the browser and with a hosted renderer. The native renderer drops those characters.
 

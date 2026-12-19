@@ -215,7 +215,7 @@ To edit the overrides by hand: Setup, **Custom Metadata Types**, **Document Sett
 | Renderer       | Runs in                              | Used when                                                                       | Strengths and limits                                                                                                                                           |
 | -------------- | ------------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **In-browser** | The user's browser (WebAssembly)     | A person clicks Generate on a record                                            | Modern CSS (flexbox, grid, web-style fonts), fast (a typical page in 10 to 100 ms), data never leaves the browser, PDF and Word output, QR codes and barcodes. |
-| **Native**     | Salesforce's own PDF engine, in Apex | Flow, batch, API or Agentforce when no hosted renderer is on, and as a fallback | CSS 2.1 only (no flexbox, grid or web fonts), PDF only. QR codes and barcodes are left out with a warning. Costs Apex CPU time.                                |
+| **Native**     | Salesforce's own PDF engine, in Apex | Flow, batch, API or Agentforce when no hosted renderer is on, and as a fallback | CSS 2.1 only (no flexbox, grid or web fonts), PDF only. QR codes and barcodes at a fixed size. Costs Apex CPU time.                                            |
 | **Hosted**     | A container you run                  | Flow, batch, API or Agentforce, when you turn it on                             | Same engine as the browser; Files images are sent inlined (see Limits). Needs a Named Credential. PDF and Word output.                                         |
 
 The order Open Documents picks from:
@@ -526,7 +526,7 @@ Yellow warnings above the preview, or in the generation record, tell you the out
 
 - **"…rendered with the native renderer"**: the hosted renderer is off, or not reachable, or the template asked for Native. Check **Preferred renderer** and the hosted settings.
 - **"CSS the engine did not understand"** (in-browser) or an unsupported-CSS note (native): the template uses a CSS feature that renderer cannot draw. Edit the template, or use a renderer that can.
-- **"QR codes and barcodes are not drawn by the native renderer"**: use the in-browser or hosted renderer for templates with `{{qr}}` or `{{barcode}}`.
+- **"The native renderer draws QR codes at a fixed size"** (or barcodes): the native renderer draws them at 4 px a QR module and 2 px a bar module, whatever CSS sizes the template sets. A QR code holds at most 213 bytes there, and a barcode only printable ASCII; longer or other values are left out with a warning. Many codes in one document stop at half the transaction's CPU limit, with a warning.
 - **"A Word (DOCX) request fell back to PDF"**: only the in-browser and hosted renderers make Word files.
 - **"You don't have access to <Object>.<Field>, so it was left blank"**: the user lacks field-level security. Either give access or remove the field from the template.
 - Turn the native fallback warning off with `Warn_On_Native_Fallback__c` in Document Settings if you generate server-side on purpose.
