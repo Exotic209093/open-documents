@@ -1757,8 +1757,11 @@ public with sharing class ODQueryPlanner {
     List<String> names = new List<String>();
     for (Integer i = 0; cur != null && i < segs.size() - 1; i++) {
       Schema.DescribeFieldResult rel = cur.parentRel(segs[i]);
+      // An unreadable lookup must not filter or sort the list: the resolver's fallback for
+      // unreadable fields runs the same SOQL in system mode.
       if (
         rel == null ||
+        !rel.isAccessible() ||
         rel.getReferenceTo().size() != 1 ||
         rel.isNamePointing()
       ) {
