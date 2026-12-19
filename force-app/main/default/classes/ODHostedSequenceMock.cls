@@ -1,6 +1,7 @@
 /**
  * Hosted renderer mock that answers callouts in turn from a list of steps: a status code (200
  * returns a PDF), an optional Retry-After header, or a CalloutException. The last step repeats.
+ * GET /v1/health is answered apart (200 with `features`) and is not a step or a request.
  */
 @IsTest
 public class ODHostedSequenceMock implements HttpCalloutMock {
@@ -13,6 +14,9 @@ public class ODHostedSequenceMock implements HttpCalloutMock {
 
   public List<Step> steps = new List<Step>();
   public List<HttpRequest> requests = new List<HttpRequest>();
+  /** Health `features`, for example ODHostedRenderer.CONVERT_BINARY_FEATURE. */
+  public List<String> features = new List<String>();
+  public Integer healthCalls = 0;
 
   public ODHostedSequenceMock add(Integer status, String retryAfter) {
     Step s = new Step();
@@ -30,6 +34,17 @@ public class ODHostedSequenceMock implements HttpCalloutMock {
   }
 
   public HTTPResponse respond(HttpRequest req) {
+    if (req.getEndpoint().endsWith(ODHostedRenderer.HEALTH_PATH)) {
+      healthCalls++;
+      HttpResponse health = new HttpResponse();
+      health.setStatusCode(200);
+      health.setBody(
+        JSON.serialize(
+          new Map<String, Object>{ 'ok' => true, 'features' => features }
+        )
+      );
+      return health;
+    }
     requests.add(req);
     Step s = steps.isEmpty()
       ? new Step()

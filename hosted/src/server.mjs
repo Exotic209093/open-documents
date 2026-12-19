@@ -51,7 +51,19 @@ function authenticator(keys, rate) {
   };
 }
 
-async function readRequest(req, limit) {
+// Content types /v1/convert takes as the Word file's bytes, instead of JSON with docxBase64.
+const binaryDocxTypes = new Set([mediaTypes.docx, "application/octet-stream"]);
+
+/** True when a /v1/convert request sends the Word file itself as its body. */
+function isBinaryDocx(req) {
+  const type = String(req.headers["content-type"] ?? "")
+    .split(";", 1)[0]
+    .trim()
+    .toLowerCase();
+  return binaryDocxTypes.has(type);
+}
+
+async function readRequest(req, limit, binary = false) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
@@ -59,6 +71,7 @@ async function readRequest(req, limit) {
     if (size > limit) throw new HttpError(413, "Request body is too large");
     chunks.push(chunk);
   }
+  if (binary) return Buffer.concat(chunks, size);
   let body;
   try {
     body = JSON.parse(
@@ -72,7 +85,17 @@ async function readRequest(req, limit) {
   return body;
 }
 
+// Every Word package is a zip file, which starts with a local file header.
+const isZip = (bytes) =>
+  bytes && bytes.length >= 4 && bytes.readUInt32LE(0) === 0x04034b50;
+
 function convertRequest(body) {
+  if (Buffer.isBuffer(body)) {
+    if (!isZip(body)) {
+      throw new HttpError(400, "The request body must be a Word file (.docx)");
+    }
+    return { docx: new Uint8Array(body), format: "pdf" };
+  }
   const { docxBase64, fileName } = body ?? {};
   if (fileName != null && typeof fileName !== "string") {
     throw new HttpError(400, "fileName must be a string");
@@ -83,8 +106,7 @@ function convertRequest(body) {
     /^[A-Za-z0-9+/]*={0,2}$/.test(docxBase64)
       ? Buffer.from(docxBase64, "base64")
       : null;
-  // Every Word package is a zip file, which starts with a local file header.
-  if (!docx || docx.length < 4 || docx.readUInt32LE(0) !== 0x04034b50) {
+  if (!isZip(docx)) {
     throw new HttpError(400, "docxBase64 must be a Base64 Word file (.docx)");
   }
   return { docx: new Uint8Array(docx), format: "pdf" };
@@ -134,8 +156,9 @@ function renderRequest(body) {
 }
 
 // What this service version can do beyond rendering, for clients that adapt to older versions
-// (ODHostedRenderer checks "charts" before sending inline SVG charts).
-export const FEATURES = Object.freeze(["charts"]);
+// (ODHostedRenderer checks "charts" before sending inline SVG charts, and "convert-binary" before
+// sending a Word file to /v1/convert as its bytes rather than Base64 JSON).
+export const FEATURES = Object.freeze(["charts", "convert-binary"]);
 
 export function createService(
   config,
@@ -228,7 +251,11 @@ export function createService(
       inFlight++;
       try {
         if (expectContinue) res.writeContinue();
-        const body = await readRequest(req, config.maxBodyBytes);
+        const body = await readRequest(
+          req,
+          config.maxBodyBytes,
+          path === "/v1/convert" && isBinaryDocx(req)
+        );
         const request =
           path === "/v1/convert" ? convertRequest(body) : renderRequest(body);
         const result = await pool.submit(request, controller.signal);

@@ -231,9 +231,11 @@ The order Open Documents picks from:
 
 A template can name a **Preferred renderer** (Auto, In-browser, Hosted or Native) in Template Studio settings. Auto follows the order above.
 
-**Word templates** need no renderer for Word output: Apex fills the Word file in every context (button, Flow, batch, API, Agentforce), and the generation shows the renderer as Native. A PDF from a Word template is not available yet, from a button or anywhere else. A request for one from Flow, the REST API, batch or Agentforce fails with error code `PDF_NEEDS_RENDERER` and this message, and no file is made:
+**Word templates** need no renderer for Word output: Apex fills the Word file in every context (button, Flow, batch, API, Agentforce), and the generation shows the renderer as Native. A PDF from a Word template needs the [hosted renderer](hosted.md). Flow, the REST API, batch or Agentforce can ask for one when it is set up. Apex fills the Word file, and the hosted renderer converts it to a PDF, so the generation shows the renderer as Hosted. A watermark is not drawn on these PDFs. The hosted renderer's usual rules apply: after a record change in the same transaction, or when the service is busy, the document is queued and made in the background. Without the hosted renderer, a request for a PDF fails with error code `PDF_NEEDS_RENDERER` and this message, and no file is made:
 
-> Template "&lt;name&gt;" is a Word template: here it makes Word (DOCX) files. A PDF from a Word template needs the Generate card in the browser or the hosted renderer. Ask for DOCX output instead.
+> Template "&lt;name&gt;" is a Word template. A PDF from a Word template needs the hosted renderer (or the Generate card in the browser), and it is not set up here. Ask for DOCX output to get the Word file.
+
+Service versions that list `convert-binary` in their health `features` take the Word file as it is. Older ones take it as Base64, which uses more of the transaction's memory, so very large Word files may need the newer service.
 
 Ask for Word output instead: set the template's **Output format** to Word, or pass `DOCX` as the **Format** input of **Generate Document** or the `format` field of the REST API. Converting the filled Word file to PDF in the browser and in the hosted renderer is planned.
 

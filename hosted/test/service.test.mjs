@@ -17,6 +17,8 @@ const engine = "docify test-engine";
 const image = "test-version-test-engine";
 const revision = "0123abc";
 const auth = { Authorization: `Bearer ${key}` };
+const DOCX_TYPE =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const sample = {
   html: "<!doctype html><style>h1 { color: #285; }</style><h1>Sample</h1>",
   pageSize: "Letter",
@@ -66,8 +68,15 @@ async function launch(t, env = {}, workerUrl) {
       headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify(body)
     });
+  // The Word file as the body itself (the "convert-binary" feature).
+  const convertBytes = (bytes, type = DOCX_TYPE, headers = auth) =>
+    fetch(url + "/v1/convert", {
+      method: "POST",
+      headers: { "Content-Type": type, ...headers },
+      body: bytes
+    });
   await ready();
-  return { url, render, convert, health, ready, lines };
+  return { url, render, convert, convertBytes, health, ready, lines };
 }
 
 async function assertError(response, status) {
@@ -120,7 +129,7 @@ test("returns the service, engine and image versions from authenticated health",
     engine,
     image,
     revision,
-    features: ["charts"]
+    features: ["charts", "convert-binary"]
   });
 });
 
@@ -372,6 +381,29 @@ test("rejects a convert body that is not a Word package", async (t) => {
   assert.equal(response.status, 400);
   assert.doesNotMatch(JSON.stringify(await response.json()), /Hidden/);
   assert.ok(lines.every((line) => !line.includes("Hidden")));
+});
+
+test("converts a Word file sent as the request body", async (t) => {
+  const { convertBytes, lines } = await launch(t);
+  const docx = wordFile("Secret {{Name}} text");
+  const pdf = (await assertPdf(await convertBytes(docx))).toString("latin1");
+  assert.match(pdf, /\/MediaBox\s*\[0 0 792 612\]/);
+  await assertPdf(
+    await convertBytes(docx, "application/octet-stream; charset=binary")
+  );
+  assert.ok(lines.every((line) => !line.includes("Secret")));
+
+  await assertError(await convertBytes(Buffer.from("plain text")), 400);
+  // A JSON content type is still read as JSON.
+  await assertError(await convertBytes(docx, "application/json"), 400);
+});
+
+test("applies the body limit to a Word file sent as the body", async (t) => {
+  const docx = wordFile("x".repeat(4096));
+  const { convertBytes } = await launch(t, {
+    OD_MAX_BODY_BYTES: String(docx.length - 1)
+  });
+  await assertError(await convertBytes(docx), 413);
 });
 
 test("applies the body limit and rate limit to convert", async (t) => {

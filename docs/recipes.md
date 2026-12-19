@@ -276,7 +276,7 @@ Build it as [recipe 1](#generate-a-document-when-a-record-changes), with these c
 2. In the **Generate Document** action, set:
    - **Template Name**: your Word template's name. To try it out, use the sample **Opportunity Proposal (Word)**.
    - **Record Id**: `{!$Record.Id}`.
-   - **Format**: `DOCX`. A Word template already makes Word files by default; setting the format makes the flow say so, and a `PDF` here fails with error code `PDF_NEEDS_RENDERER`, because a PDF from a Word template is not available yet.
+   - **Format**: `DOCX`. A Word template already makes Word files by default; setting the format makes the flow say so, and a `PDF` here needs the hosted renderer (it converts the filled Word file); without it the flow fails with error code `PDF_NEEDS_RENDERER`.
 3. Save and activate.
 
 Keep the action on the **Run Asynchronously** path: the file is made after the opportunity is saved, so a slow merge never holds up the user's save, and a failure never rolls it back.

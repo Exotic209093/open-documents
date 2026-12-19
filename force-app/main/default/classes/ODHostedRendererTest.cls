@@ -47,6 +47,66 @@ private class ODHostedRendererTest {
   }
 
   @IsTest
+  static void convertsAWordFileWithTheSameErrorRules() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODHostedSequenceMock mock = new ODHostedSequenceMock();
+      mock.features = new List<String>{
+        ODHostedRenderer.CONVERT_BINARY_FEATURE
+      };
+      mock.add(200, null).add(429, '30').add(500, null);
+      mock.fail('You have uncommitted work pending. Please commit or rollback');
+      Test.setMock(HttpCalloutMock.class, mock);
+      Blob docx = Blob.valueOf('PK fake word file');
+      ODHostedRenderer r = new ODHostedRenderer();
+      Test.startTest();
+      Assert.areEqual(
+        '%PDF-1.7 hosted',
+        r.convertDocx(docx, 'Letter.docx').toString()
+      );
+      Assert.areEqual(1, r.lastPageCount);
+      Assert.areEqual(
+        'callout:OD_Renderer' + ODHostedRenderer.CONVERT_PATH,
+        mock.requests[0].getEndpoint()
+      );
+      Assert.areEqual(
+        docx.toString(),
+        mock.requests[0].getBodyAsBlob().toString()
+      );
+      Assert.areEqual(1, mock.healthCalls);
+      try {
+        r.convertDocx(docx, 'Letter.docx');
+        Assert.fail('busy');
+      } catch (ODHostedRenderer.RetryableException e) {
+        Assert.areEqual(429, e.statusCode);
+        Assert.areEqual(30, e.retryAfterSeconds);
+      }
+      try {
+        r.convertDocx(docx, 'Letter.docx');
+        Assert.fail('error');
+      } catch (ODHostedRenderer.RetryableException e) {
+        Assert.fail('a 500 is not retryable');
+      } catch (ODException e) {
+        Assert.isTrue(e.getMessage().contains('500'), e.getMessage());
+      }
+      try {
+        r.convertDocx(docx, 'Letter.docx');
+        Assert.fail('pending work');
+      } catch (ODHostedRenderer.RetryableException e) {
+        Assert.isTrue(e.pendingWork);
+      }
+      try {
+        r.convertDocx(null, 'Letter.docx');
+        Assert.fail('no file');
+      } catch (ODException e) {
+        Assert.isTrue(e.getMessage().contains('no Word file'), e.getMessage());
+      }
+      Test.stopTest();
+      Assert.areEqual(1, mock.healthCalls, 'health is read once');
+    }
+  }
+
+  @IsTest
   static void reportsServiceErrors() {
     System.runAs(ODTestFactory.adminUser()) {
       ODSettings.testOverride = ODTestFactory.hostedSettings();

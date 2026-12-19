@@ -83,7 +83,7 @@ The search uses SOQL in user mode: the user only finds records they can see. It 
 
 #### Word templates
 
-A Word template (`templateTypes` says `Word`) is filled in Apex and makes a Word file (`DOCX`) in every context, with no renderer. A PDF from a Word template needs the hosted renderer; without it Generate Document fails with `errorCode` `PDF_NEEDS_RENDERER`, and never returns a Word file in its place. When a user asks for a document from a Word template, pass `format` `DOCX`, or leave it blank when the template's default format is `DOCX`.
+A Word template (`templateTypes` says `Word`) is filled in Apex and makes a Word file (`DOCX`) in every context, with no renderer. A PDF from a Word template needs the hosted renderer, which converts the filled Word file; without it Generate Document fails with `errorCode` `PDF_NEEDS_RENDERER`, and never returns a Word file in its place. When a user asks for a document from a Word template, pass `format` `DOCX`, or leave it blank when the template's default format is `DOCX`.
 
 #### Document packs
 
