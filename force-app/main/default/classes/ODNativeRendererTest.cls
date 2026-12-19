@@ -117,6 +117,41 @@ private class ODNativeRendererTest {
   }
 
   @IsTest
+  static void checksLayoutInDocumentsLongerThanARegexCanRead() {
+    System.runAs(ODTestFactory.adminUser()) {
+      // About 1.3 million characters: one regex over all of it ends in "Regex too complicated".
+      String rows = '<tr><td>Line item</td><td>1.00</td></tr>'.repeat(32500);
+      List<String> none = new List<String>();
+      String plain = '<html><body><table>' + rows + '</table></body></html>';
+      Assert.areEqual(plain, ODNativeRenderer.prepareHtml(plain, none));
+      Assert.isTrue(none.isEmpty(), String.join(none, ' '));
+
+      List<String> warnings = new List<String>();
+      ODNativeRenderer.prepareHtml(
+        '<html><body><table>' +
+          rows +
+          '</table><div style="display: grid">g</div></body></html>',
+        warnings
+      );
+      Assert.isTrue(
+        String.join(warnings, ' ').contains('flexbox or grid'),
+        'found at the end of a long document'
+      );
+
+      // A match that lies across the end of the first slice (200,000 characters) is still found.
+      Pattern flex = Pattern.compile('display\\s*:\\s*flex');
+      Assert.isTrue(
+        ODNativeRenderer.found(
+          flex,
+          'x'.repeat(199995) + 'display: flex' + 'x'.repeat(1000)
+        )
+      );
+      Assert.isFalse(ODNativeRenderer.found(flex, 'x'.repeat(450000)));
+      Assert.isFalse(ODNativeRenderer.found(flex, ''));
+    }
+  }
+
+  @IsTest
   static void leavesUnbalancedOrBodylessHtmlAlone() {
     System.runAs(ODTestFactory.adminUser()) {
       Assert.areEqual(
