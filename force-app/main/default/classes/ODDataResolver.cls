@@ -60,8 +60,104 @@ public with sharing class ODDataResolver {
       }
       run.guard.check(s.node, what(s, run));
     }
+    finishJunctions(run);
     run.res.queryMs = (Integer) (System.currentTimeMillis() - t0);
     return run.res;
+  }
+
+  // ------------------------------------------------------------------ junctions
+
+  /**
+   * After every step, each junction list's rows become the records they show (ChildPlan.rowAs),
+   * each with the junction row under `link`; a row whose record is blank (no lookup, or not
+   * readable) is left out, and with `distinct` so is a record already in the list. Deeper lists
+   * first, so the paths to them still lead through the junction rows.
+   */
+  private static void finishJunctions(Run run) {
+    List<String> paths = new List<String>(run.nodes.keySet());
+    for (Integer i = paths.size() - 1; i >= 0; i--) {
+      ODQueryPlanner.ChildPlan c = run.nodes.get(paths[i]);
+      if (c == null || String.isBlank(c.rowAs)) {
+        continue;
+      }
+      String key = ODQueryGraph.listKey(c);
+      String parentPath = paths[i].removeEnd(c.key).removeEnd('.');
+      List<String> rowAs = c.rowAs.toLowerCase().split('\\.');
+      for (Map<String, Object> parent : loadedMaps(parentPath, run)) {
+        Object rows = parent.get(key);
+        if (rows instanceof List<Object>) {
+          parent.put(
+            key,
+            junctionRows((List<Object>) rows, rowAs, c.distinct == true)
+          );
+        }
+      }
+    }
+  }
+
+  @TestVisible
+  private static List<Object> junctionRows(
+    List<Object> rows,
+    List<String> rowAs,
+    Boolean distinct
+  ) {
+    List<Object> out = new List<Object>();
+    Set<Object> seen = new Set<Object>();
+    for (Object o : rows) {
+      if (!(o instanceof Map<String, Object>)) {
+        continue;
+      }
+      Map<String, Object> row = (Map<String, Object>) o;
+      Object far = row;
+      for (String k : rowAs) {
+        far = far instanceof Map<String, Object>
+          ? ((Map<String, Object>) far).get(k)
+          : null;
+      }
+      if (!(far instanceof Map<String, Object>)) {
+        continue;
+      }
+      Map<String, Object> shown = (Map<String, Object>) far;
+      if (distinct && !seen.add(shown.get('id'))) {
+        continue;
+      }
+      // The junction row without the record it shows, so `link` never leads back to it.
+      Map<String, Object> link = new Map<String, Object>(row);
+      link.remove(rowAs[0]);
+      shown.put('link', link);
+      out.add(shown);
+    }
+    return out;
+  }
+
+  /**
+   * Every map loaded under node `path`: the root records for '', else the maps reached by
+   * following each lowercase key of the path (a lookup's map or a list's maps) from them.
+   */
+  private static List<Map<String, Object>> loadedMaps(String path, Run run) {
+    List<Map<String, Object>> cur = new List<Map<String, Object>>(
+      run.res.records.values()
+    );
+    if (String.isEmpty(path)) {
+      return cur;
+    }
+    for (String seg : path.split('\\.')) {
+      List<Map<String, Object>> next = new List<Map<String, Object>>();
+      for (Map<String, Object> m : cur) {
+        Object v = m.get(seg);
+        if (v instanceof Map<String, Object>) {
+          next.add((Map<String, Object>) v);
+        } else if (v instanceof List<Object>) {
+          for (Object o : (List<Object>) v) {
+            if (o instanceof Map<String, Object>) {
+              next.add((Map<String, Object>) o);
+            }
+          }
+        }
+      }
+      cur = next;
+    }
+    return cur;
   }
 
   /** The root step: root fields, parent paths and the first-level child lists as subqueries. */

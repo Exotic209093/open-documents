@@ -709,6 +709,7 @@ public with sharing class ODMergeService {
         c.parentField == null ||
         !PLAN_NAME.matcher(c.parentField).matches() ||
         hasPolys(c.polys) ||
+        (c.rowAs != null && !PLAN_NAME.matcher(c.rowAs).matches()) ||
         !plainNames(c.fields, c.children, c.reroots, level + 1)
       ) {
         return false;
@@ -738,6 +739,7 @@ public with sharing class ODMergeService {
         c.filter != null ||
         c.sortBy != null ||
         c.rowLimit != null ||
+        c.rowAs != null ||
         hasModelLists(c.children))
       ) {
         return true;
