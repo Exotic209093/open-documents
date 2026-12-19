@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <FlexiPage xmlns="http://soap.sforce.com/2006/04/metadata">
     <description
-  >Opportunity record page used inside the Open Documents app: generate documents and see what was generated.</description>
+  >Opportunity record page used inside the Open Documents app: the Generate card at the top of the sidebar, record details first in the main column.</description>
     <flexiPageRegions>
         <itemInstances>
             <componentInstance>
@@ -15,16 +15,6 @@
     <flexiPageRegions>
         <itemInstances>
             <componentInstance>
-                <componentInstanceProperties>
-                    <name>variant</name>
-                    <value>card</value>
-                </componentInstanceProperties>
-                <componentName>odGenerateDocument</componentName>
-                <identifier>odGenerateDocument</identifier>
-            </componentInstance>
-        </itemInstances>
-        <itemInstances>
-            <componentInstance>
                 <componentName>force:detailPanel</componentName>
                 <identifier>force_detailPanel</identifier>
             </componentInstance>
@@ -35,8 +25,12 @@
     <flexiPageRegions>
         <itemInstances>
             <componentInstance>
-                <componentName>odGenerationHistory</componentName>
-                <identifier>odGenerationHistory</identifier>
+                <componentInstanceProperties>
+                    <name>variant</name>
+                    <value>card</value>
+                </componentInstanceProperties>
+                <componentName>odGenerateDocument</componentName>
+                <identifier>odGenerateDocument</identifier>
             </componentInstance>
         </itemInstances>
         <itemInstances>

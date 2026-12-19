@@ -35,6 +35,7 @@ import {
   loadImporter,
   loadWordModule
 } from "./word.mjs";
+import { renderPdf } from "./render.mjs";
 
 export const HELP = `od: the Open Documents command-line tool
 
@@ -52,7 +53,8 @@ Commands:
                        Word file (.docx) into a template folder, offline
                        (--object <name> --dir <dir>)
   preview <dir|name>   Merge for --record <id> without saving in Salesforce.
-                       --html writes preview.html (or --out <file>)
+                       --html writes preview.html (or --out <file>);
+                       --pdf <file> renders the PDF locally with the engine
   generate <template>  Generate a document from a template (by name) for a
                        record, wait for it if it is queued, and download it
   describe <path>      List the fields and relationships of an object or path,
@@ -92,6 +94,7 @@ never printed or saved.
 const OPTIONS = {
   "target-org": { type: "string", short: "o" },
   html: { type: "boolean" },
+  pdf: { type: "string" },
   "allow-write": { type: "boolean" },
   dir: { type: "string" },
   force: { type: "boolean" },
@@ -238,6 +241,10 @@ async function preview(values, deps, secrets, { args: [source] }) {
     );
   if (values.out !== undefined && !values.html)
     throw new OdError("Use --html with --out.", 2);
+  if (values.pdf !== undefined && values.html)
+    throw new OdError("Use either --html or --pdf.", 2);
+  if (values.pdf !== undefined && !values.pdf.trim())
+    throw new OdError("--pdf needs a file name, such as --pdf quote.pdf.", 2);
   const cwd = deps.cwd || process.cwd();
   const target = path.resolve(cwd, source);
   const info = await stat(target).catch((error) => {
@@ -245,20 +252,42 @@ async function preview(values, deps, secrets, { args: [source] }) {
   });
   const folder = info?.isDirectory() ? await readTemplateFolder(target) : null;
   const call = await authoring(values, deps, secrets);
+  // A folder's page settings come from template.json; a name's from the template in Salesforce.
+  const published = folder ? null : await call(templatePath(source));
   const body = folder
     ? {
         html: folder.html,
         css: folder.css,
         rootObject: folder.settings.rootObject
       }
-    : { templateId: (await call(templatePath(source))).id };
+    : { templateId: published.id };
+  const pdf = values.pdf !== undefined;
   const { out, ...result } = await call("/preview", {
     ...body,
     recordId: values.record,
-    as: values.html ? "html" : "text"
+    as: values.html || pdf ? "html" : "text"
   });
   let stdout = out + "\n";
-  if (values.html) {
+  if (pdf) {
+    const html = redact(out, secrets);
+    const rendered = await renderPdf(html, folder?.settings ?? published, {
+      render: deps.render
+    });
+    result.file = values.pdf;
+    result.pages = rendered.pageCount;
+    result.renderMs = rendered.ms;
+    result.w = [...(result.w || []), ...(rendered.warnings || [])];
+    await writeFile(path.resolve(cwd, result.file), rendered.bytes, {
+      flag: "wx"
+    }).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+      throw new OdError(
+        `${result.file} already exists. Choose another file with --pdf.`
+      );
+    });
+    const pages = `${rendered.pageCount} page${rendered.pageCount === 1 ? "" : "s"}`;
+    stdout = `Saved: ${result.file} (${pages}, rendered locally in ${rendered.ms} ms)\n`;
+  } else if (values.html) {
     result.file = values.out ?? "preview.html";
     await writeFile(path.resolve(cwd, result.file), redact(out, secrets), {
       flag: "wx"
@@ -331,8 +360,8 @@ const COMMANDS = {
     run: preview,
     args: 1,
     usage:
-      "od preview <dir or name> --record <id> --target-org <alias> [--html [--out <file>]]",
-    options: ["record", "html", "out"]
+      "od preview <dir or name> --record <id> --target-org <alias> [--html [--out <file>] | --pdf <file>]",
+    options: ["record", "html", "out", "pdf"]
   },
   generate: {
     run: generate,

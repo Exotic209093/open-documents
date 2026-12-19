@@ -73,9 +73,12 @@ public with sharing class ODDataResolver {
   ) {
     List<ODQueryPlanner.ChildPlan> subs = subqueries(step, run);
     run.guard.beforeQuery('', null, recordIds.size());
+    Map<String, Object> binds = new Map<String, Object>{ 'ids' => recordIds };
+    String soql = ODQueryPlanner.rootSoql(plan, subs, binds);
+    addProblems(run);
     List<SObject> rows = query(
-      ODQueryPlanner.rootSoql(plan, subs),
-      new Map<String, Object>{ 'ids' => recordIds },
+      soql,
+      binds,
       plan.objectName,
       run.res,
       run.warned
@@ -85,7 +88,7 @@ public with sharing class ODDataResolver {
     Map<Id, List<Map<String, Object>>> index = run.index.get('');
     for (SObject row : rows) {
       Map<String, Object> m = toMap(row);
-      copyNames(m, plan.polys);
+      copyNames(m, plan.polys, run);
       attachSubqueries(row, m, step.subqueries, subs, run);
       run.res.records.put(row.Id, m);
       if (index != null) {
@@ -132,6 +135,8 @@ public with sharing class ODDataResolver {
     for (Integer si = 0; si < subs.size(); si++) {
       ODQueryPlanner.ChildPlan c = subs[si];
       String key = ODQueryGraph.listKey(c);
+      // toMap(row) keys a subquery by its relationship name; a data model alias renames it.
+      String relKey = c.relationshipName.toLowerCase();
       List<Object> kids = new List<Object>();
       // Large subquery results arrive in batches as they are iterated. Only a for loop
       // directly over row.getSObjects() fetches every batch: the list inside
@@ -139,7 +144,7 @@ public with sharing class ODDataResolver {
       // dropping the rest), and assigning getSObjects() to a variable throws "Aggregate query
       // has too many rows for direct assignment". toMap(row) has the key only when the
       // relationship has rows.
-      if (m.containsKey(key)) {
+      if (m.containsKey(relKey)) {
         Integer i = 0;
         Map<Id, List<Map<String, Object>>> index = run.index.get(paths[si]);
         for (SObject child : row.getSObjects(c.relationshipName)) {
@@ -160,7 +165,7 @@ public with sharing class ODDataResolver {
             run.guard.check(paths[si], 'the ' + c.relationshipName + ' list');
           }
           Map<String, Object> cm = toMap(child);
-          copyNames(cm, c.polys);
+          copyNames(cm, c.polys, run);
           kids.add(cm);
           if (index != null) {
             indexMap(index, child.Id, cm);
@@ -168,7 +173,17 @@ public with sharing class ODDataResolver {
           i++;
         }
       }
+      if (key != relKey) {
+        m.remove(relKey);
+      }
       m.put(key, kids);
+    }
+  }
+
+  /** Data model filter and sort problems met building the last query, as warnings. */
+  private static void addProblems(Run run) {
+    for (String p : ODQueryPlanner.takeProblems()) {
+      addWarning(run.res, run.warned, p);
     }
   }
 
@@ -213,13 +228,13 @@ public with sharing class ODDataResolver {
       }
       lim = fit + 1;
     }
-    List<SObject> rows = query(
-      ODQueryPlanner.keyedSoql(g, subs),
-      new Map<String, Object>{ 'parentIds' => parents.keySet(), 'lim' => lim },
-      g.objectName,
-      run.res,
-      run.warned
-    );
+    Map<String, Object> binds = new Map<String, Object>{
+      'parentIds' => parents.keySet(),
+      'lim' => lim
+    };
+    String soql = ODQueryPlanner.keyedSoql(g, subs, binds);
+    addProblems(run);
+    List<SObject> rows = query(soql, binds, g.objectName, run.res, run.warned);
     if (budgetBound && rows.size() > fit) {
       throw ODBudget.over(
         run.guard.bindingReason(g.fields.size()),
@@ -237,9 +252,11 @@ public with sharing class ODDataResolver {
       );
     }
     String parentKey = g.parentField.toLowerCase();
+    // A data model limit keeps the first rows of each parent's list, without a warning.
+    Integer perParent = ODQueryPlanner.rowsPerParent(g);
     for (SObject row : rows) {
       Map<String, Object> m = toMap(row);
-      copyNames(m, g.polys);
+      copyNames(m, g.polys, run);
       Object pid = m.get(parentKey);
       List<Map<String, Object>> pms = pid == null
         ? null
@@ -250,6 +267,9 @@ public with sharing class ODDataResolver {
       Boolean attached = false;
       for (Map<String, Object> parent : pms) {
         List<Object> kids = (List<Object>) parent.get(key);
+        if (kids.size() >= perParent && perParent < cap) {
+          continue;
+        }
         if (kids.size() >= cap) {
           addWarning(
             run.res,
@@ -304,7 +324,7 @@ public with sharing class ODDataResolver {
         continue;
       }
       Map<String, Object> m = toMap(row);
-      copyNames(m, r.polys);
+      copyNames(m, r.polys, run);
       for (Map<String, Object> target : maps) {
         mergeInto(target, m);
       }
@@ -343,11 +363,13 @@ public with sharing class ODDataResolver {
   /**
    * Gives each polymorphic lookup in `m` loaded with TYPEOF for an object without a Name field
    * (Case) the value of that object's name field (CaseNumber) as `name`, as SOQL gives it for
-   * the lookup loaded plainly.
+   * the lookup loaded plainly. A branch field the query left out because the running user can't
+   * read it (ODQueryPlanner.hiddenField) gets the warning a stripped field gets.
    */
   private static void copyNames(
     Map<String, Object> m,
-    List<ODQueryPlanner.PolyPlan> polys
+    List<ODQueryPlanner.PolyPlan> polys,
+    Run run
   ) {
     if (polys == null) {
       return;
@@ -360,13 +382,24 @@ public with sharing class ODDataResolver {
       Map<String, Object> lm = (Map<String, Object>) v;
       for (ODQueryPlanner.TypePlan t : pp.types) {
         if (
-          t != null &&
-          t.nameField != null &&
-          t.objectName != null &&
-          t.objectName.equalsIgnoreCase((String) lm.get('@type')) &&
-          !lm.containsKey('name')
+          t == null ||
+          t.objectName == null ||
+          !t.objectName.equalsIgnoreCase((String) lm.get('@type'))
         ) {
+          continue;
+        }
+        if (t.nameField != null && !lm.containsKey('name')) {
           lm.put('name', lm.get(t.nameField.toLowerCase()));
+        }
+        for (String f : t.fields == null ? new List<String>() : t.fields) {
+          String hidden = ODQueryPlanner.hiddenField(t.objectName, f);
+          if (hidden != null) {
+            addWarning(
+              run.res,
+              run.warned,
+              'You don\'t have access to ' + hidden + ', so it was left blank.'
+            );
+          }
         }
       }
     }
@@ -456,6 +489,10 @@ public with sharing class ODDataResolver {
     maps.add(m);
   }
 
+  /** Queries that failed in user mode and ran again in system mode with stripInaccessible. */
+  @TestVisible
+  private static Integer fallbackQueries = 0;
+
   private static List<SObject> query(
     String soql,
     Map<String, Object> binds,
@@ -466,6 +503,7 @@ public with sharing class ODDataResolver {
     try {
       return Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE);
     } catch (QueryException e) {
+      fallbackQueries++;
       // Field or relationship not readable in user mode: retry and strip what the user can't read.
       // A fresh describe (not the cached one) reflects the running user's object access.
       List<Schema.DescribeSObjectResult> d = Schema.describeSObjects(

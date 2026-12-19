@@ -70,9 +70,20 @@ Like `od preview --pdf`, it uses the engine files the hosted renderer extracts. 
 ```sh
 od preview quote --record 006... -o my-org
 od preview "Opportunity Quote" --record 006... -o my-org --html --out quote.html
+od preview quote --record 006... -o my-org --pdf quote.pdf
 ```
 
 An existing folder previews your local edits. A name previews the published version in Salesforce. Neither operation creates a File or generation log. Text goes to stdout (up to 4,000 characters by default), warnings to stderr. `--html` writes the full document to a new file (`preview.html` by default) and refuses to overwrite an existing file. The file can contain record data. With `--json`, warnings are in `w` alongside `out` or `file` and the merge timings.
+
+`--pdf <file>` draws the merged HTML as a PDF on your machine with the same Docify engine the hosted renderer uses, so you see the layout, not just the data. Page size, orientation and margin come from `template.json` (or, for a name, from the template in Salesforce). Nothing is sent anywhere new: the merge runs in Salesforce as for `--html`, and the render runs locally. The file is never overwritten, and pictures are not fetched (an image the HTML only links to is left out with a warning). With `--json` the result has `file`, `pages` and `renderMs`.
+
+Local rendering loads the hosted renderer's module and the engine files it extracts from the committed static resources. Build them once from the repository root:
+
+```sh
+cd hosted && npm ci && npm run build
+```
+
+Without them, `--pdf` says how to build them. Charts render as in the hosted service (see its limits).
 
 ### od generate
 

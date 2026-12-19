@@ -1,6 +1,6 @@
 # Open Documents with Agentforce
 
-Open Documents ships five invocable Apex actions that an Agentforce agent (or a Flow) can call, and an optional agent, **Document Assistant**, that uses the first three. The other two, **Describe Fields for Template** and **Validate Document Template**, help an agent draft or fix a template. The kit is in [`agentforce/`](../agentforce/). It is separate from the main package: you deploy it only if you want the ready-made agent.
+Open Documents ships five invocable Apex actions that an Agentforce agent (or a Flow) can call, and an optional agent, **Document Assistant**, that uses all five. The first three find records and templates and generate; the other two, **Describe Fields for Template** and **Validate Document Template**, help an agent draft or fix a template. The kit is in [`agentforce/`](../agentforce/). It is separate from the main package: you deploy it only if you want the ready-made agent.
 
 ## What the actions do
 
@@ -201,6 +201,16 @@ generate_document:
 
 The full agent is in [`agentforce/force-app/main/default/aiAuthoringBundles/Document_Assistant/Document_Assistant.agent`](../agentforce/force-app/main/default/aiAuthoringBundles/Document_Assistant/Document_Assistant.agent).
 
+## Template help
+
+The kit's **Template Help** topic (`template_help`) answers template authoring questions with **Describe Fields for Template** and **Validate Document Template**. It finds the field, lookup or child relationship that holds a value and gives its merge tag, and it checks template HTML that an admin pastes, reporting each error and warning with its line and column. It has no action that saves, publishes or generates: asked to save, it points to Template Studio.
+
+- "Which field on an Opportunity holds the close date, and what merge tag do I use?"
+- "What is the merge tag for the account name on an opportunity template?"
+- "Check this template for Opportunity: `<p>{{Nmae}}</p>`"
+
+Note for Agent Script authors: avoid `->` inside description and instruction strings. With `Relationship -> Object` in an output description the bundle validated and published, but every turn in that topic ended with "I encountered an unexpected error" before any action ran.
+
 ## Example utterances
 
 - "Which document templates can I use for this opportunity?"
@@ -261,6 +271,19 @@ SOQL after the run: two `Document_Generation__c` rows for that opportunity (case
 Two further name-only checks (ad hoc, not in the shipped spec) behaved as the instructions say. "…for the opportunity named [OD Demo] Quote" called `find_records` and the agent listed the matching opportunities and asked which one. "…for Zzqx Nonexistent Deal" called `find_records` and the agent said no Opportunity matched and asked for another name or the Id. Both generated nothing. The test harness's `completeness` metric marked both as failures, because the agent asks a question rather than finishing the task; the topic and action assertions passed.
 
 Note for Agent Script authors: declare the `matches` output as `list[object]` with `complex_data_type_name: "@apexClassType/c__ODFindRecordsAction$Match"`. The earlier attempt, `object` with `lightning__recordInfoType`, validated but made publish fail with a 500 from the authoring service.
+
+### Template help run
+
+A fourth scratch org (same setup, kit deployed from this version, validated, published and activated) ran the spec with a fourth case for the Template Help topic. `sf agent validate authoring-bundle` passed. All four cases passed every assertion:
+
+| #   | Utterance                                                                          | Topic           | Actions invoked                                       | Result       | Test latency |
+| --- | ---------------------------------------------------------------------------------- | --------------- | ----------------------------------------------------- | ------------ | ------------ |
+| 1   | "Which document templates can I use…" (record Id)                                  | `documents`     | `find_templates`                                      | PASS (all 6) | 2.8 s        |
+| 2   | "Generate an Opportunity Quote for the opportunity…" (Id)                          | `documents`     | `find_templates`, `generate_document`                 | PASS (all 6) | 6.7 s        |
+| 3   | "Generate an Opportunity Quote for [OD Demo] Quote 25 lines"                       | `documents`     | `find_records`, `find_templates`, `generate_document` | PASS (all 6) | 6.5 s        |
+| 4   | "Which field on an Opportunity holds the close date, and what merge tag do I use…" | `template_help` | `describe_fields`                                     | PASS (all 6) | 3.4 s        |
+
+Case 4 reply: _The field on Opportunity that holds the close date is CloseDate. In a template, use the merge tag {{CloseDate}} to display this value._ Validate Document Template is covered by its Apex tests; the spec has no live case for it.
 
 ## Limits
 

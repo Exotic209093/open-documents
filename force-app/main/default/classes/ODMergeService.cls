@@ -87,6 +87,8 @@ public with sharing class ODMergeService {
      * returned on MergeResult.plan.
      */
     public Boolean callerPlan = false;
+    /** The data model version pinned at publish (Data_Model_Version__c), or null. */
+    public Id modelVersionId;
   }
 
   /** Result of mergeShared: per record, one MergeResult per source (in order) and the merged texts. */
@@ -167,6 +169,7 @@ public with sharing class ODMergeService {
         Body_Html__c,
         Css__c,
         Query_Tree__c,
+        Data_Model_Version__c,
         SystemModstamp,
         Template__c,
         Template__r.Name,
@@ -210,6 +213,7 @@ public with sharing class ODMergeService {
     src.outputFormat = normaliseFormat(v.Template__r.Output_Format__c);
     src.emailSubject = v.Template__r.Email_Subject__c;
     src.emailBody = v.Template__r.Email_Body__c;
+    src.modelVersionId = v.Data_Model_Version__c;
     src.cacheKey =
       String.valueOf(v.Id) + String.valueOf(v.SystemModstamp.getTime());
     if (String.isNotBlank(v.Query_Tree__c)) {
@@ -346,9 +350,17 @@ public with sharing class ODMergeService {
             srcs[0].plan.reroots,
             0
           ) && planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl));
+    // A template pinned to a data model version is planned again from that version. Sources
+    // merged together share one plan, so they share a model only when all are pinned to the same
+    // version.
+    Id modelVersionId = sharedModelVersion(srcs);
     ODQueryPlanner.Plan plan = storedPlan
       ? srcs[0].plan
-      : ODQueryPlanner.plan(rootObject, paths);
+      : ODQueryPlanner.plan(
+          rootObject,
+          paths,
+          ODDataModel.pinned(modelVersionId)
+        );
     Set<Id> ids = new Set<Id>();
     for (Id rid : recordIds) {
       if (rid != null) {
@@ -362,8 +374,13 @@ public with sharing class ODMergeService {
       if (!storedPlan) {
         throw e;
       }
-      // Stored plan is stale (schema changed since publish): plan again.
-      plan = ODQueryPlanner.plan(rootObject, paths);
+      // Stored plan is stale (schema changed since publish): plan again, from the same pinned
+      // data model version.
+      plan = ODQueryPlanner.plan(
+        rootObject,
+        paths,
+        ODDataModel.pinned(modelVersionId)
+      );
       data = ODDataResolver.resolve(plan, ids);
     }
     String planJson = callerPlan ? JSON.serialize(plan) : null;
@@ -445,6 +462,20 @@ public with sharing class ODMergeService {
       }
     }
     return out;
+  }
+
+  /**
+   * The data model version every source is pinned to, or null when none is or they are pinned to
+   * different versions. Its definition is read (ODDataModel.pinned) only when a plan is made.
+   */
+  private static Id sharedModelVersion(List<Source> srcs) {
+    Id versionId = srcs[0].modelVersionId;
+    for (Source src : srcs) {
+      if (src.modelVersionId != versionId) {
+        return null;
+      }
+    }
+    return versionId;
   }
 
   private static Compiled compileSource(Source src, Boolean named) {
@@ -610,6 +641,7 @@ public with sharing class ODMergeService {
       (p.warnings != null && !p.warnings.isEmpty()) ||
       (p.pathWarnings != null && !p.pathWarnings.isEmpty()) ||
       hasPolys(p.polys) ||
+      hasModelLists(p.children) ||
       !plainNames(p.fields, p.children, p.reroots, 0)
     ) {
       return false;
@@ -666,7 +698,9 @@ public with sharing class ODMergeService {
         c == null ||
         c.relationshipName == null ||
         (c.via != null && !VIA_NAME.matcher(c.via).matches()) ||
-        !((c.via == null ? '' : c.via + '.') + c.relationshipName)
+        (c.alias != null && !PLAN_NAME.matcher(c.alias).matches()) ||
+        !((c.via == null ? '' : c.via + '.') +
+          (c.alias == null ? c.relationshipName : c.alias))
           .toLowerCase()
           .equals(c.key) ||
         !PLAN_NAME.matcher(c.relationshipName).matches() ||
@@ -685,6 +719,31 @@ public with sharing class ODMergeService {
 
   private static Boolean hasPolys(List<ODQueryPlanner.PolyPlan> polys) {
     return polys != null && !polys.isEmpty();
+  }
+
+  /**
+   * True when a list (at any level) has data model settings: alias, filter, sort or limit. A
+   * caller's plan never carries them (a draft is planned with its model on the server).
+   */
+  private static Boolean hasModelLists(
+    List<ODQueryPlanner.ChildPlan> children
+  ) {
+    if (children == null) {
+      return false;
+    }
+    for (ODQueryPlanner.ChildPlan c : children) {
+      if (
+        c != null &&
+        (c.alias != null ||
+        c.filter != null ||
+        c.sortBy != null ||
+        c.rowLimit != null ||
+        hasModelLists(c.children))
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static Boolean plainFields(List<String> fields) {

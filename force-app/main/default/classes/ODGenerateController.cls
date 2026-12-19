@@ -63,7 +63,7 @@ public with sharing class ODGenerateController {
     public Id contentDocumentId;
     @AuraEnabled
     public Integer durationMs;
-    /** The saved file's name (generateWord only; null from the other methods). */
+    /** The saved file's name (generateWord and generateInBackground; null from the other methods). */
     @AuraEnabled
     public String fileName;
     /** generateInBackground only: Queued or Succeeded. */
@@ -470,19 +470,24 @@ public with sharing class ODGenerateController {
    * doesn't fit this transaction; when it fits after all, the file is saved now. Returns status and
    * message, and the file Ids when Succeeded. Throws with the service's message on failure.
    * `watermark` is the card's draft watermark text (blank: none), as for generateNative; a
-   * queued document keeps it.
+   * queued document keeps it. `format` is the format chosen on the card (PDF or DOCX; blank: the
+   * template's output format); a queued document keeps it too. When the file is saved now,
+   * `fileName` is its name, which shows the format it was saved in (the native renderer saves
+   * a PDF when Word output was asked for from an HTML template).
    */
   @AuraEnabled
   public static CompleteResult generateInBackground(
     Id templateId,
     Id recordId,
-    String watermark
+    String watermark,
+    String format
   ) {
     try {
       ODGenerationService.Request req = new ODGenerationService.Request();
       req.templateId = templateId;
       req.recordId = recordId;
       req.watermark = watermark;
+      req.format = String.isBlank(format) ? null : format;
       ODGenerationService.Result res = ODGenerationService.generate(req);
       if (res.success != true) {
         throw new ODException(res.message);
@@ -494,6 +499,17 @@ public with sharing class ODGenerateController {
       r.durationMs = res.durationMs;
       r.status = res.status;
       r.message = res.message;
+      if (res.contentVersionId != null) {
+        for (ContentVersion cv : [
+          SELECT PathOnClient
+          FROM ContentVersion
+          WHERE Id = :res.contentVersionId
+          WITH USER_MODE
+          LIMIT 1
+        ]) {
+          r.fileName = cv.PathOnClient;
+        }
+      }
       return r;
     } catch (Exception e) {
       throw auraError(e);
@@ -1280,6 +1296,8 @@ public with sharing class ODGenerateController {
    */
   @TestVisible
   private static Integer consolidatedWaitSeconds = 600;
+  /** Records per query of keptGenerations. */
+  private static final Integer UNCHANGED_QUERY_RECORDS = 200;
 
   public class BatchProgress {
     /**
@@ -1298,6 +1316,12 @@ public with sharing class ODGenerateController {
     public Integer succeeded = 0;
     @AuraEnabled
     public Integer failed = 0;
+    /**
+     * Records the run left out because their document is unchanged (skipUnchanged); counted once
+     * the run has finished. They are not in `succeeded` or `outputs`.
+     */
+    @AuraEnabled
+    public Integer skipped = 0;
     /** Queued or Running generations, and records with no generation yet. */
     @AuraEnabled
     public Integer queued = 0;
@@ -1377,16 +1401,30 @@ public with sharing class ODGenerateController {
   /**
    * As startBatch(templateId, recordIds), also building one ZIP of every file and/or one combined
    * PDF of all records when the run ends (ODBatchGenerate.Options), saved to the running user's
-   * own files. Either one keeps the run in one batch job and limits it to
+   * own files. Either one keeps the run in one batch job, and a ZIP limits it to
    * ODBatchGenerate.MAX_CONSOLIDATED_RECORDS records. A combined PDF is refused for a Word
    * template.
+   */
+  public static Id startBatch(
+    Id templateId,
+    List<Id> recordIds,
+    Boolean zip,
+    Boolean combinedPdf
+  ) {
+    return startBatch(templateId, recordIds, zip, combinedPdf, false);
+  }
+
+  /**
+   * As startBatch(templateId, recordIds, zip, combinedPdf), leaving out the records whose
+   * document is unchanged when skipUnchanged is true (ODBatchGenerate.Options.skipUnchanged).
    */
   @AuraEnabled
   public static Id startBatch(
     Id templateId,
     List<Id> recordIds,
     Boolean zip,
-    Boolean combinedPdf
+    Boolean combinedPdf,
+    Boolean skipUnchanged
   ) {
     try {
       List<Id> ids = distinctIds(recordIds);
@@ -1439,10 +1477,11 @@ public with sharing class ODGenerateController {
         );
       }
       ODBatchGenerate.Options options;
-      if (zip == true || combinedPdf == true) {
+      if (zip == true || combinedPdf == true || skipUnchanged == true) {
         options = new ODBatchGenerate.Options();
         options.zip = zip == true;
         options.combinedPdf = combinedPdf == true;
+        options.skipUnchanged = skipUnchanged == true;
       }
       try {
         return ODBulkRun.start(t.Id, ids, options);
@@ -1476,13 +1515,40 @@ public with sharing class ODGenerateController {
    * ODBatchGenerate.finish builds them in a transaction of its own after the batch job is
    * Completed, so for a short while every document exists and the files don't yet.
    */
-  @AuraEnabled
   public static BatchProgress getBatchProgress(
     Id jobId,
     Id templateId,
     List<Id> recordIds,
     Boolean zip,
     Boolean combinedPdf
+  ) {
+    return getBatchProgress(
+      jobId,
+      templateId,
+      recordIds,
+      zip,
+      combinedPdf,
+      false
+    );
+  }
+
+  /**
+   * As getBatchProgress(jobId, templateId, recordIds, zip, combinedPdf), for a run that
+   * startBatch started with skipUnchanged. A skipped record gets no generation, so the run
+   * leaves nothing to read for it: once every job of the run has completed without an error, a
+   * record with no generation from the run is counted in `skipped` when it has a generation the
+   * run can have kept (keptGenerations), and as failed otherwise. When a job reported an
+   * error, records without a generation are all failures: the run can't tell which of them it
+   * checked.
+   */
+  @AuraEnabled
+  public static BatchProgress getBatchProgress(
+    Id jobId,
+    Id templateId,
+    List<Id> recordIds,
+    Boolean zip,
+    Boolean combinedPdf,
+    Boolean skipUnchanged
   ) {
     try {
       List<Id> ids = distinctIds(recordIds);
@@ -1576,7 +1642,17 @@ public with sharing class ODGenerateController {
         String reason = String.isBlank(p.jobError)
           ? 'No document was generated.'
           : p.jobError;
+        Set<String> kept = skipUnchanged == true &&
+          job != null &&
+          p.jobStatus == 'Completed' &&
+          String.isBlank(p.jobError)
+          ? keptGenerations(templateId, missing)
+          : new Set<String>();
         for (Id rid : missing) {
+          if (kept.contains(String.valueOf(rid))) {
+            p.skipped++;
+            continue;
+          }
           p.failed++;
           addFailure(p, null, null, rid, reason);
         }
@@ -1589,6 +1665,50 @@ public with sharing class ODGenerateController {
     } catch (Exception e) {
       throw auraError(e);
     }
+  }
+
+  /**
+   * The records among `recordIds` (as 18-character Ids) that have what a skipUnchanged run
+   * compares with: a succeeded generation of the template with a file and a content hash. The
+   * caller passes records with no generation of the run, so what is found is older than the run.
+   * Read in user mode, 200 records per query.
+   */
+  private static Set<String> keptGenerations(
+    Id templateId,
+    List<Id> recordIds
+  ) {
+    Set<String> found = new Set<String>();
+    if (templateId == null) {
+      return found;
+    }
+    for (Integer i = 0; i < recordIds.size(); i += UNCHANGED_QUERY_RECORDS) {
+      Set<String> wanted = new Set<String>();
+      for (
+        Integer k = i;
+        k < Math.min(recordIds.size(), i + UNCHANGED_QUERY_RECORDS);
+        k++
+      ) {
+        wanted.add(String.valueOf(recordIds[k]));
+      }
+      for (Document_Generation__c g : [
+        SELECT Record_Id__c
+        FROM Document_Generation__c
+        WHERE
+          Record_Id__c IN :wanted
+          AND Template_Version__r.Template__c = :templateId
+          AND Status__c = :ODGenerationService.STATUS_SUCCEEDED
+          AND Output_File_Id__c != NULL
+          AND Content_Hash__c != NULL
+          AND Pack__c = NULL
+          AND Record_Count__c = NULL
+        WITH USER_MODE
+        ORDER BY CreatedDate DESC
+        LIMIT 2000
+      ]) {
+        found.add(g.Record_Id__c);
+      }
+    }
+    return found;
   }
 
   private static void checkBatchSize(Integer size) {
