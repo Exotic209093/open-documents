@@ -85,7 +85,7 @@ public with sharing class ODGenerateDocumentAction {
 
     @InvocableVariable(
       label='Format'
-      description='Optional output format: "PDF" or "DOCX" (a Word file). Leave blank to use the template\'s output format. A Word template makes DOCX with no renderer; a PDF from a Word template needs the hosted renderer and otherwise fails with Error Code PDF_NEEDS_RENDERER. An HTML template makes DOCX only with the hosted renderer, otherwise a PDF with a warning. Find a template\'s type and format with Find Document Templates.'
+      description='Optional output format: "PDF", "DOCX" (a Word file) or "EMAIL" (the merged template is sent as the email body with no file; Email To is required). Leave blank to use the template\'s output format. A Word template makes DOCX with no renderer; a PDF from a Word template needs the hosted renderer and otherwise fails with Error Code PDF_NEEDS_RENDERER. An HTML template makes DOCX only with the hosted renderer, otherwise a PDF with a warning. Find a template\'s type and format with Find Document Templates.'
     )
     public String format;
   }

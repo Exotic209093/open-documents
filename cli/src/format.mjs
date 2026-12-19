@@ -29,7 +29,7 @@ export const SETTINGS = {
   orientation: choice(["Portrait", "Landscape"]),
   marginMm: { kind: "margin" },
   fileNamePattern: text(255),
-  outputFormat: choice(["PDF", "DOCX"]),
+  outputFormat: choice(["PDF", "DOCX", "EMAIL"]),
   preferredRenderer: choice(["Auto", "In_Browser", "Hosted", "Native"]),
   emailSubject: text(255)
 };

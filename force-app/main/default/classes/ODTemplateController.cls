@@ -17,7 +17,11 @@ public with sharing class ODTemplateController {
   /** Word files above this size can't be sent through a Lightning request. */
   @TestVisible
   private static Integer maxDocxBytes = 3 * 1024 * 1024;
-  private static final Set<String> FORMATS = new Set<String>{ 'PDF', 'DOCX' };
+  private static final Set<String> FORMATS = new Set<String>{
+    'PDF',
+    'DOCX',
+    'EMAIL'
+  };
   private static final Set<String> PAGE_SIZES = new Set<String>{
     'A4',
     'Letter',
@@ -362,7 +366,7 @@ public with sharing class ODTemplateController {
         r.outputFormat = readable.contains(
             Document_Template__c.Output_Format__c
           )
-          ? ODMergeService.normaliseFormat(t.Output_Format__c)
+          ? ODMergeService.outputFormatValue(t.Output_Format__c)
           : null;
         r.pageSize = readable.contains(Document_Template__c.Page_Size__c)
           ? t.Page_Size__c
@@ -454,7 +458,7 @@ public with sharing class ODTemplateController {
       i.preferredRenderer = t.Preferred_Renderer__c;
       i.active = t.Active__c;
       i.activeVersionId = t.Active_Version__c;
-      i.outputFormat = ODMergeService.normaliseFormat(t.Output_Format__c);
+      i.outputFormat = ODMergeService.outputFormatValue(t.Output_Format__c);
       i.templateType = ODMergeService.normaliseTemplateType(t.Template_Type__c);
       i.emailSubject = t.Email_Subject__c;
       i.emailBody = t.Email_Body__c;

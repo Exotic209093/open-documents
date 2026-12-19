@@ -24,7 +24,7 @@ public with sharing class ODGenerateController {
     public String pageSize;
     @AuraEnabled
     public String orientation;
-    /** PDF or DOCX. */
+    /** PDF, DOCX or EMAIL (email-only: the merged template is the email body). */
     @AuraEnabled
     public String outputFormat;
     /** HTML or Word. */
@@ -197,7 +197,7 @@ public with sharing class ODGenerateController {
         o.preferredRenderer = t.Preferred_Renderer__c;
         o.pageSize = t.Page_Size__c;
         o.orientation = t.Orientation__c;
-        o.outputFormat = ODMergeService.normaliseFormat(t.Output_Format__c);
+        o.outputFormat = ODMergeService.outputFormatValue(t.Output_Format__c);
         o.templateType = ODMergeService.normaliseTemplateType(
           t.Template_Type__c
         );
@@ -257,7 +257,12 @@ public with sharing class ODGenerateController {
         Renderer__c = 'In_Browser',
         Status__c = ODGenerationService.STATUS_PREPARED,
         Merge_ms__c = m.queryMs + m.mergeMs,
-        Output_Format__c = m.outputFormat
+        // An email-only template is logged as EMAIL from the start (getEmailDefaults reads it).
+        Output_Format__c = ODMergeService.outputFormatValue(
+            t.Output_Format__c
+          ) == ODMergeService.FORMAT_EMAIL
+          ? ODMergeService.FORMAT_EMAIL
+          : m.outputFormat
       );
       Database.insert(g, AccessLevel.USER_MODE);
       return new Map<String, Object>{ 'generationId' => g.Id, 'merge' => m };
@@ -785,6 +790,13 @@ public with sharing class ODGenerateController {
         );
         subject = src.emailSubject;
         body = src.emailBody;
+        if (
+          g.Output_Format__c == ODMergeService.FORMAT_EMAIL &&
+          String.isNotBlank(src.templateName)
+        ) {
+          // Email-only output has no file: the template names the message.
+          title = src.templateName;
+        }
         Map<String, String> plain = new Map<String, String>();
         Map<String, String> html = new Map<String, String>();
         if (String.isNotBlank(subject) && subject.contains('{{')) {
@@ -868,6 +880,66 @@ public with sharing class ODGenerateController {
       if (r.success != true) {
         throw new ODException(r.message);
       }
+    } catch (Exception e) {
+      throw auraError(e);
+    }
+  }
+
+  /**
+   * Email-only templates (Output_Format__c EMAIL) on the Generate card: merges the template on the
+   * server again and sends it as the email body, completing the Prepared generation from prepare()
+   * (Succeeded with Emailed_To__c, or Failed). The user's own send, so Email_From_Automation__c does
+   * not apply. Returns the outcome message; throws a readable error when nothing was sent.
+   */
+  @AuraEnabled
+  public static String sendEmailOnly(
+    Id generationId,
+    List<String> toAddresses,
+    List<String> ccAddresses,
+    String subject
+  ) {
+    try {
+      ODTemplateAccess.checkCanGenerate();
+      Document_Generation__c g = loadGeneration(generationId);
+      if (
+        g.Status__c != ODGenerationService.STATUS_PREPARED &&
+        g.Status__c != ODGenerationService.STATUS_RUNNING
+      ) {
+        throw new ODException(
+          'This email was already sent or closed. Choose the template again to write another.'
+        );
+      }
+      List<Document_Template_Version__c> versions = [
+        SELECT Template__c
+        FROM Document_Template_Version__c
+        WHERE Id = :g.Template_Version__c
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (
+        versions.isEmpty() ||
+        g.Pack__c != null ||
+        String.isBlank(g.Record_Id__c)
+      ) {
+        throw new ODException(
+          'This generation is not an email-only template, or you don\'t have access to it.'
+        );
+      }
+      ODGenerationService.Request req = new ODGenerationService.Request();
+      req.templateId = versions[0].Template__c;
+      req.recordId = (Id) g.Record_Id__c;
+      req.generationId = g.Id;
+      req.format = ODMergeService.FORMAT_EMAIL;
+      req.emailTo = toAddresses;
+      req.emailCc = ccAddresses;
+      req.emailSubject = subject;
+      ODGenerationService.Result res = ODGenerationService.generateInteractive(
+        req
+      );
+      if (res.success != true) {
+        throw new ODException(res.message);
+      }
+      return res.message;
     } catch (Exception e) {
       throw auraError(e);
     }
@@ -1600,6 +1672,7 @@ public with sharing class ODGenerateController {
         Name,
         Active__c,
         Active_Version__c,
+        Output_Format__c,
         Required_Permission__c,
         Root_Object__c
       FROM Document_Template__c

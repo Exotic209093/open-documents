@@ -56,6 +56,11 @@ public with sharing class ODEmailService {
     public String fromAddress;
     /** True when Flow, REST, batch or Agentforce sends it, so Email_From_Automation__c applies. */
     public Boolean fromAutomation = false;
+    /**
+     * Email-only output: htmlBody is a whole merged HTML document (template body and CSS), sent
+     * as it is with no attachment; contentVersionId may then be null. Other bodies are sanitised.
+     */
+    public Boolean bodyIsDocument = false;
   }
 
   /** Outcome of one message. */
@@ -325,13 +330,18 @@ public with sharing class ODEmailService {
     Boolean automationAllowed,
     List<String> allowed
   ) {
-    if (m == null || m.contentVersionId == null) {
+    Boolean bodyOnly =
+      m != null &&
+      m.contentVersionId == null &&
+      m.bodyIsDocument == true &&
+      String.isNotBlank(m.htmlBody);
+    if (m == null || (m.contentVersionId == null && !bodyOnly)) {
       return 'There is no file to email.';
     }
     if (m.fromAutomation == true && !automationAllowed) {
       return AUTOMATION_OFF;
     }
-    if (!files.containsKey(m.contentVersionId)) {
+    if (!bodyOnly && !files.containsKey(m.contentVersionId)) {
       return 'The file was not found, or you don\'t have access to it.';
     }
     List<String> to = clean(m.toAddresses);
@@ -375,7 +385,9 @@ public with sharing class ODEmailService {
     r.recipients.addAll(cc);
     r.bccCount = bcc.size();
     if (String.isBlank(m.subject)) {
-      m.subject = files.get(m.contentVersionId).Title;
+      m.subject = bodyOnly
+        ? 'Message from ' + UserInfo.getOrganizationName()
+        : files.get(m.contentVersionId).Title;
     }
     return null;
   }
@@ -657,7 +669,8 @@ public with sharing class ODEmailService {
       e.setBccAddresses(m.bccAddresses);
     }
     e.setSubject(m.subject.replaceAll('[\\r\\n]+', ' ').trim().left(255));
-    e.setHtmlBody(htmlBody(m.htmlBody));
+    // A merged template (email-only output) is sent as it is: its values were escaped by the merge.
+    e.setHtmlBody(m.bodyIsDocument == true ? m.htmlBody : htmlBody(m.htmlBody));
     if (m.contentVersionId != null) {
       e.setEntityAttachments(new List<Id>{ m.contentVersionId });
     }

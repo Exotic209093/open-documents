@@ -354,6 +354,16 @@
         </template>
       </div>
 
+      <template lwc:if={emailOnlyOpen}>
+        <c-od-email-composer
+          class="od-email-composer od-email-only slds-m-top_small"
+          email-only={isEmailOnly}
+          generation-id={preparedGenerationId}
+          onsent={handleEmailOnlySent}
+          oncancel={handleEmailOnlyCancel}
+        ></c-od-email-composer>
+      </template>
+
       <template lwc:if={hasResult}>
         <div class="od-result slds-m-top_small slds-p-around_small slds-box">
           <div class="slds-media slds-media_center">
@@ -405,6 +415,16 @@
                 download={result.fileName}
                 >Download</a
               >
+            </div>
+          </template>
+          <template lwc:if={isEmailResult}>
+            <div class="slds-m-top_small">
+              <lightning-button
+                class="od-again"
+                label="Write another email"
+                icon-name="utility:email"
+                onclick={handleGenerateAgain}
+              ></lightning-button>
             </div>
           </template>
           <template lwc:if={showFileActions}>
@@ -464,7 +484,7 @@
           class="od-generate slds-m-left_x-small"
           variant="brand"
           label={generateLabel}
-          icon-name="utility:download"
+          icon-name={generateIcon}
           disabled={generateDisabled}
           onclick={handleGenerate}
           onpointerenter={handleIntent}

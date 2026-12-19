@@ -125,14 +125,30 @@
           value={subject}
           onchange={handleSubject}
         ></lightning-input>
-        <lightning-input-rich-text
-          class="od-body"
-          label="Message"
-          label-visible
-          formats="bold, italic, underline, list, link"
-          value={body}
-          onchange={handleBody}
-        ></lightning-input-rich-text>
+        <template lwc:if={showBody}>
+          <lightning-input-rich-text
+            class="od-body"
+            label="Message"
+            label-visible
+            formats="bold, italic, underline, list, link"
+            value={body}
+            onchange={handleBody}
+          ></lightning-input-rich-text>
+        </template>
+        <template lwc:else>
+          <p
+            class="od-email-only-note slds-text-body_small slds-text-color_weak"
+          >
+            <lightning-icon
+              class="slds-m-right_xx-small"
+              icon-name="utility:preview"
+              size="xx-small"
+              alternative-text=""
+            ></lightning-icon>
+            The message is the template, as shown in the preview. No file is
+            attached or saved.
+          </p>
+        </template>
         <template lwc:if={attachmentLabel}>
           <p
             class="od-attachment slds-text-body_small slds-text-color_weak slds-m-top_xx-small"

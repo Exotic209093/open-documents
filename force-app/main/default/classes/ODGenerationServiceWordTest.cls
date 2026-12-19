@@ -220,7 +220,10 @@ private class ODGenerationServiceWordTest {
         ODGenerationService.ERR_INVALID_REQUEST,
         refused.errorCode
       );
-      Assert.isTrue(refused.message.contains('PDF or DOCX'), refused.message);
+      Assert.isTrue(
+        refused.message.contains('PDF, DOCX or EMAIL'),
+        refused.message
+      );
 
       // An HTML template asked for DOCX with the native renderer still makes a PDF, with a warning.
       Document_Template__c html = ODTestFactory.template(

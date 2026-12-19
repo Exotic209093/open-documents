@@ -2,7 +2,7 @@
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>Output_Format__c</fullName>
     <description
-  >File format of the generated document. ZIP is a consolidated file from a bulk run.</description>
+  >File format of the generated document. ZIP is a consolidated file from a bulk run. EMAIL is an email-only generation: the merged template was sent as the email body, with no file.</description>
     <inlineHelpText>File format of the generated document.</inlineHelpText>
     <label>Output Format</label>
     <required>false</required>
@@ -20,6 +20,11 @@
                 <fullName>DOCX</fullName>
                 <default>false</default>
                 <label>Word (DOCX)</label>
+            </value>
+            <value>
+                <fullName>EMAIL</fullName>
+                <default>false</default>
+                <label>Email only (no file)</label>
             </value>
             <value>
                 <fullName>ZIP</fullName>

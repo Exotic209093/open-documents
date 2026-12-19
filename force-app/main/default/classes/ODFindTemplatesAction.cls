@@ -44,7 +44,7 @@ public with sharing class ODFindTemplatesAction {
 
     @InvocableVariable(
       label='Output Formats'
-      description='Default output format of each template, in the same order as Template Names: "PDF" or "DOCX". Generate Document uses it when its Format input is blank.'
+      description='Default output format of each template, in the same order as Template Names: "PDF", "DOCX" or "EMAIL" (the template is sent as an email with no file; Generate Document then needs Email To). Generate Document uses it when its Format input is blank.'
     )
     public List<String> outputFormats;
 
@@ -63,7 +63,7 @@ public with sharing class ODFindTemplatesAction {
 
   @InvocableMethod(
     label='Find Document Templates'
-    description='Lists the active Open Documents templates the running user may use for an object or record, with their names, Ids, types (HTML or Word), default output formats (PDF or DOCX) and descriptions. Use a returned name or Id with Generate Document.'
+    description='Lists the active Open Documents templates the running user may use for an object or record, with their names, Ids, types (HTML or Word), default output formats (PDF, DOCX or EMAIL) and descriptions. Use a returned name or Id with Generate Document.'
     category='Open Documents'
   )
   public static List<Output> find(List<Input> inputs) {
@@ -132,7 +132,7 @@ public with sharing class ODFindTemplatesAction {
           String type = ODMergeService.normaliseTemplateType(
             t.Template_Type__c
           );
-          String format = ODMergeService.normaliseFormat(t.Output_Format__c);
+          String format = ODMergeService.outputFormatValue(t.Output_Format__c);
           o.templateNames.add(t.Name);
           o.templateIds.add(t.Id);
           o.templateTypes.add(type);

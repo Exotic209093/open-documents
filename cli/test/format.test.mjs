@@ -157,9 +157,21 @@ test("a bad template.json gives one error per field, named", () => {
   assert.equal(byField.name, "must not be empty");
   assert.match(byField.rootObject, /object API name/);
   assert.equal(byField.pageSize, "must be one of A4, Letter, Legal, A3");
+  assert.equal(byField.outputFormat, "must be one of PDF, DOCX, EMAIL");
   assert.equal(byField.marginMm, "must be a number");
   assert.equal(byField.fileNamePattern, "must be at most 255 characters");
   assert.equal(byField.colour, "is not a template setting");
+});
+
+test("EMAIL is an output format (email-only templates)", () => {
+  assert.deepEqual(
+    validateSettings({
+      name: "Payment reminder",
+      rootObject: "Account",
+      outputFormat: "EMAIL"
+    }),
+    []
+  );
 });
 
 test("missing required fields and bad margins are reported", () => {
