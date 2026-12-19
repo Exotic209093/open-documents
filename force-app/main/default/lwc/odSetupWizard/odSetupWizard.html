@@ -1,5 +1,5 @@
 <template>
-  <lightning-card title="Set up Open Documents" icon-name="utility:setup">
+  <lightning-card title={label.title} icon-name="utility:setup">
     <div
       slot="actions"
       class="slds-grid slds-wrap slds-grid_vertical-align-center slds-grid_align-end"
@@ -28,7 +28,7 @@
       <template lwc:if={showReview}>
         <lightning-button
           class="od-setup-review slds-m-right_xx-small"
-          label="Review"
+          label={label.review}
           onclick={handleReview}
         ></lightning-button>
       </template>
@@ -36,8 +36,8 @@
         class="od-setup-refresh slds-m-right_xx-small"
         icon-name="utility:refresh"
         variant="border-filled"
-        alternative-text="Check setup again"
-        title="Check setup again"
+        alternative-text={label.checkAgain}
+        title={label.checkAgain}
         onclick={handleRefresh}
       ></lightning-button-icon>
       <template lwc:if={showToggle}>
@@ -56,7 +56,7 @@
       <template lwc:if={loading}>
         <div class="od-setup-loading">
           <lightning-spinner
-            alternative-text="Checking setup"
+            alternative-text={label.checking}
             size="small"
           ></lightning-spinner>
         </div>
@@ -89,7 +89,7 @@
             >
               <lightning-vertical-navigation-section
                 class="od-nav-required"
-                label="Required steps"
+                label={label.requiredSteps}
               >
                 <template for:each={requiredItems} for:item="item">
                   <lightning-vertical-navigation-item-icon
@@ -106,7 +106,7 @@
             <h4
               class="slds-text-title_caps slds-m-top_small slds-m-bottom_xx-small slds-p-left_small"
             >
-              Settings
+              {label.settings}
             </h4>
             <ul class="od-setting-links slds-p-left_small">
               <template for:each={settingItems} for:item="item">
@@ -149,16 +149,14 @@
                 {engineDetail}
               </p>
               <p class="slds-text-body_small slds-text-color_weak">
-                Check that the browser allows WebAssembly and that browser
-                extensions or network filters don't block the odDocify static
-                resource, then check setup again.
+                {label.engineHelp}
               </p>
             </template>
 
             <!-- Permissions (required) -->
             <template lwc:if={isPermissions}>
               <p class="od-own-access slds-m-bottom_xx-small">
-                You have access to Open Documents setup.
+                {label.ownAccess}
               </p>
               <p class="od-access-summary slds-m-bottom_small">
                 {accessSummary}
@@ -166,8 +164,8 @@
               <lightning-input
                 class="od-user-search"
                 type="search"
-                label="Find people"
-                placeholder="Name, username or e-mail"
+                label={label.findPeople}
+                placeholder={label.findPeoplePlaceholder}
                 value={searchTerm}
                 is-loading={searching}
                 onchange={handleSearch}
@@ -182,7 +180,7 @@
               </template>
               <template lwc:if={noUsersFound}>
                 <p class="od-no-users slds-text-color_weak slds-m-top_x-small">
-                  No active users match.
+                  {label.noUsers}
                 </p>
               </template>
               <template lwc:if={hasUsers}>
@@ -214,13 +212,13 @@
                       </div>
                       <template lwc:if={u.hasAdmin}>
                         <span class="slds-badge slds-m-left_xx-small"
-                          >Admin</span
+                          >{label.badgeAdmin}</span
                         >
                       </template>
                       <template lwc:if={u.hasUser}>
                         <span
                           class="slds-badge slds-badge_lightest slds-m-left_xx-small"
-                          >User</span
+                          >{label.badgeUser}</span
                         >
                       </template>
                     </li>
@@ -236,13 +234,13 @@
                 >
                 <lightning-button
                   class="od-assign-user slds-m-right_x-small"
-                  label="Give User access"
+                  label={label.giveUser}
                   disabled={assignDisabled}
                   onclick={handleAssignUser}
                 ></lightning-button>
                 <lightning-button
                   class="od-assign-admin"
-                  label="Give Admin access"
+                  label={label.giveAdmin}
                   disabled={assignDisabled}
                   onclick={handleAssignAdmin}
                 ></lightning-button>
@@ -250,8 +248,7 @@
               <p
                 class="slds-text-body_small slds-text-color_weak slds-m-top_x-small"
               >
-                Users generate and e-mail documents. Admins also design
-                templates, packs and settings.
+                {label.accessHelp}
               </p>
             </template>
 
@@ -260,12 +257,7 @@
               <p class="od-templates-summary slds-m-bottom_small">
                 {templatesSummary}
               </p>
-              <p class="slds-m-bottom_small">
-                The samples are a quote, a proposal, an account statement, a
-                letter and a case summary for Account, Contact, Opportunity and
-                Case. Change them in Template Studio or use them as a starting
-                point.
-              </p>
+              <p class="slds-m-bottom_small">{label.samplesHelp}</p>
               <lightning-button
                 class="od-setup-install"
                 variant="brand"
@@ -294,7 +286,7 @@
                           class="slds-m-right_x-small"
                           icon-name="utility:success"
                           variant="success"
-                          alternative-text="Added"
+                          alternative-text={label.layoutAdded}
                           size="x-small"
                         ></lightning-icon>
                       </template>
@@ -324,7 +316,7 @@
                   <lightning-button
                     class="od-action-add slds-m-top_small"
                     variant="brand"
-                    label="Add to selected layouts"
+                    label={label.addToLayouts}
                     disabled={addActionDisabled}
                     onclick={handleAddAction}
                   ></lightning-button>
@@ -349,17 +341,13 @@
                 class="od-action-other slds-m-top_small"
                 open={showOtherWays}
               >
-                <summary class="od-action-other-summary">Other ways</summary>
+                <summary class="od-action-other-summary">
+                  {label.otherWays}
+                </summary>
                 <ol class="slds-list_ordered slds-m-vertical_x-small">
-                  <li>Open the object's page layouts below.</li>
-                  <li>
-                    Choose a layout, then Mobile &amp; Lightning Actions in the
-                    palette.
-                  </li>
-                  <li>
-                    Drag Generate Document into Salesforce Mobile and Lightning
-                    Experience Actions, then save.
-                  </li>
+                  <li>{label.otherStep1}</li>
+                  <li>{label.otherStep2}</li>
+                  <li>{label.otherStep3}</li>
                 </ol>
                 <ul class="od-action-objects slds-has-dividers_top-space">
                   <template for:each={actionObjects} for:item="o">
@@ -374,7 +362,7 @@
                         target="_blank"
                         rel="noopener noreferrer"
                         data-object={o.apiName}
-                        >Page layouts</a
+                        >{label.pageLayouts}</a
                       >
                     </li>
                   </template>
@@ -382,23 +370,14 @@
                 <p
                   class="slds-text-body_small slds-text-color_weak slds-m-top_small"
                 >
-                  Using Dynamic Actions on a Lightning record page? Add the
-                  action in Lightning App Builder instead. For other objects,
-                  create a Lightning Web Component quick action that uses
-                  odGenerateDocument.
+                  {label.dynamicActionsHelp}
                 </p>
               </details>
 
               <h3 class="slds-text-heading_small slds-m-top_medium">
-                Bulk generate from list views
+                {label.bulkHeading}
               </h3>
-              <p class="slds-m-vertical_x-small">
-                To generate for many records at once, add the Generate Documents
-                button (OD_Generate_Documents) to each object's list view: in
-                Object Manager, open Search Layouts for Salesforce Classic, edit
-                List View, and move Generate Documents to Selected Buttons.
-                Lightning list views use that layout too.
-              </p>
+              <p class="slds-m-vertical_x-small">{label.bulkHelp}</p>
               <ul class="od-list-buttons slds-has-dividers_top-space">
                 <template for:each={actionObjects} for:item="o">
                   <li
@@ -412,7 +391,7 @@
                       target="_blank"
                       rel="noopener noreferrer"
                       data-object={o.apiName}
-                      >Object Manager</a
+                      >{label.objectManager}</a
                     >
                   </li>
                 </template>
@@ -424,22 +403,12 @@
               <p class="od-generated-summary slds-m-bottom_small">
                 {generatedSummary}
               </p>
-              <p>
-                Open an Account, Contact, Opportunity or Case and use the
-                Generate Document action. This step is done once a document has
-                been saved.
-              </p>
+              <p>{label.firstDocumentHelp}</p>
             </template>
 
             <!-- Generation log (required): the schedule; retention is on the Settings tab -->
             <template lwc:if={isMaintenance}>
-              <p class="slds-m-bottom_small">
-                Each generated document leaves a Document Generation record with
-                its status, timings and the addresses it was e-mailed to. The
-                daily maintenance job deletes records older than the retention
-                period, and marks generations that never finished as Failed.
-                Generated Files are never deleted.
-              </p>
+              <p class="slds-m-bottom_small">{label.logHelp}</p>
               <div
                 class="od-maintenance slds-box slds-box_x-small slds-grid slds-wrap slds-grid_vertical-align-center"
               >
@@ -447,7 +416,7 @@
                   <p class="od-maintenance-summary">{maintenanceSummary}</p>
                   <template lwc:if={hasNextRun}>
                     <p class="slds-text-body_small slds-text-color_weak">
-                      Next run:
+                      {label.nextRun}
                       <lightning-formatted-date-time
                         class="od-maintenance-next"
                         value={maintenance.nextRun}
@@ -471,9 +440,7 @@
               <p
                 class="slds-text-body_small slds-text-color_weak slds-m-top_x-small"
               >
-                The job runs at 02:00 every day as you, so it can only see and
-                delete what you can. To stop it, delete the scheduled job "Open
-                Documents log maintenance" in Setup, Scheduled Jobs.
+                {label.jobHelp}
               </p>
               <p class="slds-m-top_small">
                 <button
@@ -481,7 +448,7 @@
                   data-section="log"
                   onclick={handleOpenSettings}
                 >
-                  Change how long generations are kept
+                  {label.changeRetention}
                 </button>
               </p>
             </template>

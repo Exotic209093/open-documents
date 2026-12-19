@@ -142,4 +142,975 @@
     >Generation history card title; {0} is the number of documents</shortDescription>
         <value>Generated documents ({0})</value>
     </labels>
+    <labels>
+        <fullName>OD_Setup_AccessAdminMany</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: toast, several users got Admin access; {0} = count</shortDescription>
+        <value>{0} users now have Open Documents Admin access.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AccessAdminOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: toast, one user got Admin access; {0} = 1</shortDescription>
+        <value>{0} user now has Open Documents Admin access.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AccessGivenTitle</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: toast title after permission sets are assigned</shortDescription>
+        <value>Access given</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AccessHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Permissions step, what each access level allows</shortDescription>
+        <value
+    >Users generate and e-mail documents. Admins also design templates, packs and settings.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AccessManyMany</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: access counts; {0} = admins, {1} = users (0 or several)</shortDescription>
+        <value>{0} admins and {1} users have Open Documents access.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AccessManyOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: access counts; {0} = admins (0 or several), {1} = 1 user</shortDescription>
+        <value>{0} admins and {1} user have Open Documents access.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AccessNotGiven</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: toast title when assigning permission sets failed</shortDescription>
+        <value>Access not given</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AccessOneMany</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: access counts; {0} = 1 admin, {1} = users (0 or several)</shortDescription>
+        <value>{0} admin and {1} users have Open Documents access.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AccessOneOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: access counts; {0} = 1 admin, {1} = 1 user</shortDescription>
+        <value>{0} admin and {1} user have Open Documents access.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AccessUserMany</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: toast, several users got User access; {0} = count</shortDescription>
+        <value>{0} users now have Open Documents User access.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AccessUserOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: toast, one user got User access; {0} = 1</shortDescription>
+        <value>{0} user now has Open Documents User access.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ActionAll</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: every layout has the action; {0} = number of layouts</shortDescription>
+        <value
+    >Every listed page layout has the Generate Document action ({0} of {0}).</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ActionManualNone</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Generate action step when no standard layout exists</shortDescription>
+        <value
+    >None of the standard page layouts of Account, Contact, Opportunity or Case were found. Add the Generate Document action to your own layouts by hand:</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ActionManualUnread</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Generate action step when the layouts can't be read</shortDescription>
+        <value
+    >The page layouts could not be checked from here. Add the Generate Document action to each layout your users work with:</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ActionNotAdded</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: adding the action failed; {0} = reason</shortDescription>
+        <value>The action was not added: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ActionSome</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: {0} = layouts with the action, {1} = all layouts</shortDescription>
+        <value
+    >{0} of {1} page layouts have the Generate Document action. Add it to the rest in one step:</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AddActionTo</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: checkbox of a page layout; {0} = layout name</shortDescription>
+        <value>Add the action to {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AddToLayouts</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: button that adds the action to the ticked layouts</shortDescription>
+        <value>Add to selected layouts</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AddingAction</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: status while the layout change is being sent</shortDescription>
+        <value>Adding the action…</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AdminsOnly</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: shown without setup access; {0} = error message</shortDescription>
+        <value>Setup is for Open Documents admins. {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AdminsOnlyCanGenerate</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: shown to a user who can generate but not run setup</shortDescription>
+        <value
+    >Setup is for Open Documents admins. You can generate documents; ask an admin if a setting needs to change.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AdminsOnlyNeedsAccess</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: shown to a user with no access; {0} = error message</shortDescription>
+        <value
+    >Setup is for Open Documents admins. {0} To generate documents, you need the Open Documents User or Open Documents Admin permission set.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_AlreadyHasAction</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: status when every chosen layout had the action</shortDescription>
+        <value>The layouts already have the action.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_BadgeAdmin</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: badge on a user who has the Admin permission set</shortDescription>
+        <value>Admin</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_BadgeUser</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: badge on a user who has the User permission set</shortDescription>
+        <value>User</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_BulkHeading</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: heading of the list view button instructions</shortDescription>
+        <value>Bulk generate from list views</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_BulkHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: how to add the list view button</shortDescription>
+        <value
+    >To generate for many records at once, add the Generate Documents button (OD_Generate_Documents) to each object's list view: in Object Manager, open Search Layouts for Salesforce Classic, edit List View, and move Generate Documents to Selected Buttons. Lightning list views use that layout too.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ChangeRetention</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: link to the retention settings</shortDescription>
+        <value>Change how long generations are kept</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_CheckAgain</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: refresh button (icon text and tooltip)</shortDescription>
+        <value>Check setup again</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_Checking</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: spinner text while setup is checked</shortDescription>
+        <value>Checking setup</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_Complete</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: progress when every required step is done</shortDescription>
+        <value>Setup complete</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_CompleteManual</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: progress, all done; {0} = steps to check by hand</shortDescription>
+        <value>Setup complete, {0} to check by hand</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_DeployingLayouts</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: status while the page layouts deploy</shortDescription>
+        <value>Deploying the page layouts…</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_DeploymentFailed</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: reason in 'The action was not added' when none is given</shortDescription>
+        <value>the deployment failed.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_DeploymentSlow</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: page layout deployment still running after 90 seconds</shortDescription>
+        <value
+    >The deployment is taking longer than usual. Check Deployment Status in Setup, then refresh.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_DynamicActionsHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: note on Dynamic Actions and other objects</shortDescription>
+        <value
+    >Using Dynamic Actions on a Lightning record page? Add the action in Lightning App Builder instead. For other objects, create a Lightning Web Component quick action that uses odGenerateDocument.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_EngineFailed</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: render engine failure; {0} = error message</shortDescription>
+        <value
+    >The in-browser engine did not load: {0}. Documents use the basic server renderer until it loads.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_EngineHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: what to do when the render engine fails to load</shortDescription>
+        <value
+    >Check that the browser allows WebAssembly and that browser extensions or network filters don't block the odDocify static resource, then check setup again.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_EngineLoaded</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: header status; {0} = load time (412 ms)</shortDescription>
+        <value>Render engine loaded in {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_EngineLoading</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: header status while the render engine loads</shortDescription>
+        <value>Loading the render engine…</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_FindPeople</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Permissions step, label of the user search</shortDescription>
+        <value>Find people</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_FindPeoplePlaceholder</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Permissions step, placeholder of the user search</shortDescription>
+        <value>Name, username or e-mail</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_FirstDocumentHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: First document step, how to finish it</shortDescription>
+        <value
+    >Open an Account, Contact, Opportunity or Case and use the Generate Document action. This step is done once a document has been saved.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_GeneratedNo</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: First document step, not done</shortDescription>
+        <value>No document has been generated yet.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_GeneratedYes</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: First document step, done</shortDescription>
+        <value>Documents have been generated in this org.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_GiveAdmin</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: button that assigns the Admin permission set</shortDescription>
+        <value>Give Admin access</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_GiveUser</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: button that assigns the User permission set</shortDescription>
+        <value>Give User access</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_HideSteps</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: button that folds the steps (icon text and tooltip)</shortDescription>
+        <value>Hide setup steps</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_InstallMissing</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: button when some samples are already installed</shortDescription>
+        <value>Install missing samples</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_InstallSamples</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: button that installs the sample templates</shortDescription>
+        <value>Install sample templates</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_JobHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Generation log step, how the job runs and how to stop it</shortDescription>
+        <value
+    >The job runs at 02:00 every day as you, so it can only see and delete what you can. To stop it, delete the scheduled job "Open Documents log maintenance" in Setup, Scheduled Jobs.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_LayoutAdded</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: a page layout that has the Generate Document action</shortDescription>
+        <value>Added</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_LayoutNotAdded</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: a page layout without the Generate Document action</shortDescription>
+        <value>Not added</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_LogHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Generation log step, what the log and its job do</shortDescription>
+        <value
+    >Each generated document leaves a Document Generation record with its status, timings and the addresses it was e-mailed to. The daily maintenance job deletes records older than the retention period, and marks generations that never finished as Failed. Generated Files are never deleted.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_LogNotScheduled</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Generation log step, job not scheduled</shortDescription>
+        <value>Log maintenance is not scheduled.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_LogScheduled</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Generation log step, job scheduled</shortDescription>
+        <value>Log maintenance is scheduled to run every day.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_NextRun</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: before the date and time of the next maintenance run</shortDescription>
+        <value>Next run:</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_NoTemplates</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Templates step, no template exists</shortDescription>
+        <value>No templates yet.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_NoUsers</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Permissions step, search with no results</shortDescription>
+        <value>No active users match.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_NotScheduled</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: toast title when scheduling the job failed</shortDescription>
+        <value>Not scheduled</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ObjectManager</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: link to an object in Object Manager</shortDescription>
+        <value>Object Manager</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_OtherStep1</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: manual steps for the action, step 1</shortDescription>
+        <value>Open the object's page layouts below.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_OtherStep2</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: manual steps for the action, step 2</shortDescription>
+        <value
+    >Choose a layout, then Mobile &amp; Lightning Actions in the palette.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_OtherStep3</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: manual steps for the action, step 3</shortDescription>
+        <value
+    >Drag Generate Document into Salesforce Mobile and Lightning Experience Actions, then save.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_OtherWays</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: heading that expands the manual steps for the action</shortDescription>
+        <value>Other ways</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_OwnAccess</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Permissions step, first line</shortDescription>
+        <value>You have access to Open Documents setup.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_PageLayouts</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: link to an object's page layouts in Setup</shortDescription>
+        <value>Page layouts</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_RequiredSteps</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: heading of the list of required steps</shortDescription>
+        <value>Required steps</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_Review</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: button that opens the steps of a finished setup</shortDescription>
+        <value>Review</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_SamplesFailed</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: toast title when installing the samples failed</shortDescription>
+        <value>Samples could not be installed</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_SamplesHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Templates step, what the sample templates are</shortDescription>
+        <value
+    >The samples are a quote, a proposal, an account statement, a letter and a case summary for Account, Contact, Opportunity and Case. Change them in Template Studio or use them as a starting point.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_SavedIn</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: page layouts deployed; {0} = duration (2.1 s)</shortDescription>
+        <value>Saved in {0}.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ScheduleDaily</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: button that schedules the daily maintenance job</shortDescription>
+        <value>Schedule daily</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ScheduleDone</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: disabled schedule button once the job is scheduled</shortDescription>
+        <value>Scheduled</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ScheduledMessage</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: toast text after the maintenance job is scheduled</shortDescription>
+        <value>It runs every day as you, and tidies the generation log.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ScheduledTitle</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: toast title after the maintenance job is scheduled</shortDescription>
+        <value>Log maintenance scheduled</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_SelectPeople</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: hint when no user is ticked</shortDescription>
+        <value>Select people to give them access</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_SelectUser</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: checkbox of a user in the search results; {0} = user's name</shortDescription>
+        <value>Select {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_SelectedCount</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: number of users ticked; {0} = count</shortDescription>
+        <value>{0} selected</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_SettingLink</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: screen reader text of a settings link; {0} = name, {1} = state</shortDescription>
+        <value>{0} settings, {1}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_Settings</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: heading of the links to optional settings</shortDescription>
+        <value>Settings</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ShowSteps</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: button that unfolds the steps (icon text and tooltip)</shortDescription>
+        <value>Show setup steps</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StateCustomised</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: state of settings that were changed</shortDescription>
+        <value>Customised</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StateDefault</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: state of settings that were not changed</shortDescription>
+        <value>Default</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StateDone</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: state of a finished step</shortDescription>
+        <value>Done</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StateManual</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: state of a step that can't be detected</shortDescription>
+        <value>Check by hand</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StateNotDone</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: state of an unfinished step</shortDescription>
+        <value>Not done</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StateProblem</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: state of a step that failed</shortDescription>
+        <value>Problem</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StepAction</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: name of the Generate Document action step</shortDescription>
+        <value>Generate action</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StepBranding</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: name of the branding settings link</shortDescription>
+        <value>Branding</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StepEmail</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: name of the email settings link</shortDescription>
+        <value>Email</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StepEngine</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: name of the render engine step</shortDescription>
+        <value>Render engine</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StepFirstDocument</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: name of the first document step</shortDescription>
+        <value>First document</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StepLog</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: name of the generation log step</shortDescription>
+        <value>Generation log</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StepPermissions</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: name of the permissions step</shortDescription>
+        <value>Permissions</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StepRendering</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: name of the rendering settings link</shortDescription>
+        <value>Rendering</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_StepTemplates</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: name of the templates step</shortDescription>
+        <value>Templates</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_TemplatesMany</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Templates step, several templates; {0} = count</shortDescription>
+        <value>{0} templates in Template Studio.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_TemplatesManySamples</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: several templates, samples installed; {0} = count</shortDescription>
+        <value>{0} templates in Template Studio, including the samples.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_TemplatesOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: Templates step, one template; {0} = 1</shortDescription>
+        <value>{0} template in Template Studio.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_TemplatesOneSamples</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: one template, samples installed; {0} = 1</shortDescription>
+        <value>{0} template in Template Studio, including the samples.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_Title</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Setup card: title</shortDescription>
+        <value>Set up Open Documents</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ToDoMany</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: progress, several steps left; {0} = count</shortDescription>
+        <value>{0} steps to do</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ToDoManyManual</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: progress; {0} = steps left, {1} = steps to check by hand</shortDescription>
+        <value>{0} steps to do, {1} to check by hand</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ToDoOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: progress, one step left; {0} = 1</shortDescription>
+        <value>{0} step to do</value>
+    </labels>
+    <labels>
+        <fullName>OD_Setup_ToDoOneManual</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Setup card: progress; {0} = 1 step left, {1} = steps to check by hand</shortDescription>
+        <value>{0} step to do, {1} to check by hand</value>
+    </labels>
 </CustomLabels>
