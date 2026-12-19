@@ -514,7 +514,7 @@ private class ODBudgetTest {
       Integer expected = Math.max(
         1,
         Math.min(
-          ODBatchGenerate.DEFAULT_SCOPE,
+          ODBatchGenerate.ESTIMATED_MAX_SCOPE,
           ODBudget.estimate(p, 20, true).recordsPerTransaction
         )
       );
@@ -523,6 +523,55 @@ private class ODBudgetTest {
       Assert.isTrue(
         scope < ODBatchGenerate.DEFAULT_SCOPE,
         'three levels of lists at 20 rows each are a large document: ' + scope
+      );
+
+      // #518: a small plan gets the largest estimated scope, by Id and by name, and the
+      // template is read once per transaction.
+      String smallBody = '{{Name}}';
+      Document_Template__c light = ODTestFactory.draftTemplate(
+        'Scope light',
+        'Account',
+        smallBody
+      );
+      Id lightVersion = [
+        SELECT Id
+        FROM Document_Template_Version__c
+        WHERE Template__c = :light.Id
+      ]
+      .Id;
+      update new Document_Template_Version__c(
+        Id = lightVersion,
+        Query_Tree__c = JSON.serialize(plan('Account', smallBody))
+      );
+      update new Document_Template__c(
+        Id = light.Id,
+        Active_Version__c = lightVersion
+      );
+      Integer q0 = Limits.getQueries();
+      Assert.areEqual(
+        ODBatchGenerate.ESTIMATED_MAX_SCOPE,
+        ODBatchGenerate.scopeFor(light.Id)
+      );
+      Assert.areEqual(1, Limits.getQueries() - q0);
+      Assert.areEqual(
+        ODBatchGenerate.ESTIMATED_MAX_SCOPE,
+        ODBatchGenerate.estimatedScope(light.Id, null)
+      );
+      Assert.areEqual(1, Limits.getQueries() - q0, 'kept for the transaction');
+      Assert.areEqual(
+        ODBatchGenerate.ESTIMATED_MAX_SCOPE,
+        ODBatchGenerate.estimatedScope(null, 'Scope light')
+      );
+      Assert.areEqual(
+        scope,
+        ODBatchGenerate.estimatedScope(null, 'scope DEEP')
+      );
+      Assert.areEqual(
+        ODBatchGenerate.DEFAULT_SCOPE,
+        ODBatchGenerate.estimatedScope(null, 'No such template')
+      );
+      Assert.isTrue(
+        ODBatchGenerate.ESTIMATED_MAX_SCOPE <= ODBatchGenerate.MAX_SCOPE
       );
       Assert.areEqual(
         ODBatchGenerate.DEFAULT_SCOPE,

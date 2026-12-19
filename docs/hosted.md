@@ -64,14 +64,14 @@ Or with Compose from the repository root: `docker compose -f hosted/docker-compo
 }
 ```
 
-`image` is the image tag of this build. `revision` is the repository commit the published image was built from, or `null` for an image or checkout built without it. `features` lists what this version can do that older ones can't; Salesforce reads it before sending charts (see [Charts](#charts)). **Test connection** in the setup wizard shows `version` and `engine`.
+`image` is the image tag of this build. `revision` is the repository commit the published image was built from, or `null` for an image or checkout built without it. `features` lists what this version can do that older ones can't; Salesforce reads it before sending charts (see [Charts](#charts)). **Test connection** (Home, **Settings**, **Rendering**) shows `version` and `engine`.
 
 ### Upgrade and roll back
 
 1. Read the changes between your tag and the new one. A new Docify commit can change layout slightly, so plan to compare a few real documents.
 2. Deploy the new tag next to the old one (a new revision, a second container or a staging service) with the same `OD_API_KEYS`.
 3. Check `GET /v1/health` on it: `image` must show the new tag.
-4. Point the Named Credential at it, or move traffic to it, and run **Test connection** in the setup wizard. Generate a few documents from a Flow and compare them with the previous version.
+4. Point the Named Credential at it, or move traffic to it, and run **Test connection** (Home, **Settings**, **Rendering**). Generate a few documents from a Flow and compare them with the previous version.
 5. Remove the old version. To roll back, deploy the previous tag again: tags never change, so you get exactly the earlier build.
 
 ### Build from source
@@ -197,7 +197,7 @@ OD_API_KEYS="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")
 | Azure Container Apps | Not yet                                      |
 | AWS App Runner       | Not yet                                      |
 
-When you follow a recipe end to end and **Test connection** in the setup wizard succeeds, record the platform and date in this table.
+When you follow a recipe end to end and **Test connection** (Home, **Settings**, **Rendering**) succeeds, record the platform and date in this table.
 
 ### Google Cloud Run
 
@@ -320,7 +320,7 @@ These ranges are shared by every Salesforce customer in the region, so they neve
 
 1. **Add the new key.** Generate it as in [Run locally](#run-locally), set the secret to `<old key>,<new key>`, and make the running instances read it (see the table below). Both keys now work.
 2. **Update Salesforce.** In Setup, open **Named Credentials**, then **External Credentials**, the renderer's credential (such as `OD_Renderer_Auth`) and its named principal. Replace the `ApiKey` authentication parameter with the new key.
-3. **Check it.** Run **Test connection** in the Open Documents setup wizard, then generate one document from a Flow. The renderer's request log records the position of the key each request used (`keyId`: `key-1` is the first key in the list, `key-2` the second). Wait until no requests use the old key's position.
+3. **Check it.** Run **Test connection** (Home, **Settings**, **Rendering**), then generate one document from a Flow. The renderer's request log records the position of the key each request used (`keyId`: `key-1` is the first key in the list, `key-2` the second). Wait until no requests use the old key's position.
 4. **Remove the old key.** Set the secret to the new key alone, make the instances read it, and run **Test connection** again.
 
 Give each Salesforce org its own key, so you can rotate or revoke one org without touching another. Removing a key shifts the positions of the keys after it, so compare `keyId` values only within one deployment.

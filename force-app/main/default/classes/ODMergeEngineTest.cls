@@ -587,6 +587,50 @@ private class ODMergeEngineTest {
     );
   }
 
+  @IsTest
+  static void repeatedNumbersFormatAsTheFirstTime() {
+    System.runAs(ODTestFactory.adminUser()) {
+      // The engine caches formatted numbers per render (#276). Values that are equal but differ
+      // in scale or type, and rows in other currencies, must each keep their own text, also past
+      // the cache's size limit.
+      List<Object> rows = new List<Object>();
+      List<Object> values = new List<Object>{ 10.5, 10.50, 10, 1234.5, -3 };
+      for (Integer i = 0; i < 2100; i++) {
+        Object v = i < 50
+          ? values[Math.mod(i, values.size())]
+          : (Object) (i + 0.25);
+        rows.add(
+          new Map<String, Object>{
+            'v' => v,
+            'currencyisocode' => Math.mod(i, 2) == 0 ? 'USD' : 'JPY'
+          }
+        );
+      }
+      String html = run(
+        '{{#each Rows}}{{V}};{{number V 1}};{{currency V}};{{currency V "EUR"}}|{{/each}}',
+        new Map<String, Object>{ 'rows' => rows }
+      );
+      List<String> out = html.split('\\|');
+      Assert.areEqual(rows.size(), out.size());
+      for (Integer i = 0; i < rows.size(); i++) {
+        Map<String, Object> row = (Map<String, Object>) rows[i];
+        Decimal d = ODMergeEngine.toDecimal(row.get('v'));
+        String iso = (String) row.get('currencyisocode');
+        Assert.areEqual(
+          d.format() +
+            ';' +
+            ODMergeEngine.formatFixed(d, 1) +
+            ';' +
+            ODMergeEngine.formatCurrency(d, iso) +
+            ';' +
+            ODMergeEngine.formatCurrency(d, 'EUR'),
+          out[i],
+          'row ' + i
+        );
+      }
+    }
+  }
+
   private static Map<String, Object> numberData() {
     return new Map<String, Object>{
       'n' => 1234567.5,

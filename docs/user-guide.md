@@ -401,7 +401,9 @@ A Word template opens on its file instead of the editors. The top card shows the
 - **Download file** opens the file, so you can edit it in Word and replace it.
 - **Publish** makes the draft live. It is off while the file has an error, with the reason in its tooltip; the **Publish** button at the top works the same way.
 
-**Tags in this document** lists what the check found, errors first: each tag with an icon, the part it is in (Body, Header, Footer) and the text just before it, so you can find it in Word. Then come the fields and lists the tags read, each marked OK. Warnings, such as a field the object doesn't have, don't stop you publishing; that tag prints blank. The same findings appear under **Problems** in the status bar. **Details** and **History** work as for an HTML template. There is no preview of a Word template in Template Studio yet; generate one on a record to see the filled file.
+**Tags in this document** lists what the check found, errors first: each tag with an icon, the part it is in (Body, Header, Footer) and the text just before it, so you can find it in Word. Then come the fields and lists the tags read, each marked OK. Warnings, such as a field the object doesn't have, don't stop you publishing; that tag prints blank. The same findings appear under **Problems** in the status bar.
+
+**Copy tags**, beside the checklist, lists the object's fields. Click a field, or its copy button, to put its tag on the clipboard, then paste it in Word. The menu next to it has formatted versions for dates (`{{date CloseDate "d MMMM yyyy"}}`), amounts, numbers, percentages and checkboxes, and **Copy condition**, which copies `{{#if Field}}`, an empty line and `{{/if}}` to paste around paragraphs. For a list, such as an opportunity's products, **Copy table row** copies one row of tags, one cell per column: select a row of cells in a Word table and paste, and it repeats for each record. **Copy list** copies three lines for a list made of paragraphs. **Details** and **History** work as for an HTML template. There is no preview of a Word template in Template Studio yet; generate one on a record to see the filled file.
 
 ### Typing tags
 

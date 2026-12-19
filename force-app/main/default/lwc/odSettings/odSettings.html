@@ -1,0 +1,420 @@
+<template>
+  <lightning-card title="Settings" icon-name="utility:settings">
+    <div class="slds-p-horizontal_medium slds-is-relative">
+      <template lwc:if={loading}>
+        <div class="od-settings-loading">
+          <lightning-spinner
+            alternative-text="Loading settings"
+            size="small"
+          ></lightning-spinner>
+        </div>
+      </template>
+      <template lwc:if={statusError}>
+        <p class="od-settings-error slds-text-color_weak" role="status">
+          {errorMessage}
+        </p>
+      </template>
+
+      <template lwc:if={hasStatus}>
+        <div class="slds-grid slds-wrap slds-gutters_small">
+          <div
+            class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-m-bottom_small"
+          >
+            <lightning-vertical-navigation
+              class="od-settings-nav"
+              selected-item={activeSection}
+              onselect={handleSectionSelect}
+              compact
+            >
+              <lightning-vertical-navigation-section label="Settings">
+                <template for:each={navItems} for:item="item">
+                  <lightning-vertical-navigation-item-icon
+                    key={item.name}
+                    label={item.label}
+                    name={item.name}
+                    icon-name={item.iconName}
+                    data-state={item.state}
+                  ></lightning-vertical-navigation-item-icon>
+                </template>
+              </lightning-vertical-navigation-section>
+            </lightning-vertical-navigation>
+          </div>
+
+          <div
+            class="od-settings-section slds-col slds-size_1-of-1 slds-medium-size_2-of-3 slds-m-bottom_small"
+            data-section={activeSection}
+          >
+            <div
+              class="slds-grid slds-grid_vertical-align-center slds-m-bottom_small"
+            >
+              <h3 class="slds-text-heading_small slds-col">{sectionHeading}</h3>
+              <span class={sectionBadgeClass}>{sectionStateLabel}</span>
+            </div>
+
+            <!-- Branding -->
+            <template lwc:if={isBranding}>
+              <p class="od-brand-intro slds-m-bottom_small">
+                Templates use your brand through
+                the&#32;<code>{brandTag}</code>&#32;tags. This is what they get
+                now.
+              </p>
+              <div class="od-brand slds-box slds-m-bottom_small">
+                <div class="slds-media slds-media_center">
+                  <div class="slds-media__figure">
+                    <span
+                      class="od-swatch slds-box slds-box_xx-small"
+                      style={swatchStyle}
+                      title={brandColorLabel}
+                    ></span>
+                  </div>
+                  <div class="slds-media__body">
+                    <p class="od-brand-name slds-text-heading_small">
+                      <span style={swatchTextStyle}
+                        >{branding.companyName}</span
+                      >
+                    </p>
+                    <p class="slds-text-body_small slds-text-color_weak">
+                      {brandColorLabel} · {brandSourceLabel}
+                    </p>
+                  </div>
+                  <template lwc:if={hasLogo}>
+                    <div class="slds-media__figure slds-media__figure_reverse">
+                      <img
+                        class="od-brand-logo"
+                        src={branding.logoUrl}
+                        alt="Brand logo"
+                      />
+                    </div>
+                  </template>
+                </div>
+              </div>
+              <h4 class="slds-text-title_caps slds-m-bottom_x-small">
+                Overrides (optional)
+              </h4>
+              <div class="slds-grid slds-wrap slds-gutters_x-small">
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3">
+                  <lightning-input
+                    class="od-brand-color"
+                    type="color"
+                    label="Brand colour"
+                    data-field="brandPrimaryColor"
+                    value={brandForm.brandPrimaryColor}
+                    onchange={handleBrandField}
+                  ></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_2-of-3">
+                  <lightning-input
+                    class="od-brand-company"
+                    label="Company name"
+                    max-length="255"
+                    data-field="brandCompanyName"
+                    value={brandForm.brandCompanyName}
+                    onchange={handleBrandField}
+                  ></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1">
+                  <lightning-input
+                    class="od-brand-logo-url"
+                    label="Logo URL"
+                    placeholder="https://… or /resource/…"
+                    data-field="brandLogoUrl"
+                    value={brandForm.brandLogoUrl}
+                    onchange={handleBrandField}
+                  ></lightning-input>
+                </div>
+              </div>
+              <div class="slds-m-top_small">
+                <lightning-button
+                  class="od-save-branding"
+                  variant="brand"
+                  label="Save branding"
+                  disabled={isSaving}
+                  onclick={handleSaveBranding}
+                ></lightning-button>
+                <lightning-button
+                  class="od-clear-branding slds-m-left_x-small"
+                  variant="base"
+                  label="Use the theme instead"
+                  disabled={isSaving}
+                  onclick={handleClearBranding}
+                ></lightning-button>
+              </div>
+              <template lwc:if={saveState}>
+                <p
+                  class={saveState.className}
+                  role="status"
+                  data-deploy={saveState.state}
+                >
+                  {saveState.message}
+                </p>
+              </template>
+            </template>
+
+            <!-- Rendering -->
+            <template lwc:if={isRendering}>
+              <p class="slds-m-bottom_small">
+                Documents render in the user's browser, with no setup. Flows,
+                batches and Agentforce render on the server with the basic
+                renderer, or with a hosted renderer for full fidelity.
+              </p>
+              <template lwc:if={hostedMissingCredential}>
+                <p
+                  class="od-hosted-warning slds-text-color_error slds-m-bottom_small"
+                  role="status"
+                >
+                  The hosted renderer is on but has no Named Credential, so
+                  automation can't use it. Enter one and save.
+                </p>
+              </template>
+              <lightning-input
+                class="od-hosted"
+                type="toggle"
+                label="Use a hosted renderer for automation"
+                data-field="hostedEnabled"
+                checked={renderForm.hostedEnabled}
+                message-toggle-active="On"
+                message-toggle-inactive="Off"
+                onchange={handleRenderField}
+              ></lightning-input>
+              <lightning-input
+                class="od-named-credential slds-m-top_x-small"
+                label="Named Credential"
+                placeholder="Open_Documents_Renderer"
+                field-level-help="The API name of a Named Credential whose URL is your hosted renderer."
+                data-field="namedCredential"
+                value={renderForm.namedCredential}
+                disabled={hostedFieldsDisabled}
+                onchange={handleRenderField}
+              ></lightning-input>
+              <lightning-input
+                class="od-warn-fallback slds-m-top_x-small"
+                type="checkbox"
+                label="Warn when a document falls back to the basic renderer"
+                data-field="warnOnNativeFallback"
+                checked={renderForm.warnOnNativeFallback}
+                onchange={handleRenderField}
+              ></lightning-input>
+              <lightning-input
+                class="od-publish-events slds-m-top_x-small"
+                type="checkbox"
+                label="Publish an event when a document finishes"
+                field-level-help="Publishes a Document Generation Event for each document that succeeds or fails, for platform-event-triggered flows and integrations. Turn off to save platform event allocations."
+                data-field="publishEvents"
+                checked={renderForm.publishEvents}
+                onchange={handleRenderField}
+              ></lightning-input>
+              <div class="slds-m-top_small">
+                <lightning-button
+                  class="od-save-rendering"
+                  variant="brand"
+                  label="Save rendering"
+                  disabled={isSaving}
+                  onclick={handleSaveRendering}
+                ></lightning-button>
+                <lightning-button
+                  class="od-test-connection slds-m-left_x-small"
+                  label="Test connection"
+                  icon-name="utility:connected_apps"
+                  disabled={testDisabled}
+                  onclick={handleTestConnection}
+                ></lightning-button>
+              </div>
+              <template lwc:if={testHint}>
+                <p
+                  class="slds-text-body_small slds-text-color_weak slds-m-top_x-small"
+                >
+                  {testHint}
+                </p>
+              </template>
+              <template lwc:if={testing}>
+                <p
+                  class="slds-text-body_small slds-text-color_weak slds-m-top_x-small"
+                >
+                  Testing…
+                </p>
+              </template>
+              <template lwc:if={testResult}>
+                <p class={testClass} role="status">{testResult.text}</p>
+              </template>
+              <template lwc:if={saveState}>
+                <p
+                  class={saveState.className}
+                  role="status"
+                  data-deploy={saveState.state}
+                >
+                  {saveState.message}
+                </p>
+              </template>
+            </template>
+
+            <!-- Email -->
+            <template lwc:if={isEmail}>
+              <template lwc:if={emailNote}>
+                <p
+                  class="od-email-note slds-text-color_error slds-m-bottom_small"
+                >
+                  {emailNote}
+                </p>
+              </template>
+              <template lwc:else>
+                <p class="od-email-ok slds-m-bottom_small">
+                  Email deliverability is on, so users and automation can email
+                  documents.
+                </p>
+              </template>
+              <lightning-input
+                class="od-email-from"
+                type="email"
+                label="From address"
+                placeholder="billing@yourcompany.com"
+                field-level-help="A verified Org-Wide Email Address that document emails come from. Templates can set their own. Leave blank to send from the user."
+                data-field="emailFromAddress"
+                value={emailForm.emailFromAddress}
+                onchange={handleEmailField}
+              ></lightning-input>
+              <lightning-textarea
+                class="od-email-domains slds-m-top_x-small"
+                label="Allowed recipient domains"
+                placeholder="Any domain"
+                field-level-help="Comma-separated, such as example.com, .example.org. A leading dot also allows subdomains. Emails to any other domain are not sent. Leave blank to allow any domain."
+                data-field="emailAllowedDomains"
+                value={emailForm.emailAllowedDomains}
+                onchange={handleEmailField}
+              ></lightning-textarea>
+              <lightning-input
+                class="od-email-automation slds-m-top_x-small"
+                type="checkbox"
+                label="Let Flow, REST, batch jobs and Agentforce email documents"
+                data-field="emailFromAutomation"
+                checked={emailForm.emailFromAutomation}
+                onchange={handleEmailField}
+              ></lightning-input>
+              <lightning-input
+                class="od-email-activity slds-m-top_x-small"
+                type="checkbox"
+                label="Log each email as an activity on the record"
+                data-field="emailLogActivity"
+                checked={emailForm.emailLogActivity}
+                onchange={handleEmailField}
+              ></lightning-input>
+              <div class="slds-m-top_small">
+                <lightning-button
+                  class="od-save-email"
+                  variant="brand"
+                  label="Save email settings"
+                  disabled={isSaving}
+                  onclick={handleSaveEmail}
+                ></lightning-button>
+              </div>
+              <template lwc:if={saveState}>
+                <p
+                  class={saveState.className}
+                  role="status"
+                  data-deploy={saveState.state}
+                >
+                  {saveState.message}
+                </p>
+              </template>
+            </template>
+
+            <!-- Generation log -->
+            <template lwc:if={isLog}>
+              <p class="slds-m-bottom_small">
+                Each generated document leaves a Document Generation record with
+                its status, timings and the addresses it was e-mailed to. The
+                daily maintenance job deletes records older than the retention
+                period, and marks generations that never finished as Failed.
+                Generated Files are never deleted.
+              </p>
+              <div class="slds-grid slds-wrap slds-gutters_x-small">
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                  <lightning-input
+                    class="od-retention-days"
+                    type="number"
+                    label="Keep generations for (days)"
+                    placeholder="Keep all"
+                    min="1"
+                    max="3650"
+                    step="1"
+                    field-level-help="Leave blank to keep every generation."
+                    data-field="retentionDays"
+                    value={logForm.retentionDays}
+                    onchange={handleLogField}
+                  ></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                  <lightning-input
+                    class="od-abandoned-minutes"
+                    type="number"
+                    label="Mark unfinished generations failed after (minutes)"
+                    placeholder="60"
+                    min="5"
+                    max="10080"
+                    step="1"
+                    field-level-help="Generations still Running, or Queued with no background job, this long after they started."
+                    data-field="abandonedAfterMinutes"
+                    value={logForm.abandonedAfterMinutes}
+                    onchange={handleLogField}
+                  ></lightning-input>
+                </div>
+              </div>
+              <div class="slds-m-top_small">
+                <lightning-button
+                  class="od-save-log"
+                  variant="brand"
+                  label="Save generation log settings"
+                  disabled={isSaving}
+                  onclick={handleSaveLog}
+                ></lightning-button>
+              </div>
+              <template lwc:if={saveState}>
+                <p
+                  class={saveState.className}
+                  role="status"
+                  data-deploy={saveState.state}
+                >
+                  {saveState.message}
+                </p>
+              </template>
+              <div
+                class="od-maintenance slds-box slds-box_x-small slds-m-top_small slds-grid slds-wrap slds-grid_vertical-align-center"
+              >
+                <div class="slds-col">
+                  <p class="od-maintenance-summary">{maintenanceSummary}</p>
+                  <template lwc:if={hasNextRun}>
+                    <p class="slds-text-body_small slds-text-color_weak">
+                      Next run:
+                      <lightning-formatted-date-time
+                        class="od-maintenance-next"
+                        value={maintenance.nextRun}
+                        year="numeric"
+                        month="short"
+                        day="numeric"
+                        hour="2-digit"
+                        minute="2-digit"
+                      ></lightning-formatted-date-time>
+                    </p>
+                  </template>
+                </div>
+                <lightning-button
+                  class="od-schedule-maintenance"
+                  label={scheduleLabel}
+                  icon-name="utility:clock"
+                  disabled={scheduleDisabled}
+                  onclick={handleScheduleMaintenance}
+                ></lightning-button>
+              </div>
+              <p
+                class="slds-text-body_small slds-text-color_weak slds-m-top_x-small"
+              >
+                The job runs at 02:00 every day as you, so it can only see and
+                delete what you can. To stop it, delete the scheduled job "Open
+                Documents log maintenance" in Setup, Scheduled Jobs.
+              </p>
+            </template>
+          </div>
+        </div>
+      </template>
+    </div>
+  </lightning-card>
+</template>
