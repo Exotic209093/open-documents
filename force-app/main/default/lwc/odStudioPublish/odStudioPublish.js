@@ -50,6 +50,11 @@ export default class OdStudioPublish extends LightningModal {
   @api showActivate = false;
   /** The draft matches the live version. */
   @api nothingToPublish = false;
+  /**
+   * The last test run (odStudioTest testRunNote): { text, failed, warn, stale }, or null when the
+   * draft was not tested. Failures warn but don't block publishing.
+   */
+  @api testRun = null;
 
   note = "";
   makeActive = true;
@@ -108,6 +113,33 @@ export default class OdStudioPublish extends LightningModal {
     return this.hasErrors
       ? "Resolve errors before publishing."
       : "Unknown fields will render blank.";
+  }
+
+  get hasTestRun() {
+    return !!(this.testRun && this.testRun.text);
+  }
+
+  get testRunClass() {
+    const t = this.testRun || {};
+    const tone = t.failed ? "failed" : t.warn || t.stale ? "warn" : "ok";
+    return `od-publish-tests od-publish-tests_${tone} slds-m-bottom_small`;
+  }
+
+  get testRunIcon() {
+    const t = this.testRun || {};
+    return t.failed || t.warn || t.stale
+      ? "utility:warning"
+      : "utility:success";
+  }
+
+  get testRunVariant() {
+    const t = this.testRun || {};
+    return t.failed || t.warn || t.stale ? "warning" : "success";
+  }
+
+  get testRunHint() {
+    const t = this.testRun || {};
+    return t.failed ? "You can still publish this version." : "";
   }
 
   get canPublish() {

@@ -420,7 +420,7 @@ private class ODGenerateControllerBatchTest {
   }
 
   @IsTest
-  static void refusesAZipOrCombinedPdfAboveTheCap() {
+  static void refusesAZipAboveItsCap() {
     System.runAs(ODTestFactory.adminUser()) {
       Document_Template__c t = ODTestFactory.template(
         'Renewal',
@@ -432,12 +432,15 @@ private class ODGenerateControllerBatchTest {
       for (Integer i = 0; i <= ODBatchGenerate.MAX_CONSOLIDATED_RECORDS; i++) {
         ids.add(Id.valueOf(prefix + String.valueOf(i).leftPad(12, '0')));
       }
-      for (Boolean zip : new List<Boolean>{ true, false }) {
+      for (Boolean combinedPdf : new List<Boolean>{ false, true }) {
         try {
-          ODGenerateController.startBatch(t.Id, ids, zip, !zip);
+          ODGenerateController.startBatch(t.Id, ids, true, combinedPdf);
           Assert.fail('expected the cap error');
         } catch (AuraHandledException e) {
-          Assert.isTrue(e.getMessage().contains('at most 500'), e.getMessage());
+          Assert.isTrue(
+            e.getMessage().startsWith('A ZIP can hold at most 500 records'),
+            e.getMessage()
+          );
         }
       }
       Assert.areEqual(0, myBatchJobs());

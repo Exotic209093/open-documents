@@ -1372,7 +1372,8 @@ export default class OdGenerateDocument extends NavigationMixin(
       const res = await generateInBackground({
         templateId: this.selectedTemplateId,
         recordId: this._recordId,
-        watermark: this.watermark || null
+        watermark: this.watermark || null,
+        format: this.format
       });
       if (res && res.status === "Queued") {
         this._completed = true;
@@ -1386,9 +1387,16 @@ export default class OdGenerateDocument extends NavigationMixin(
         return;
       }
       this.setStep("save", "done", 0);
+      // The saved file's name shows its real format: the native renderer saves a PDF when Word
+      // output was asked for from an HTML template.
+      const fileName = (res && res.fileName) || null;
       this.finish(res, {
-        format: this.format,
-        fileName: null,
+        format: fileName
+          ? /\.docx$/i.test(fileName)
+            ? "DOCX"
+            : "PDF"
+          : this.format,
+        fileName,
         sizeBytes: null,
         pageCount: null,
         uploaded: false,

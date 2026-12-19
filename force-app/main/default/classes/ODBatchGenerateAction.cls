@@ -20,7 +20,7 @@ public with sharing class ODBatchGenerateAction {
 
     @InvocableVariable(
       label='Record Ids'
-      description='Ids of the records to generate a document for, all of the template\'s object. Each record gets its own file unless Save a File per Record is false. Up to 500 when a ZIP or combined PDF is requested.'
+      description='Ids of the records to generate a document for, all of the template\'s object. Each record gets its own file unless Save a File per Record is false. Up to 500 when a ZIP is requested, and up to 2,000 for a combined PDF without a ZIP.'
       required=true
     )
     public List<Id> recordIds;
@@ -42,6 +42,12 @@ public with sharing class ODBatchGenerateAction {
       description='False saves only the combined PDF, no file per record: much faster for print runs. Needs Create Combined PDF true and Create ZIP false. Each record still gets a Document Generation record, without a file. Default true.'
     )
     public Boolean perRecordFiles;
+
+    @InvocableVariable(
+      label='Skip Unchanged Records'
+      description='True leaves out every record whose document would be the same as its last generated file of this template, so a repeated run only makes the documents that changed. A record whose last file was deleted is generated again. Default false.'
+    )
+    public Boolean skipUnchanged;
 
     @InvocableVariable(
       label='Link Consolidated Files To'
@@ -116,6 +122,7 @@ public with sharing class ODBatchGenerateAction {
         opts.linkToId = i.linkToId;
         opts.fileName = i.fileName;
         opts.perRecordFiles = i.perRecordFiles != false;
+        opts.skipUnchanged = i.skipUnchanged == true;
         o.jobId = ODBulkRun.start(
           i.templateId,
           i.templateName,
@@ -139,7 +146,10 @@ public with sharing class ODBatchGenerateAction {
                   ? 'a ZIP and a combined PDF'
                   : (opts.zip ? 'a ZIP' : 'a combined PDF')) +
                 ' when they are done.'
-              : '.'));
+              : '.') +
+            (opts.skipUnchanged
+              ? ' Records whose document is unchanged are skipped.'
+              : ''));
       } catch (Exception e) {
         o.message = e.getMessage();
       }
