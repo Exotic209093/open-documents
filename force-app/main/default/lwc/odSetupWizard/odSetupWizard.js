@@ -1,4 +1,4 @@
-import { LightningElement } from "lwc";
+import { LightningElement, api } from "lwc";
 import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import getStatus from "@salesforce/apex/ODSetupController.getStatus";
 import searchUsers from "@salesforce/apex/ODSetupController.searchUsers";
@@ -8,6 +8,7 @@ import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymen
 import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
 import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
+import { loadEngine, engineInfo } from "c/odDocify";
 import { formatMs, now, objectLayoutsUrl, reduceError } from "c/odUtils";
 
 export const SEARCH_DELAY_MS = 300;
@@ -24,13 +25,17 @@ export const ACTION_OBJECTS = [
 
 /**
  * Required steps count towards progress (the Generate action can't be detected, so it is
- * checked by hand). Settings are optional: they read Default or Customised, never Not done.
+ * checked by hand). The render engine is a step only while it fails to load; otherwise it is
+ * a status line in the card header. Settings are optional: they read Default or Customised,
+ * never Not done.
  */
 const STEPS = [
+  { name: "engine", label: "Render engine", required: true },
   { name: "permissions", label: "Permissions", required: true },
   { name: "templates", label: "Templates", required: true },
   { name: "action", label: "Generate action", required: true },
   { name: "maintenance", label: "Generation log", required: true },
+  { name: "generated", label: "First document", required: true },
   { name: "branding", label: "Branding", required: false },
   { name: "rendering", label: "Rendering", required: false },
   { name: "email", label: "Email", required: false }
@@ -39,6 +44,7 @@ const STEPS = [
 const STATE_VIEW = {
   done: { iconName: "utility:success", stateLabel: "Done" },
   todo: { iconName: "utility:routing_offline", stateLabel: "Not done" },
+  error: { iconName: "utility:error", stateLabel: "Problem" },
   manual: { iconName: "utility:info", stateLabel: "Check by hand" },
   default: { iconName: "utility:settings", stateLabel: "Default" },
   custom: { iconName: "utility:edit", stateLabel: "Customised" }
@@ -71,12 +77,21 @@ export function parseDomains(text) {
 const SLDS_DEFAULT_BRAND = "#0176d3";
 
 /**
- * Setup wizard on the Open Documents home page (docs/contracts.md, "Setup").
- * Required steps: permissions, templates, the Generate action and the generation log
- * (retention and the scheduled maintenance job). Optional settings: branding, rendering
- * and email. States come from ODSetupController.getStatus.
+ * Setup card on the Open Documents home page (docs/contracts.md, "Setup"), the only setup
+ * checklist there. Required steps: permissions, templates, the Generate action, the generation
+ * log (retention and the scheduled maintenance job) and a first generated document, plus the
+ * render engine while it fails to load. Optional settings: branding, rendering and email.
+ * States come from ODSetupController.getStatus and odDocify.loadEngine. When every required
+ * step is done the card shows one line, "Setup complete", with a Review button.
  */
 export default class OdSetupWizard extends LightningElement {
+  /**
+   * Whether the user can generate documents, as the host page found out (odHome: whether
+   * getMetrics succeeded); undefined while unknown. Only changes the text shown when
+   * getStatus fails, so a user with Open Documents User is not told to get it.
+   */
+  @api canGenerate;
+
   brandTag = "{{$Brand.*}}";
   actionObjects = ACTION_OBJECTS.map((o) => ({
     ...o,
@@ -87,8 +102,13 @@ export default class OdSetupWizard extends LightningElement {
   statusError;
   loading = true;
   activeStep = "permissions";
-  collapsed = false;
-  _autoCollapsed = false;
+  /** null follows the progress: one line when setup is complete, open otherwise. */
+  collapsed = null;
+  _stepChosen = false;
+
+  // render engine: checking | done | error
+  engineState = "checking";
+  engineDetail = "";
 
   // permissions
   searchTerm = "";
@@ -123,6 +143,7 @@ export default class OdSetupWizard extends LightningElement {
 
   connectedCallback() {
     this.loadStatus();
+    this.checkEngine();
   }
 
   disconnectedCallback() {
@@ -137,21 +158,52 @@ export default class OdSetupWizard extends LightningElement {
       this.status = status || {};
       this.statusError = null;
       this.resetForms();
-      if (!this._autoCollapsed) {
-        // Open on the first unfinished step; collapse when everything is done.
-        this._autoCollapsed = true;
-        const firstTodo = this.stepStates.find((s) => s.state === "todo");
-        if (firstTodo) {
-          this.activeStep = firstTodo.name;
-        } else {
-          this.collapsed = true;
-        }
-      }
+      this.openFirstUnfinished();
     } catch (error) {
       this.status = null;
       this.statusError = reduceError(error);
     } finally {
       this.loading = false;
+    }
+  }
+
+  /** Opens the first unfinished required step once, before the user picks one. */
+  openFirstUnfinished() {
+    if (this._stepChosen || !this.status) {
+      return;
+    }
+    const first = this.stepStates.find(
+      (s) => s.state === "todo" || s.state === "error"
+    );
+    if (first) {
+      this._stepChosen = true;
+      this.activeStep = first.name;
+    }
+  }
+
+  async checkEngine() {
+    const started = now();
+    this.engineState = "checking";
+    try {
+      await loadEngine();
+      const info = (engineInfo && engineInfo()) || {};
+      const ms =
+        info.loadMs !== undefined && info.loadMs !== null
+          ? info.loadMs
+          : now() - started;
+      this.engineState = "done";
+      this.engineDetail = `Render engine loaded in ${formatMs(ms)}`;
+      if (this.activeStep === "engine") {
+        // The step goes away once the engine loads.
+        this.activeStep = "permissions";
+      }
+    } catch (error) {
+      this.engineState = "error";
+      this.engineDetail = `The in-browser engine did not load: ${reduceError(error)}. Documents use the basic server renderer until it loads.`;
+      if (!this._stepChosen) {
+        this._stepChosen = true;
+        this.activeStep = "engine";
+      }
     }
   }
 
@@ -184,15 +236,23 @@ export default class OdSetupWizard extends LightningElement {
   // ---------- navigation ----------
 
   handleStepSelect(event) {
+    this._stepChosen = true;
     this.activeStep = event.detail.name;
   }
 
   handleToggle() {
-    this.collapsed = !this.collapsed;
+    this.collapsed = !this.isCollapsed;
+  }
+
+  handleReview() {
+    this.collapsed = false;
   }
 
   handleRefresh() {
     this.loadStatus();
+    this.checkEngine();
+    // The home page reloads its usage numbers too.
+    this.dispatchEvent(new CustomEvent("refresh"));
   }
 
   // ---------- permissions ----------
@@ -604,7 +664,8 @@ export default class OdSetupWizard extends LightningElement {
     const done = {
       permissions: c.admins > 0 && c.admins + c.users > 1,
       templates: c.templates > 0 || !!(this.status && this.status.hasSamples),
-      maintenance: this.maintenance.scheduled
+      maintenance: this.maintenance.scheduled,
+      generated: !!(this.status && this.status.hasGenerated)
     };
     const custom = {
       // Any saved override; ODBranding sets source to "settings" only for the colour.
@@ -620,9 +681,14 @@ export default class OdSetupWizard extends LightningElement {
         s.emailFromAutomation === false ||
         !!s.emailLogActivity
     };
-    return STEPS.map((step) => {
+    const steps = STEPS.filter(
+      (step) => step.name !== "engine" || this.engineState === "error"
+    );
+    return steps.map((step) => {
       let state;
-      if (!step.required) {
+      if (step.name === "engine") {
+        state = "error";
+      } else if (!step.required) {
         state = custom[step.name] ? "custom" : "default";
       } else if (step.name === "action") {
         state = "manual";
@@ -649,9 +715,16 @@ export default class OdSetupWizard extends LightningElement {
     return this.navItems.filter((s) => !s.required);
   }
 
-  /** Required steps that can be checked and are not done yet. */
+  /** Required steps that can be checked and are not done yet (a failing engine counts). */
   get todoCount() {
-    return this.stepStates.filter((s) => s.state === "todo").length;
+    return this.stepStates.filter(
+      (s) => s.state === "todo" || s.state === "error"
+    ).length;
+  }
+
+  /** Every required step is done (the Generate action is checked by hand). */
+  get isComplete() {
+    return !!this.status && this.todoCount === 0;
   }
 
   /** Required steps that can't be detected (the Generate action). */
@@ -667,6 +740,38 @@ export default class OdSetupWizard extends LightningElement {
       ? `${n} step${n === 1 ? "" : "s"} to do`
       : "Setup complete";
     return m ? `${checked}, ${m} to check by hand` : checked;
+  }
+
+  /**
+   * Why the steps are not shown when getStatus fails. A user who can generate but not run
+   * setup (Open Documents User) is told so; the permission set hint is only for users the
+   * host page found cannot generate either.
+   */
+  get setupErrorMessage() {
+    const prefix = "Setup is for Open Documents admins.";
+    if (this.canGenerate === true) {
+      return /ODSetupController/.test(this.statusError || "")
+        ? `${prefix} You can generate documents; ask an admin if a setting needs to change.`
+        : `${prefix} ${this.statusError}`;
+    }
+    const hint =
+      this.canGenerate === false
+        ? " To generate documents, you need the Open Documents User or Open Documents Admin permission set."
+        : "";
+    return `${prefix} ${this.statusError}${hint}`;
+  }
+
+  /** An engine failure outside the steps, for when they are not shown (no setup access, or folded). */
+  get showEngineError() {
+    return this.engineState === "error" && !this.hasStatus;
+  }
+
+  /** The render engine's one-line status in the header; a failure becomes a step instead. */
+  get engineStatusLabel() {
+    if (this.engineState === "checking") {
+      return "Loading the render engine…";
+    }
+    return this.engineState === "done" ? this.engineDetail : "";
   }
 
   get currentStep() {
@@ -690,6 +795,9 @@ export default class OdSetupWizard extends LightningElement {
     }
     if (s && s.state === "default") {
       return "od-step-state slds-badge slds-badge_lightest";
+    }
+    if (s && s.state === "error") {
+      return "od-step-state slds-badge slds-theme_error";
     }
     return "od-step-state slds-badge";
   }
@@ -722,19 +830,47 @@ export default class OdSetupWizard extends LightningElement {
     return this.activeStep === "maintenance";
   }
 
+  get isEngine() {
+    return this.activeStep === "engine";
+  }
+
+  get isGenerated() {
+    return this.activeStep === "generated";
+  }
+
+  get isCollapsed() {
+    return this.collapsed === null ? this.isComplete : this.collapsed;
+  }
+
   get hasStatus() {
-    return !!this.status && !this.collapsed;
+    return !!this.status && !this.isCollapsed;
+  }
+
+  /** Setup is complete and folded to its one-line summary. */
+  get showReview() {
+    return this.isComplete && this.isCollapsed;
+  }
+
+  /** Complete and folded: Review opens the steps instead of the chevron. */
+  get showToggle() {
+    return !this.showReview;
   }
 
   get toggleIcon() {
-    return this.collapsed ? "utility:chevrondown" : "utility:chevronup";
+    return this.isCollapsed ? "utility:chevrondown" : "utility:chevronup";
   }
 
   get toggleLabel() {
-    return this.collapsed ? "Show setup steps" : "Hide setup steps";
+    return this.isCollapsed ? "Show setup steps" : "Hide setup steps";
   }
 
   // permissions view
+
+  get generatedSummary() {
+    return this.status && this.status.hasGenerated
+      ? "Documents have been generated in this org."
+      : "No document has been generated yet.";
+  }
 
   get accessSummary() {
     const c = this.counts;

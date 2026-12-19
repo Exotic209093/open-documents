@@ -13,6 +13,12 @@ import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymen
 import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
+import { loadEngine, engineInfo } from "c/odDocify";
+
+jest.mock("c/odDocify", () => ({
+  loadEngine: jest.fn(),
+  engineInfo: jest.fn()
+}));
 
 jest.mock(
   "@salesforce/apex/ODSetupController.getStatus",
@@ -91,6 +97,7 @@ const DONE_STATUS = {
   userCount: 5,
   templateCount: 6,
   hasSamples: true,
+  hasGenerated: true,
   branding: { ...STATUS.branding, primarycolor: "#1b5e20" },
   maintenance: {
     scheduled: true,
@@ -133,6 +140,8 @@ function setValue(el, sel, value) {
 describe("c-od-setup-wizard", () => {
   beforeEach(() => {
     getStatus.mockResolvedValue(STATUS);
+    loadEngine.mockResolvedValue(undefined);
+    engineInfo.mockReturnValue({ loaded: true, loadMs: 412 });
   });
 
   afterEach(() => {
@@ -154,7 +163,8 @@ describe("c-od-setup-wizard", () => {
       "permissions:todo",
       "templates:todo",
       "action:manual",
-      "maintenance:todo"
+      "maintenance:todo",
+      "generated:todo"
     ]);
     expect(states(el, ".od-nav-settings")).toEqual([
       "branding:default",
@@ -169,34 +179,45 @@ describe("c-od-setup-wizard", () => {
       "Templates",
       "Generate action",
       "Generation log",
+      "First document",
       "Branding",
       "Rendering",
       "Email"
     ]);
     expect($(el, ".od-setup-progress").textContent).toBe(
-      "3 steps to do, 1 to check by hand"
+      "4 steps to do, 1 to check by hand"
     );
     expect($(el, ".od-setup-step").dataset.step).toBe("permissions");
+    // The engine loaded, so it is a header status line, not a step.
+    expect($(el, ".od-engine-status").textContent).toBe(
+      "Render engine loaded in 412 ms"
+    );
+    expect($(el, ".od-own-access").textContent).toContain(
+      "You have access to Open Documents setup."
+    );
     expect($(el, ".od-access-summary").textContent).toBe(
       "1 admin and 0 users have Open Documents access."
     );
   });
 
-  it("reads Setup complete and collapses when the required steps are done", async () => {
+  it("folds to one line with a Review button when the required steps are done", async () => {
     getStatus.mockResolvedValue(DONE_STATUS);
     const el = await mount();
     expect($(el, ".od-setup-progress").textContent).toBe(
       "Setup complete, 1 to check by hand"
     );
     expect($(el, "lightning-vertical-navigation")).toBeNull();
-    click(el, "lightning-button-icon.od-setup-toggle");
+    expect($(el, "lightning-button-icon.od-setup-toggle")).toBeNull();
+    click(el, "lightning-button.od-setup-review");
     await settle(1);
     expect($(el, "lightning-vertical-navigation")).not.toBeNull();
+    expect($(el, "lightning-button.od-setup-review")).toBeNull();
     expect(states(el, ".od-nav-required")).toEqual([
       "permissions:done",
       "templates:done",
       "action:manual",
-      "maintenance:done"
+      "maintenance:done",
+      "generated:done"
     ]);
     // A theme colour and the default rendering and email settings are fine as they are.
     expect(states(el, ".od-nav-settings")).toEqual([
@@ -209,6 +230,58 @@ describe("c-od-setup-wizard", () => {
     expect($(el, ".od-setup-progress").textContent).toBe(
       "Setup complete, 1 to check by hand"
     );
+    await goTo(el, "generated");
+    expect($(el, ".od-generated-summary").textContent).toBe(
+      "Documents have been generated in this org."
+    );
+
+    // The chevron folds it back to the one-line summary.
+    click(el, "lightning-button-icon.od-setup-toggle");
+    await settle(1);
+    expect($(el, "lightning-vertical-navigation")).toBeNull();
+    expect($(el, "lightning-button.od-setup-review")).not.toBeNull();
+  });
+
+  it("makes the first document the last required step", async () => {
+    getStatus.mockResolvedValue({ ...DONE_STATUS, hasGenerated: false });
+    const el = await mount();
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "1 step to do, 1 to check by hand"
+    );
+    expect($(el, "lightning-button.od-setup-review")).toBeNull();
+    expect($(el, ".od-setup-step").dataset.step).toBe("generated");
+    expect($(el, ".od-generated-summary").textContent).toBe(
+      "No document has been generated yet."
+    );
+  });
+
+  it("turns the engine into a required step only when it fails to load", async () => {
+    getStatus.mockResolvedValue(DONE_STATUS);
+    loadEngine.mockRejectedValue(new Error("blocked by CSP"));
+    const el = await mount();
+    expect($(el, ".od-engine-status")).toBeNull();
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "1 step to do, 1 to check by hand"
+    );
+    expect(states(el, ".od-nav-required")[0]).toBe("engine:error");
+    expect($(el, ".od-setup-step").dataset.step).toBe("engine");
+    expect($(el, ".od-step-state").textContent).toBe("Problem");
+    const detail = $(el, ".od-engine-detail").textContent;
+    expect(detail).toContain("blocked by CSP");
+    expect(detail).toContain("basic server renderer");
+
+    // Checking again after the engine loads removes the step and completes setup.
+    loadEngine.mockResolvedValue(undefined);
+    const refresh = jest.fn();
+    el.addEventListener("refresh", refresh);
+    click(el, "lightning-button-icon.od-setup-refresh");
+    await settle();
+    expect(refresh).toHaveBeenCalled();
+    expect(states(el, ".od-nav-required")).not.toContain("engine:error");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "Setup complete, 1 to check by hand"
+    );
+    expect($(el, ".od-engine-status").textContent).toContain("412 ms");
   });
 
   it("counts one step left in the singular", async () => {
@@ -216,6 +289,7 @@ describe("c-od-setup-wizard", () => {
       ...DONE_STATUS,
       maintenance: { scheduled: false, nextRun: null, state: null }
     });
+    // The steps stay open while one is left.
     const el = await mount();
     expect($(el, ".od-setup-progress").textContent).toBe(
       "1 step to do, 1 to check by hand"
@@ -241,7 +315,7 @@ describe("c-od-setup-wizard", () => {
       "email:custom"
     ]);
     expect($(el, ".od-setup-progress").textContent).toBe(
-      "3 steps to do, 1 to check by hand"
+      "4 steps to do, 1 to check by hand"
     );
     await goTo(el, "rendering");
     expect($(el, ".od-step-state").textContent).toBe("Customised");
@@ -297,6 +371,52 @@ describe("c-od-setup-wizard", () => {
       "Setup is for Open Documents admins."
     );
     expect($(el, "lightning-vertical-navigation")).toBeNull();
+  });
+
+  it("only tells users who cannot generate to get a permission set", async () => {
+    getStatus.mockRejectedValue({
+      body: {
+        message:
+          "You do not have access to the Apex class named 'ODSetupController'."
+      }
+    });
+    const el = await mount();
+    const text = () => $(el, ".od-setup-error").textContent;
+    expect(text()).not.toContain("permission set");
+
+    el.canGenerate = true;
+    await settle(1);
+    expect(text()).toBe(
+      "Setup is for Open Documents admins. You can generate documents; ask an admin if a setting needs to change."
+    );
+
+    el.canGenerate = false;
+    await settle(1);
+    expect(text()).toContain("'ODSetupController'");
+    expect(text()).toContain(
+      "you need the Open Documents User or Open Documents Admin permission set."
+    );
+  });
+
+  it("keeps other setup errors for users who can generate", async () => {
+    getStatus.mockRejectedValue({ body: { message: "Request timed out." } });
+    const el = createElement("c-od-setup-wizard", { is: OdSetupWizard });
+    el.canGenerate = true;
+    document.body.appendChild(el);
+    await settle();
+    expect($(el, ".od-setup-error").textContent).toBe(
+      "Setup is for Open Documents admins. Request timed out."
+    );
+  });
+
+  it("shows an engine failure when the steps are not shown", async () => {
+    getStatus.mockRejectedValue({
+      body: { message: "You do not have access to ODSetupController." }
+    });
+    loadEngine.mockRejectedValue(new Error("blocked by CSP"));
+    const el = await mount();
+    expect($(el, ".od-engine-status")).toBeNull();
+    expect($(el, ".od-engine-error").textContent).toContain("blocked by CSP");
   });
 
   describe("permissions", () => {

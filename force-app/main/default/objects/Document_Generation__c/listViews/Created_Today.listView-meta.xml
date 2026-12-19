@@ -3,7 +3,9 @@
     <fullName>Created_Today</fullName>
     <columns>NAME</columns>
     <columns>Status__c</columns>
+    <columns>Template_Name__c</columns>
     <columns>Template_Version__c</columns>
+    <columns>Record_Link__c</columns>
     <columns>Record_Id__c</columns>
     <columns>Output_Format__c</columns>
     <columns>Renderer__c</columns>
