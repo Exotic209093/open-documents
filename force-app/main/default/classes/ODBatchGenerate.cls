@@ -15,6 +15,10 @@
  * perRecordFiles false (combined PDF only) it renders and saves no file per record: execute only
  * records the Ids, and finish builds the combined PDF and one Document_Generation__c row per
  * record.
+ *
+ * With Options.skipUnchanged a record whose document equals its last generated file is left out
+ * (ODGenerationService.Request.skipUnchanged): nothing is rendered or saved for it, and `skipped`
+ * counts it.
  */
 public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Database.AllowsCallouts, Database.Stateful {
   public static final Integer DEFAULT_SCOPE = 10;
@@ -31,8 +35,11 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
   private Id templateId;
   private String templateName;
   private List<Id> recordIds;
+  /** Records generated or queued, and records skipped as unchanged. */
   public Integer succeeded = 0;
   public Integer failed = 0;
+  /** Records left out because their document is unchanged (Options.skipUnchanged). */
+  public Integer skipped = 0;
 
   private Options options;
   /** Per-record outcomes, kept only when consolidated output is wanted. */
@@ -40,7 +47,7 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
   /** Document_Generation__c rows of the consolidated files, set in finish. */
   public List<Id> consolidatedGenerationIds = new List<Id>();
 
-  /** Consolidated output for the run. Every field is optional. */
+  /** Options for the run: consolidated output and skipping unchanged records. Every field is optional. */
   public class Options {
     /** Build a ZIP of every file generated in the run. */
     public Boolean zip = false;
@@ -55,6 +62,13 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
      * still gets a Document_Generation__c row, without a file. Default true.
      */
     public Boolean perRecordFiles = true;
+    /**
+     * Leave out records whose merged document equals their newest generated file of the
+     * template (ODGenerationService.Request.skipUnchanged). A ZIP still holds the existing file
+     * of a skipped record, and a combined PDF every record. No effect with perRecordFiles false,
+     * which generates no file per record. Default false.
+     */
+    public Boolean skipUnchanged = false;
 
     public Boolean consolidates() {
       return zip == true || combinedPdf == true;
@@ -112,7 +126,8 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
       options = o;
       tracker = new ODConsolidatedOutput.Tracker();
     } else {
-      options = null;
+      // Without consolidated output only skipUnchanged is worth keeping.
+      options = o != null && o.skipUnchanged == true ? o : null;
       tracker = null;
     }
     return this;
@@ -207,6 +222,7 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
       r.templateId = templateId;
       r.templateName = templateName;
       r.recordId = rid;
+      r.skipUnchanged = options != null && options.skipUnchanged == true;
       reqs.add(r);
     }
     List<ODGenerationService.Result> results = ODGenerationService.generateAll(
@@ -216,6 +232,9 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
       ODGenerationService.Result res = results[i];
       if (res.success == true) {
         succeeded++;
+        if (res.status == ODGenerationService.STATUS_SKIPPED) {
+          skipped++;
+        }
       } else {
         failed++;
       }

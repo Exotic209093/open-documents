@@ -258,7 +258,7 @@ The sample flow `OD_Monthly_Account_Statements` is exactly these steps. It deplo
 
 ### Without email: Generate Documents in Bulk
 
-To generate without emailing, or to get one ZIP or one combined PDF of the whole run, use a schedule-triggered flow **without an object** (it runs once per schedule, not once per record): the `IsStatementDay` decision, **Get Records** for all customer accounts, a **Loop** that adds each `Id` to a text collection, then the **Generate Documents in Bulk** action with that collection as **Record Ids**. It starts one `ODBatchGenerate` job, which saves each file to its record and optionally a ZIP (up to 500 records) and a combined PDF (up to 2,000 records without the ZIP) linked to a record you choose. It does not email.
+To generate without emailing, or to get one ZIP or one combined PDF of the whole run, use a schedule-triggered flow **without an object** (it runs once per schedule, not once per record): the `IsStatementDay` decision, **Get Records** for all customer accounts, a **Loop** that adds each `Id` to a text collection, then the **Generate Documents in Bulk** action with that collection as **Record Ids**. It starts one `ODBatchGenerate` job, which saves each file to its record and optionally a ZIP (up to 500 records) and a combined PDF (up to 2,000 records without the ZIP) linked to a record you choose. It does not email. Set **Skip Unchanged Records** to true and a repeated run only makes the documents that changed since the last one; a template that prints today's date, as the sample statement does, changes every day and is always generated.
 
 ### Checked
 

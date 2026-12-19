@@ -505,6 +505,27 @@ Issue #273. `node scripts/bench/run-stages.mjs --op bulk --runs 5` with the `con
 
 The hash adds 0.15 to 0.25 ms of CPU per document, under 1 ms, against 2.5 to 3.5 ms for the merge and 6 to 9 ms for `Blob.toPdf` in the same runs.
 
+### Skipping unchanged records (19 December 2026)
+
+Issue #274. With `skipUnchanged`, a bulk run leaves out a record whose merged document has the content hash of its newest generated file of the template: nothing is rendered or saved for it.
+
+Developer Edition scratch org (API 68.0), native renderer, 1,000 benchmark Contacts (`scripts/bench/bench-batch-seed.apex`), `Bulk_Parallel_Jobs__c` at 1, so every run is one batch job. The template is a copy of the "Contact Letter" sample without its `{{date $Today}}` line: the sample prints today's date, so it stores no content hash and is never skipped. Each run is `ODBatchGenerate.run(templateId, ids, 100, options)` with `skipUnchanged` unless the row says otherwise, on the same 1,000 records, one after the other. Job time is the batch job's `CreatedDate` to `CompletedDate`, in whole seconds.
+
+| Run                                         | Since the run before                 | Job time      | Chunks | New Files | New generations |
+| ------------------------------------------- | ------------------------------------ | ------------- | ------ | --------- | --------------- |
+| 1. First run                                | nothing to compare with              | 321 s         | 10     | 1,000     | 1,000           |
+| 2 to 4. Again, three times                  | nothing changed                      | 5 s, 6 s, 5 s | 10     | 0         | 0               |
+| 5. Again                                    | 10 Contacts renamed                  | 7 s           | 10     | 10        | 10              |
+| 6. Again                                    | the files of 5 other records deleted | 6 s           | 10     | 5         | 5               |
+| 7. From the list view (`startBatch`)        | nothing changed                      | 27 s          | 100    | 0         | 0               |
+| 8. `ODBatchGenerate.run` with a scope of 10 | nothing changed                      | 21 s          | 100    | 0         | 0               |
+
+- A repeated run of 1,000 unchanged records finishes in 5 to 6 s with one job and creates no File and no `Document_Generation__c` row, against 321 s to generate them. The target was under 30 s.
+- The list view starts its batch job with the default scope of 10, so the same run is 100 transactions and takes 21 to 27 s, most of it the platform's time between chunks. The Flow action with **Batch Size** 100 gets the 5 to 6 s.
+- A changed record and a record whose file was deleted are generated again, and only those.
+- After run 7, `getBatchProgress` with `skipUnchanged` reported 1,000 skipped, 0 succeeded and 0 failed, with 10 queries and 191 ms of CPU.
+- In a browser, the bulk page with 20 of these Contacts selected, 10 of them renamed since their last letter, finished after 7 s with "Finished: 10 generated, 10 unchanged and skipped."
+
 ### Per-stage and throughput baselines (15 December 2026)
 
 Where the time goes in bulk, how far parallel jobs take it, and what was measured and found not to help, so the next optimisation targets the right stage.
