@@ -6,6 +6,7 @@ import prepare from "@salesforce/apex/ODGenerateController.prepare";
 import complete from "@salesforce/apex/ODGenerateController.complete";
 import completeUploaded from "@salesforce/apex/ODGenerateController.completeUploaded";
 import fail from "@salesforce/apex/ODGenerateController.fail";
+import start from "@salesforce/apex/ODGenerateController.start";
 import generateNative from "@salesforce/apex/ODGenerateController.generateNative";
 import getPacks from "@salesforce/apex/ODGenerateController.getPacks";
 import preparePack from "@salesforce/apex/ODGenerateController.preparePack";
@@ -89,6 +90,11 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODGenerateController.fail",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODGenerateController.start",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -216,6 +222,7 @@ describe("c-od-generate-document", () => {
     complete.mockResolvedValue(COMPLETE);
     completeUploaded.mockResolvedValue(COMPLETE);
     fail.mockResolvedValue(undefined);
+    start.mockResolvedValue(undefined);
     generateNative.mockResolvedValue({
       ...COMPLETE,
       generationId: "a02000000000009AAA"
@@ -293,8 +300,12 @@ describe("c-od-generate-document", () => {
   it("generates in the browser, saves base64 and reports timings", async () => {
     const el = mount();
     await settle();
+    expect(start).not.toHaveBeenCalled();
     clickGenerate(el);
     await settle();
+
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith({ generationId: PREPARED.generationId });
 
     expect(renderPdf).toHaveBeenCalledWith(PREPARED.merge.html, {
       pageSize: "A4",
@@ -631,6 +642,16 @@ describe("c-od-generate-document", () => {
     el.recordId = RECORD_ID;
     await settle();
     expect(getTemplates).toHaveBeenCalledWith({ recordId: RECORD_ID });
+  });
+
+  it("still saves when marking the generation started fails", async () => {
+    start.mockRejectedValue({ body: { message: "row locked" } });
+    const el = mount();
+    await settle();
+    clickGenerate(el);
+    await settle();
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect($(el, ".od-root").dataset.odState).toBe("done");
   });
 
   it("cancels an unused prepared generation when closed", async () => {

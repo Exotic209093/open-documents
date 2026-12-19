@@ -20,6 +20,11 @@
  *     expectedStamp. Leaving css out keeps the current CSS. `lint` is the lint endpoint's terse
  *     form. Nothing is saved on an error: 409 DRAFT_CONFLICT, 403 TEMPLATE_LOCKED, 403 NO_ACCESS
  *     without create and edit access to templates (Admin only), 404, or 400 INVALID_REQUEST.
+ * POST /services/apexrest/opendocs/v1/templates/{templateId or name}/publish with { expectedStamp? }
+ *   → 200 { versionId, version, w } after publishing the Draft version with publishVersion
+ *     (validation, archiving, Active_Version__c, Query_Tree__c); `w` is the field warnings in the
+ *     lint endpoint's terse form. 422 TEMPLATE_ERRORS with `e` (terse errors) when the template has
+ *     errors, 422 NO_DRAFT, 409 DRAFT_CONFLICT for a stale expectedStamp, and the PUT's 403 and 404.
  */
 @RestResource(urlMapping='/opendocs/v1/templates/*')
 global with sharing class ODTemplatesRest {
@@ -27,7 +32,10 @@ global with sharing class ODTemplatesRest {
   public static final String ERR_READ_FAILED = 'READ_FAILED';
   public static final String ERR_TEMPLATE_LOCKED = 'TEMPLATE_LOCKED';
   public static final String NO_SAVE_ACCESS_MESSAGE = 'Saving templates needs create and edit access to templates and their versions, which the Open Documents Admin permission set grants.';
+  public static final String ERR_NO_DRAFT = 'NO_DRAFT';
+  public static final String ERR_TEMPLATE_ERRORS = 'TEMPLATE_ERRORS';
   private static final String PATH = '/v1/templates';
+  private static final String PUBLISH_SUFFIX = '/publish';
   /** PUT settings keys, as the GET names them, and the Document_Template__c fields they set. */
   private static final Map<String, String> SETTING_FIELDS = new Map<String, String>{
     'name' => 'Name',
@@ -263,6 +271,150 @@ global with sharing class ODTemplatesRest {
         message
       );
     }
+  }
+
+  /**
+   * POST /opendocs/v1/templates/{idOrName}/publish with { expectedStamp? }: publishes the
+   * template's Draft version through ODTemplateController.publishVersion (validation, archiving,
+   * Active_Version__c and the cached query plan). See the class comment.
+   */
+  @HttpPost
+  global static void publishTemplate() {
+    RestRequest req = RestContext.request;
+    RestResponse res = RestContext.response;
+    res.addHeader('Content-Type', 'application/json');
+    if (!canSave()) {
+      ODRest.respondError(res, 403, ERR_NO_ACCESS, NO_SAVE_ACCESS_MESSAGE);
+      return;
+    }
+    String uri = req.requestURI == null ? '' : req.requestURI;
+    String tail = uri.substringAfter(PATH).removeStart('/').removeEnd('/');
+    String key = tail.endsWith(PUBLISH_SUFFIX)
+      ? EncodingUtil.urlDecode(tail.removeEnd(PUBLISH_SUFFIX), 'UTF-8').trim()
+      : '';
+    Datetime expectedStamp;
+    try {
+      if (String.isBlank(key)) {
+        throw new ODRest.FieldException(
+          'Publish with POST /opendocs/v1/templates/{idOrName}/publish.'
+        );
+      }
+      expectedStamp = ODRest.datetimeField(
+        ODRest.parseBody(req),
+        'expectedStamp'
+      );
+    } catch (ODRest.FieldException e) {
+      ODRest.respondError(
+        res,
+        400,
+        ODGenerationService.ERR_INVALID_REQUEST,
+        e.getMessage()
+      );
+      return;
+    }
+    Document_Template__c t = usable(candidates(key));
+    if (t == null) {
+      ODRest.respondError(
+        res,
+        404,
+        ODGenerationService.ERR_TEMPLATE_NOT_FOUND,
+        'Template "' + key + '" was not found, or you don\'t have access to it.'
+      );
+      return;
+    }
+    if (!ODTemplateAccess.canEdit(t)) {
+      ODRest.respondError(
+        res,
+        403,
+        ERR_TEMPLATE_LOCKED,
+        ODTemplateAccess.lockedMessage(t.Name)
+      );
+      return;
+    }
+    List<Document_Template_Version__c> drafts = [
+      SELECT Id, Version_Number__c, Body_Html__c
+      FROM Document_Template_Version__c
+      WHERE Template__c = :t.Id AND Status__c = 'Draft'
+      WITH USER_MODE
+      ORDER BY Version_Number__c DESC
+      LIMIT 1
+    ];
+    if (drafts.isEmpty()) {
+      ODRest.respondError(
+        res,
+        422,
+        ERR_NO_DRAFT,
+        'Template "' +
+          t.Name +
+          '" has no draft to publish. Save one with PUT first.'
+      );
+      return;
+    }
+    Document_Template_Version__c draft = drafts[0];
+    Savepoint sp = Database.setSavepoint();
+    try {
+      ODTemplateController.PublishResult published = ODTemplateController.publishVersion(
+        draft.Id,
+        expectedStamp
+      );
+      List<Object> w = new List<Object>();
+      for (ODNativeCompat.Warning x : published.warnings) {
+        w.add(new List<Object>{ x.line, x.column, x.feature, x.message });
+      }
+      ODRest.respond(
+        res,
+        200,
+        new Map<String, Object>{
+          'versionId' => published.versionId,
+          'version' => draft.Version_Number__c?.intValue(),
+          'w' => w
+        },
+        false
+      );
+    } catch (Exception e) {
+      Database.rollback(sp);
+      String message = e.getMessage() == null ? '' : e.getMessage();
+      if (message.startsWith(ODTemplateController.DRAFT_CONFLICT)) {
+        ODRest.respondError(
+          res,
+          409,
+          ODTemplateController.DRAFT_CONFLICT,
+          message
+        );
+      } else if (message.startsWith(ODTemplateController.PUBLISH_ERRORS)) {
+        ODRest.respond(
+          res,
+          422,
+          new Map<String, Object>{
+            'errorCode' => ERR_TEMPLATE_ERRORS,
+            'message' => ODTemplateController.PUBLISH_ERRORS,
+            'e' => errorRows(draft.Body_Html__c)
+          },
+          false
+        );
+      } else {
+        ODRest.respondError(
+          res,
+          400,
+          ODGenerationService.ERR_INVALID_REQUEST,
+          message
+        );
+      }
+    }
+  }
+
+  /** The errors that block publishing (template errors and helper arguments) as [line, col, message]. */
+  private static List<Object> errorRows(String bodyHtml) {
+    ODTemplateCompiler.Template body = ODTemplateCompiler.compile(bodyHtml);
+    List<ODTemplateCompiler.TemplateError> errors = new List<ODTemplateCompiler.TemplateError>(
+      body.errors
+    );
+    errors.addAll(body.lint);
+    List<Object> out = new List<Object>();
+    for (ODTemplateCompiler.TemplateError x : errors) {
+      out.add(new List<Object>{ x.line, x.column, x.message });
+    }
+    return out;
   }
 
   /** True when the caller can create and edit templates and versions (Open Documents Admin). */
