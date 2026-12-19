@@ -85,6 +85,7 @@ public with sharing class ODDataResolver {
     Map<Id, List<Map<String, Object>>> index = run.index.get('');
     for (SObject row : rows) {
       Map<String, Object> m = toMap(row);
+      copyNames(m, plan.polys);
       attachSubqueries(row, m, step.subqueries, subs, run);
       run.res.records.put(row.Id, m);
       if (index != null) {
@@ -159,6 +160,7 @@ public with sharing class ODDataResolver {
             run.guard.check(paths[si], 'the ' + c.relationshipName + ' list');
           }
           Map<String, Object> cm = toMap(child);
+          copyNames(cm, c.polys);
           kids.add(cm);
           if (index != null) {
             indexMap(index, child.Id, cm);
@@ -237,6 +239,7 @@ public with sharing class ODDataResolver {
     String parentKey = g.parentField.toLowerCase();
     for (SObject row : rows) {
       Map<String, Object> m = toMap(row);
+      copyNames(m, g.polys);
       Object pid = m.get(parentKey);
       List<Map<String, Object>> pms = pid == null
         ? null
@@ -301,11 +304,69 @@ public with sharing class ODDataResolver {
         continue;
       }
       Map<String, Object> m = toMap(row);
+      copyNames(m, r.polys);
       for (Map<String, Object> target : maps) {
-        for (String k : m.keySet()) {
-          if (!target.containsKey(k)) {
-            target.put(k, m.get(k));
-          }
+        mergeInto(target, m);
+      }
+    }
+  }
+
+  /**
+   * Adds the values of `m` that `target` doesn't have. A lookup both maps hold is merged the same
+   * way, and takes the object type from `m` when `target` only knew it as a Name record (a
+   * polymorphic lookup loaded plainly by an earlier query and with TYPEOF by this one).
+   */
+  private static void mergeInto(
+    Map<String, Object> target,
+    Map<String, Object> m
+  ) {
+    for (String k : m.keySet()) {
+      Object v = m.get(k);
+      Object have = target.get(k);
+      if (have == null && !target.containsKey(k)) {
+        target.put(k, v);
+      } else if (
+        have instanceof Map<String, Object> && v instanceof Map<String, Object>
+      ) {
+        Map<String, Object> hm = (Map<String, Object>) have;
+        mergeInto(hm, (Map<String, Object>) v);
+        if (hm.get('@type') == NAME_TYPE) {
+          hm.put('@type', ((Map<String, Object>) v).get('@type'));
+        }
+      }
+    }
+  }
+
+  /** The object type SOQL gives a polymorphic lookup loaded without TYPEOF. */
+  private static final String NAME_TYPE = 'Name';
+
+  /**
+   * Gives each polymorphic lookup in `m` loaded with TYPEOF for an object without a Name field
+   * (Case) the value of that object's name field (CaseNumber) as `name`, as SOQL gives it for
+   * the lookup loaded plainly.
+   */
+  private static void copyNames(
+    Map<String, Object> m,
+    List<ODQueryPlanner.PolyPlan> polys
+  ) {
+    if (polys == null) {
+      return;
+    }
+    for (ODQueryPlanner.PolyPlan pp : polys) {
+      Object v = pp == null || pp.key == null ? null : m.get(pp.key);
+      if (!(v instanceof Map<String, Object>) || pp.types == null) {
+        continue;
+      }
+      Map<String, Object> lm = (Map<String, Object>) v;
+      for (ODQueryPlanner.TypePlan t : pp.types) {
+        if (
+          t != null &&
+          t.nameField != null &&
+          t.objectName != null &&
+          t.objectName.equalsIgnoreCase((String) lm.get('@type')) &&
+          !lm.containsKey('name')
+        ) {
+          lm.put('name', lm.get(t.nameField.toLowerCase()));
         }
       }
     }
@@ -325,11 +386,17 @@ public with sharing class ODDataResolver {
       for (Map<String, Object> pm : pms) {
         Map<String, Object> target = pm;
         for (String seg : segs) {
-          Object next = target.get(seg);
+          // `rel:type`: a polymorphic lookup, followed only when it points to that object.
+          String type = seg.substringAfter(':');
+          Object next = target.get(seg.substringBefore(':'));
           target = next instanceof Map<String, Object>
             ? (Map<String, Object>) next
             : null;
-          if (target == null) {
+          if (
+            target == null ||
+            (type != '' && !type.equalsIgnoreCase((String) target.get('@type')))
+          ) {
+            target = null;
             break;
           }
         }
@@ -486,6 +553,10 @@ public with sharing class ODDataResolver {
     }
     for (String k : pop.keySet()) {
       Object v = pop.get(k);
+      if (v == null) {
+        // A polymorphic lookup loaded with TYPEOF that points to no WHEN object, with no ELSE.
+        continue;
+      }
       FieldKey fk = keys.get(k);
       if (fk == null) {
         fk = new FieldKey();

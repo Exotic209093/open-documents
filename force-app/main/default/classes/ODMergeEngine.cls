@@ -1626,6 +1626,11 @@ public with sharing class ODMergeEngine {
           }
           return chart(e, f);
         }
+        when 43 {
+          Object v = a.isEmpty() ? f.data : eval(a[0], f);
+          clearLast();
+          return typeOf(v);
+        }
         when else {
           // qr (the only remaining helper; the compiler rejects unknown names)
           if (opts.xmlText) {
@@ -1645,6 +1650,29 @@ public with sharing class ODMergeEngine {
           );
         }
       }
+    }
+
+    /**
+     * {{typeOf What}}: the API name of the object a record map (or an Id) is, or '' for anything
+     * else. A polymorphic lookup loaded plainly is typed Name by SOQL; its Id gives the object.
+     */
+    String typeOf(Object v) {
+      Object id = v;
+      if (v instanceof Map<String, Object>) {
+        Map<String, Object> m = (Map<String, Object>) v;
+        Object type = m.get('@type');
+        if (type instanceof String && (String) type != 'Name') {
+          return (String) type;
+        }
+        id = m.get('id');
+      }
+      if (id instanceof Id) {
+        Schema.SObjectType t = ((Id) id).getSObjectType();
+        return t == null
+          ? ''
+          : t.getDescribe(SObjectDescribeOptions.DEFERRED).getName();
+      }
+      return '';
     }
 
     /** {{chart List "type" "LabelField" "ValueField"}} (docs/contracts.md, Charts). */

@@ -83,6 +83,7 @@ public with sharing class ODQueryGraph {
     String path;
     List<ODQueryPlanner.ChildPlan> children;
     List<ODQueryPlanner.RerootPlan> reroots;
+    List<ODQueryPlanner.PolyPlan> polys;
     Integer level;
     // Child node paths already fetched as subqueries by the step that loaded this node.
     Set<String> fetched;
@@ -91,12 +92,14 @@ public with sharing class ODQueryGraph {
       String path,
       List<ODQueryPlanner.ChildPlan> children,
       List<ODQueryPlanner.RerootPlan> reroots,
+      List<ODQueryPlanner.PolyPlan> polys,
       Integer level,
       List<String> fetched
     ) {
       this.path = path;
       this.children = children(children);
       this.reroots = reroots;
+      this.polys = polys;
       this.level = level;
       this.fetched = new Set<String>(fetched);
     }
@@ -130,11 +133,26 @@ public with sharing class ODQueryGraph {
     root.subqueries = subqueryPaths('', plan.children, 1, maxLevel);
     steps.add(root);
     List<Loaded> queue = new List<Loaded>{
-      new Loaded('', plan.children, plan.reroots, 0, root.subqueries)
+      new Loaded(
+        '',
+        plan.children,
+        plan.reroots,
+        plan.polys,
+        0,
+        root.subqueries
+      )
     };
     for (Integer qi = 0; qi < queue.size(); qi++) {
       Loaded parent = queue[qi];
-      addReroots(steps, parent.path, parent.level, parent.reroots, '', 0);
+      addReroots(
+        steps,
+        parent.path,
+        parent.level,
+        parent.reroots,
+        parent.polys,
+        '',
+        0
+      );
       Integer level = parent.level + 1;
       if (level > maxLevel) {
         continue;
@@ -144,7 +162,14 @@ public with sharing class ODQueryGraph {
         if (parent.fetched.contains(path)) {
           // Fetched as a subquery: its own children need keyed steps.
           queue.add(
-            new Loaded(path, c.children, c.reroots, level, new List<String>())
+            new Loaded(
+              path,
+              c.children,
+              c.reroots,
+              c.polys,
+              level,
+              new List<String>()
+            )
           );
           continue;
         }
@@ -157,28 +182,37 @@ public with sharing class ODQueryGraph {
         s.via = String.isBlank(c.via) ? null : c.via.toLowerCase();
         s.subqueries = subqueryPaths(path, c.children, level + 1, maxLevel);
         steps.add(s);
-        queue.add(new Loaded(path, c.children, c.reroots, level, s.subqueries));
+        queue.add(
+          new Loaded(path, c.children, c.reroots, c.polys, level, s.subqueries)
+        );
       }
     }
     return steps;
   }
 
   /**
-   * Re-root steps for `node`, each before the re-roots that continue from it. A re-root past
-   * MAX_REROOT_DEPTH or out of range (rerootInRange) gets no step, nor do those below it.
+   * Re-root steps for `node`, each before the re-roots that continue from it, then those of the
+   * WHEN branches of its polymorphic lookups (`polys`), whose paths start `<poly key>:<type>`. A
+   * re-root past MAX_REROOT_DEPTH or out of range (rerootInRange) gets no step, nor do those
+   * below it.
    */
   private static void addReroots(
     List<Step> steps,
     String node,
     Integer level,
     List<ODQueryPlanner.RerootPlan> reroots,
+    List<ODQueryPlanner.PolyPlan> polys,
     String prefix,
     Integer depth
   ) {
-    if (reroots == null || depth >= MAX_REROOT_DEPTH) {
+    if (depth >= MAX_REROOT_DEPTH) {
       return;
     }
-    for (ODQueryPlanner.RerootPlan r : reroots) {
+    for (
+      ODQueryPlanner.RerootPlan r : reroots == null
+        ? new List<ODQueryPlanner.RerootPlan>()
+        : reroots
+    ) {
       String via = r == null || r.key == null ? null : join(prefix, r.key);
       if (!rerootInRange(via)) {
         continue;
@@ -191,8 +225,61 @@ public with sharing class ODQueryGraph {
       s.keyNode = node;
       s.via = via;
       steps.add(s);
-      addReroots(steps, node, level, r.reroots, s.via, depth + 1);
+      addReroots(steps, node, level, r.reroots, r.polys, s.via, depth + 1);
     }
+    for (Branch b : branches(polys)) {
+      addReroots(
+        steps,
+        node,
+        level,
+        b.reroots,
+        null,
+        join(prefix, b.segment),
+        depth
+      );
+    }
+  }
+
+  /** A WHEN branch with re-roots: its path segment (`<poly key>:<lowercase type>`). */
+  private class Branch {
+    String segment;
+    List<ODQueryPlanner.RerootPlan> reroots;
+  }
+
+  /**
+   * The WHEN branches of `polys` that have re-roots, in plan order. Branches with a malformed
+   * name are left out.
+   */
+  private static List<Branch> branches(List<ODQueryPlanner.PolyPlan> polys) {
+    List<Branch> out = new List<Branch>();
+    if (polys == null) {
+      return out;
+    }
+    for (ODQueryPlanner.PolyPlan pp : polys) {
+      if (pp == null || pp.types == null || !isName(pp.key)) {
+        continue;
+      }
+      for (ODQueryPlanner.TypePlan t : pp.types) {
+        if (
+          t != null &&
+          t.reroots != null &&
+          !t.reroots.isEmpty() &&
+          isName(t.objectName)
+        ) {
+          Branch b = new Branch();
+          b.segment = pp.key + ':' + t.objectName.toLowerCase();
+          b.reroots = t.reroots;
+          out.add(b);
+        }
+      }
+    }
+    return out;
+  }
+
+  private static final Pattern NAME = Pattern.compile('[A-Za-z][A-Za-z0-9_]*');
+
+  private static Boolean isName(String s) {
+    return s != null && NAME.matcher(s).matches();
   }
 
   /**
@@ -203,10 +290,11 @@ public with sharing class ODQueryGraph {
     ODQueryPlanner.Plan plan
   ) {
     Map<String, ODQueryPlanner.RerootPlan> out = new Map<String, ODQueryPlanner.RerootPlan>();
-    addRerootNodes(out, '', '', plan.reroots, 0);
+    addRerootNodes(out, '', '', plan.reroots, plan.polys, 0);
     Map<String, ODQueryPlanner.ChildPlan> all = nodes(plan);
     for (String path : all.keySet()) {
-      addRerootNodes(out, path, '', all.get(path).reroots, 0);
+      ODQueryPlanner.ChildPlan c = all.get(path);
+      addRerootNodes(out, path, '', c.reroots, c.polys, 0);
     }
     return out;
   }
@@ -221,18 +309,33 @@ public with sharing class ODQueryGraph {
     String node,
     String prefix,
     List<ODQueryPlanner.RerootPlan> reroots,
+    List<ODQueryPlanner.PolyPlan> polys,
     Integer depth
   ) {
-    if (reroots == null || depth >= MAX_REROOT_DEPTH) {
+    if (depth >= MAX_REROOT_DEPTH) {
       return;
     }
-    for (ODQueryPlanner.RerootPlan r : reroots) {
+    for (
+      ODQueryPlanner.RerootPlan r : reroots == null
+        ? new List<ODQueryPlanner.RerootPlan>()
+        : reroots
+    ) {
       String via = r == null || r.key == null ? null : join(prefix, r.key);
       if (!rerootInRange(via)) {
         continue;
       }
       out.put(rerootKey(node, via), r);
-      addRerootNodes(out, node, via, r.reroots, depth + 1);
+      addRerootNodes(out, node, via, r.reroots, r.polys, depth + 1);
+    }
+    for (Branch b : branches(polys)) {
+      addRerootNodes(
+        out,
+        node,
+        join(prefix, b.segment),
+        b.reroots,
+        null,
+        depth
+      );
     }
   }
 
