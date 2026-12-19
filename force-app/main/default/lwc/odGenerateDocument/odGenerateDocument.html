@@ -342,6 +342,21 @@
         </template>
       </div>
 
+      <template lwc:if={queuedMessage}>
+        <div
+          class="od-queued slds-m-top_small slds-p-around_x-small slds-box slds-theme_shade"
+          role="status"
+        >
+          <lightning-icon
+            class="slds-m-right_x-small"
+            icon-name="utility:clock"
+            size="xx-small"
+            alternative-text="Queued"
+          ></lightning-icon>
+          {queuedMessage}
+        </div>
+      </template>
+
       <template lwc:if={hasResult}>
         <div class="od-result slds-m-top_small slds-p-around_small slds-box">
           <div class="slds-media slds-media_center">

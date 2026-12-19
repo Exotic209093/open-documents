@@ -96,7 +96,7 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
     return this;
   }
 
-  /** Starts the batch with a scope clamped to 1-20. */
+  /** Starts the batch with a scope clamped to 1-20; null sizes it from the data (scopeFor(templateId)). */
   public static Id run(Id templateId, List<Id> recordIds, Integer scope) {
     return run(templateId, recordIds, scope, null);
   }
@@ -108,9 +108,12 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
     Integer scope,
     Options o
   ) {
+    ODBatchGenerate job = new ODBatchGenerate(templateId, recordIds)
+      .withOptions(o);
+    Boolean combinedOnly = o != null && o.combinedOnly();
     return Database.executeBatch(
-      new ODBatchGenerate(templateId, recordIds).withOptions(o),
-      scopeFor(scope, o)
+      job,
+      scope == null && !combinedOnly ? scopeFor(templateId) : scopeFor(scope, o)
     );
   }
 
@@ -126,6 +129,37 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
     return o != null && o.combinedOnly()
       ? MAX_CONSOLIDATED_RECORDS
       : clampScope(scope);
+  }
+
+  /**
+   * Records per transaction for the template's published plan: ODBudget's estimate for 20 records
+   * in an asynchronous transaction, clamped to 1 to DEFAULT_SCOPE. DEFAULT_SCOPE when there is no
+   * stored plan to estimate.
+   */
+  public static Integer scopeFor(Id templateId) {
+    try {
+      List<Document_Template__c> ts = [
+        SELECT Active_Version__r.Query_Tree__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      String tree = ts.isEmpty()
+        ? null
+        : ts[0].Active_Version__r?.Query_Tree__c;
+      if (String.isBlank(tree)) {
+        return DEFAULT_SCOPE;
+      }
+      ODQueryPlanner.Plan plan = (ODQueryPlanner.Plan) JSON.deserialize(
+        tree,
+        ODQueryPlanner.Plan.class
+      );
+      ODBudget.Estimate e = ODBudget.estimate(plan, 20, true);
+      return Math.max(1, Math.min(DEFAULT_SCOPE, e.recordsPerTransaction));
+    } catch (Exception e) {
+      return DEFAULT_SCOPE;
+    }
   }
 
   public Iterable<Id> start(Database.BatchableContext ctx) {

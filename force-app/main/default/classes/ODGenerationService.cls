@@ -15,6 +15,9 @@
  * MAX_HOSTED_ATTEMPTS times, counted in Document_Generation__c.Attempts__c.
  *
  * Every item past the first is also Queued when the next render could pass the SOQL limit.
+ *
+ * Records whose data doesn't fit the transaction (ODBudget's guard) are merged in smaller chunks;
+ * one record that still doesn't fit is Queued, or fails with DATA_TOO_LARGE in the background.
  */
 public with sharing class ODGenerationService {
   public static final String RENDERER_NATIVE = 'Native';
@@ -36,6 +39,9 @@ public with sharing class ODGenerationService {
   public static final String QUEUED_MESSAGE = 'Queued. The document will be generated in the background.';
   public static final String QUEUED_CALLOUT_TIME_MESSAGE = 'Queued: this transaction has used most of its callout time, so the document will be generated in the background.';
   public static final String QUEUED_PENDING_WORK_MESSAGE = 'Queued: the hosted renderer can\'t be called after a record change in the same transaction, so the document will be generated in the background.';
+  public static final String QUEUED_LARGE_MESSAGE = 'Queued: this record\'s data is too large for one transaction here, so the document will be generated in the background.';
+  /** Added to the guard's message for DATA_TOO_LARGE. */
+  public static final String DATA_TOO_LARGE_HINT = 'Load fewer rows: fewer records in the template\'s lists, or a lower Max Child Rows setting.';
 
   // Result.errorCode values (docs/contracts.md lists when each is set).
   public static final String ERR_INVALID_REQUEST = 'INVALID_REQUEST';
@@ -53,6 +59,11 @@ public with sharing class ODGenerationService {
   public static final String ERR_QUEUE_FAILED = 'QUEUE_FAILED';
   /** A PDF was asked for from a Word template, and no Docify conversion is available here. */
   public static final String ERR_PDF_NEEDS_RENDERER = 'PDF_NEEDS_RENDERER';
+  /** In the background, one record's data needs more than the transaction allows. */
+  public static final String ERR_DATA_TOO_LARGE = 'DATA_TOO_LARGE';
+
+  /** Chunks merged so far in this mergeAll; with none, a lack of queries can't be cured by queueing. */
+  private static Integer chunksMerged = 0;
 
   @TestVisible
   private static ODRenderer rendererOverride;
@@ -550,6 +561,7 @@ public with sharing class ODGenerationService {
   }
 
   private static void mergeAll(List<Item> items) {
+    chunksMerged = 0;
     // Parts of one pack for one record merge together (one query set); other items group by version.
     Map<String, List<Item>> groups = new Map<String, List<Item>>();
     Set<Id> versionIds = new Set<Id>();
@@ -614,10 +626,8 @@ public with sharing class ODGenerationService {
         'Template version not found, or you don\'t have access to it.'
       );
     }
-    List<Id> recordIds = new List<Id>();
     Boolean email = false;
     for (Item it : grp) {
-      recordIds.add(it.req.recordId);
       email = email || wantsEmail(it.req);
     }
     // The email subject and body merge in the same query set as the document.
@@ -627,31 +637,165 @@ public with sharing class ODGenerationService {
       putIfTagged(plain, 'subject', src.emailSubject);
       putIfTagged(html, 'body', src.emailBody);
     }
-    ODMergeService.Shared shared = ODMergeService.mergeShared(
-      new List<ODMergeService.Source>{ src },
-      recordIds,
-      plain,
-      html,
-      grp[0].locale
-    );
-    for (Item it : grp) {
-      List<ODMergeService.MergeResult> parts = shared.parts.get(
-        it.req.recordId
+    inChunks(grp, new HtmlChunk(src, plain, html));
+  }
+
+  /** Merging or resolving one chunk of a group's records. */
+  private interface ChunkWork {
+    void run(List<Id> recordIds, List<Item> items);
+  }
+
+  /** One query set and merge for a chunk of an HTML version group. */
+  private class HtmlChunk implements ChunkWork {
+    ODMergeService.Source src;
+    Map<String, String> plain;
+    Map<String, String> html;
+
+    HtmlChunk(
+      ODMergeService.Source src,
+      Map<String, String> plain,
+      Map<String, String> html
+    ) {
+      this.src = src;
+      this.plain = plain;
+      this.html = html;
+    }
+
+    public void run(List<Id> recordIds, List<Item> items) {
+      ODMergeService.Shared shared = ODMergeService.mergeShared(
+        new List<ODMergeService.Source>{ src },
+        recordIds,
+        plain,
+        html,
+        items[0].locale
       );
-      if (parts == null) {
-        fail(it, ERR_RECORD_NOT_FOUND, recordMissing(it.req.recordId));
-        continue;
+      for (Item it : items) {
+        List<ODMergeService.MergeResult> parts = shared.parts.get(
+          it.req.recordId
+        );
+        if (parts == null) {
+          fail(it, ERR_RECORD_NOT_FOUND, recordMissing(it.req.recordId));
+          continue;
+        }
+        applyMerge(it, parts[0]);
+        if (wantsEmail(it.req)) {
+          Map<String, String> texts = shared.texts.get(it.req.recordId);
+          it.emailSubject = String.isNotBlank(it.req.emailSubject)
+            ? it.req.emailSubject
+            : textOr(texts, 'subject', src.emailSubject);
+          it.emailBody = String.isNotBlank(it.req.emailBody)
+            ? it.req.emailBody
+            : textOr(texts, 'body', src.emailBody);
+        }
       }
-      applyMerge(it, parts[0]);
-      if (wantsEmail(it.req)) {
-        Map<String, String> texts = shared.texts.get(it.req.recordId);
-        it.emailSubject = String.isNotBlank(it.req.emailSubject)
-          ? it.req.emailSubject
-          : textOr(texts, 'subject', src.emailSubject);
-        it.emailBody = String.isNotBlank(it.req.emailBody)
-          ? it.req.emailBody
-          : textOr(texts, 'body', src.emailBody);
+    }
+  }
+
+  /** One query set for a chunk of a Word version group; the data is kept until the files are filled. */
+  private class WordChunk implements ChunkWork {
+    WordGroup wg;
+
+    WordChunk(WordGroup wg) {
+      this.wg = wg;
+    }
+
+    public void run(List<Id> recordIds, List<Item> items) {
+      ODDataResolver.Result r = ODDocxMerge.resolve(
+        wg.prepared,
+        new Set<Id>(recordIds)
+      );
+      if (wg.data == null) {
+        wg.data = r;
+      } else {
+        wg.data.records.putAll(r.records);
+        for (String w : r.warnings) {
+          if (!wg.data.warnings.contains(w)) {
+            wg.data.warnings.add(w);
+          }
+        }
+        wg.data.queryMs += r.queryMs;
       }
+      for (Item it : items) {
+        if (!r.records.containsKey(it.req.recordId)) {
+          fail(it, ERR_RECORD_NOT_FOUND, recordMissing(it.req.recordId));
+        } else {
+          it.wordGroup = wg;
+          it.mergeMs = r.queryMs / Math.max(1, items.size());
+        }
+      }
+    }
+  }
+
+  /**
+   * Runs `work` for the group's records: all of them at once first, as before. When the data
+   * budget stops a chunk for rows or heap, the chunk is halved and tried again; a single record
+   * that still doesn't fit is Queued (DATA_TOO_LARGE in the background) and the rest go on one
+   * at a time. With no queries left, the rest of the group is Queued.
+   */
+  private static void inChunks(List<Item> grp, ChunkWork work) {
+    List<Id> ids = new List<Id>();
+    Map<Id, List<Item>> byRecord = new Map<Id, List<Item>>();
+    for (Item it : grp) {
+      Id rid = it.req.recordId;
+      if (!byRecord.containsKey(rid)) {
+        byRecord.put(rid, new List<Item>());
+        ids.add(rid);
+      }
+      byRecord.get(rid).add(it);
+    }
+    Boolean async = ODBudget.isAsync();
+    Integer size = ids.size();
+    Integer pos = 0;
+    while (pos < ids.size()) {
+      Integer n = Math.min(size, ids.size() - pos);
+      List<Id> chunk = new List<Id>();
+      List<Item> chunkItems = new List<Item>();
+      for (Integer i = pos; i < pos + n; i++) {
+        chunk.add(ids[i]);
+        chunkItems.addAll(byRecord.get(ids[i]));
+      }
+      try {
+        work.run(chunk, chunkItems);
+        chunksMerged++;
+        pos += n;
+      } catch (ODBudget.OverBudgetException e) {
+        if (e.reason != ODBudget.REASON_QUERIES) {
+          if (n > 1) {
+            size = Math.max(1, n / 2);
+            continue;
+          }
+          for (Item it : chunkItems) {
+            overBudget(it, e, async);
+          }
+          pos++;
+          size = 1;
+          continue;
+        }
+        // No queries left: the rest waits for a background transaction, unless this is one
+        // that has merged nothing (the plan alone needs more queries than it allows).
+        Boolean tooLarge = async && chunksMerged == 0;
+        for (Integer i = pos; i < ids.size(); i++) {
+          for (Item it : byRecord.get(ids[i])) {
+            overBudget(it, e, tooLarge);
+          }
+        }
+        return;
+      }
+    }
+  }
+
+  /** A request whose data didn't fit: Queued, or failed with DATA_TOO_LARGE. */
+  private static void overBudget(
+    Item it,
+    ODBudget.OverBudgetException e,
+    Boolean tooLarge
+  ) {
+    it.merged = null;
+    if (tooLarge) {
+      fail(it, ERR_DATA_TOO_LARGE, e.getMessage() + ' ' + DATA_TOO_LARGE_HINT);
+    } else {
+      it.queued = true;
+      it.queuedMessage = QUEUED_LARGE_MESSAGE;
     }
   }
 
@@ -672,13 +816,25 @@ public with sharing class ODGenerationService {
       srcs.add(src);
     }
     Id recordId = grp[0].req.recordId;
-    ODMergeService.Shared shared = ODMergeService.mergeShared(
-      srcs,
-      new List<Id>{ recordId },
-      null,
-      null,
-      grp[0].locale
-    );
+    ODMergeService.Shared shared;
+    try {
+      shared = ODMergeService.mergeShared(
+        srcs,
+        new List<Id>{ recordId },
+        null,
+        null,
+        grp[0].locale
+      );
+    } catch (ODBudget.OverBudgetException e) {
+      Boolean async = ODBudget.isAsync();
+      Boolean tooLarge =
+        async && (e.reason != ODBudget.REASON_QUERIES || chunksMerged == 0);
+      for (Item it : grp) {
+        overBudget(it, e, tooLarge);
+      }
+      return;
+    }
+    chunksMerged++;
     List<ODMergeService.MergeResult> parts = shared.parts.get(recordId);
     for (Integer i = 0; i < grp.size(); i++) {
       if (parts == null) {
@@ -753,9 +909,7 @@ public with sharing class ODGenerationService {
           );
         }
         Boolean email = false;
-        Set<Id> recordIds = new Set<Id>();
         for (Item it : grp) {
-          recordIds.add(it.req.recordId);
           email = email || wantsEmail(it.req);
         }
         // The email subject and body merge in the same query set as the document.
@@ -777,15 +931,7 @@ public with sharing class ODGenerationService {
           plain,
           html
         );
-        wg.data = ODDocxMerge.resolve(wg.prepared, recordIds);
-        for (Item it : grp) {
-          if (!wg.data.records.containsKey(it.req.recordId)) {
-            fail(it, ERR_RECORD_NOT_FOUND, recordMissing(it.req.recordId));
-          } else {
-            it.wordGroup = wg;
-            it.mergeMs = wg.data.queryMs / Math.max(1, grp.size());
-          }
-        }
+        inChunks(grp, new WordChunk(wg));
       } catch (Exception e) {
         for (Item it : grp) {
           fail(it, ERR_MERGE_FAILED, e.getMessage());
@@ -895,7 +1041,8 @@ public with sharing class ODGenerationService {
     // Size of the last filled Word file; the next one is estimated at twice this in the heap.
     Integer lastWordBytes = 0;
     for (Item it : items) {
-      if (it.error != null) {
+      // Queued here only when its data didn't fit (mergeAll).
+      if (it.error != null || it.queued) {
         continue;
       }
       if (it.word) {
