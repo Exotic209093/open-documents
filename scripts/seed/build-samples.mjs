@@ -1,14 +1,17 @@
 #!/usr/bin/env node
-// Builds samples/samples.json from samples/templates/<name>.html + <name>.css.
+// Builds samples/samples.json from samples/templates/<name>.html + <name>.css, and the Word sample
+// samples/templates/opportunity-proposal.docx from scripts/seed/word-sample.mjs.
 //
-//   node scripts/seed/build-samples.mjs          write samples/samples.json
-//   node scripts/seed/build-samples.mjs --check  fail if samples/samples.json is out of date
+//   node scripts/seed/build-samples.mjs          write samples/samples.json and the .docx
+//   node scripts/seed/build-samples.mjs --check  fail if either is out of date
 //
 // samples.json is an array of
-//   { name, rootObject, description, pageSize, orientation, marginMm, fileNamePattern, bodyHtml, css }
-// or { name, templateType: "Block", description, bodyHtml } for reusable markup.
-// samples/templates/edge-cases.* is a test fixture and is not
-// included.
+//   { name, templateType, rootObject, description, pageSize, orientation, marginMm,
+//     fileNamePattern, bodyHtml, css }
+// with the HTML and CSS inlined. templateType is "HTML", "Word" or "Block". A Word sample has
+// docxBase64 (the .docx file, base64), and empty bodyHtml and css so readers of HTML samples
+// still work. A block, reusable markup, has { name, templateType, description, bodyHtml } only.
+// samples/templates/edge-cases.* is a test fixture and is not included.
 //
 // Before writing, every template is checked against the tag language in docs/contracts.md:
 // balanced blocks, known helpers, no stray braces. Problems are reported with line numbers and
@@ -17,6 +20,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  buildOpportunityProposalDocx,
+  opportunityProposalParts
+} from "./word-sample.mjs";
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -53,6 +60,18 @@ const SAMPLES = [
     pageSize: "A4",
     orientation: "Portrait",
     marginMm: 20,
+    fileNamePattern: "Proposal - {{Name}}"
+  },
+  {
+    file: "opportunity-proposal",
+    templateType: "Word",
+    name: "Opportunity Proposal (Word)",
+    rootObject: "Opportunity",
+    description:
+      "Word template: proposal letter with a logo in the header, a product table with one row per line item, an optional description and page numbers.",
+    pageSize: "A4",
+    orientation: "Portrait",
+    marginMm: 25,
     fileNamePattern: "Proposal - {{Name}}"
   },
   {
@@ -148,6 +167,15 @@ const SAMPLES = [
 // Test fixtures: validated, never written to samples.json.
 const FIXTURES = ["edge-cases"];
 
+// Word samples: file name to the builder of the .docx and of its XML text parts.
+const WORD_BUILDERS = {
+  "opportunity-proposal": {
+    docx: buildOpportunityProposalDocx,
+    parts: opportunityProposalParts
+  }
+};
+const isWord = (s) => s.templateType === "Word";
+
 // ---- tag language check (docs/contracts.md) ----
 // Must match ODTemplateCompiler.HELPERS (case-insensitive); scripts/test/sample-helpers.test.mjs
 // fails when they differ.
@@ -201,13 +229,30 @@ function lineOf(text, index) {
   return text.slice(0, index).split("\n").length;
 }
 
+// The text of a WordprocessingML part: its <w:t> elements, one line per paragraph.
+function wordText(xml) {
+  return xml
+    .split("</w:p>")
+    .map((p) =>
+      [...p.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)]
+        .map((m) => m[1])
+        .join("")
+    )
+    .join("\n")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&");
+}
+
 const blockNames = new Set(
   SAMPLES.filter((s) => s.templateType === "Block").map((s) =>
     s.name.trim().replace(/\s/g, "_").toLowerCase()
   )
 );
 
-function validate(file, text, isBlock) {
+// chrome: false for content blocks and Word parts, which have no od-header or od-footer.
+function validate(file, text, { chrome = true } = {}) {
   const errors = [];
   const stack = [];
   const stripped = text.replace(/\{\{!--[\s\S]*?--\}\}/g, (m) =>
@@ -275,7 +320,7 @@ function validate(file, text, isBlock) {
   const stray = /\{\{|\}\}/.exec(leftover);
   if (stray) errors.push(`${file}: stray "${stray[0]}" outside a tag`);
   if (
-    !isBlock &&
+    chrome &&
     (!/class="od-header"/.test(text) || !/class="od-footer"/.test(text))
   ) {
     errors.push(`${file}: missing od-header or od-footer`);
@@ -292,23 +337,46 @@ const read = (name, ext) =>
 
 const problems = [];
 for (const { file, templateType } of [
-  ...SAMPLES,
+  ...SAMPLES.filter((s) => !isWord(s)),
   ...FIXTURES.map((file) => ({ file }))
 ]) {
   problems.push(
-    ...validate(`${file}.html`, read(file, "html"), templateType === "Block")
+    ...validate(`${file}.html`, read(file, "html"), {
+      chrome: templateType !== "Block"
+    })
   );
+}
+const docxFiles = {};
+for (const s of SAMPLES.filter(isWord)) {
+  const builder = WORD_BUILDERS[s.file];
+  for (const [part, xml] of Object.entries(builder.parts())) {
+    problems.push(
+      ...validate(`${s.file}.docx/${part}`, wordText(xml), { chrome: false })
+    );
+  }
+  docxFiles[s.file] = builder.docx();
 }
 if (problems.length) {
   console.error(problems.join("\n"));
   process.exit(1);
 }
 
-const output = SAMPLES.map(({ file, ...meta }) => ({
-  ...meta,
-  bodyHtml: read(file, "html"),
-  css: meta.templateType === "Block" ? undefined : read(file, "css")
-}));
+const output = SAMPLES.map(({ file, templateType = "HTML", ...meta }) => {
+  const entry = { name: meta.name, templateType, ...meta };
+  if (templateType === "Word") {
+    return {
+      ...entry,
+      bodyHtml: "",
+      css: "",
+      docxBase64: docxFiles[file].toString("base64")
+    };
+  }
+  if (templateType === "Block") {
+    return { ...entry, bodyHtml: read(file, "html") };
+  }
+  return { ...entry, bodyHtml: read(file, "html"), css: read(file, "css") };
+});
+const docxPath = (file) => path.join(templatesDir, `${file}.docx`);
 const json = `${JSON.stringify(output, null, 2)}\n`;
 
 if (process.argv.includes("--check")) {
@@ -324,9 +392,26 @@ if (process.argv.includes("--check")) {
     );
     process.exit(1);
   }
+  for (const [file, docx] of Object.entries(docxFiles)) {
+    let onDisk = null;
+    try {
+      onDisk = readFileSync(docxPath(file));
+    } catch {
+      // missing file counts as out of date
+    }
+    if (!onDisk || !onDisk.equals(docx)) {
+      console.error(
+        `samples/templates/${file}.docx is out of date. Run: node scripts/seed/build-samples.mjs`
+      );
+      process.exit(1);
+    }
+  }
   console.log(`samples.json is up to date (${output.length} samples).`);
 } else {
   writeFileSync(outFile, json);
+  for (const [file, docx] of Object.entries(docxFiles)) {
+    writeFileSync(docxPath(file), docx);
+  }
   // The package installs samples from this static resource (ODSampleInstaller).
   writeFileSync(
     path.join(

@@ -39,63 +39,8 @@
         onchoose={handleMenuChoose}
       ></c-od-studio-tag-menu>
     </template>
-    <div
-      class="slds-grid slds-grid_align-spread slds-text-body_small slds-text-color_weak slds-p-top_xx-small"
-    >
+    <p class="od-code-help slds-text-body_small slds-text-color_weak">
       <span id="code-help">{helpText}</span>
-      <span class="od-position" aria-live="polite">{positionLabel}</span>
-    </div>
-    <template lwc:if={hasErrors}>
-      <div class="od-errors slds-m-top_x-small" role="alert">
-        <p class="slds-text-title slds-text-color_error">{errorSummary}</p>
-        <ul>
-          <template for:each={errorItems} for:item="err">
-            <li key={err.key}>
-              <button
-                class="slds-button od-error"
-                data-line={err.line}
-                data-column={err.column}
-                onclick={handleErrorClick}
-              >
-                <lightning-icon
-                  class="slds-m-right_xx-small"
-                  icon-name="utility:error"
-                  variant="error"
-                  size="xx-small"
-                  alternative-text="Error"
-                ></lightning-icon>
-                {err.text}
-              </button>
-            </li>
-          </template>
-        </ul>
-      </div>
-    </template>
-    <template lwc:if={hasWarnings}>
-      <div class="od-warnings slds-m-top_x-small">
-        <p class="slds-text-title">{warningSummary}</p>
-        <ul>
-          <template for:each={warningItems} for:item="w">
-            <li key={w.key}>
-              <button
-                class="slds-button od-warning"
-                data-line={w.line}
-                data-column={w.column}
-                onclick={handleWarningClick}
-              >
-                <lightning-icon
-                  class="slds-m-right_xx-small"
-                  icon-name={w.icon}
-                  variant={w.variant}
-                  size="xx-small"
-                  alternative-text={w.alt}
-                ></lightning-icon>
-                {w.text}
-              </button>
-            </li>
-          </template>
-        </ul>
-      </div>
-    </template>
+    </p>
   </div>
 </template>

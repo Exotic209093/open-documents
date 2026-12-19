@@ -69,6 +69,35 @@ export class VersionPanel {
     }
   }
 
+  /**
+   * Compares two contents that are already loaded, such as your draft and a newer one saved
+   * elsewhere (the save conflict's Review changes). Closing it changes nothing.
+   */
+  showComparison(title, mine, theirs) {
+    this._seq++;
+    const text = (v, key) => (v && v[key]) || "";
+    this.set({
+      panel: {
+        mode: "compare",
+        title,
+        loading: false,
+        error: null,
+        sources: [
+          {
+            label: "HTML",
+            oldText: text(mine, "bodyHtml"),
+            newText: text(theirs, "bodyHtml")
+          },
+          {
+            label: "CSS",
+            oldText: text(mine, "css"),
+            newText: text(theirs, "css")
+          }
+        ]
+      }
+    });
+  }
+
   /** Back to editing; a View or Compare still loading is dropped. */
   close() {
     this._seq++;

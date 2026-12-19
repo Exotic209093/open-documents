@@ -1,0 +1,78 @@
+<template>
+  <section class="od-recent" aria-labelledby="od-recent-heading">
+    <div
+      class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center"
+    >
+      <h3 id="od-recent-heading" class="od-recent-heading slds-text-title_bold">
+        Recent documents
+      </h3>
+      <a class="od-view-all" href={viewAllUrl} onclick={handleViewAll}
+        >View all</a
+      >
+    </div>
+    <template lwc:if={error}>
+      <p class="od-recent-error slds-text-body_small slds-text-color_error">
+        Recent documents could not be loaded: {error}
+      </p>
+    </template>
+    <template lwc:if={isEmpty}>
+      <p
+        class="od-recent-empty slds-text-body_small slds-text-color_weak slds-m-top_xx-small"
+      >
+        No documents generated yet.
+      </p>
+    </template>
+    <template lwc:if={hasRows}>
+      <ul class="od-recent-list">
+        <template for:each={rows} for:item="row">
+          <li
+            key={row.id}
+            class="od-recent-row slds-grid slds-grid_vertical-align-center"
+            data-id={row.id}
+            data-status={row.status}
+          >
+            <lightning-icon
+              class="od-recent-status slds-m-right_x-small"
+              icon-name={row.statusIcon}
+              variant={row.statusVariant}
+              alternative-text={row.status}
+              title={row.status}
+              size="xx-small"
+            ></lightning-icon>
+            <span class="slds-col slds-truncate">
+              <template lwc:if={row.hasFile}>
+                <a
+                  class="od-recent-file"
+                  href={row.fileUrl}
+                  title={row.label}
+                  data-document-id={row.contentDocumentId}
+                  onclick={handleOpenFile}
+                  >{row.label}</a
+                >
+              </template>
+              <template lwc:else>
+                <span class="od-recent-label" title={row.error}
+                  >{row.label}</span
+                >
+              </template>
+            </span>
+            <template lwc:if={row.emailed}>
+              <lightning-icon
+                class="od-recent-emailed slds-m-left_x-small"
+                icon-name="utility:email"
+                alternative-text="Emailed"
+                title={row.emailedTitle}
+                size="xx-small"
+              ></lightning-icon>
+            </template>
+            <span
+              class="od-recent-when slds-text-body_small slds-text-color_weak slds-m-left_x-small"
+              title={row.whenTitle}
+              >{row.when}</span
+            >
+          </li>
+        </template>
+      </ul>
+    </template>
+  </section>
+</template>

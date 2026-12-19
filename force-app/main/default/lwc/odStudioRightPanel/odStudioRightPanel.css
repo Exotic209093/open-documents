@@ -27,6 +27,11 @@
 
 .od-side-tabs {
   align-self: stretch;
+  margin-right: auto;
+}
+
+.od-panel-layout {
+  margin-right: 0.125rem;
 }
 
 .od-icon-button {
