@@ -1,8 +1,10 @@
 /**
  * Runs a query plan in user mode and converts the results to Map<String, Object> trees
  * (lowercase field and relationship names as keys, child relationships as List<Object>,
- * '@type' = SObject API name). If user mode fails on field access, the query is retried and
- * the results are passed through Security.stripInaccessible, with a warning per removed field.
+ * '@type' = SObject API name). The plan runs as steps (ODQueryGraph), one level of the tree at a
+ * time: each step is one query for every record, keyed by the Ids loaded at the level above. If
+ * user mode fails on field access, the query is retried and the results are passed through
+ * Security.stripInaccessible, with a warning per removed field.
  */
 public with sharing class ODDataResolver {
   private static Map<Schema.SObjectType, String> typeNames = new Map<Schema.SObjectType, String>();
@@ -14,32 +16,65 @@ public with sharing class ODDataResolver {
     public Integer queryMs = 0;
   }
 
-  public static Result resolve(ODQueryPlanner.Plan plan, Set<Id> recordIds) {
-    Long t0 = System.currentTimeMillis();
+  /** State of one resolve: the maps loaded so far, indexed by node path and Id. */
+  private class Run {
     Result res = new Result();
-    if (recordIds == null || recordIds.isEmpty()) {
-      return res;
-    }
     Set<String> warned = new Set<String>();
     Integer cap = ODQueryPlanner.rowCap();
+    Map<String, ODQueryPlanner.ChildPlan> nodes;
+    // Node path => Id => every map loaded for that record under the node. Only nodes that key a
+    // later step are indexed.
+    Map<String, Map<Id, List<Map<String, Object>>>> index = new Map<String, Map<Id, List<Map<String, Object>>>>();
+  }
+
+  public static Result resolve(ODQueryPlanner.Plan plan, Set<Id> recordIds) {
+    Long t0 = System.currentTimeMillis();
+    if (recordIds == null || recordIds.isEmpty()) {
+      return new Result();
+    }
+    // The steps are always compiled from the node tree, never read from a stored plan, so a plan
+    // stored before Plan v2 (no `v`) runs the same queries and a stored step can't change them.
+    List<ODQueryGraph.Step> steps = ODQueryGraph.compile(plan);
+    Run run = new Run();
+    run.nodes = ODQueryGraph.nodes(plan);
+    for (ODQueryGraph.Step s : steps) {
+      if (s.keyNode != null) {
+        run.index.put(s.keyNode, new Map<Id, List<Map<String, Object>>>());
+      }
+    }
+    for (ODQueryGraph.Step s : steps) {
+      if (s.kind == ODQueryGraph.KIND_ROOT) {
+        runRoot(plan, s, recordIds, run);
+      } else {
+        runKeyed(s, run);
+      }
+    }
+    run.res.queryMs = (Integer) (System.currentTimeMillis() - t0);
+    return run.res;
+  }
+
+  /** The root step: root fields, parent paths and the first-level child lists as subqueries. */
+  private static void runRoot(
+    ODQueryPlanner.Plan plan,
+    ODQueryGraph.Step step,
+    Set<Id> recordIds,
+    Run run
+  ) {
     List<SObject> rows = query(
       ODQueryPlanner.rootSoql(plan),
       new Map<String, Object>{ 'ids' => recordIds },
       plan.objectName,
-      res,
-      warned
+      run.res,
+      run.warned
     );
-
-    Map<String, Map<Id, Map<String, Object>>> levelOneById = new Map<String, Map<Id, Map<String, Object>>>();
-    for (ODQueryPlanner.ChildPlan c : plan.children) {
-      if (!c.children.isEmpty()) {
-        levelOneById.put(c.key, new Map<Id, Map<String, Object>>());
-      }
+    List<ODQueryPlanner.ChildPlan> subs = new List<ODQueryPlanner.ChildPlan>();
+    for (String path : step.subqueries) {
+      subs.add(run.nodes.get(path));
     }
-
+    Integer cap = run.cap;
     for (SObject row : rows) {
       Map<String, Object> m = toMap(row);
-      for (ODQueryPlanner.ChildPlan c : plan.children) {
+      for (ODQueryPlanner.ChildPlan c : subs) {
         List<Object> kids = new List<Object>();
         // Large subquery results arrive in batches as they are iterated. Only a for loop
         // directly over row.getSObjects() fetches every batch: the list inside
@@ -49,12 +84,12 @@ public with sharing class ODDataResolver {
         // relationship has rows.
         if (m.containsKey(c.key)) {
           Integer i = 0;
-          Map<Id, Map<String, Object>> index = levelOneById.get(c.key);
+          Map<Id, List<Map<String, Object>>> index = run.index.get(c.key);
           for (SObject child : row.getSObjects(c.relationshipName)) {
             if (i == cap) {
               addWarning(
-                res,
-                warned,
+                run.res,
+                run.warned,
                 'Only the first ' +
                   cap.format() +
                   ' ' +
@@ -66,42 +101,35 @@ public with sharing class ODDataResolver {
             Map<String, Object> cm = toMap(child);
             kids.add(cm);
             if (index != null) {
-              index.put(child.Id, cm);
+              indexMap(index, child.Id, cm);
             }
             i++;
           }
         }
         m.put(c.key, kids);
       }
-      res.records.put(row.Id, m);
+      run.res.records.put(row.Id, m);
     }
-
-    for (ODQueryPlanner.ChildPlan c : plan.children) {
-      Map<Id, Map<String, Object>> parents = levelOneById.get(c.key);
-      if (parents == null) {
-        continue;
-      }
-      for (ODQueryPlanner.ChildPlan g : c.children) {
-        loadGrandchildren(g, parents, res, warned, cap);
-      }
-    }
-    res.queryMs = (Integer) (System.currentTimeMillis() - t0);
-    return res;
   }
 
-  private static void loadGrandchildren(
-    ODQueryPlanner.ChildPlan g,
-    Map<Id, Map<String, Object>> parents,
-    Result res,
-    Set<String> warned,
-    Integer cap
-  ) {
-    for (Map<String, Object> pm : parents.values()) {
-      pm.put(g.key, new List<Object>());
+  /**
+   * A keyed step: one query on the child object for every parent loaded under step.keyNode,
+   * capped at the rows left in the transaction. Rows attach to their parents in query order, at
+   * most the row cap per parent. With no parents there is no query; the lists stay empty.
+   */
+  private static void runKeyed(ODQueryGraph.Step step, Run run) {
+    ODQueryPlanner.ChildPlan g = run.nodes.get(step.node);
+    Map<Id, List<Map<String, Object>>> parents = run.index.get(step.keyNode);
+    Map<Id, List<Map<String, Object>>> index = run.index.get(step.node);
+    for (List<Map<String, Object>> pms : parents.values()) {
+      for (Map<String, Object> pm : pms) {
+        pm.put(g.key, new List<Object>());
+      }
     }
     if (parents.isEmpty()) {
       return;
     }
+    Integer cap = run.cap;
     Integer remaining = Limits.getLimitQueryRows() - Limits.getQueryRows();
     Integer lim = Math.max(
       1,
@@ -111,13 +139,13 @@ public with sharing class ODDataResolver {
       ODQueryPlanner.grandchildSoql(g),
       new Map<String, Object>{ 'parentIds' => parents.keySet(), 'lim' => lim },
       g.objectName,
-      res,
-      warned
+      run.res,
+      run.warned
     );
     if (rows.size() >= lim) {
       addWarning(
-        res,
-        warned,
+        run.res,
+        run.warned,
         'Some ' +
           g.relationshipName +
           ' rows were left out because of query limits.'
@@ -127,25 +155,47 @@ public with sharing class ODDataResolver {
     for (SObject row : rows) {
       Map<String, Object> m = toMap(row);
       Object pid = m.get(parentKey);
-      Map<String, Object> parent = pid == null ? null : parents.get((Id) pid);
-      if (parent == null) {
+      List<Map<String, Object>> pms = pid == null
+        ? null
+        : parents.get((Id) pid);
+      if (pms == null) {
         continue;
       }
-      List<Object> kids = (List<Object>) parent.get(g.key);
-      if (kids.size() >= cap) {
-        addWarning(
-          res,
-          warned,
-          'Only the first ' +
-            cap.format() +
-            ' ' +
-            g.relationshipName +
-            ' rows are included.'
-        );
-        continue;
+      Boolean attached = false;
+      for (Map<String, Object> parent : pms) {
+        List<Object> kids = (List<Object>) parent.get(g.key);
+        if (kids.size() >= cap) {
+          addWarning(
+            run.res,
+            run.warned,
+            'Only the first ' +
+              cap.format() +
+              ' ' +
+              g.relationshipName +
+              ' rows are included.'
+          );
+          continue;
+        }
+        kids.add(m);
+        attached = true;
       }
-      kids.add(m);
+      if (attached && index != null) {
+        indexMap(index, row.Id, m);
+      }
     }
+  }
+
+  private static void indexMap(
+    Map<Id, List<Map<String, Object>>> index,
+    Id recordId,
+    Map<String, Object> m
+  ) {
+    List<Map<String, Object>> maps = index.get(recordId);
+    if (maps == null) {
+      maps = new List<Map<String, Object>>();
+      index.put(recordId, maps);
+    }
+    maps.add(m);
   }
 
   private static List<SObject> query(

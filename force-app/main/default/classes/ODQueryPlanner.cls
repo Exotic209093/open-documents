@@ -1,9 +1,10 @@
 /**
- * Turns the field paths a template uses into a describe-validated query plan:
- * root fields and parent paths in one query, one subquery per first-level child relationship,
- * and one extra query (keyed by parent Ids) per second-level child relationship.
- * Invalid paths become warnings. The plan is plain data so it can be stored as JSON on
- * Document_Template_Version__c.Query_Tree__c. Describes are cached per transaction.
+ * Turns the field paths a template uses into a describe-validated query plan: a node tree (root
+ * fields and parent paths, child relationships and their fields) and the query steps compiled
+ * from it (ODQueryGraph): root fields and parent paths in one query, one subquery per first-level
+ * child relationship, and one extra query (keyed by parent Ids) per second-level child
+ * relationship. Invalid paths become warnings. The plan is plain data so it can be stored as JSON
+ * on Document_Template_Version__c.Query_Tree__c. Describes are cached per transaction.
  */
 public with sharing class ODQueryPlanner {
   /** Default maximum rows kept per child relationship (Document_Settings__mdt.Max_Child_Rows__c). */
@@ -44,8 +45,14 @@ public with sharing class ODQueryPlanner {
   private static Map<String, String> kindCache = new Map<String, String>();
   private static Map<String, Map<String, String>> labelCache = new Map<String, Map<String, String>>();
 
-  /** A query plan for one root object. */
+  /**
+   * A query plan for one root object. `objectName`, `fields` and `children` are the node tree;
+   * `steps` are derived from it (ODQueryGraph.compile) and stored for inspection only. A plan
+   * stored before Plan v2 has no `v` or `steps` and resolves the same way.
+   */
   public class Plan {
+    /** Plan format: ODQueryGraph.PLAN_FORMAT. Null in plans stored before Plan v2. */
+    public Integer v;
     public String objectName;
     public List<String> fields = new List<String>();
     public List<ChildPlan> children = new List<ChildPlan>();
@@ -53,6 +60,8 @@ public with sharing class ODQueryPlanner {
     public List<String> invalidPaths = new List<String>();
     /** Where each warning comes from, in the same order (docs/contracts.md, Field warnings). */
     public List<PathWarning> pathWarnings = new List<PathWarning>();
+    /** The query steps, in the order they run. Null in plans stored before Plan v2. */
+    public List<ODQueryGraph.Step> steps;
   }
 
   /**
@@ -377,6 +386,8 @@ public with sharing class ODQueryPlanner {
     for (Builder c : root.childOrder) {
       p.children.add(toChildPlan(c));
     }
+    p.v = ODQueryGraph.PLAN_FORMAT;
+    p.steps = ODQueryGraph.compile(p);
     return p;
   }
 
@@ -615,7 +626,7 @@ public with sharing class ODQueryPlanner {
 
   // ------------------------------------------------------------------ SOQL
 
-  /** Root query with first-level subqueries; bind variable :ids. */
+  /** Root step's query: root fields and first-level subqueries; bind variable :ids. */
   public static String rootSoql(Plan p) {
     List<String> items = new List<String>(p.fields);
     for (ChildPlan c : p.children) {
@@ -636,7 +647,10 @@ public with sharing class ODQueryPlanner {
       ' WHERE Id IN :ids';
   }
 
-  /** Query for a second-level child relationship; bind variable :parentIds, limit :lim. */
+  /**
+   * A keyed step's query, for a child relationship below the first level; bind variable
+   * :parentIds (the parent node's Ids), limit :lim.
+   */
   public static String grandchildSoql(ChildPlan c) {
     return 'SELECT ' +
       String.join(c.fields, ', ') +
