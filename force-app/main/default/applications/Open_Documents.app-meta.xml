@@ -46,6 +46,7 @@
     <navType>Standard</navType>
     <tabs>OD_Home</tabs>
     <tabs>OD_Template_Studio</tabs>
+    <tabs>OD_Data_Models</tabs>
     <tabs>Document_Generation__c</tabs>
     <tabs>Document_Pack__c</tabs>
     <uiType>Lightning</uiType>

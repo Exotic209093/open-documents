@@ -77,6 +77,7 @@ describe("c-od-generation-history", () => {
       limitSize: 50
     });
     expect(el.shadowRoot.querySelector("lightning-spinner")).not.toBeNull();
+    await expect(el).toBeAccessible();
   });
 
   it("lists the record named in the URL when opened as a page (View all)", async () => {
@@ -134,6 +135,7 @@ describe("c-od-generation-history", () => {
     expect(el.shadowRoot.querySelector("lightning-card").title).toBe(
       "Generated documents (2)"
     );
+    await expect(el).toBeAccessible();
   });
 
   it("labels a file link 'Open file' when its title is unavailable", async () => {
@@ -150,6 +152,7 @@ describe("c-od-generation-history", () => {
     await flush();
     expect(el.shadowRoot.querySelector(".od-empty")).not.toBeNull();
     expect(el.shadowRoot.querySelector("lightning-datatable")).toBeNull();
+    await expect(el).toBeAccessible();
   });
 
   it("shows a readable error", async () => {
@@ -159,6 +162,7 @@ describe("c-od-generation-history", () => {
     expect(el.shadowRoot.querySelector(".od-error").textContent).toContain(
       "Insufficient access"
     );
+    await expect(el).toBeAccessible();
   });
 
   it("refreshes from the button and from page refresh events", async () => {

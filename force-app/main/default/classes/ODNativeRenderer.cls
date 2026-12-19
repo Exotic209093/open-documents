@@ -37,6 +37,9 @@ public with sharing class ODNativeRenderer implements ODRenderer {
     'letter' => new List<Decimal>{ 215.9, 279.4 },
     'legal' => new List<Decimal>{ 215.9, 355.6 }
   };
+  /** Characters one regex scans at a time, and the overlap between slices. See found(). */
+  private static final Integer SCAN_CHARS = 200000;
+  private static final Integer SCAN_OVERLAP = 200;
   private static final Pattern BODY_OPEN = Pattern.compile(
     '(?i)<body\\b[^>]*>'
   );
@@ -106,13 +109,11 @@ public with sharing class ODNativeRenderer implements ODRenderer {
     if (ODChart.hasCharts(out)) {
       out = ODChart.asTables(out);
       warnings.add(
-        'Charts are drawn by the in-browser renderer only, so this PDF shows them as tables.'
+        'Charts are drawn by the in-browser and hosted renderers only, so this PDF shows them as tables.'
       );
     }
     Document_Settings__mdt s = ODSettings.get();
-    if (
-      s.Warn_On_Native_Fallback__c != false && MODERN_CSS.matcher(out).find()
-    ) {
+    if (s.Warn_On_Native_Fallback__c != false && found(MODERN_CSS, out)) {
       warnings.add(
         'This template uses flexbox or grid layout, which the native renderer can\'t draw. The PDF may look different from the preview.'
       );
@@ -233,6 +234,24 @@ public with sharing class ODNativeRenderer implements ODRenderer {
     }
     parts.add(html.substring(pos));
     return String.join(parts, '');
+  }
+
+  /**
+   * Whether `p` matches anywhere in `text`, scanned a slice at a time: Apex stops a regex that
+   * reads about a million characters ("Regex too complicated", which can't be caught), and a
+   * document with a few thousand table rows is longer than that. Slices overlap by SCAN_OVERLAP,
+   * so use it only for patterns whose matches are shorter.
+   */
+  @TestVisible
+  private static Boolean found(Pattern p, String text) {
+    Integer length = text.length();
+    for (Integer at = 0; at < length; at += SCAN_CHARS) {
+      Integer stop = Math.min(length, at + SCAN_CHARS + SCAN_OVERLAP);
+      if (p.matcher(text.substring(at, stop)).find()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** The MIME type the native engine can draw for a file extension, or null. */

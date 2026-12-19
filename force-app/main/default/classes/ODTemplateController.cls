@@ -362,11 +362,8 @@ public with sharing class ODTemplateController {
       // The thumbnail File comes from the same query, so listing stays one query round.
       fields.add(
         '(SELECT ContentDocument.LatestPublishedVersionId FROM ContentDocumentLinks' +
-          ' WHERE ContentDocument.Title = \'' +
-          THUMBNAIL_TITLE +
-          '\' AND ContentDocument.FileExtension IN (\'' +
-          String.join(THUMBNAIL_EXTENSIONS, '\', \'') +
-          '\')' +
+          ' WHERE ContentDocument.Title = :thumbnailTitle' +
+          ' AND ContentDocument.FileExtension IN :thumbnailExtensions' +
           ' ORDER BY ContentDocument.ContentModifiedDate DESC, ContentDocumentId DESC LIMIT 1)'
       );
       String soql =
@@ -375,8 +372,12 @@ public with sharing class ODTemplateController {
         ' FROM Document_Template__c ORDER BY Name LIMIT 2000';
       List<TemplateRow> out = new List<TemplateRow>();
       for (
-        Document_Template__c t : (List<Document_Template__c>) Database.query(
+        Document_Template__c t : (List<Document_Template__c>) Database.queryWithBinds(
           soql,
+          new Map<String, Object>{
+            'thumbnailTitle' => THUMBNAIL_TITLE,
+            'thumbnailExtensions' => THUMBNAIL_EXTENSIONS
+          },
           AccessLevel.USER_MODE
         )
       ) {

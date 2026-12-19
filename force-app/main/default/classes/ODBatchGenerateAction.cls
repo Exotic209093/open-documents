@@ -63,7 +63,7 @@ public with sharing class ODBatchGenerateAction {
 
     @InvocableVariable(
       label='Batch Size'
-      description='Records per batch transaction, 1 to 100. Default 10. Larger sizes finish a run of short documents sooner; documents that don\'t fit in one transaction are finished by a background job. Ignored when Save a File per Record is false, and when the run is split across parallel jobs.'
+      description='Records per batch transaction, 1 to 100. Leave blank to size the run from the template\'s data (up to 50). Larger sizes finish a run of short documents sooner; documents that don\'t fit in one transaction are finished by a background job. Ignored when Save a File per Record is false, and when the run is split across parallel jobs.'
     )
     public Integer batchSize;
   }
@@ -163,7 +163,7 @@ public with sharing class ODBatchGenerateAction {
    * all inputs. By name, an active template is preferred, then the most recently changed, and one
    * the user may use over a restricted one, as generation does.
    */
-  private class WordTemplates {
+  private with sharing class WordTemplates {
     private Map<Id, Document_Template__c> byId = new Map<Id, Document_Template__c>();
     private Map<String, Document_Template__c> byName = new Map<String, Document_Template__c>();
 

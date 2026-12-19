@@ -223,6 +223,7 @@ describe("c-od-generate-document-flow", () => {
     expect($inner(el, ".slds-card__header")).toBeNull();
     expect($inner(el, "lightning-button.od-close")).toBeNull();
     expect($inner(el, ".od-root").className).toContain("od-root_flow");
+    await expect(el).toBeAccessible();
   });
 
   it("preselects the template by name, hides the picker and waits for Generate", async () => {
@@ -267,6 +268,7 @@ describe("c-od-generate-document-flow", () => {
       success: true,
       errorMessage: null
     });
+    await expect(el).toBeAccessible();
   });
 
   it("generates a Word file when the format is preset", async () => {
@@ -317,6 +319,7 @@ describe("c-od-generate-document-flow", () => {
     expect(out.success).toBe(false);
     expect(out.errorMessage).toContain("Missing Template");
     expect(out.contentDocumentId).toBeNull();
+    await expect(el).toBeAccessible();
   });
 
   it("reports a save failure with the failed generation", async () => {
@@ -344,6 +347,7 @@ describe("c-od-generate-document-flow", () => {
       })
     );
     expect(getTemplates).not.toHaveBeenCalled();
+    await expect(el).toBeAccessible();
   });
 
   it("blocks Next while the document is being generated", async () => {
