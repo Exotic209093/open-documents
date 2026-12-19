@@ -328,11 +328,15 @@ describe("c-od-generate-document", () => {
     expect(root.dataset.bytes).toBe("4");
     expect(root.dataset.savePath).toBe("complete");
     expect(root.dataset.contentVersion).toBe("068000000000001AAA");
-    ["merge", "render", "save", "total"].forEach((key) => {
+    const keys = ["merge", "engine", "render", "offer", "save", "total"];
+    keys.forEach((key) => {
       expect(step(el, key).dataset.status).toBe("done");
       expect(step(el, key).dataset.ms).toMatch(/^\d+$/);
     });
     expect(step(el, "render").dataset.ms).toBe("55");
+    expect([...$$(el, "[data-step]")].map((li) => li.dataset.step)).toEqual(
+      keys
+    );
 
     expect($(el, ".od-file-name").textContent).toContain("Quote-Acme.pdf");
     expect($(el, ".od-file-meta").textContent).toContain("2 pages");
@@ -438,6 +442,9 @@ describe("c-od-generate-document", () => {
     expect(generateNative).toHaveBeenCalled();
     expect($(el, ".od-fallback").textContent).toContain("layout overflow");
     expect(step(el, "save").dataset.status).toBe("done");
+    // The server saves the file, so there is no local copy to prepare.
+    expect(step(el, "offer").dataset.status).toBe("done");
+    expect(step(el, "offer").dataset.ms).toBe("0");
   });
 
   it("reports an error when the basic renderer also fails", async () => {
@@ -1363,6 +1370,9 @@ describe("c-od-generate-document", () => {
 
       expect($(el, ".od-root").dataset.odState).toBe("saving");
       expect(step(el, "render").dataset.status).toBe("done");
+      // The file is on screen before the save ends; the offer step says how long that took.
+      expect(step(el, "offer").dataset.status).toBe("done");
+      expect(step(el, "offer").dataset.ms).toMatch(/^\d+$/);
       expect(step(el, "save").dataset.status).toBe("running");
       expect(step(el, "save").textContent).toContain(
         "saving it to Salesforce Files"

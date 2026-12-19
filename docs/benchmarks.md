@@ -78,7 +78,7 @@ Rationale **[E]**: the only reported Composer figure is 10 to 20 seconds for a p
 
 1. Seed the demo data and activate the Opportunity Quote template in the test org.
 2. Run `node scripts/bench/bench-browser.mjs --org <alias> --record-name "<record>" --template "Opportunity Quote" --runs 10 --warmup 1` for each scenario. It logs in headlessly, reloads the record page for each run, clicks **Generate** and waits for `data-od-state="done"`.
-3. `summary.clickToDoneMs` is the click-to-PDF latency, measured in the script. `summary.clickToReadyMs` ends earlier, when the rendered file is offered to the user (open and download from the browser) while the Salesforce File is still saving. `summary.steps.merge`, `render`, `save` and `total` are the component's own step timings (selector contract in [contracts.md](contracts.md)). Add `--profile` to see each Apex call's bytes and wait time.
+3. `summary.clickToDoneMs` is the click-to-PDF latency, measured in the script. `summary.clickToReadyMs` ends earlier, when the rendered file is offered to the user (open and download from the browser) while the Salesforce File is still saving. `summary.steps.merge`, `engine`, `render`, `offer`, `save` and `total` are the component's own step timings (selector contract in [contracts.md](contracts.md)). `summary.clickMs` and `summary.noticeMs` are Playwright's own share of `clickToReadyMs` (clicking, then seeing the file offered), and `summary.attributedShare` is the share of `clickToReadyMs` that those and the `engine`, `render` and `offer` steps explain ([breakdown](#click-to-file-in-hand-breakdown-15-december-2026)). Add `--profile` to see each Apex call's bytes and wait time.
 4. Report median and p95 for the click-to-done time and for each step, and the `data-pages` value.
 5. Server-side check for the same record: `ODMergeService` returns `queryMs`, `mergeMs`, `cpuMs` and `heapBytes`. Record them for the 1-page and 10-page quotes. CPU must stay under 10,000 ms and heap under 10 MB (synchronous limits; see below).
 6. Run with the native renderer (`generateNative`) too and report both. They have different trade-offs, so show both.
@@ -284,6 +284,26 @@ On a record page with no intent, a fresh browser context downloaded **0 engine b
 Without any signal before the click, the engine start (about 250 ms from the browser cache) lands on the click, so the saved File comes about 0.5 s later than when the engine loaded with the page; half a second of hover is enough to hide it. A preview that was waiting for intent no longer competes with a click for the single-threaded engine: it renders after the document.
 
 Under Lightning the engine file is served from the static resource as `application/octet-stream`, so `WebAssembly.compileStreaming` fails ("Incorrect response MIME type") and the bytes are compiled after download, as before. Of a warm start, compiling took 17–46 ms and reading the 9.6 MB file from the browser cache 150–600 ms, so a cached compiled module would save little; Chromium no longer stores compiled modules in IndexedDB, and the module is kept for the rest of the page session. `engineInfo()` now reports `fetchMs` and `compileMs` separately.
+
+### Click to file in hand, breakdown (15 December 2026)
+
+Issue #230. Before this change about 200 ms of the 217 ms from the click to the file in hand (600 ms for the 150-line quote) was not explained by the component's steps. `odGenerateDocument` now times the three steps between the click and the file in hand, and `bench-browser.mjs` times its own part:
+
+- `clickMs`: from the script's click call to the click event in the page. Playwright waits until the button is stable and can take the click; while the page is busy (here, drawing the preview that starts when the merge returns, the moment **Generate** enables) that wait grows. A person's click has no such wait: its delay behind a busy page is counted in `engine`.
+- `engine`: from the click event's `timeStamp` until the engine is ready.
+- `render`: the engine's render.
+- `offer`: from handing over the rendered bytes (local copy, base64) until the file is on screen.
+- `noticeMs`: from the file being on screen (`data-od-state="saving"`, recorded in the page) until Playwright sees it.
+
+`scripts/bench/bench-browser.mjs`, Developer edition scratch org (API 68.0) with the demo data and sample templates, headless Chromium 160 on Windows 11, 7 measured runs after 1 warm-up, each on a freshly loaded record page. The quotes pick `Opportunity Quote` in the combobox, which starts the engine; Account Statement is the only template for an Account, so nothing starts the engine before the click. Median / p95 in ms; the parts are medians of their own, so they need not add up to the total.
+
+| Document                       | Click to file in hand | `clickMs` (Playwright) | `engine`  | `render` | `offer` | `noticeMs` (Playwright) | Share explained (min / median) |
+| ------------------------------ | --------------------- | ---------------------- | --------- | -------- | ------- | ----------------------- | ------------------------------ |
+| Quote, 1 line, 1 page          | 168 / 272             | 29 / 150               | 35 / 41   | 26 / 28  | 24 / 27 | 49 / 59                 | 98.3% / 99.3%                  |
+| Quote, 150 lines, 12 pages     | 162 / 568             | 42 / 193               | 12 / 69   | 47 / 110 | 22 / 76 | 55 / 164                | 98.1% / 99.3%                  |
+| Account Statement, cold engine | 482 / 708             | 73 / 393               | 267 / 304 | 34 / 188 | 18 / 27 | 31 / 60                 | 99.3% / 99.6%                  |
+
+The missing 200 to 600 ms was mostly the benchmark itself: Playwright waiting for the busy page before it could click (up to 393 ms), then 25 to 165 ms to notice the result. Of the component's own time, the render is 25 to 50 ms and preparing the file about 20 ms. Waiting for the engine is about 10 to 40 ms when choosing the template already started it, and about 250 ms when the click is the first signal of intent. So rendering the document before the click would save at most the render and the engine wait: about 40 to 80 ms when the engine is already started, and about 300 ms when it is not.
 
 ### Data that leaves the org (14 December 2026)
 

@@ -110,7 +110,7 @@ node scripts/bench/bench-network.mjs --org od-bench --path native     # native p
 
 Hosts are classed as `org` (its My Domain label is in the host), `salesforce` (shared Salesforce hosts such as `b.static.lightning.force.com`) or `other`, and printed as patterns (`<org>.my.salesforce.com`), so the output names no org. `pass` is true only when there is no request to an `other` host, no record data on any host but the org's own, the in-browser document was saved, and the native transaction made 0 callouts; the exit code is 1 otherwise. `recordDataSeenOnOrgHosts` above 0 shows the detector works (the org's own requests carry the record).
 
-The host rules live in `network-hosts.mjs`; their tests, and those of `aura-actions.mjs`, `studio-timing.mjs` and `stages-report.mjs` (the parsing and medians of `run-stages.mjs`), run with `node --test "scripts/bench/test/*.test.mjs"`.
+The host rules live in `network-hosts.mjs`; their tests, and those of `aura-actions.mjs`, `browser-timing.mjs` (how `bench-browser.mjs` splits click to file in hand), `studio-timing.mjs` and `stages-report.mjs` (the parsing and medians of `run-stages.mjs`), run with `node --test "scripts/bench/test/*.test.mjs"`.
 
 ## Max document size (in-browser, 5 to 60 MB)
 
