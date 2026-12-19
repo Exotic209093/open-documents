@@ -9,6 +9,9 @@
  *       ("DRAFT", at most 50 characters) is drawn diagonally on every page; optional "format" ("PDF" or
  *       "DOCX"; blank: the template's output format). A Word template makes DOCX with no renderer;
  *       PDF from a Word template fails with errorCode PDF_NEEDS_RENDERER (422).
+ *       A pack instead of a template: "packName" or "packId" (not with a template). Every template
+ *       of the pack is generated, one File per part; the result adds "contentDocumentIds" and
+ *       "parts" (one result per part) and keeps the first part's Ids in the single-file fields.
  * Response: the generation result as JSON. 200 Succeeded, 202 Queued (read it later with
  * GET /opendocs/v1/generations/{generationId}), 400 for bad input (the message names the field),
  * 404 when the template or record is not found, 422 when generation fails otherwise.
@@ -25,6 +28,8 @@ global with sharing class ODGenerateRest {
       Map<String, Object> body = ODRest.parseBody(req);
       r.templateId = ODRest.idField(body, 'templateId');
       r.templateName = ODRest.textField(body, 'templateName');
+      r.packId = ODRest.idField(body, 'packId');
+      r.packName = ODRest.textField(body, 'packName');
       r.recordId = ODRest.idField(body, 'recordId');
       r.fileName = ODRest.textField(body, 'fileName');
       r.attachToRecord = ODRest.booleanField(body, 'attachToRecord') != false;
@@ -40,7 +45,12 @@ global with sharing class ODGenerateRest {
       respond(res, 400, error(e.getMessage()));
       return;
     }
-    if (r.templateId == null && String.isBlank(r.templateName)) {
+    Boolean pack = r.packId != null || String.isNotBlank(r.packName);
+    if (pack && (r.templateId != null || String.isNotBlank(r.templateName))) {
+      respond(res, 400, error('Provide a template or a pack, not both.'));
+      return;
+    }
+    if (!pack && r.templateId == null && String.isBlank(r.templateName)) {
       String tail = ODRest.lastSegment(req);
       if (String.isNotBlank(tail) && tail != 'generate') {
         r.templateName = tail;
@@ -48,12 +58,16 @@ global with sharing class ODGenerateRest {
     }
     if (
       r.recordId == null ||
-      (r.templateId == null && String.isBlank(r.templateName))
+      (!pack &&
+      r.templateId == null &&
+      String.isBlank(r.templateName))
     ) {
       respond(
         res,
         400,
-        error('Provide recordId and templateName or templateId.')
+        error(
+          'Provide recordId and templateName or templateId (or packName or packId).'
+        )
       );
       return;
     }

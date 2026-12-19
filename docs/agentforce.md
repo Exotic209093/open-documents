@@ -49,38 +49,70 @@ The search uses SOQL in user mode: the user only finds records they can see. It 
 
 ### Generate Document
 
-| Input (API name) | Type         | Required                   | Notes                                                                                   |
-| ---------------- | ------------ | -------------------------- | --------------------------------------------------------------------------------------- |
-| `recordId`       | Id           | Yes                        | Must be a record of the template's object.                                              |
-| `templateName`   | String       | Use this or `templateId`   | Exact template name, for example `Opportunity Quote`.                                   |
-| `templateId`     | Id           | Use this or `templateName` | `Document_Template__c` Id.                                                              |
-| `fileName`       | String       | No                         | Defaults to the template's file name pattern. `.pdf` or `.docx` is added to match.      |
-| `format`         | String       | No                         | `PDF` or `DOCX`. Default: the template's format. See Word templates below.              |
-| `attachToRecord` | Boolean      | No                         | Default true: save to the record's Files.                                               |
-| `emailTo`        | List<String> | No                         | Email the file as an attachment to these addresses.                                     |
-| `emailCc`        | List<String> | No                         | CC addresses, at most 25. Used only with `emailTo`.                                     |
-| `emailBcc`       | List<String> | No                         | BCC addresses, at most 25. Used only with `emailTo`.                                    |
-| `emailSubject`   | String       | No                         | Defaults to the template's Email Subject, then the file name. Used only with `emailTo`. |
-| `emailBody`      | String       | No                         | Defaults to the template's Email Body. Used only with `emailTo`.                        |
-| `locale`         | String       | No                         | Formats dates, numbers and currency, for example `de_DE`. Default: the user's locale.   |
-| `language`       | String       | No                         | Sets `{{$Language}}`, for example `de`. Default: the locale's language.                 |
+| Input (API name) | Type         | Required                          | Notes                                                                                                 |
+| ---------------- | ------------ | --------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `recordId`       | Id           | Yes                               | Must be a record of the template's object.                                                            |
+| `templateName`   | String       | Use this or `templateId`          | Exact template name, for example `Opportunity Quote`.                                                 |
+| `templateId`     | Id           | Use this or `templateName`        | `Document_Template__c` Id.                                                                            |
+| `packName`       | String       | For a pack, instead of a template | A document pack's name. Each of its templates is generated as its own file. See Document packs below. |
+| `packId`         | Id           | For a pack, instead of a template | `Document_Pack__c` Id.                                                                                |
+| `fileName`       | String       | No                                | Defaults to the template's file name pattern. `.pdf` or `.docx` is added to match.                    |
+| `format`         | String       | No                                | `PDF` or `DOCX`. Default: the template's format. See Word templates below.                            |
+| `attachToRecord` | Boolean      | No                                | Default true: save to the record's Files.                                                             |
+| `emailTo`        | List<String> | No                                | Email the file as an attachment to these addresses.                                                   |
+| `emailCc`        | List<String> | No                                | CC addresses, at most 25. Used only with `emailTo`.                                                   |
+| `emailBcc`       | List<String> | No                                | BCC addresses, at most 25. Used only with `emailTo`.                                                  |
+| `emailSubject`   | String       | No                                | Defaults to the template's Email Subject, then the file name. Used only with `emailTo`.               |
+| `emailBody`      | String       | No                                | Defaults to the template's Email Body. Used only with `emailTo`.                                      |
+| `locale`         | String       | No                                | Formats dates, numbers and currency, for example `de_DE`. Default: the user's locale.                 |
+| `language`       | String       | No                                | Sets `{{$Language}}`, for example `de`. Default: the locale's language.                               |
 
-| Output (API name)   | Type         | Notes                                                                                                                                                                                                                                                 |
-| ------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `success`           | Boolean      | True when the document was generated or queued.                                                                                                                                                                                                       |
-| `status`            | String       | `Succeeded`, `Queued` (generated in the background; no file yet) or `Failed`.                                                                                                                                                                         |
-| `errorCode`         | String       | Blank unless `Failed`. A fixed code the planner can branch on, for example `TEMPLATE_NOT_FOUND`, `RECORD_NOT_FOUND`, `WRONG_OBJECT`, `TEMPLATE_NO_ACCESS`, `PDF_NEEDS_RENDERER` or `RENDER_FAILED`. The full list is in [contracts.md](contracts.md). |
-| `warnings`          | List<String> | Problems that did not stop the document: a child list cut off, a field the user can't read, a Word request that produced a PDF, an email that failed.                                                                                                 |
-| `contentDocumentId` | Id           | The generated file. Blank if generation failed or was queued.                                                                                                                                                                                         |
-| `contentVersionId`  | Id           | The file version.                                                                                                                                                                                                                                     |
-| `downloadUrl`       | String       | Download link for a signed-in user.                                                                                                                                                                                                                   |
-| `generationId`      | Id           | The `Document_Generation__c` log row (status, timings).                                                                                                                                                                                               |
-| `message`           | String       | The file name, warnings, email result, or why it failed.                                                                                                                                                                                              |
-| `emailed`           | Boolean      | True when the file was also emailed.                                                                                                                                                                                                                  |
+| Output (API name)    | Type         | Notes                                                                                                                                                                                                                                                 |
+| -------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `success`            | Boolean      | True when the document was generated or queued.                                                                                                                                                                                                       |
+| `status`             | String       | `Succeeded`, `Queued` (generated in the background; no file yet) or `Failed`.                                                                                                                                                                         |
+| `errorCode`          | String       | Blank unless `Failed`. A fixed code the planner can branch on, for example `TEMPLATE_NOT_FOUND`, `RECORD_NOT_FOUND`, `WRONG_OBJECT`, `TEMPLATE_NO_ACCESS`, `PDF_NEEDS_RENDERER` or `RENDER_FAILED`. The full list is in [contracts.md](contracts.md). |
+| `warnings`           | List<String> | Problems that did not stop the document: a child list cut off, a field the user can't read, a Word request that produced a PDF, an email that failed.                                                                                                 |
+| `contentDocumentIds` | List<Id>     | For a pack: every part's file, in order. For a template: its one file.                                                                                                                                                                                |
+| `contentDocumentId`  | Id           | The generated file (a pack's first part). Blank if generation failed or was queued.                                                                                                                                                                   |
+| `contentVersionId`   | Id           | The file version.                                                                                                                                                                                                                                     |
+| `downloadUrl`        | String       | Download link for a signed-in user.                                                                                                                                                                                                                   |
+| `generationId`       | Id           | The `Document_Generation__c` log row (status, timings).                                                                                                                                                                                               |
+| `message`            | String       | The file name, warnings, email result, or why it failed.                                                                                                                                                                                              |
+| `emailed`            | Boolean      | True when the file was also emailed.                                                                                                                                                                                                                  |
 
 #### Word templates
 
 A Word template (`templateTypes` says `Word`) is filled in Apex and makes a Word file (`DOCX`) in every context, with no renderer. A PDF from a Word template needs the hosted renderer; without it Generate Document fails with `errorCode` `PDF_NEEDS_RENDERER`, and never returns a Word file in its place. When a user asks for a document from a Word template, pass `format` `DOCX`, or leave it blank when the template's default format is `DOCX`.
+
+#### Document packs
+
+A pack is several templates generated together for one record, for example a cover letter, a quote and the terms. Pass `packName` (or `packId`) instead of `templateName` and `templateId`: every template of the pack is generated as its own file and saved to the record, in the pack's order. `contentDocumentIds` lists the files, and `contentDocumentId` is the first one. If any part fails, `status` is `Failed` with that part's `errorCode`, and the files already saved stay. A pack can't be emailed in the same step, and `fileName` is not used (each part uses its template's file name pattern). Both a pack and a template is `INVALID_REQUEST`.
+
+To let the agent generate packs, add a second action that targets the same Apex class, for example:
+
+```agentscript
+generate_pack:
+    description: "Generates every document of an Open Documents pack for a record, one file per part, and saves them to the record's Files."
+    inputs:
+        recordId: string
+            description: "The 15 or 18 character Salesforce Id of the record."
+            is_required: True
+        packName: string
+            description: "Exact name of the document pack, for example Proposal pack."
+            is_required: True
+    outputs:
+        success: boolean
+        status: string
+        errorCode: string
+        message: string
+        contentDocumentIds: list[string]
+    target: "apex://ODGenerateDocumentAction"
+```
+
+Utterance: "Generate the Proposal pack for this opportunity."
+
+From Flow, use the same **Generate Document** action with **Pack Name** set; loop over **Content Document Ids** to work with each file. From REST: `POST /services/apexrest/opendocs/v1/generate` with `{"packName": "Proposal pack", "recordId": "006…"}`.
 
 ### Describe Fields for Template
 
