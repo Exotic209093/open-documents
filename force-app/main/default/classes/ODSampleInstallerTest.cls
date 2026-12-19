@@ -144,6 +144,38 @@ private class ODSampleInstallerTest {
   }
 
   @IsTest
+  static void mutualNdaKeepsBothSignersMarkers() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSampleInstaller.installSamples();
+      Document_Template__c nda = [
+        SELECT Active_Version__c
+        FROM Document_Template__c
+        WHERE Name = 'Mutual NDA'
+        WITH USER_MODE
+      ];
+      Account party = new Account(Name = 'Woodland Works');
+      insert as user party;
+      ODMergeService.MergeResult doc = ODMergeService.mergeVersion(
+        nda.Active_Version__c,
+        party.Id
+      );
+      Assert.isTrue(doc.warnings.isEmpty(), String.valueOf(doc.warnings));
+      String html = doc.html.unescapeHtml4();
+      Assert.isTrue(html.contains('For Woodland Works'));
+      for (String n : new List<String>{ '1', '2' }) {
+        for (String prefix : new List<String>{ 's', 'n', 'd' }) {
+          String anchor = '\\' + prefix + n + '\\';
+          Assert.areEqual(1, html.countMatches(anchor), anchor);
+        }
+        String signer = '_es_:signer' + n + ':';
+        Assert.isTrue(html.contains('{{Sig' + n + signer + 'signature}}'));
+        Assert.isTrue(html.contains('{{Name' + n + signer + 'fullname}}'));
+        Assert.isTrue(html.contains('{{Date' + n + signer + 'date}}'));
+      }
+    }
+  }
+
+  @IsTest
   static void listsSampleNames() {
     System.runAs(ODTestFactory.adminUser()) {
       ODSampleInstaller.overrideJson = '[{"name":"A"},{"name":" "},{"name":"B"}]';

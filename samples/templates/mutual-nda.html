@@ -1,0 +1,73 @@
+{{!-- Mutual NDA for an Account. Have counsel review the wording and both legal names before use.
+     Signer 1 represents the account, signer 2 the issuer. Set DocuSign signature, name and date
+     anchors to \s1\, \n1\, \d1\ and \s2\, \n2\, \d2\. Acrobat Sign reads the adjacent text tags.
+     Use HTML entities for the braces so the template compiler leaves them alone. See docs/recipes.md. --}}
+<div class="od-header">
+  <table class="chrome"><tr>
+    <td class="brand">{{$Brand.CompanyName}}</td>
+    <td class="right">CONFIDENTIAL</td>
+  </tr></table>
+</div>
+<div class="od-footer">
+  <table class="chrome"><tr>
+    <td>Mutual NDA &nbsp; / &nbsp; {{Name}}</td>
+    <td class="right">Page <span class="od-page"></span> of <span class="od-pages"></span></td>
+  </tr></table>
+</div>
+
+<div class="agreement">
+  <div class="heading" style="border-top: 4px solid {{$Brand.PrimaryColor}}">
+    <div class="label">PREPARED &nbsp; / &nbsp; {{upper (date $Today "d MMMM yyyy")}}</div>
+    <h1>Mutual non-disclosure agreement</h1>
+    <div class="parties"><strong>{{Name}}</strong> and <strong>{{$Brand.CompanyName}}</strong> agree to protect information they share while assessing a possible business relationship.</div>
+  </div>
+  <table class="terms">
+    <tr>
+      <th>01</th>
+      <td><strong>What this covers</strong><br>
+        Each party will keep information confidential if the other marks it as private or if a reasonable person would understand it to be private. This includes plans, pricing and technical material.</td>
+    </tr>
+    <tr>
+      <th>02</th>
+      <td><strong>Use and care</strong><br>
+        Each party may use the information only for the purpose above. It will take reasonable care to protect it and share it only with staff and advisers who need it and owe equivalent duties.</td>
+    </tr>
+    <tr>
+      <th>03</th>
+      <td><strong>Exceptions</strong><br>
+        These duties exclude information already known, independently developed, lawfully obtained elsewhere or public through no breach. A party required by law to disclose information will give advance notice when permitted and disclose only what the law requires.</td>
+    </tr>
+    <tr>
+      <th>04</th>
+      <td><strong>Duration and return</strong><br>
+        This agreement begins on the last signature date and covers disclosures for one year. Each disclosure stays protected for three years. On request, the recipient will return or delete the information, except for copies it must keep by law.</td>
+    </tr>
+  </table>
+
+  <table class="signatures">
+    <tr>
+      <th>For {{Name}}</th>
+      <td class="gap"></td>
+      <th>For {{$Brand.CompanyName}}</th>
+    </tr>
+    <tr>
+      <td>
+        <div class="field signature">\s1\ &#123;&#123;Sig1_es_:signer1:signature&#125;&#125;</div>
+        <div class="label">SIGNATURE</div>
+        <div class="field">\n1\ &#123;&#123;Name1_es_:signer1:fullname&#125;&#125;</div>
+        <div class="label">FULL NAME</div>
+        <div class="field">\d1\ &#123;&#123;Date1_es_:signer1:date&#125;&#125;</div>
+        <div class="label">DATE SIGNED</div>
+      </td>
+      <td class="gap"></td>
+      <td>
+        <div class="field signature">\s2\ &#123;&#123;Sig2_es_:signer2:signature&#125;&#125;</div>
+        <div class="label">SIGNATURE</div>
+        <div class="field">\n2\ &#123;&#123;Name2_es_:signer2:fullname&#125;&#125;</div>
+        <div class="label">FULL NAME</div>
+        <div class="field">\d2\ &#123;&#123;Date2_es_:signer2:date&#125;&#125;</div>
+        <div class="label">DATE SIGNED</div>
+      </td>
+    </tr>
+  </table>
+</div>
