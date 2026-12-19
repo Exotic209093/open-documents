@@ -646,10 +646,12 @@ private class ODPermissionMatrixTest {
       'ODBatchGenerate',
       'ODEmailDocumentAction',
       'ODFindTemplatesAction',
-      'ODFindRecordsAction'
+      'ODFindRecordsAction',
+      'ODDataModelsRest'
     };
     List<String> adminOnly = new List<String>{
       'ODTemplateController',
+      'ODDataModelController',
       'ODSetupController',
       'ODSampleInstaller'
     };
