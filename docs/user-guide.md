@@ -338,7 +338,7 @@ Both are drawn by the in-browser and hosted renderers. The native renderer leave
 - Choose and order the rows first: `{{chart (limit (sortBy OpportunityLineItems "TotalPrice" "desc") 8) "bar" "Product2.Name" "TotalPrice"}}`. A bar or line chart shows at most 50 rows and a pie 12 slices; a pie leaves out values of 0 or less.
 - Count per value with `groupBy`: `{{chart (groupBy OpportunityLineItems "Product2.Family") "pie" "Key" "Count"}}`.
 - An empty list prints nothing, so wrap a heading in `{{#if OpportunityLineItems}}…{{/if}}`.
-- The in-browser renderer draws the chart. The native and hosted renderers show a table of the labels and values instead, and warn.
+- The in-browser renderer and the hosted renderer (service 1.2.0 or later) draw the chart. The native renderer, and older hosted services, show a table of the labels and values instead, and warn.
 
 ![A bar chart of revenue by product, a line chart of monthly bookings and a pie chart of order lines per product family, each in the brand colour, as the in-browser renderer draws them.](images/charts-in-browser.png)
 
