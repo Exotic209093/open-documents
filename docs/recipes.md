@@ -1,14 +1,15 @@
 # Flow recipes
 
-Five ways to use Open Documents from Flow without writing code:
+Six ways to use Open Documents from Flow without writing code:
 
 1. [Generate a document when a record changes](#generate-a-document-when-a-record-changes)
 2. [Send the generated file for e-signature](#send-the-generated-file-for-e-signature) (DocuSign or Adobe Acrobat Sign)
 3. [Review and approve a document before it is sent](#review-and-approve-a-document-before-it-is-sent)
 4. [Generate and email documents on a schedule](#generate-and-email-documents-on-a-schedule) (monthly statements)
 5. [Generate a Word contract from a Flow](#generate-a-word-contract-from-a-flow)
+6. [Generate a document pack from a Flow](#generate-a-document-pack-from-a-flow)
 
-Recipes 1, 3 and 4 come with example metadata in [`samples/flows/`](../samples/flows/). It is not part of the package: deploy it only if you want it.
+Recipes 1, 3, 4 and 6 come with example metadata in [`samples/flows/`](../samples/flows/). It is not part of the package: deploy it only if you want it.
 
 | File in `samples/flows/`                                                 | What it is                                                                         |
 | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
@@ -21,6 +22,7 @@ Recipes 1, 3 and 4 come with example metadata in [`samples/flows/`](../samples/f
 | `workflows/Opportunity.workflow-meta.xml`                                | Recipe 3: the three field updates the approval process uses                        |
 | `permissionsets/OD_Quote_Review.permissionset-meta.xml`                  | Recipe 3: read access to `OD_Quote_Approval__c`                                    |
 | `flows/OD_Monthly_Account_Statements.flow-meta.xml`                      | Recipe 4: emails every customer account its statement on the first of the month    |
+| `flows/OD_Generate_Pack.flow-meta.xml`                                   | Recipe 6: generates a document pack for a record, one file per part                |
 
 Prerequisites: Open Documents installed, the sample templates installed (Open Documents home page, **Install sample templates**), and the Salesforce CLI. From the repository root:
 
@@ -286,3 +288,15 @@ The action returns the same outputs as in recipe 1. The file is named from the t
 ### Checked
 
 19 December 2026, Developer Edition scratch org, API 68.0, no hosted renderer, sample templates installed. A record-triggered flow built as above (asynchronous path, **Template Name** `Opportunity Proposal (Word)`, **Format** `DOCX`) ran when an opportunity with two products and a description was updated to Negotiation/Review: one `Document_Generation__c` row, Succeeded, Native renderer, DOCX, 523 ms, and the file `Proposal - Northwind Rollout.docx` in the opportunity's Files. It opened in Microsoft Word as one page with the logo, one table row per product, the total, the description paragraph and "Page 1 of 1" in the footer.
+
+## Generate a document pack from a Flow
+
+A pack is several templates generated together for one record (the **Document Packs** tab: a name, an object and its templates in order). From Flow, the **Generate Document** action generates every template of a pack as its own file, saved to the record's Files.
+
+1. Add an **Action**: category **Open Documents**, **Generate Document**.
+2. Set **Pack Name** (or **Pack Id**) instead of Template Name, and **Record Id**. Leave File Name and the email inputs blank: each part uses its template's file name pattern, and a pack can't be emailed in the same step.
+3. Use **Content Document Ids** (a text collection, in the pack's order) to loop over the files, for example to send each for signature. **Content Document Id** is the first part's file.
+
+If any part fails, **Status** is `Failed` with that part's **Error Code**, and the parts already saved stay on the record. The pack uses the hosted renderer when it is set up, like a single template.
+
+The sample autolaunched flow `OD_Generate_Pack` takes `recordId` and `PackName` and returns `ContentDocumentIds`, `Status` and `Message`. Call it as a subflow, or with the REST API (`POST /services/data/vXX.X/actions/custom/flow/OD_Generate_Pack` with `{"inputs": [{"recordId": "006…", "PackName": "Proposal pack"}]}`) once it is active.

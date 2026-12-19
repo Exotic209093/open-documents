@@ -6,7 +6,7 @@ public with sharing class ODGenerateDocumentAction {
   public class Input {
     @InvocableVariable(
       label='Template Name'
-      description='Name of the Open Documents template to use, for example "Quote". Use this or Template Id. Find names with the Find Document Templates action.'
+      description='Name of the Open Documents template to use, for example "Quote". Use this or Template Id, or a pack instead. Find names with the Find Document Templates action.'
     )
     public String templateName;
 
@@ -17,15 +17,27 @@ public with sharing class ODGenerateDocumentAction {
     public Id templateId;
 
     @InvocableVariable(
+      label='Pack Name'
+      description='Name of a document pack to generate instead of a template, for example "Proposal pack". A pack is several templates generated together for the same record: each makes its own file, in the pack\'s order. Use this or Pack Id, and leave Template Name and Template Id blank. File Name and the email inputs can\'t be used with a pack.'
+    )
+    public String packName;
+
+    @InvocableVariable(
+      label='Pack Id'
+      description='Id of the Document_Pack__c to generate instead of a template. Use this or Pack Name, and leave Template Name and Template Id blank.'
+    )
+    public Id packId;
+
+    @InvocableVariable(
       label='Record Id'
-      description='Id of the record to generate the document for. It must be a record of the template\'s object, for example an Opportunity Id for an Opportunity template.'
+      description='Id of the record to generate the document for. It must be a record of the template\'s (or pack\'s) object, for example an Opportunity Id for an Opportunity template.'
       required=true
     )
     public Id recordId;
 
     @InvocableVariable(
       label='File Name'
-      description='Optional file name, without the folder. Leave blank to use the template\'s file name pattern. ".pdf" or ".docx" is added to match the format.'
+      description='Optional file name, without the folder. Not used for a pack: each part uses its template\'s file name pattern. Leave blank to use the template\'s file name pattern. ".pdf" or ".docx" is added to match the format.'
     )
     public String fileName;
 
@@ -117,9 +129,15 @@ public with sharing class ODGenerateDocumentAction {
 
     @InvocableVariable(
       label='Content Document Id'
-      description='Id of the generated file (ContentDocument). Blank if generation failed or was queued.'
+      description='Id of the generated file (ContentDocument). Blank if generation failed or was queued. For a pack, the first part\'s file; Content Document Ids lists them all.'
     )
     public Id contentDocumentId;
+
+    @InvocableVariable(
+      label='Content Document Ids'
+      description='For a pack: the Id (ContentDocument) of every part\'s file, in the pack\'s order. Parts that failed or were queued are left out. For a template: just its file, or empty.'
+    )
+    public List<Id> contentDocumentIds;
 
     @InvocableVariable(
       label='Content Version Id'
@@ -154,15 +172,31 @@ public with sharing class ODGenerateDocumentAction {
 
   @InvocableMethod(
     label='Generate Document'
-    description='Generates a document (PDF, or a Word file: always from a Word template, and from an HTML template with the hosted renderer) from an Open Documents template for a record and saves it to the record\'s Files. Can also email it. Returns the file Id and a download link.'
+    description='Generates a document (PDF, or a Word file: always from a Word template, and from an HTML template with the hosted renderer) from an Open Documents template for a record and saves it to the record\'s Files. Can also email it. Returns the file Id and a download link. Give a pack instead of a template to generate each of its templates as a separate file.'
     category='Open Documents'
   )
   public static List<Output> generate(List<Input> inputs) {
     List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
+    Map<Integer, Output> refused = new Map<Integer, Output>();
     for (Input i : inputs) {
+      Boolean pack = i.packId != null || String.isNotBlank(i.packName);
+      if (pack && (i.templateId != null || String.isNotBlank(i.templateName))) {
+        Output bad = new Output();
+        bad.success = false;
+        bad.status = ODGenerationService.STATUS_FAILED;
+        bad.errorCode = ODGenerationService.ERR_INVALID_REQUEST;
+        bad.message = 'Give a template or a pack, not both.';
+        bad.warnings = new List<String>();
+        bad.contentDocumentIds = new List<Id>();
+        bad.emailed = false;
+        refused.put(reqs.size() + refused.size(), bad);
+        continue;
+      }
       ODGenerationService.Request r = new ODGenerationService.Request();
       r.templateId = i.templateId;
       r.templateName = i.templateName;
+      r.packId = i.packId;
+      r.packName = i.packName;
       r.recordId = i.recordId;
       r.fileName = i.fileName;
       r.attachToRecord = i.attachToRecord != false;
@@ -178,15 +212,27 @@ public with sharing class ODGenerateDocumentAction {
       reqs.add(r);
     }
     List<Output> outs = new List<Output>();
-    for (
-      ODGenerationService.Result res : ODGenerationService.generateAll(reqs)
-    ) {
+    List<ODGenerationService.Result> results = reqs.isEmpty()
+      ? new List<ODGenerationService.Result>()
+      : ODGenerationService.generateAll(reqs);
+    Integer next = 0;
+    for (Integer n = 0; n < inputs.size(); n++) {
+      if (refused.containsKey(n)) {
+        outs.add(refused.get(n));
+        continue;
+      }
+      ODGenerationService.Result res = results[next++];
       Output o = new Output();
       o.success = res.success;
       o.status = res.status;
       o.errorCode = res.errorCode;
       o.warnings = res.warnings;
       o.contentDocumentId = res.contentDocumentId;
+      o.contentDocumentIds = res.contentDocumentIds != null
+        ? res.contentDocumentIds
+        : (res.contentDocumentId == null
+            ? new List<Id>()
+            : new List<Id>{ res.contentDocumentId });
       o.contentVersionId = res.contentVersionId;
       o.downloadUrl = res.downloadUrl;
       o.generationId = res.generationId;
