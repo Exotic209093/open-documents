@@ -1111,6 +1111,7 @@ Where things live in the Open Documents app, and the URLs that open a given stat
 | `/lightning/n/OD_Template_Studio`                                | The gallery                                                                  |
 | `/lightning/n/OD_Template_Studio?c__templateId=<id>`             | That template, in the visual editor with the preview panel                   |
 | `…?c__templateId=<id>&c__mode=html` (or `css`)                   | The template with the HTML (or CSS) editor                                   |
+| `…?c__templateId=<id>&c__mode=test`                              | The template in test mode (test records, branch coverage, health)            |
 | `…?c__templateId=<id>&c__panel=details` (or `history`)           | The template with the Details (or History) panel                             |
 | `/lightning/n/OD_Template_Studio?c__new=1`                       | The New template dialog                                                      |
 | `/lightning/n/OD_Template_Studio?c__new=1&c__object=Opportunity` | The New template dialog with Opportunity chosen, when the user may choose it |
