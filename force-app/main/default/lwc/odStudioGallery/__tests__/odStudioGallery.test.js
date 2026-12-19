@@ -1,5 +1,5 @@
 import { createElement } from "lwc";
-import OdStudioGallery from "c/odStudioGallery";
+import OdStudioGallery, { galleryPrefsKey } from "c/odStudioGallery";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
@@ -50,7 +50,8 @@ const ROWS = [
     active: true,
     activeVersionNumber: 3,
     pageSize: "A4",
-    orientation: "Portrait"
+    orientation: "Portrait",
+    lastEdited: "2026-12-10T09:00:00.000Z"
   },
   {
     id: "a00000000000002AAA",
@@ -60,7 +61,8 @@ const ROWS = [
     locked: true,
     activeVersionNumber: null,
     pageSize: "Letter",
-    orientation: "Landscape"
+    orientation: "Landscape",
+    lastEdited: "2026-12-14T09:00:00.000Z"
   },
   {
     id: "a00000000000003AAA",
@@ -69,9 +71,14 @@ const ROWS = [
     objectLabel: "Billing invoice",
     description: null,
     active: true,
-    activeVersionNumber: 1
+    activeVersionNumber: 1,
+    hasDraft: true,
+    lastEdited: "2026-12-01T09:00:00.000Z"
   }
 ];
+
+/** ROWS newest edit first, the default order. */
+const BY_EDITED = ["Welcome letter", "Quote", "Statement"];
 
 function mount() {
   const el = createElement("c-od-studio-gallery", { is: OdStudioGallery });
@@ -83,6 +90,17 @@ const cards = (el) => [
   ...el.shadowRoot.querySelectorAll("c-od-studio-template-card")
 ];
 const names = (el) => cards(el).map((card) => card.row.name);
+
+const combobox = (el, cls) => el.shadowRoot.querySelector(cls);
+
+function choose(el, cls, value) {
+  combobox(el, cls).dispatchEvent(
+    new CustomEvent("change", { detail: { value } })
+  );
+}
+
+const summary = (el) =>
+  el.shadowRoot.querySelector(".od-summary").textContent.trim();
 
 function search(el, value) {
   const input = el.shadowRoot.querySelector(".od-search");
@@ -144,6 +162,7 @@ const thumbnailOf = (el, index) => cards(el)[index].row.thumbnail;
 
 describe("c-od-studio-gallery", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     listTemplates.mockResolvedValue(ROWS);
   });
 
@@ -177,7 +196,7 @@ describe("c-od-studio-gallery", () => {
     await flush();
     expect(desk.getAttribute("aria-busy")).toBe("false");
     expect(el.shadowRoot.querySelector(".od-stencils")).toBeNull();
-    expect(names(el)).toEqual(["Quote", "Welcome letter", "Statement"]);
+    expect(names(el)).toEqual(BY_EDITED);
   });
 
   it("shows each template as a card in a list", async () => {
@@ -187,7 +206,7 @@ describe("c-od-studio-gallery", () => {
     expect(list.getAttribute("aria-label")).toBe("Templates");
     const items = list.querySelectorAll(":scope > li");
     expect(items).toHaveLength(3);
-    expect(cards(el)[1].row).toEqual(ROWS[1]);
+    expect(cards(el)[0].row).toEqual(ROWS[1]);
     expect(el.shadowRoot.querySelector(".od-summary").textContent.trim()).toBe(
       "3 templates"
     );
@@ -369,7 +388,7 @@ describe("c-od-studio-gallery", () => {
     const handler = jest.fn();
     el.addEventListener("open", handler);
     // The card's name and sheet are one link; Enter on it is a click.
-    cards(el)[1].shadowRoot.querySelector("a.od-open").click();
+    cards(el)[0].shadowRoot.querySelector("a.od-open").click();
     expect(handler).toHaveBeenCalledTimes(1);
     expect(handler.mock.calls[0][0].detail).toEqual({ id: ROWS[1].id });
   });
@@ -444,6 +463,178 @@ describe("c-od-studio-gallery", () => {
     // Each card is a single link, so Tab moves card to card.
     for (const card of cards(el)) {
       expect(card.shadowRoot.querySelectorAll("a[href]")).toHaveLength(1);
+    }
+  });
+
+  it("sorts by last edited, newest first, by default and by name on request", async () => {
+    const el = mount();
+    await flush();
+    expect(combobox(el, ".od-sort").value).toBe("edited");
+    expect(combobox(el, ".od-sort").options.map((o) => o.label)).toEqual([
+      "Last edited",
+      "Name"
+    ]);
+    expect(names(el)).toEqual(BY_EDITED);
+
+    choose(el, ".od-sort", "name");
+    await flush();
+    expect(names(el)).toEqual(["Quote", "Statement", "Welcome letter"]);
+  });
+
+  it("puts templates without an edit date last", async () => {
+    listTemplates.mockResolvedValue([
+      { ...ROWS[0], lastEdited: null },
+      ROWS[2]
+    ]);
+    const el = mount();
+    await flush();
+    expect(names(el)).toEqual(["Statement", "Quote"]);
+  });
+
+  it("offers only the objects that have templates, by label", async () => {
+    const el = mount();
+    await flush();
+    expect(combobox(el, ".od-filter-object").options).toEqual([
+      { label: "All objects", value: "" },
+      { label: "Billing invoice", value: "Invoice__c" },
+      { label: "Contact", value: "Contact" },
+      { label: "Opportunity", value: "Opportunity" }
+    ]);
+  });
+
+  it("filters by object", async () => {
+    const el = mount();
+    await flush();
+    choose(el, ".od-filter-object", "Contact");
+    await flush();
+    expect(names(el)).toEqual(["Welcome letter"]);
+    expect(summary(el)).toBe("1 of 3 templates match");
+  });
+
+  it.each([
+    ["", BY_EDITED],
+    ["live", ["Quote", "Statement"]],
+    ["draft", ["Statement"]],
+    ["unpublished", ["Welcome letter"]],
+    ["inactive", ["Welcome letter"]]
+  ])("filters by status %p", async (status, expected) => {
+    const el = mount();
+    await flush();
+    expect(
+      combobox(el, ".od-filter-status").options.map((o) => o.label)
+    ).toEqual(["All", "Live", "Draft changes", "Not published", "Inactive"]);
+    choose(el, ".od-filter-status", status);
+    await flush();
+    expect(names(el)).toEqual(expected);
+  });
+
+  it("combines filters with search and clears the filters", async () => {
+    const el = mount();
+    await flush();
+    expect(el.shadowRoot.querySelector(".od-clear-filters")).toBeNull();
+    choose(el, ".od-filter-status", "live");
+    choose(el, ".od-filter-object", "Opportunity");
+    search(el, "quote");
+    await flush();
+    expect(names(el)).toEqual(["Quote"]);
+
+    search(el, "statement");
+    await flush();
+    expect(cards(el)).toHaveLength(0);
+    const line = el.shadowRoot.querySelector(".od-no-matches");
+    expect(line.textContent).toContain(
+      "No templates match “statement” with these filters."
+    );
+    expect(line.querySelector(".od-clear-filters-inline")).not.toBeNull();
+
+    const object = combobox(el, ".od-filter-object");
+    object.focus = jest.fn();
+    el.shadowRoot
+      .querySelector(".od-clear-filters")
+      .dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(object.value).toBe("");
+    expect(combobox(el, ".od-filter-status").value).toBe("");
+    expect(object.focus).toHaveBeenCalled();
+    expect(el.shadowRoot.querySelector(".od-clear-filters")).toBeNull();
+    // The search stays.
+    expect(names(el)).toEqual(["Statement"]);
+    expect(summary(el)).toBe("1 of 3 templates match");
+  });
+
+  it("says when the filters alone match nothing", async () => {
+    listTemplates.mockResolvedValue([ROWS[0]]);
+    const el = mount();
+    await flush();
+    choose(el, ".od-filter-status", "inactive");
+    await flush();
+    const line = el.shadowRoot.querySelector(".od-no-matches");
+    expect(line.textContent).toContain("No templates match these filters.");
+    expect(line.querySelector(".od-clear")).toBeNull();
+    line
+      .querySelector(".od-clear-filters-inline")
+      .dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(names(el)).toEqual(["Quote"]);
+  });
+
+  it("remembers the filters and sort for the user", async () => {
+    let el = mount();
+    await flush();
+    choose(el, ".od-filter-object", "Opportunity");
+    choose(el, ".od-filter-status", "live");
+    choose(el, ".od-sort", "name");
+    await flush();
+    expect(JSON.parse(window.localStorage.getItem(galleryPrefsKey()))).toEqual({
+      object: "Opportunity",
+      status: "live",
+      sort: "name"
+    });
+    document.body.removeChild(el);
+
+    el = mount();
+    await flush();
+    expect(combobox(el, ".od-filter-object").value).toBe("Opportunity");
+    expect(combobox(el, ".od-filter-status").value).toBe("live");
+    expect(combobox(el, ".od-sort").value).toBe("name");
+    expect(names(el)).toEqual(["Quote"]);
+  });
+
+  it("ignores a remembered object that no longer has templates and bad values", async () => {
+    window.localStorage.setItem(
+      galleryPrefsKey(),
+      JSON.stringify({ object: "Case", status: "bogus", sort: "size" })
+    );
+    const el = mount();
+    await flush();
+    expect(combobox(el, ".od-filter-object").value).toBe("");
+    expect(combobox(el, ".od-filter-status").value).toBe("");
+    expect(combobox(el, ".od-sort").value).toBe("edited");
+    expect(names(el)).toEqual(BY_EDITED);
+    expect(el.shadowRoot.querySelector(".od-clear-filters")).toBeNull();
+  });
+
+  it("works when storage is unavailable", async () => {
+    const getItem = jest
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new Error("blocked");
+      });
+    const setItem = jest
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("blocked");
+      });
+    try {
+      const el = mount();
+      await flush();
+      expect(names(el)).toEqual(BY_EDITED);
+      choose(el, ".od-sort", "name");
+      await flush();
+      expect(names(el)).toEqual(["Quote", "Statement", "Welcome letter"]);
+    } finally {
+      getItem.mockRestore();
+      setItem.mockRestore();
     }
   });
 

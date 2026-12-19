@@ -1028,3 +1028,216 @@ describe("c-od-studio-visual-editor", () => {
     );
   });
 });
+
+describe("c-od-studio-visual-editor field menu", () => {
+  const MENU_FIELDS = [
+    { apiName: "Amount", label: "Amount", type: "currency", path: "Amount" },
+    {
+      apiName: "CloseDate",
+      label: "Close Date",
+      type: "date",
+      path: "CloseDate"
+    },
+    {
+      apiName: "IsClosed",
+      label: "Closed",
+      type: "boolean",
+      path: "IsClosed"
+    },
+    { apiName: "Name", label: "Name", type: "string", path: "Name" },
+    {
+      apiName: "OpportunityLineItems",
+      label: "Opportunity Product (OpportunityLineItems)",
+      type: "child",
+      path: "OpportunityLineItems",
+      isChild: true
+    }
+  ];
+
+  beforeEach(() => {
+    clearFieldCache();
+    describeFields.mockReset();
+    describeFields.mockResolvedValue(MENU_FIELDS);
+  });
+
+  afterEach(() => {
+    while (document.body.firstChild) {
+      document.body.removeChild(document.body.firstChild);
+    }
+  });
+
+  async function mount(props = {}) {
+    const el = createElement("c-od-studio-visual-editor", {
+      is: OdStudioVisualEditor
+    });
+    Object.assign(
+      el,
+      { value: "<p>Due </p>", rootObject: "Opportunity" },
+      props
+    );
+    document.body.appendChild(el);
+    await flush();
+    const surface = el.shadowRoot.querySelector(".od-surface");
+    const text = surface.querySelector("p").firstChild;
+    window.getSelection().collapse(text, text.nodeValue.length);
+    return { el, surface, text };
+  }
+
+  /** Types at the caret the way a browser does: change the text, then fire input. */
+  async function type(surface, chars, inputType = "insertText") {
+    const sel = window.getSelection();
+    for (const ch of inputType === "insertText" ? [...chars] : [chars]) {
+      const range = sel.getRangeAt(0);
+      const node = range.startContainer;
+      const offset = range.startOffset;
+      node.nodeValue =
+        node.nodeValue.slice(0, offset) + ch + node.nodeValue.slice(offset);
+      sel.collapse(node, offset + ch.length);
+      surface.dispatchEvent(
+        new InputEvent("input", { inputType, data: ch, bubbles: true })
+      );
+      // eslint-disable-next-line no-await-in-loop
+      await flush();
+    }
+  }
+
+  function key(surface, name) {
+    const event = new KeyboardEvent("keydown", {
+      key: name,
+      bubbles: true,
+      cancelable: true
+    });
+    surface.dispatchEvent(event);
+    return event;
+  }
+
+  const menuOf = (el) => el.shadowRoot.querySelector("c-od-studio-tag-menu");
+  const labels = (el) =>
+    [...menuOf(el).shadowRoot.querySelectorAll(".od-option-label")].map(
+      (n) => n.textContent
+    );
+
+  it("opens the field menu at the caret when {{ is typed", async () => {
+    const { el, surface } = await mount();
+    await type(surface, "{{");
+    const menu = menuOf(el);
+    expect(menu).not.toBeNull();
+    expect(describeFields).toHaveBeenCalledWith({
+      objectApiName: "Opportunity"
+    });
+    // Fields only: child relationships are not offered as a field tag.
+    expect(labels(el)).toEqual(["Amount", "Close Date", "Closed", "Name"]);
+    // The surface keeps focus and points at the listbox and active option.
+    const listbox = menu.shadowRoot.querySelector('[role="listbox"]');
+    const options = menu.shadowRoot.querySelectorAll('[role="option"]');
+    expect(surface.getAttribute("aria-controls")).toBe(listbox.id);
+    expect(surface.getAttribute("aria-activedescendant")).toBe(options[0].id);
+  });
+
+  it("filters as the author types and inserts the chosen tag as a chip", async () => {
+    const { el, surface } = await mount();
+    const handler = jest.fn();
+    el.addEventListener("edit", handler);
+    await type(surface, "{{clo");
+    expect(labels(el)).toEqual(["Close Date", "Closed"]);
+
+    const event = key(surface, "Enter");
+    expect(event.defaultPrevented).toBe(true);
+    await flush();
+    expect(menuOf(el)).toBeNull();
+    const value =
+      handler.mock.calls[handler.mock.calls.length - 1][0].detail.value;
+    expect(value).toBe("<p>Due {{date CloseDate}}</p>");
+    const chip = surface.querySelector(".od-tag");
+    expect(chip.dataset.odTag).toBe("{{date CloseDate}}");
+    expect(surface.hasAttribute("aria-controls")).toBe(false);
+    expect(surface.hasAttribute("aria-activedescendant")).toBe(false);
+  });
+
+  it("moves the highlight with the arrow keys and inserts with Tab", async () => {
+    const { el, surface } = await mount();
+    const handler = jest.fn();
+    el.addEventListener("edit", handler);
+    await type(surface, "{{clo");
+    key(surface, "ArrowDown");
+    await flush();
+    const active = menuOf(el).shadowRoot.querySelector(
+      '[aria-selected="true"]'
+    );
+    expect(active.textContent).toContain("Closed");
+    expect(surface.getAttribute("aria-activedescendant")).toBe(active.id);
+    key(surface, "ArrowUp");
+    key(surface, "ArrowUp");
+    expect(key(surface, "Tab").defaultPrevented).toBe(true);
+    const value =
+      handler.mock.calls[handler.mock.calls.length - 1][0].detail.value;
+    expect(value).toBe('<p>Due {{yesno IsClosed "Yes" "No"}}</p>');
+  });
+
+  it("inserts the clicked option", async () => {
+    const { el, surface } = await mount();
+    await type(surface, "{{am");
+    menuOf(el)
+      .shadowRoot.querySelector('[role="option"]')
+      .dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(surface.querySelector(".od-tag").dataset.odTag).toBe(
+      "{{currency Amount}}"
+    );
+  });
+
+  it("closes on Escape and leaves the typed text", async () => {
+    const { el, surface } = await mount();
+    const handler = jest.fn();
+    el.addEventListener("edit", handler);
+    await type(surface, "{{clo");
+    expect(key(surface, "Escape").defaultPrevented).toBe(true);
+    await flush();
+    expect(menuOf(el)).toBeNull();
+    expect(surface.querySelector(".od-tag")).toBeNull();
+    expect(surface.querySelector("p").textContent).toBe("Due {{clo");
+    // Enter now behaves as usual.
+    expect(key(surface, "Enter").defaultPrevented).toBe(false);
+  });
+
+  it("closes when the typed text no longer reads as a tag", async () => {
+    const { el, surface } = await mount();
+    await type(surface, "{{Name}");
+    expect(menuOf(el)).toBeNull();
+  });
+
+  it("does not open for a single brace or pasted braces", async () => {
+    const { el, surface } = await mount();
+    await type(surface, "{a");
+    expect(menuOf(el)).toBeNull();
+    await type(surface, "{{Name}} and {{", "insertFromPaste");
+    expect(menuOf(el)).toBeNull();
+    expect(describeFields).not.toHaveBeenCalled();
+  });
+
+  it("does not open without a root object or when read-only", async () => {
+    const plain = await mount({ rootObject: undefined });
+    await type(plain.surface, "{{");
+    expect(menuOf(plain.el)).toBeNull();
+    document.body.removeChild(plain.el);
+
+    const locked = await mount({ readOnly: true });
+    await type(locked.surface, "{{");
+    expect(menuOf(locked.el)).toBeNull();
+    expect(describeFields).not.toHaveBeenCalled();
+  });
+
+  it("says when the fields could not be loaded", async () => {
+    describeFields.mockRejectedValue(new Error("no access"));
+    const { el, surface } = await mount();
+    await type(surface, "{{");
+    await flush();
+    expect(
+      menuOf(el).shadowRoot.querySelector(".od-tag-menu-note").textContent
+    ).toBe("Fields could not be loaded.");
+    // Enter with nothing to choose closes the menu and types as usual.
+    expect(key(surface, "Enter").defaultPrevented).toBe(false);
+    await flush();
+    expect(menuOf(el)).toBeNull();
+  });
+});
