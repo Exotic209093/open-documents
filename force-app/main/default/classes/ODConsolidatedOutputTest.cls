@@ -222,6 +222,34 @@ private class ODConsolidatedOutputTest {
       ids.add(fake);
       new ODBatchGenerate((Id) null, ids)
         .withOptions(new ODBatchGenerate.Options());
+      // A combined PDF without a ZIP takes more: its heap and CPU budgets decide what fits.
+      ODBatchGenerate.Options pdf = new ODBatchGenerate.Options();
+      pdf.combinedPdf = true;
+      new ODBatchGenerate((Id) null, ids).withOptions(pdf);
+      // Adding the ZIP brings its cap back, and the message says what would work.
+      pdf.zip = true;
+      try {
+        new ODBatchGenerate((Id) null, ids).withOptions(pdf);
+        Assert.fail('Expected the ZIP cap to be enforced');
+      } catch (ODException e) {
+        Assert.areEqual(
+          'A ZIP can hold at most 500 records, and this run has 502. Split the records into smaller runs, or leave the ZIP off: a combined PDF alone can hold 2,000.',
+          e.getMessage()
+        );
+      }
+      pdf.zip = false;
+      while (ids.size() <= ODBatchGenerate.MAX_COMBINED_RECORDS) {
+        ids.add(fake);
+      }
+      try {
+        new ODBatchGenerate((Id) null, ids).withOptions(pdf);
+        Assert.fail('Expected the combined PDF cap to be enforced');
+      } catch (ODException e) {
+        Assert.areEqual(
+          'A combined PDF can hold at most 2,000 records, and this run has 2,001. Split the records into smaller runs.',
+          e.getMessage()
+        );
+      }
     }
   }
 
@@ -625,7 +653,7 @@ private class ODConsolidatedOutputTest {
       o.combinedPdf = true;
       o.perRecordFiles = false;
       Assert.areEqual(
-        ODBatchGenerate.MAX_CONSOLIDATED_RECORDS,
+        ODBatchGenerate.MAX_COMBINED_RECORDS,
         ODBatchGenerate.scopeFor(5, o)
       );
       Assert.areEqual(

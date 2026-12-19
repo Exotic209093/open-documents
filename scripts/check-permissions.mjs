@@ -35,6 +35,7 @@ export const ADMIN_ONLY_CLASSES = Object.freeze([
   "ODRetryGenerationAction", // Retry action and quick action on Document Generation records
   "ODSampleInstaller", // installs the sample templates from the setup wizard
   "ODSetupController", // setup wizard
+  "ODStudioTestRun", // Template Studio test mode, called by ODTemplateController
   "ODTemplateController" // Template Studio
 ]);
 
