@@ -59,7 +59,7 @@ private class ODGenerateControllerTest {
         FROM Document_Generation__c
         WHERE Id = :genId
       ];
-      Assert.areEqual('Running', g.Status__c);
+      Assert.areEqual('Prepared', g.Status__c);
       Assert.areEqual('In_Browser', g.Renderer__c);
 
       ODGenerateController.CompleteResult done = ODGenerateController.complete(
@@ -362,6 +362,96 @@ private class ODGenerateControllerTest {
   }
 
   @IsTest
+  static void unsavedPreparedGenerationsStayOutOfMetricsAndHistory() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Closed Tab Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Closed tab',
+        'Account',
+        '{{Name}}'
+      );
+      // The Generate card prepares as soon as it opens; the tab then closes without a click.
+      Id unsaved = (Id) ODGenerateController.prepare(t.Id, a.Id)
+        .get('generationId');
+      Document_Pack__c pack = new Document_Pack__c(
+        Name = 'Closed tab pack',
+        Root_Object__c = 'Account',
+        Active__c = true
+      );
+      insert pack;
+      insert new Document_Pack_Item__c(
+        Pack__c = pack.Id,
+        Template__c = t.Id,
+        Order__c = 1
+      );
+      Id unsavedPack = (Id) ODGenerateController.preparePack(pack.Id, a.Id)
+        .get('generationId');
+      Assert.areEqual(
+        0,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Status__c = :ODGenerationService.STATUS_RUNNING
+        ],
+        'no Running row before Generate'
+      );
+      Assert.areEqual(
+        2,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE
+            Id IN :new List<Id>{ unsaved, unsavedPack }
+            AND Status__c = :ODGenerationService.STATUS_PREPARED
+        ]
+      );
+      Assert.areEqual(0, ODGenerateController.getHistory(a.Id, 10).size());
+      ODGenerateController.Metrics m = ODGenerateController.getMetrics();
+      Assert.areEqual(0, m.total);
+      Assert.areEqual(0, m.counts.size());
+
+      // Generate marks the row Running, so a generation lost after the click is not hidden.
+      ODGenerateController.start(unsaved);
+      Assert.areEqual(
+        ODGenerationService.STATUS_RUNNING,
+        [SELECT Status__c FROM Document_Generation__c WHERE Id = :unsaved]
+        .Status__c
+      );
+      Assert.areEqual(1, ODGenerateController.getHistory(a.Id, 10).size());
+      ODGenerateController.complete(
+        unsaved,
+        'Closed tab.pdf',
+        EncodingUtil.base64Encode(Blob.valueOf('%PDF-1.7 saved')),
+        10,
+        1
+      );
+      Assert.areEqual(1, ODGenerateController.getHistory(a.Id, 10).size());
+      Assert.areEqual(1, ODGenerateController.getMetrics().total);
+      // A late start (it is not awaited) leaves a finished row as it is.
+      ODGenerateController.start(unsaved);
+      Assert.areEqual(
+        ODGenerationService.STATUS_SUCCEEDED,
+        [SELECT Status__c FROM Document_Generation__c WHERE Id = :unsaved]
+        .Status__c
+      );
+      // complete also finishes a row that start never reached.
+      ODGenerateController.complete(
+        unsavedPack,
+        'Closed tab pack.pdf',
+        EncodingUtil.base64Encode(Blob.valueOf('%PDF-1.7 pack')),
+        10,
+        1
+      );
+      Assert.areEqual(
+        ODGenerationService.STATUS_SUCCEEDED,
+        [SELECT Status__c FROM Document_Generation__c WHERE Id = :unsavedPack]
+        .Status__c
+      );
+    }
+  }
+
+  @IsTest
   static void metricsRecentGenerationsWithRecordNames() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'Acme');
@@ -489,7 +579,11 @@ private class ODGenerateControllerTest {
         a.Id
       );
       Assert.isNotNull(r.contentDocumentId);
-      Assert.areEqual(2, ODGenerateController.getHistory(a.Id, 5).size());
+      Assert.areEqual(
+        1,
+        ODGenerateController.getHistory(a.Id, 5).size(),
+        'the native file; the unsaved Prepared generation is left out'
+      );
     }
   }
 

@@ -306,7 +306,7 @@ curl "$INSTANCE/services/apexrest/opendocs/v1/generations/a00..." -H "Authorizat
 }
 ```
 
-`status` is `Queued`, `Running`, `Succeeded`, `Failed` or `Cancelled`. The file fields are filled once it is `Succeeded`, and `error` explains a `Failed` one. A generation the user can't see (another user's, since generations are private) is a 404, the same as one that does not exist. Poll sparingly, or subscribe to the generation event below instead.
+`status` is `Prepared`, `Queued`, `Running`, `Succeeded`, `Failed` or `Cancelled`. `Prepared` means the Generate card merged the record but **Generate** has not been pressed; it is `Running` from the press until the file is saved. The file fields are filled once it is `Succeeded`, and `error` explains a `Failed` one. A generation the user can't see (another user's, since generations are private) is a 404, the same as one that does not exist. Poll sparingly, or subscribe to the generation event below instead.
 
 ### Templates: `GET /services/apexrest/opendocs/v1/templates`
 
@@ -325,7 +325,16 @@ curl -X PUT "$INSTANCE/services/apexrest/opendocs/v1/templates/Quote" -H "Author
   -d '{"html":"<h1>{{Name}}</h1>","settings":{"pageSize":"Letter"},"expectedStamp":"2026-12-15T10:21:47.000Z"}'
 ```
 
-It returns `{ "templateId", "versionId", "stamp", "lint" }`, with the template's errors and warnings in `lint`. Send the `stamp` from the last read or save as `expectedStamp`: when someone changed the draft since, nothing is saved and the response is a 409 `DRAFT_CONFLICT`. Locked templates need the **Manage Locked Templates** permission (403 `TEMPLATE_LOCKED`). Publishing stays in Template Studio.
+It returns `{ "templateId", "versionId", "stamp", "lint" }`, with the template's errors and warnings in `lint`. Send the `stamp` from the last read or save as `expectedStamp`: when someone changed the draft since, nothing is saved and the response is a 409 `DRAFT_CONFLICT`. Locked templates need the **Manage Locked Templates** permission (403 `TEMPLATE_LOCKED`).
+
+Admins can then publish the draft, with the same checks as Template Studio's **Publish**:
+
+```sh
+curl -X POST "$INSTANCE/services/apexrest/opendocs/v1/templates/Quote/publish" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"expectedStamp":"2026-12-15T10:22:03.000Z"}'
+```
+
+It returns `{ "versionId", "version", "w" }`, with warnings about fields in `w`. A template with errors is not published: the response is a 422 `TEMPLATE_ERRORS` that lists them in `e`. A 422 `NO_DRAFT` means there is no draft to publish, and a 409 `DRAFT_CONFLICT` that the draft changed since the `stamp` you sent.
 
 ### Describe: `GET /services/apexrest/opendocs/v1/describe/{path}`
 
@@ -522,7 +531,7 @@ Document Generation records are private: users see their own, and Open Documents
 **Retention.** Set **Keep generations for (days)** in the setup wizard's **Generation log** step (`Generation_Retention_Days__c` in Document Settings), then press **Schedule daily**. The maintenance job (`ODMaintenanceJob`) then runs every day at 02:00 as you, and:
 
 - deletes Document Generation records created more than that many days ago, whatever their status. They go to the Recycle Bin, which Salesforce empties after 15 days;
-- marks generations still **Running** after **Abandoned after (minutes)** (default 60) as Failed, with an error that starts `Abandoned:`. These are in-browser generations whose tab was closed or lost its connection. Queued generations with no background job are marked the same way, and keep their request so you can still retry them.
+- marks generations still **Running** after **Abandoned after (minutes)** (default 60) as Failed, with an error that starts `Abandoned:`. These are in-browser generations whose tab was closed or lost its connection after **Generate** was pressed. Queued generations with no background job are marked the same way, and keep their request so you can still retry them. Generations still **Prepared** that long (the Generate card opened, but the page closed before a file was saved) are marked Cancelled; they never count in the Home usage figures or Generation History.
 
 Leave the retention blank to keep every record; the job then only marks abandoned generations. It runs in user mode, so it can only change and delete records you can, and it needs Open Documents Admin. To stop it, delete **Open Documents log maintenance** in Setup, **Scheduled Jobs**.
 
