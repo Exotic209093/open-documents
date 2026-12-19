@@ -1,28 +1,107 @@
 <template>
-  <div class="od-preview-panel" data-status={status}>
-    <div
-      class="slds-grid slds-wrap slds-gutters_x-small slds-grid_vertical-align-end"
-    >
-      <div class="slds-col slds-size_1-of-1 slds-large-size_1-of-2">
-        <lightning-input
-          class="od-record-search"
-          type="search"
-          label="Find a record"
-          placeholder="Search by name"
-          is-loading={loadingRecords}
-          onchange={handleRecordSearch}
-        ></lightning-input>
+  <div
+    class="od-preview-panel"
+    data-status={status}
+    data-pages-drawn={pagesDrawn}
+  >
+    <div class="slds-form-element od-record-field">
+      <label class="slds-form-element__label" for="record-input"
+        >Preview record</label
+      >
+      <div class="slds-form-element__control">
+        <div class="slds-combobox_container">
+          <div class={comboboxClass}>
+            <div
+              class="slds-combobox__form-element slds-input-has-icon slds-input-has-icon_right"
+              role="none"
+            >
+              <input
+                id="record-input"
+                class="slds-input slds-combobox__input od-record-picker"
+                type="text"
+                role="combobox"
+                autocomplete="off"
+                aria-autocomplete="list"
+                aria-controls="record-listbox"
+                aria-expanded={ariaExpanded}
+                aria-activedescendant={activeOptionId}
+                placeholder="Search by name"
+                value={inputValue}
+                oninput={handleRecordInput}
+                onkeydown={handleRecordKeyDown}
+                onclick={handleRecordClick}
+                onblur={handleRecordBlur}
+              />
+              <div class="slds-input__icon-group slds-input__icon-group_right">
+                <template lwc:if={loadingRecords}>
+                  <div
+                    role="status"
+                    class="od-record-spinner slds-spinner slds-spinner_brand slds-spinner_x-small slds-input__spinner"
+                  >
+                    <span class="slds-assistive-text">Searching records</span>
+                    <div class="slds-spinner__dot-a"></div>
+                    <div class="slds-spinner__dot-b"></div>
+                  </div>
+                </template>
+                <lightning-icon
+                  class="slds-input__icon slds-input__icon_right"
+                  icon-name="utility:search"
+                  size="x-small"
+                ></lightning-icon>
+              </div>
+            </div>
+            <div
+              id="record-listbox"
+              class="slds-dropdown slds-dropdown_length-7 slds-dropdown_fluid"
+              role="listbox"
+              aria-label="Records"
+              onmousedown={handleListMouseDown}
+            >
+              <ul
+                class="slds-listbox slds-listbox_vertical"
+                role="presentation"
+              >
+                <template for:each={recordOptions} for:item="opt">
+                  <li
+                    key={opt.id}
+                    role="presentation"
+                    class="slds-listbox__item"
+                  >
+                    <div
+                      id={opt.optionId}
+                      class={opt.className}
+                      role="option"
+                      aria-selected={opt.ariaSelected}
+                      data-id={opt.id}
+                      onclick={handleOptionClick}
+                    >
+                      <span
+                        class="slds-media__figure slds-listbox__option-icon"
+                      >
+                        <template lwc:if={opt.selected}>
+                          <lightning-icon
+                            class="slds-current-color"
+                            icon-name="utility:check"
+                            size="x-small"
+                          ></lightning-icon>
+                        </template>
+                      </span>
+                      <span class="slds-media__body">
+                        <span class="slds-truncate" title={opt.label}
+                          >{opt.label}</span
+                        >
+                      </span>
+                    </div>
+                  </li>
+                </template>
+              </ul>
+            </div>
+          </div>
+        </div>
       </div>
-      <div class="slds-col slds-size_1-of-1 slds-large-size_1-of-2">
-        <lightning-combobox
-          class="od-record-picker"
-          label="Preview record"
-          placeholder="Choose a record"
-          options={recordOptions}
-          value={recordId}
-          onchange={handleRecordChange}
-        ></lightning-combobox>
-      </div>
+      <span class="slds-assistive-text" aria-live="polite"
+        >{resultsStatus}</span
+      >
     </div>
     <template lwc:if={recordsError}>
       <p
@@ -88,13 +167,46 @@
       </p>
     </template>
 
-    <template lwc:if={error}>
+    <template lwc:if={downloadError}>
       <p
-        class="od-preview-error slds-text-color_error slds-m-top_x-small"
+        class="od-download-error slds-text-color_error slds-m-top_x-small"
         role="alert"
       >
-        {error}
+        {downloadError}
       </p>
+    </template>
+
+    <p class="od-preview-status slds-assistive-text" aria-live="polite">
+      {statusText}
+    </p>
+
+    <template lwc:if={error}>
+      <div
+        class="od-preview-stale slds-scoped-notification slds-media slds-m-top_x-small"
+      >
+        <div class="slds-media__figure">
+          <lightning-icon
+            icon-name="utility:warning"
+            variant="warning"
+            size="x-small"
+            alternative-text="Warning"
+          ></lightning-icon>
+        </div>
+        <div class="slds-media__body">
+          <p class="od-preview-stale-title slds-text-title_bold">
+            {errorTitle}
+          </p>
+          <p class="od-preview-error slds-text-body_small">{error}</p>
+          <template lwc:if={errorLocation}>
+            <lightning-button
+              class="od-preview-jump"
+              variant="base"
+              label={jumpLabel}
+              onclick={handleJump}
+            ></lightning-button>
+          </template>
+        </div>
+      </div>
     </template>
 
     <template lwc:if={hasWarnings}>
@@ -117,28 +229,43 @@
       </details>
     </template>
 
-    <div class="od-pages slds-is-relative slds-m-top_small">
-      <template lwc:if={isBusy}>
-        <lightning-spinner
-          alternative-text={busyLabel}
-          size="small"
-        ></lightning-spinner>
+    <div class="od-pages-frame slds-is-relative slds-m-top_small">
+      <template lwc:if={showProgress}>
+        <div
+          class="od-preview-progress"
+          role="progressbar"
+          aria-label="Updating the preview"
+        ></div>
       </template>
-      <template for:each={pages} for:item="page">
-        <figure key={page.key} class="od-page-figure slds-m-bottom_small">
-          <img
-            class="od-page"
-            src={page.src}
-            alt={page.alt}
-            style={pageStyle}
-          />
-          <figcaption
-            class="slds-text-body_small slds-text-color_weak slds-text-align_center"
+      <div class="od-pages" aria-busy={pagesBusy} onscroll={handlePagesScroll}>
+        <template lwc:if={showStencil}>
+          <div
+            class="od-preview-stencil"
+            style={stencilStyle}
+            aria-hidden="true"
           >
-            {page.label}
-          </figcaption>
-        </figure>
-      </template>
+            <span class="od-stencil-line od-stencil-line_title"></span>
+            <span class="od-stencil-line"></span>
+            <span class="od-stencil-line"></span>
+            <span class="od-stencil-line od-stencil-line_short"></span>
+          </div>
+        </template>
+        <template for:each={pages} for:item="page">
+          <figure key={page.key} class="od-page-figure slds-m-bottom_small">
+            <img
+              class="od-page"
+              src={page.src}
+              alt={page.alt}
+              style={pageStyle}
+            />
+            <figcaption
+              class="slds-text-body_small slds-text-color_weak slds-text-align_center"
+            >
+              {page.label}
+            </figcaption>
+          </figure>
+        </template>
+      </div>
     </div>
   </div>
 </template>

@@ -13,9 +13,11 @@ import validate from "@salesforce/apex/ODTemplateController.validate";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
 import saveTemplateImage from "@salesforce/apex/ODTemplateController.saveTemplateImage";
+import saveThumbnail from "@salesforce/apex/ODTemplateController.saveThumbnail";
+import { pageThumbnail } from "./thumbnail";
 import { storeImages } from "c/odStudioWordImport";
+import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import {
-  diffLines,
   formatMs,
   normalizeFormat,
   now,
@@ -28,8 +30,6 @@ export const AUTOSAVE_MS = 1500;
 export const VALIDATE_MS = 500;
 /** Start of saveDraft's and publish's error when the draft changed elsewhere (docs/contracts.md). */
 export const DRAFT_CONFLICT = "DRAFT_CONFLICT";
-/** Unchanged lines kept around each change in a comparison. */
-export const DIFF_CONTEXT = 3;
 
 const EDITOR_TABS = new Set(["visual", "code"]);
 /** ValidationResult warning features about fields and relationships (ODTemplateLint). */
@@ -70,7 +70,9 @@ export function normalizeTemplate(t, fallbackId) {
       pick(src, ["Required_Permission__c", "requiredPermission"]) || "",
     // Older servers don't send canEdit: treat the template as editable.
     canEdit: pick(src, ["canEdit"]) !== false,
-    canManageLocked: !!pick(src, ["canManageLocked"])
+    canManageLocked: !!pick(src, ["canManageLocked"]),
+    thumbnailVersionId:
+      pick(src, ["Thumbnail_Version_Id__c", "thumbnailVersionId"]) || null
   };
 }
 
@@ -104,85 +106,6 @@ export function conflictMessage(error) {
   return text.startsWith(DRAFT_CONFLICT)
     ? text.slice(DRAFT_CONFLICT.length).replace(/^[:\s]+/, "")
     : null;
-}
-
-/**
- * Display rows for a line diff: long unchanged runs collapse to one gap row, keeping
- * `context` lines next to each change.
- * @param {Array<{type: string, text: string, oldLine: number, newLine: number}>} rows from diffLines
- * @param {number} context
- */
-export function diffDisplayRows(rows, context = DIFF_CONTEXT) {
-  const out = [];
-  const keep = rows.map(() => false);
-  rows.forEach((r, i) => {
-    if (r.type !== "same") {
-      for (
-        let k = Math.max(0, i - context);
-        k <= Math.min(rows.length - 1, i + context);
-        k++
-      ) {
-        keep[k] = true;
-      }
-    }
-  });
-  let i = 0;
-  while (i < rows.length) {
-    if (keep[i]) {
-      const r = rows[i];
-      out.push({
-        key: `l${i}`,
-        type: r.type,
-        sign: r.type === "add" ? "+" : r.type === "del" ? "-" : " ",
-        text: r.text,
-        oldLine: r.oldLine,
-        newLine: r.newLine,
-        rowClass: `od-diff-line od-diff-${r.type}`,
-        isGap: false
-      });
-      i++;
-    } else {
-      let j = i;
-      while (j < rows.length && !keep[j]) {
-        j++;
-      }
-      const n = j - i;
-      out.push({
-        key: `g${i}`,
-        type: "gap",
-        text: `${n} unchanged line${n === 1 ? "" : "s"}`,
-        rowClass: "od-diff-line od-diff-gap",
-        isGap: true
-      });
-      i = j;
-    }
-  }
-  return out;
-}
-
-/**
- * Diff summary for one source (HTML or CSS): display rows and counts.
- * @param {string} label
- * @param {string} oldText
- * @param {string} newText
- */
-function compareSource(label, oldText, newText) {
-  const rows = diffLines(oldText, newText);
-  const added = rows.filter((r) => r.type === "add").length;
-  const removed = rows.filter((r) => r.type === "del").length;
-  const summary =
-    added + removed
-      ? `${added} line${added === 1 ? "" : "s"} added, ${removed} removed`
-      : "No differences";
-  return {
-    label,
-    heading: `${label}: ${summary}`,
-    added,
-    removed,
-    changed: added + removed > 0,
-    summary,
-    rows: added + removed ? diffDisplayRows(rows) : []
-  };
 }
 
 /**
@@ -260,7 +183,6 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   activeTab = "visual";
   mode = "visual";
-  leftTab = "templates";
 
   saveState = "idle";
   savedAt;
@@ -281,9 +203,15 @@ export default class OdTemplateStudio extends NavigationMixin(
   _validateSeq = 0;
   _pendingInsert;
   _pendingJump;
+  /** { id, file }: a Word file to import once the new template it was chosen for has loaded. */
+  _pendingImport;
   _loadSeq = 0;
   _versionCache = new Map();
   _panelSeq = 0;
+  /** Template Id whose thumbnail is due after a publish, saved from the next finished preview. */
+  _thumbnailDue = null;
+  /** Templates whose thumbnail this session already saved or tried to save. */
+  _thumbnailTried = new Set();
 
   /** The current page reference; without one (outside a Lightning page) selecting opens directly. */
   _pageRef;
@@ -291,6 +219,14 @@ export default class OdTemplateStudio extends NavigationMixin(
   _routeId = null;
   /** "type/apiName" of the page the Studio sits on; other pages' references are ignored. */
   _hostKey;
+  /** True while the New template dialog that a link (c__new) asked for is open. */
+  _newFromLink = false;
+  /** Set once the gallery has been shown; it then stays mounted (hidden while a template is open). */
+  _galleryMounted = false;
+  /** Set when a template changed (draft save, publish, settings, new), so the gallery reloads when shown again. */
+  _galleryStale = false;
+  /** Where focus goes after the next render: "back" (a template opened) or "gallery" (one closed). */
+  _focusAfterRender;
 
   @wire(CurrentPageReference)
   wiredPageRef(ref) {
@@ -303,7 +239,11 @@ export default class OdTemplateStudio extends NavigationMixin(
       this._hostKey = host;
     }
     this._pageRef = ref;
-    const id = (ref && ref.state && ref.state.c__templateId) || null;
+    const state = (ref && ref.state) || {};
+    const id = state.c__templateId || null;
+    if (!id && (state.c__new === "1" || state.c__new === "true")) {
+      this.openNewFromLink(state.c__object);
+    }
     if (id === this._routeId) {
       return;
     }
@@ -338,6 +278,11 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   renderedCallback() {
+    if (!this._galleryMounted && !this.templateId) {
+      this._galleryMounted = true;
+    }
+    this.moveFocus();
+    this.startPendingImport();
     if (this._pendingInsert && EDITOR_TABS.has(this.activeTab)) {
       const snippet = this._pendingInsert;
       this._pendingInsert = null;
@@ -360,10 +305,12 @@ export default class OdTemplateStudio extends NavigationMixin(
    * copied links work; wiredPageRef then loads it. Outside a Lightning page it opens directly.
    */
   handleTemplateSelect(event) {
-    const id = event.detail.id;
+    const { id, file } = event.detail;
     if (!id) {
       return;
     }
+    // A template created from a Word file: run the import review once it has loaded.
+    this._pendingImport = file ? { id, file } : null;
     if (id === this._routeId) {
       if (this.loadError) {
         // The URL already names it: retry the failed load.
@@ -371,11 +318,86 @@ export default class OdTemplateStudio extends NavigationMixin(
       }
       return;
     }
+    // The opened card is hidden next, so focus moves to the toolbar's Templates button.
+    this._focusAfterRender = "back";
     if (!this._pageRef) {
       this.selectTemplate(id);
       return;
     }
     this[NavigationMixin.Navigate](templateStudioPageRef(id));
+  }
+
+  /** Moves focus once the view it targets has rendered (see _focusAfterRender). */
+  moveFocus() {
+    const target = this._focusAfterRender;
+    if (target === "back" && this.templateId) {
+      const back = this.refs.back;
+      if (back) {
+        this._focusAfterRender = null;
+        back.focus();
+      }
+    } else if (target === "gallery" && !this.templateId) {
+      const gallery = this.refs.gallery;
+      if (gallery) {
+        this._focusAfterRender = null;
+        gallery.focus();
+      }
+    }
+  }
+
+  /**
+   * Opens the New template dialog for a link with c__new (and optional c__object), once: the
+   * Studio first replaces the URL with the plain tab, so a reload or Back does not reopen it.
+   * A created template then opens through the URL like a chosen one.
+   */
+  async openNewFromLink(objectApiName) {
+    if (this._newFromLink) {
+      return;
+    }
+    this._newFromLink = true;
+    try {
+      this[NavigationMixin.Navigate](templateStudioPageRef(), true);
+      const result = await OdStudioNewTemplate.open({
+        size: "small",
+        label: "New template",
+        description: "Create a document template",
+        objectApiName: objectApiName || undefined
+      });
+      // The dialog closes with an Id, or with { id, file } when started from a Word file.
+      const id = result && typeof result === "object" ? result.id : result;
+      if (id) {
+        this._galleryStale = true;
+        const file =
+          result && typeof result === "object" ? result.file : undefined;
+        this.handleTemplateSelect({ detail: file ? { id, file } : { id } });
+      }
+    } finally {
+      this._newFromLink = false;
+    }
+  }
+
+  /**
+   * Opens the Word import review for the file a new template was started from, once that
+   * template is open and editable. Cancelling the review leaves the blank template open.
+   */
+  startPendingImport() {
+    const pending = this._pendingImport;
+    if (!pending) {
+      return;
+    }
+    if (this.templateId !== pending.id || this.loadingTemplate) {
+      return;
+    }
+    const importer = this.refs.wordImport;
+    if (this.loadError || !this.template || !importer) {
+      // The new template did not load: drop the file rather than import it later.
+      this._pendingImport = null;
+      return;
+    }
+    this._pendingImport = null;
+    if (!this.importDisabled) {
+      importer.importFile(pending.file);
+    }
   }
 
   async selectTemplate(id) {
@@ -401,7 +423,6 @@ export default class OdTemplateStudio extends NavigationMixin(
         return;
       }
       this.applyDetail(detail, id);
-      this.leftTab = "fields";
       this.validateNow();
     } catch (error) {
       if (seq === this._loadSeq) {
@@ -415,8 +436,21 @@ export default class OdTemplateStudio extends NavigationMixin(
     }
   }
 
+  /** The toolbar's Templates button: back to the gallery through the URL, so Forward reopens. */
+  handleBack() {
+    if (!this._pageRef) {
+      this.closeTemplate();
+      return;
+    }
+    this[NavigationMixin.Navigate](templateStudioPageRef());
+  }
+
+  handleRetryLoad() {
+    this.selectTemplate(this.templateId);
+  }
+
   /**
-   * Back to the template list (the URL lost c__templateId), saving pending edits first. If they
+   * Back to the gallery (the URL lost c__templateId), saving pending edits first. If they
    * cannot be saved (error or conflict), the template stays open and the URL names it again.
    */
   async closeTemplate() {
@@ -454,6 +488,10 @@ export default class OdTemplateStudio extends NavigationMixin(
     clearTimeout(this._validateTimer);
     this._validateSeq++;
     this._panelSeq++;
+    if (this.templateId) {
+      // The Templates button goes away with the toolbar, so focus moves to the gallery search.
+      this._focusAfterRender = "gallery";
+    }
     this.templateId = null;
     this.template = null;
     this.loadingTemplate = false;
@@ -476,7 +514,11 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.errors = [];
     this.validationWarnings = [];
     this.pageSettings = {};
-    this.leftTab = "templates";
+    const gallery = this.refs.gallery;
+    if (this._galleryStale && gallery) {
+      gallery.refresh();
+    }
+    this._galleryStale = false;
   }
 
   applyDetail(detail, id) {
@@ -612,6 +654,8 @@ export default class OdTemplateStudio extends NavigationMixin(
         }
         this.savedAt = new Date();
         this.saveError = null;
+        // The gallery card shows the draft state and last edit.
+        this._galleryStale = true;
         const changed = body !== this.bodyHtml || css !== this.css;
         this.saveState = changed ? "dirty" : "saved";
         if (changed) {
@@ -692,10 +736,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       }
       this.applyDetail(detail, this.templateId);
       this.validateNow();
-      const list = this.refs.list;
-      if (list) {
-        list.refresh();
-      }
+      this._galleryStale = true;
     } catch (error) {
       this.toast("Not loaded", reduceError(error), "error");
     }
@@ -811,10 +852,6 @@ export default class OdTemplateStudio extends NavigationMixin(
     }
   }
 
-  handleLeftTab(event) {
-    this.leftTab = event.target.value;
-  }
-
   // ---------- settings ----------
 
   handleSettingsChange(event) {
@@ -836,10 +873,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     };
     // The preferred renderer sets the severity of native renderer warnings.
     this.validateNow();
-    const list = this.refs.list;
-    if (list) {
-      list.refresh();
-    }
+    this._galleryStale = true;
   }
 
   // ---------- Word import ----------
@@ -1036,10 +1070,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       await this.reloadDetail(true);
       this._versionCache = new Map();
       this.saveState = "saved";
-      const list = this.refs.list;
-      if (list) {
-        list.refresh();
-      }
+      this._galleryStale = true;
       const live = number
         ? `Version ${number} of ${this.template.name} is live.`
         : `${this.template.name} is live.`;
@@ -1055,11 +1086,71 @@ export default class OdTemplateStudio extends NavigationMixin(
       } else {
         this.toast("Published", live, "success");
       }
+      this._thumbnailDue = this.template.id;
+      this.maybeSaveThumbnail();
     } catch (error) {
       this.toast("Not published", reduceError(error), "error");
     } finally {
       this.publishing = false;
     }
+  }
+
+  // ---------- thumbnail ----------
+
+  /**
+   * Saves page 1 of the preview as the gallery thumbnail when one is due: after a publish, after
+   * the author picks a preview record, and once per session while an editable template has none.
+   * It reuses the preview's image, so no extra render runs. Without a current preview page it
+   * waits for the next `rendered` event.
+   */
+  maybeSaveThumbnail() {
+    const t = this.template;
+    if (!t || !t.id || this.readOnly) {
+      return;
+    }
+    const due =
+      this._thumbnailDue === t.id ||
+      (!t.thumbnailVersionId && !this._thumbnailTried.has(t.id));
+    const preview = this.refs.preview;
+    const page = due && preview ? preview.firstPage() : null;
+    if (!page) {
+      return;
+    }
+    this._thumbnailDue = null;
+    this._thumbnailTried.add(t.id);
+    this.storeThumbnail(t.id, page);
+  }
+
+  /** Failures are ignored: the gallery shows its placeholder instead. */
+  async storeThumbnail(templateId, page) {
+    try {
+      const base64Png = await pageThumbnail(page);
+      if (!base64Png) {
+        return;
+      }
+      const versionId = await saveThumbnail({ templateId, base64Png });
+      if (this.template && this.template.id === templateId) {
+        this.template = { ...this.template, thumbnailVersionId: versionId };
+      }
+    } catch {
+      // Not worth interrupting the author for.
+    }
+  }
+
+  /** After the author picks a preview record, the thumbnail is taken again from that record. */
+  handlePreviewRendered(event) {
+    const t = this.template;
+    if (
+      event &&
+      event.detail &&
+      event.detail.picked &&
+      t &&
+      t.id &&
+      !this.readOnly
+    ) {
+      this._thumbnailDue = t.id;
+    }
+    this.maybeSaveThumbnail();
   }
 
   toast(title, message, variant) {
@@ -1070,7 +1161,8 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   handleKeydown(event) {
     const mod = event.ctrlKey || event.metaKey;
-    if (!mod) {
+    // The shortcuts act on an open template; in the gallery the browser keeps them.
+    if (!mod || !this.templateId) {
       return;
     }
     if (event.key === "s" || event.key === "S") {
@@ -1101,8 +1193,20 @@ export default class OdTemplateStudio extends NavigationMixin(
     return !!this.template && !this.loadingTemplate;
   }
 
-  get showPlaceholder() {
-    return !this.templateId && !this.loadingTemplate;
+  /** The gallery shows when no template is open and, once shown, stays mounted to keep its search. */
+  get galleryShown() {
+    return this._galleryMounted || !this.templateId;
+  }
+
+  /** Stands in for the preview while the template loads or after it failed to load. */
+  get previewNote() {
+    return this.loadingTemplate
+      ? "Loading the template…"
+      : "No preview: the template is not open.";
+  }
+
+  get galleryClass() {
+    return this.templateId ? "od-gallery-view slds-hide" : "od-gallery-view";
   }
 
   get title() {
@@ -1226,6 +1330,13 @@ export default class OdTemplateStudio extends NavigationMixin(
     });
   }
 
+  /** Located field and relationship warnings, shown on the visual editor's chips. */
+  get fieldWarnings() {
+    return this.validationWarnings.filter(
+      (w) => FIELD_FEATURES.has(w.feature) && w.line
+    );
+  }
+
   get htmlWarnings() {
     return this.validationWarnings.filter((w) => w.source === "html");
   }
@@ -1242,6 +1353,16 @@ export default class OdTemplateStudio extends NavigationMixin(
   /** Opens the editor that holds the warning and moves the caret to it. */
   handleWarningJump(event) {
     const { source, line, column } = event.currentTarget.dataset;
+    this.jumpToSource(source, line, column);
+  }
+
+  /** The preview's merge error names a line and column in the template HTML. */
+  handlePreviewJump(event) {
+    const { line, column } = event.detail || {};
+    this.jumpToSource("html", line, column);
+  }
+
+  jumpToSource(source, line, column) {
     const tab = source === "css" ? "css" : "code";
     const target = { tab, line: Number(line), column: Number(column) };
     const editor = tab === "css" ? this.refs.css : this.refs.code;
@@ -1326,12 +1447,17 @@ export default class OdTemplateStudio extends NavigationMixin(
       this.versionPanel = {
         ...this.versionPanel,
         loading: false,
-        bodyHtml: version.bodyHtml || "",
-        css: version.css || "",
+        view: other
+          ? null
+          : { bodyHtml: version.bodyHtml || "", css: version.css || "" },
         sources: other
           ? [
-              compareSource("HTML", version.bodyHtml, other.bodyHtml),
-              compareSource("CSS", version.css, other.css)
+              {
+                label: "HTML",
+                oldText: version.bodyHtml,
+                newText: other.bodyHtml
+              },
+              { label: "CSS", oldText: version.css, newText: other.css }
             ]
           : null
       };
@@ -1424,20 +1550,6 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   get hasVersionPanel() {
     return !!this.versionPanel;
-  }
-
-  get versionPanelIsView() {
-    return (
-      !!this.versionPanel &&
-      this.versionPanel.mode === "view" &&
-      !this.versionPanel.loading &&
-      !this.versionPanel.error
-    );
-  }
-
-  get versionPanelSources() {
-    const p = this.versionPanel;
-    return p && !p.loading && !p.error && p.sources ? p.sources : [];
   }
 
   get previewPageSize() {
