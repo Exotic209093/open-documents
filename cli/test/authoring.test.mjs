@@ -472,7 +472,8 @@ test("grammar prints the grammar endpoint's data", async () => {
     blocks: ["#each", "#if", "#unless"],
     loopVars: ["@index", "@first"],
     globals: ["$Org", "$Today"],
-    whereOps: ["eq", "gt"]
+    whereOps: ["eq", "gt"],
+    limits: { maxParentHops: 50, maxLoopDepth: 10, maxModelNodes: 100 }
   };
   const fetch = stubFetch(grammar);
   const r = await od(["grammar", "-o", "my-org"], { fetch });
@@ -485,6 +486,7 @@ test("grammar prints the grammar endpoint's data", async () => {
       "Loop variables:  @index @first",
       "Globals:         $Org $Today",
       "where operators: eq gt",
+      "Limits:          50 lookups in a path, 10 levels of loops",
       "Helpers (arguments):",
       "  concat  1+",
       "  date    1-2",

@@ -296,7 +296,9 @@ private class ODLookupListsTest {
         '{{#each Account.Contactz}}{{Name}}{{/each}}\n' +
         '{{#each Account}}{{Name}}{{/each}}\n' +
         '{{#each Account.Contacts}}{{Emial}}{{/each}}\n' +
-        '{{#each Account.Parent.Parent.Parent.Parent.Parent.Contacts}}{{Name}}{{/each}}';
+        '{{#each Account.' +
+        'Parent.'.repeat(50) +
+        'Contacts}}{{Name}}{{/each}}';
       List<ODNativeCompat.Warning> ws = ODTemplateLint.fieldWarnings(
         body,
         'Opportunity'
@@ -328,7 +330,7 @@ private class ODLookupListsTest {
         'relationship',
         4,
         9,
-        'goes through more than five lookups'
+        'goes through more than 50 lookups'
       );
 
       // A polymorphic lookup can't own a list (until polymorphic lookups load, PR 7).
