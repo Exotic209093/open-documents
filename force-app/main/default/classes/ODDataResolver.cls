@@ -4,7 +4,10 @@
  * '@type' = SObject API name). The plan runs as steps (ODQueryGraph), level by level: each step
  * is one query for every record, keyed by the Ids loaded at the level above, with the level below
  * as subqueries. If user mode fails on field access, the query is retried and the results are
- * passed through Security.stripInaccessible, with a warning per removed field.
+ * passed through Security.stripInaccessible, with a warning per removed field. An ODBudget.Guard
+ * checks the queries, rows and heap left before each query, while rows are attached and after each
+ * step, and throws ODBudget.OverBudgetException rather than let a governor limit fail the
+ * transaction.
  */
 public with sharing class ODDataResolver {
   private static Map<Schema.SObjectType, String> typeNames = new Map<Schema.SObjectType, String>();
@@ -21,6 +24,9 @@ public with sharing class ODDataResolver {
     Result res = new Result();
     Set<String> warned = new Set<String>();
     Integer cap = ODQueryPlanner.rowCap();
+    ODBudget.Guard guard = new ODBudget.Guard();
+    // Subquery rows attached so far; the guard checks every ODBudget.CHECK_EVERY of them.
+    Integer attached = 0;
     Map<String, ODQueryPlanner.ChildPlan> nodes;
     Map<String, ODQueryPlanner.RerootPlan> reroots;
     // Node path => Id => every map loaded for that record under the node. Only nodes that key a
@@ -52,6 +58,7 @@ public with sharing class ODDataResolver {
       } else {
         runKeyed(s, run);
       }
+      run.guard.check(s.node, what(s, run));
     }
     run.res.queryMs = (Integer) (System.currentTimeMillis() - t0);
     return run.res;
@@ -65,6 +72,7 @@ public with sharing class ODDataResolver {
     Run run
   ) {
     List<ODQueryPlanner.ChildPlan> subs = subqueries(step, run);
+    run.guard.beforeQuery('', null, recordIds.size());
     List<SObject> rows = query(
       ODQueryPlanner.rootSoql(plan, subs),
       new Map<String, Object>{ 'ids' => recordIds },
@@ -83,6 +91,18 @@ public with sharing class ODDataResolver {
         indexMap(index, row.Id, m);
       }
     }
+  }
+
+  /** How the guard's message names a step: null for the root query. */
+  private static String what(ODQueryGraph.Step step, Run run) {
+    if (step.kind == ODQueryGraph.KIND_ROOT) {
+      return null;
+    }
+    if (step.kind == ODQueryGraph.KIND_REROOT) {
+      return 'the lookups past ' + step.via;
+    }
+    ODQueryPlanner.ChildPlan c = run.nodes.get(step.node);
+    return 'the ' + (c == null ? step.node : c.relationshipName) + ' list';
   }
 
   private static List<ODQueryPlanner.ChildPlan> subqueries(
@@ -134,6 +154,10 @@ public with sharing class ODDataResolver {
             );
             break;
           }
+          run.attached++;
+          if (Math.mod(run.attached, ODBudget.CHECK_EVERY) == 0) {
+            run.guard.check(paths[si], 'the ' + c.relationshipName + ' list');
+          }
           Map<String, Object> cm = toMap(child);
           kids.add(cm);
           if (index != null) {
@@ -166,11 +190,27 @@ public with sharing class ODDataResolver {
     }
     List<ODQueryPlanner.ChildPlan> subs = subqueries(step, run);
     Integer cap = run.cap;
+    String what = what(step, run);
+    run.guard.beforeQuery(step.node, what);
     Integer remaining = Limits.getLimitQueryRows() - Limits.getQueryRows();
     Integer lim = Math.max(
       1,
       Math.min(remaining, Math.min(50000, cap * parents.size() + 1))
     );
+    // The rows that fit the data budget: when that is the tighter bound and the query fills it,
+    // the step stops instead of leaving rows out.
+    Integer fit = run.guard.rowsThatFit(g.fields.size());
+    Boolean budgetBound = fit < lim - 1;
+    if (budgetBound) {
+      if (fit < 1) {
+        throw ODBudget.over(
+          run.guard.bindingReason(g.fields.size()),
+          step.node,
+          what
+        );
+      }
+      lim = fit + 1;
+    }
     List<SObject> rows = query(
       ODQueryPlanner.keyedSoql(g, subs),
       new Map<String, Object>{ 'parentIds' => parents.keySet(), 'lim' => lim },
@@ -178,6 +218,13 @@ public with sharing class ODDataResolver {
       run.res,
       run.warned
     );
+    if (budgetBound && rows.size() > fit) {
+      throw ODBudget.over(
+        run.guard.bindingReason(g.fields.size()),
+        step.node,
+        what
+      );
+    }
     if (rows.size() >= lim) {
       addWarning(
         run.res,
@@ -240,6 +287,7 @@ public with sharing class ODDataResolver {
     if (r == null || targets.isEmpty()) {
       return;
     }
+    run.guard.beforeQuery(step.node, what(step, run), targets.size());
     List<SObject> rows = query(
       ODQueryPlanner.rerootSoql(r),
       new Map<String, Object>{ 'ids' => targets.keySet() },

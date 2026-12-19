@@ -89,6 +89,104 @@ private class ODBatchGenerateActionTest {
     }
   }
 
+  private static void parallelJobs(Integer n) {
+    ODSettings.testOverride = new Document_Settings__mdt(
+      Bulk_Parallel_Jobs__c = n
+    );
+  }
+
+  private static Integer jobs(String jobType) {
+    return [
+      SELECT COUNT()
+      FROM AsyncApexJob
+      WHERE
+        JobType = :jobType
+        AND ApexClass.Name IN ('ODGenerationJob', 'ODBatchGenerate')
+    ];
+  }
+
+  @IsTest
+  static void splitsARunAcrossParallelJobsWhenTheSettingAllows() {
+    System.runAs(ODTestFactory.adminUser()) {
+      parallelJobs(3);
+      List<Account> accs = ODTestFactory.accounts(75);
+      ODTestFactory.template('Bulk letter', 'Account', '<p>{{Name}}</p>');
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODBatchGenerateAction.Input i = new ODBatchGenerateAction.Input();
+      i.templateName = 'Bulk letter';
+      i.recordIds = new List<Id>(new Map<Id, Account>(accs).keySet());
+      i.batchSize = 5;
+      Test.startTest();
+      List<ODBatchGenerateAction.Output> outs = ODBatchGenerateAction.start(
+        new List<ODBatchGenerateAction.Input>{ i }
+      );
+      Test.stopTest();
+      Assert.isTrue(outs[0].success, outs[0].message);
+      Assert.areEqual(
+        'Started generating 75 documents in the background.',
+        outs[0].message
+      );
+      Assert.areEqual(
+        'ODGenerationJob',
+        [SELECT ApexClass.Name FROM AsyncApexJob WHERE Id = :outs[0].jobId]
+        .ApexClass.Name,
+        'the first slice job'
+      );
+      Assert.areEqual(3, jobs('Queueable'));
+      Assert.areEqual(0, jobs('BatchApex'));
+      Assert.areEqual(
+        75,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Status__c = 'Succeeded'
+        ]
+      );
+    }
+  }
+
+  @IsTest
+  static void aZipOrCombinedPdfKeepsTheRunInOneBatchJob() {
+    List<Id> jobIds = new List<Id>();
+    System.runAs(ODTestFactory.adminUser()) {
+      parallelJobs(3);
+      List<Account> accs = ODTestFactory.accounts(75);
+      Document_Template__c t = ODTestFactory.template(
+        'Bulk letter',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      List<Id> ids = new List<Id>(new Map<Id, Account>(accs).keySet());
+      ODBatchGenerateAction.Input zip = new ODBatchGenerateAction.Input();
+      zip.templateId = t.Id;
+      zip.recordIds = ids;
+      zip.zip = true;
+      ODBatchGenerateAction.Input combined = new ODBatchGenerateAction.Input();
+      combined.templateId = t.Id;
+      combined.recordIds = ids;
+      combined.combinedPdf = true;
+      combined.perRecordFiles = false;
+      for (
+        ODBatchGenerateAction.Output o : ODBatchGenerateAction.start(
+          new List<ODBatchGenerateAction.Input>{ zip, combined }
+        )
+      ) {
+        Assert.isTrue(o.success, o.message);
+        Assert.areEqual(
+          'ODBatchGenerate',
+          [SELECT ApexClass.Name FROM AsyncApexJob WHERE Id = :o.jobId]
+          .ApexClass.Name
+        );
+        jobIds.add(o.jobId);
+      }
+      Assert.areEqual(0, jobs('Queueable'));
+      Assert.areEqual(2, jobs('BatchApex'));
+    }
+    for (Id jobId : jobIds) {
+      System.abortJob(jobId);
+    }
+  }
+
   @IsTest
   static void reportsInputProblemsWithoutThrowing() {
     System.runAs(ODTestFactory.adminUser()) {

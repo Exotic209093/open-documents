@@ -22,6 +22,40 @@ private class ODGenerateControllerBatchTest {
     ];
   }
 
+  /** A slice's AsyncApexJob as the run query returns it; its fields can only be set from JSON. */
+  private static AsyncApexJob sliceJob(String status, String extendedStatus) {
+    return (AsyncApexJob) JSON.deserialize(
+      JSON.serialize(
+        new Map<String, Object>{
+          'attributes' => new Map<String, Object>{ 'type' => 'AsyncApexJob' },
+          'Status' => status,
+          'ExtendedStatus' => extendedStatus
+        }
+      ),
+      AsyncApexJob.class
+    );
+  }
+
+  /** Generates now for some records of a run, as a slice's job does when it ends. */
+  private static void generateNow(Id templateId, List<Id> recordIds) {
+    List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
+    for (Id rid : recordIds) {
+      ODGenerationService.Request r = new ODGenerationService.Request();
+      r.templateId = templateId;
+      r.recordId = rid;
+      reqs.add(r);
+    }
+    ODGenerationService.generateAll(reqs);
+  }
+
+  private static List<Id> slice(List<Id> ids, Integer fromIndex, Integer size) {
+    List<Id> out = new List<Id>();
+    for (Integer i = fromIndex; i < fromIndex + size; i++) {
+      out.add(ids[i]);
+    }
+    return out;
+  }
+
   private static void expectError(
     Id templateId,
     List<Id> recordIds,
@@ -152,6 +186,169 @@ private class ODGenerateControllerBatchTest {
         extra.failures[0].recordName
       );
       Assert.areEqual('No document was generated.', extra.failures[0].error);
+    }
+  }
+
+  @IsTest
+  static void startsParallelSlicesWhenTheSettingIsAboveOne() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = new Document_Settings__mdt(
+        Bulk_Parallel_Jobs__c = 3
+      );
+      List<Id> ids = idsOf(ODTestFactory.accounts(75));
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+
+      Test.startTest();
+      Id jobId = ODGenerateController.startBatch(t.Id, ids);
+      Assert.areEqual(3, Limits.getQueueableJobs(), 'one job per slice');
+      Test.stopTest();
+
+      AsyncApexJob first = [
+        SELECT JobType, ApexClass.Name
+        FROM AsyncApexJob
+        WHERE Id = :jobId
+      ];
+      Assert.areEqual('Queueable', first.JobType);
+      Assert.areEqual('ODGenerationJob', first.ApexClass.Name);
+      Assert.areEqual(0, myBatchJobs());
+      ODGenerateController.BatchProgress after = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids
+      );
+      Assert.isTrue(after.finished);
+      Assert.areEqual(75, after.succeeded);
+      Assert.areEqual(0, after.failed);
+      Assert.areEqual(75, after.outputs.size());
+    }
+  }
+
+  @IsTest
+  static void aParallelRunCountsEverySliceJob() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = new Document_Settings__mdt(
+        Bulk_Parallel_Jobs__c = 3
+      );
+      List<Id> ids = idsOf(ODTestFactory.accounts(75));
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+
+      Test.startTest();
+      Id jobId = ODGenerateController.startBatch(t.Id, ids);
+      AsyncApexJob first = [
+        SELECT Id, Status, ExtendedStatus, CreatedDate, JobType, ApexClassId
+        FROM AsyncApexJob
+        WHERE Id = :jobId
+      ];
+      Assert.areEqual(
+        3,
+        ODGenerateController.runJobs(first).size(),
+        'the first job and the two other slices'
+      );
+      ODGenerateController.BatchProgress before = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids
+      );
+      Test.stopTest();
+
+      Assert.isFalse(before.finished);
+      Assert.areEqual(75, before.queued);
+      Assert.isFalse(
+        new Set<String>{ 'Completed', 'Failed', 'Aborted' }
+          .contains(before.jobStatus),
+        before.jobStatus
+      );
+      ODGenerateController.BatchProgress after = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids
+      );
+      Assert.isTrue(after.finished);
+      Assert.areEqual('Completed', after.jobStatus);
+      Assert.isNull(after.jobError);
+      Assert.areEqual(75, after.succeeded);
+      Assert.areEqual(0, after.failed);
+    }
+  }
+
+  /**
+   * Three slices: the first has ended, the second died before it saved a row, the third is still
+   * running. The run is pending until the third ends, and then reports the dead slice's error.
+   * A job that dies can't be made in a test, so the slice jobs are given through the test seam.
+   */
+  @IsTest
+  static void aParallelRunIsPendingUntilEverySliceEndsAndReportsAFailedSlice() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = new Document_Settings__mdt(
+        Bulk_Parallel_Jobs__c = 3
+      );
+      List<Id> ids = idsOf(ODTestFactory.accounts(75));
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      String cpu = 'Apex CPU time limit exceeded';
+
+      Test.startTest();
+      Id jobId = ODGenerateController.startBatch(t.Id, ids);
+      generateNow(t.Id, slice(ids, 0, 25));
+      ODGenerateController.runJobsOverride = new List<AsyncApexJob>{
+        sliceJob('Completed', null),
+        sliceJob('Failed', cpu),
+        sliceJob('Processing', null)
+      };
+      ODGenerateController.BatchProgress running = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids
+      );
+      Assert.isFalse(running.finished, 'the third slice has not ended');
+      Assert.areEqual('Processing', running.jobStatus);
+      Assert.areEqual(cpu, running.jobError);
+      Assert.areEqual(25, running.succeeded);
+      Assert.areEqual(0, running.failed);
+      Assert.areEqual(50, running.queued);
+      Assert.areEqual(0, running.outputs.size());
+
+      generateNow(t.Id, slice(ids, 50, 25));
+      ODGenerateController.runJobsOverride = new List<AsyncApexJob>{
+        sliceJob('Completed', null),
+        sliceJob('Failed', cpu),
+        sliceJob('Completed', null)
+      };
+      ODGenerateController.BatchProgress done = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids
+      );
+      ODGenerateController.runJobsOverride = null;
+      Test.stopTest();
+
+      Assert.isTrue(done.finished);
+      Assert.areEqual('Failed', done.jobStatus);
+      Assert.areEqual(cpu, done.jobError);
+      Assert.areEqual(50, done.succeeded);
+      Assert.areEqual(25, done.failed);
+      Assert.areEqual(0, done.queued);
+      Assert.areEqual(50, done.outputs.size());
+      Assert.areEqual(25, done.failures.size());
+      for (Integer i = 0; i < 25; i++) {
+        Assert.areEqual(ids[25 + i], done.failures[i].recordId);
+        Assert.isNull(done.failures[i].generationId);
+        Assert.areEqual(cpu, done.failures[i].error);
+      }
     }
   }
 

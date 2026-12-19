@@ -384,6 +384,7 @@ Issue #165. `scripts/bench/bench-throughput.mjs --records 1000 --runs 3 --cleanu
 - Queueables keep gaining up to 40 jobs in this org, but runs of 9 to 17 s carry 6 to 11% timestamp error, and the gain depends on the org's free asynchronous capacity, which Salesforce does not publish. A busy production org will see less.
 - One Queueable with 1,000 records is at the edge of the 60 s asynchronous CPU limit: one run failed before saving a row, and the two that finished took 205 and 297 s. Slices of 200 or fewer finished every time.
 - Issue #169, `--mode bulkrun` (one `ODBulkRun.start` call, `Bulk_Parallel_Jobs__c` set to 10, so 10 slices of 100), same org shape and template: **1,667** a minute (1,579–1,714), 35–38 s, 1,000 documents and 0 failures in each of 3 runs.
+- Issue #170, `--mode listview` (one `ODGenerateController.startBatch` call, the Apex behind the **Generate Documents** list button, which now starts the run through `ODBulkRun.start`; `Bulk_Parallel_Jobs__c` set to 10, so 10 slices of 100), 19 December 2026, Developer Edition scratch org: **1,538** a minute (1,500–1,579), 38–40 s, 1,000 documents and 0 failures in each of 3 runs. With the setting at 1 (the default) the button starts one `ODBatchGenerate` job, as before.
 
 ### Batch scope 100 (19 December 2026)
 
