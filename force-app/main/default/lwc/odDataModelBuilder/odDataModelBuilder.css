@@ -58,11 +58,67 @@
   height: 1.75rem;
 }
 
+/* Outline rail, centre and inspector (design §7.4); 1024 px and wider. */
 .od-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 20.25rem;
+  flex: 1;
+  grid-template-columns: 17.5rem minmax(0, 1fr) 20.25rem;
+  min-height: 0;
+}
+
+.od-rail,
+.od-side {
+  min-height: 0;
+  overflow: auto;
+  background: var(--od-paper);
+}
+
+.od-rail {
+  padding: 0.75rem 0.5rem;
+  border-inline-end: 1px solid var(--od-line);
+}
+
+.od-rail .od-panel-heading {
+  padding-inline: 0.5rem;
+}
+
+.od-center {
+  display: grid;
+  align-content: start;
   gap: 1rem;
+  min-width: 0;
   padding: 1rem;
+}
+
+.od-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-inline-start: auto;
+}
+
+.od-version {
+  color: var(--od-ink-weak);
+}
+
+.od-banner,
+.od-note {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--od-line);
+  background: var(--od-paper);
+}
+
+.od-banner {
+  color: var(--od-error-text);
+}
+
+.od-problem-text {
+  flex: 1;
+}
+
+.od-json-details summary {
+  cursor: pointer;
 }
 
 .od-panel {
@@ -73,9 +129,7 @@
 }
 
 .od-side {
-  display: grid;
-  align-content: start;
-  gap: 1rem;
+  border-inline-start: 1px solid var(--od-line);
 }
 
 .od-panel-heading {

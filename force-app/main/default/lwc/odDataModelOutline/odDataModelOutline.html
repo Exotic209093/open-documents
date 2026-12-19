@@ -1,0 +1,59 @@
+<template>
+  <ul class="od-tree" role="tree" aria-label={label}>
+    <template for:each={items} for:item="r">
+      <li
+        key={r.key}
+        role="treeitem"
+        class={r.className}
+        data-id={r.id}
+        aria-level={r.level}
+        aria-posinset={r.pos}
+        aria-setsize={r.size}
+        aria-expanded={r.ariaExpanded}
+        aria-selected={r.ariaSelected}
+        tabindex={r.tabIndex}
+        onclick={handleClick}
+        onkeydown={handleKeydown}
+        onfocus={handleFocus}
+      >
+        <span class="od-row" style={r.indent}>
+          <template lwc:if={r.hasChildren}>
+            <span
+              class="od-toggle"
+              data-id={r.id}
+              onclick={handleToggle}
+              aria-hidden="true"
+            >
+              <lightning-icon
+                icon-name={r.toggleIcon}
+                size="xx-small"
+                alternative-text=""
+              ></lightning-icon>
+            </span>
+          </template>
+          <template lwc:else>
+            <span class="od-toggle" aria-hidden="true"></span>
+          </template>
+          <span class={r.glyphClass} aria-hidden="true">{r.glyph}</span>
+          <span class="od-text">
+            <span class="od-label">{r.label}</span>
+            <span class="od-kind">{r.kindLabel}</span>
+            <template lwc:if={r.detail}>
+              <span class="od-detail">{r.detail}</span>
+            </template>
+          </span>
+          <template lwc:if={r.badge}>
+            <span class={r.badgeClass}>
+              <lightning-icon
+                icon-name={r.badgeIcon}
+                size="xx-small"
+                alternative-text=""
+              ></lightning-icon>
+              <span class="slds-assistive-text">{r.badge}</span>
+            </span>
+          </template>
+        </span>
+      </li>
+    </template>
+  </ul>
+</template>

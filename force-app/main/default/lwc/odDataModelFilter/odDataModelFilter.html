@@ -1,0 +1,112 @@
+<template>
+  <fieldset class="od-filter">
+    <legend class="od-legend">{label}</legend>
+    <template lwc:if={isEmpty}>
+      <p class="od-empty">All records</p>
+    </template>
+    <template for:each={rows} for:item="r">
+      <div key={r.key} class="od-entry" style={r.style}>
+        <template lwc:if={r.isGroup}>
+          <div class="od-group">
+            <lightning-combobox
+              class="od-logic"
+              label="Match"
+              variant="label-inline"
+              data-path={r.path}
+              value={r.logic}
+              options={logicOptions}
+              onchange={handleLogic}
+            ></lightning-combobox>
+            <lightning-button-icon
+              icon-name="utility:add"
+              variant="bare"
+              data-path={r.path}
+              alternative-text="Add condition"
+              title="Add condition"
+              onclick={handleAddCondition}
+            ></lightning-button-icon>
+            <template lwc:if={r.canNest}>
+              <lightning-button
+                variant="base"
+                label="Add group"
+                data-path={r.path}
+                onclick={handleAddGroup}
+              ></lightning-button>
+            </template>
+            <template lwc:if={r.canRemove}>
+              <lightning-button-icon
+                icon-name="utility:close"
+                variant="bare"
+                data-path={r.path}
+                alternative-text="Remove group"
+                title="Remove group"
+                onclick={handleRemove}
+              ></lightning-button-icon>
+            </template>
+          </div>
+        </template>
+        <template lwc:if={r.isCondition}>
+          <div class="od-condition">
+            <span class="od-funnel" aria-hidden="true">⏷</span>
+            <lightning-combobox
+              class="od-field"
+              label="Field"
+              data-path={r.path}
+              value={r.field}
+              options={fieldOptions}
+              onchange={handleField}
+            ></lightning-combobox>
+            <lightning-combobox
+              class="od-op"
+              label="Operator"
+              data-path={r.path}
+              value={r.op}
+              options={r.opOptions}
+              onchange={handleOp}
+            ></lightning-combobox>
+            <lightning-button-icon
+              class="od-remove"
+              icon-name="utility:close"
+              variant="bare"
+              data-path={r.path}
+              alternative-text="Remove condition"
+              title="Remove condition"
+              onclick={handleRemove}
+            ></lightning-button-icon>
+            <template lwc:if={r.needsValue}>
+              <template lwc:if={r.usesRef}>
+                <lightning-input
+                  class="od-value"
+                  label="Field of the record"
+                  placeholder="Account.Industry"
+                  data-path={r.path}
+                  value={r.ref}
+                  onchange={handleRef}
+                ></lightning-input>
+              </template>
+              <template lwc:else>
+                <lightning-input
+                  class="od-value"
+                  label={r.valueLabel}
+                  data-path={r.path}
+                  value={r.valueText}
+                  onchange={handleValue}
+                ></lightning-input>
+              </template>
+              <template lwc:if={allowRef}>
+                <lightning-input
+                  class="od-ref"
+                  type="checkbox"
+                  label="From the record"
+                  data-path={r.path}
+                  checked={r.usesRef}
+                  onchange={handleUseRef}
+                ></lightning-input>
+              </template>
+            </template>
+          </div>
+        </template>
+      </div>
+    </template>
+  </fieldset>
+</template>

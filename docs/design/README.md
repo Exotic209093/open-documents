@@ -84,7 +84,7 @@ Lightning owns app navigation and the record frame. Keep the rebuild in LWC for 
 | Gallery, thumbnails and card menu             | `odStudioGallery`, `odStudioTemplateCard`                                    |
 | Data Models tab, gallery and creation         | `odDataModels`, `odDataModelGallery`, `odDataModelNew`                       |
 | Builder, relationship graph and outline       | `odDataModelBuilder`, `odDataModelGraph`, `odDataModelOutline`               |
-| Schema search, inspector and filters          | `odDataModelSearch`, `odDataModelInspector`, `odDataModelFilters`            |
+| Schema search, inspector and filters          | `odDataModelSearch`, `odDataModelInspector`, `odDataModelFilter`             |
 | Record preview, steps and budget              | `odDataModelPreview`, `odDataBudget`                                         |
 | Version comparison, usage and publish         | `odDataModelVersions`, `odDataModelDiff`, `odDataModelPublish`               |
 | Studio model binding and alias tree           | `odStudioSettings`, `odStudioData`, `odStudioFieldPicker`                    |
