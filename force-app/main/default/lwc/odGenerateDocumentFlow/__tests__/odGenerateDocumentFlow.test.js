@@ -294,7 +294,8 @@ describe("c-od-generate-document-flow", () => {
     await settle();
     expect(generateNative).toHaveBeenCalledWith({
       templateId: QUOTE.id,
-      recordId: RECORD_ID
+      recordId: RECORD_ID,
+      watermark: null
     });
     expect($inner(el, ".od-root").dataset.renderer).toBe("Native");
     expect(outputs(changes)).toEqual(

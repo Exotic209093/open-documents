@@ -22,20 +22,30 @@ import {
   Validator,
   fieldWarningPrompt,
   fieldWarningsOf,
-  hasNativeInfo,
   locatedFieldWarnings,
   normalizeWarnings,
-  warningItems,
-  warningsFor
+  problemList
 } from "c/odStudioProblems";
 import {
+  PANEL_PRESETS,
+  clampPanelWidth,
+  defaultPanelWidth,
   fitWorkspace,
+  loadPanelLayout,
+  panelBounds,
+  savePanelLayout,
   viewFromUrl,
   viewUrlState,
   watchWorkspace
 } from "c/odStudioLayout";
 import { panelOf } from "c/odStudioRightPanel";
+import { loadRailState, saveRailState } from "c/odStudioRail";
 import { VersionPanel } from "c/odStudioVersionPanel";
+import {
+  StudioHistory,
+  firstDifference,
+  lineColumnAt
+} from "c/odStudioHistory";
 import { formatMs, now, reduceError, templateStudioPageRef } from "c/odUtils";
 
 const EDITOR_TABS = new Set(["visual", "code"]);
@@ -57,11 +67,27 @@ export default class OdTemplateStudio extends NavigationMixin(
   mode = "visual";
   /** Right panel tab: "preview", "details" or "history" (#142). */
   panel = "preview";
-  /** The right panel; a hidden or inactive preview is not rendered, so it calls no Apex. */
-  panelOpen = true;
+  /**
+   * The right panel (#200): hidden, split (with a width the separator sets, or null for the
+   * default) or focused (the panel alone). Open and width are remembered in this browser. A
+   * hidden or inactive preview is not rendered, so it calls no Apex.
+   */
+  _layout = loadPanelLayout();
+  panelOpen = this._layout.open;
+  panelWidth = this._layout.width;
+  panelFocus = false;
+  viewportWidth = window.innerWidth;
+  /** Left rail (#201): open or the icon strip, and its tab, remembered in this browser. */
+  rail = loadRailState();
 
   errors = [];
   validationWarnings = [];
+  /** The preview's failure, shown in Problems (#202). */
+  previewError = null;
+  /** Pages in the latest preview, for the status bar. */
+  previewPageCount = null;
+  /** Last caret position per code view: { code, css }. */
+  _carets = { code: { line: 1, column: 1 }, css: { line: 1, column: 1 } };
   publishing = false;
   importing = false;
   pageSettings = {};
@@ -129,6 +155,11 @@ export default class OdTemplateStudio extends NavigationMixin(
   _newFromLink = false;
   /** Set once the gallery has been shown; it then stays mounted (hidden while a template is open). */
   _galleryMounted = false;
+  /** Studio undo and redo over the HTML and CSS (plan row A8). */
+  _history = new StudioHistory();
+  /** The next edit event is an insert: its own undo step, not typing. */
+  _historyStep = false;
+
   /** Stops the workspace fit watcher (watchWorkspace). */
   _unwatchWorkspace = () => {};
   /** Set when a template changed (draft save, publish, settings, new), so the gallery reloads when shown again. */
@@ -177,6 +208,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.bodyHtml = getFieldValue(data, BODY_FIELD) || "";
     this.css = getFieldValue(data, CSS_FIELD) || "";
     this.baseLoaded = true;
+    this._history.reset(this.content);
     this.validateNow();
   }
 
@@ -203,7 +235,10 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   connectedCallback() {
-    this._onResize = () => this.fitWorkspace();
+    this._onResize = () => {
+      this.viewportWidth = window.innerWidth;
+      this.fitWorkspace();
+    };
     window.addEventListener("resize", this._onResize);
   }
 
@@ -457,11 +492,14 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.versions = [];
     this.bodyHtml = "";
     this.css = "";
+    this._history.reset();
     this.baseVersionId = null;
     this.baseVersionNumber = null;
     this.baseLoaded = false;
     this.errors = [];
     this.validationWarnings = [];
+    this.previewError = null;
+    this.previewPageCount = null;
     this.pageSettings = {};
     const gallery = this.refs.gallery;
     if (this._galleryStale && gallery) {
@@ -478,6 +516,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     this._versions.close();
     this.bodyHtml = draft.bodyHtml || "";
     this.css = draft.css || "";
+    this._history.reset(this.content);
     this.versions = d.versions || [];
     this.baseLoaded = false;
     this.baseVersionId = null;
@@ -493,6 +532,8 @@ export default class OdTemplateStudio extends NavigationMixin(
     }
     this.errors = [];
     this.validationWarnings = [];
+    this.previewError = null;
+    this.previewPageCount = null;
     this.pageSettings = {
       pageSize: this.template.pageSize,
       orientation: this.template.orientation,
@@ -526,6 +567,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       return;
     }
     this.bodyHtml = event.detail.value;
+    this.remember();
     this.markDirty();
     this.scheduleValidate();
   }
@@ -535,8 +577,50 @@ export default class OdTemplateStudio extends NavigationMixin(
       return;
     }
     this.css = event.detail.value;
+    this.remember();
     this.markDirty();
     this.scheduleValidate();
+  }
+
+  get content() {
+    return { bodyHtml: this.bodyHtml, css: this.css };
+  }
+
+  /** Records the editors' content in the undo history: typing, or one step. */
+  remember(step = this._historyStep) {
+    this._history.record(this.content, { step });
+    this._historyStep = false;
+  }
+
+  /** Undo (Ctrl/Cmd+Z) or redo (Ctrl/Cmd+Shift+Z, Ctrl+Y) across both editors. */
+  undoRedo(redo) {
+    const next = redo ? this._history.redo() : this._history.undo();
+    if (!next || this.readOnly) {
+      return;
+    }
+    const view = this.activeTab;
+    const before = view === "css" ? this.css : this.bodyHtml;
+    this.bodyHtml = next.bodyHtml;
+    this.css = next.css;
+    this.baseLoaded = false;
+    this.markDirty();
+    this.scheduleValidate();
+    // Best effort: in the code view the caret goes to the first change.
+    const editor = view === "css" ? this.refs.css : this.refs.code;
+    const text = view === "css" ? this.css : this.bodyHtml;
+    const at = firstDifference(before, text);
+    if (view !== "visual" && editor && at >= 0) {
+      const { line, column } = lineColumnAt(text, at);
+      Promise.resolve().then(() => editor.jumpTo(line, column));
+    }
+  }
+
+  /** True when a key event comes from one of the editors (not the field search or a form). */
+  fromEditor(event) {
+    const t = event.target;
+    return [this.refs.visual, this.refs.code, this.refs.css].some(
+      (el) => el && (el === t || el.contains(t))
+    );
   }
 
   markDirty() {
@@ -583,16 +667,33 @@ export default class OdTemplateStudio extends NavigationMixin(
     });
   }
 
-  get hasConflict() {
-    return !!this.conflict;
-  }
-
   get conflictText() {
     return this._draft.conflictText;
   }
 
-  get conflictBusy() {
-    return !!this.conflict && this.conflict.loading;
+  /** Review changes: your draft against the newer one, over the editor (#202). */
+  handleReviewConflict() {
+    const conflict = this.conflict;
+    if (!conflict || conflict.loading) {
+      return;
+    }
+    const theirs = conflict.detail && conflict.detail.draft;
+    if (!theirs) {
+      this.toast(
+        "Not loaded",
+        "The newer version could not be loaded. Keep mine or Load theirs still work.",
+        "error"
+      );
+      return;
+    }
+    const what = conflict.published ? "published version" : "draft";
+    this._versions.showComparison(
+      conflict.who
+        ? `Your draft compared with ${conflict.who}'s ${what}`
+        : `Your draft compared with the newer ${what}`,
+      { bodyHtml: this.bodyHtml, css: this.css },
+      theirs
+    );
   }
 
   scheduleValidate() {
@@ -621,6 +722,7 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   insertInto(tab, snippet) {
+    this._historyStep = true;
     if (tab === "visual") {
       const visual = this.refs.visual;
       if (visual) {
@@ -677,8 +779,63 @@ export default class OdTemplateStudio extends NavigationMixin(
   /** Shows the right panel on a tab ("preview", "details" or "history"). */
   openPanel(panel) {
     this.panel = panelOf(panel);
-    this.panelOpen = true;
+    this.setPanelOpen(true);
     this.syncViewState();
+  }
+
+  /** Shows or hides the right panel and remembers it; hiding also leaves focus. */
+  setPanelOpen(open) {
+    this.panelOpen = open;
+    if (!open) {
+      this.panelFocus = false;
+    }
+    savePanelLayout({ open, width: this.panelWidth });
+  }
+
+  /** The layout menu: focus or split, or a preset width (narrow, standard, wide). */
+  handlePanelLayout(event) {
+    const value = event.detail.value;
+    if (value === "focus" || value === "split") {
+      this.panelFocus = value === "focus";
+      return;
+    }
+    this.setPanelWidth(PANEL_PRESETS[value] || null, true);
+  }
+
+  handlePanelResize(event) {
+    this.setPanelWidth(event.detail.width, event.detail.done);
+  }
+
+  setPanelWidth(width, remember) {
+    this.panelWidth = width && clampPanelWidth(width, this.panelBounds);
+    if (remember) {
+      savePanelLayout({ open: this.panelOpen, width: this.panelWidth });
+    }
+  }
+
+  get panelBounds() {
+    return panelBounds(this.viewportWidth);
+  }
+
+  /** The panel's width now, for the separator's value. */
+  get panelPx() {
+    return this.panelWidth
+      ? clampPanelWidth(this.panelWidth, this.panelBounds)
+      : defaultPanelWidth(this.viewportWidth);
+  }
+
+  get panelStyle() {
+    return this.panelWidth && !this.panelFocus
+      ? `--od-panel-width: ${this.panelPx}px`
+      : "";
+  }
+
+  get showSplitter() {
+    return this.panelOpen && !this.panelFocus;
+  }
+
+  get bodyClass() {
+    return `od-body${this.panelOpen && this.panelFocus ? " od-body_focus" : ""}`;
   }
 
   handlePanelSelect(event) {
@@ -686,7 +843,7 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   handlePanelHide() {
-    this.panelOpen = false;
+    this.setPanelOpen(false);
     const header = this.refs.header;
     if (header) {
       header.focusPreview();
@@ -706,8 +863,28 @@ export default class OdTemplateStudio extends NavigationMixin(
     if (event.detail.open) {
       this.openPanel("preview");
     } else {
-      this.panelOpen = false;
+      this.setPanelOpen(false);
     }
+  }
+
+  handleRailSelect(event) {
+    this.rail = { open: true, tab: event.detail.tab };
+    saveRailState(this.rail);
+  }
+
+  handleRailHide() {
+    this.rail = { ...this.rail, open: false };
+    saveRailState(this.rail);
+  }
+
+  get railClass() {
+    return `od-rail od-region${this.rail.open ? "" : " od-rail_closed"}`;
+  }
+
+  /** The Fields tree stays mounted while Blocks shows, keeping its open lookups and search. */
+  get railView() {
+    const hidden = (tab) => (this.rail.tab === tab ? "" : "od-view_hidden");
+    return { fields: hidden("fields"), blocks: hidden("blocks") };
   }
 
   get previewOpen() {
@@ -798,11 +975,12 @@ export default class OdTemplateStudio extends NavigationMixin(
       this.bodyHtml = html;
       this.css = d.css || "";
       this.baseLoaded = false;
+      this.remember(true);
       this._draft.contentReplaced();
       const draftId = await this.saveNow();
       if (this.saveState === "conflict") {
         throw new Error(
-          `The draft was not saved: ${this.conflictText} Choose a version in the banner, then import again.`
+          `The draft was not saved: ${this.conflictText} Choose a version in the status bar, then import again.`
         );
       }
       if (this.saveState === "error" || !draftId) {
@@ -822,7 +1000,7 @@ export default class OdTemplateStudio extends NavigationMixin(
           });
           // Storing the file changed the version, so take its new stamp.
           await this.reloadDetail(true).catch(() => {
-            // The next save reports a conflict and the banner offers both versions.
+            // The next save reports a conflict and the status bar offers both versions.
           });
         } catch (error) {
           notes.push(
@@ -927,7 +1105,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       await this.validateNow();
       if (this.errors.length) {
         const n = this.errors.length;
-        this.showTab("code");
+        this.refs.status.openProblems();
         throw new Error(
           `Fix ${n} template error${n === 1 ? "" : "s"} before publishing.`
         );
@@ -963,7 +1141,7 @@ export default class OdTemplateStudio extends NavigationMixin(
         // under the editor tabs instead of being quoted here.
         this.toast(
           "Published with warnings",
-          `${live} It has ${n} field warning${n === 1 ? "" : "s"}, listed under the editor.`,
+          `${live} It has ${n} field warning${n === 1 ? "" : "s"}, listed in Problems.`,
           "warning"
         );
       } else {
@@ -1022,6 +1200,10 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   /** After the author picks a preview record, the thumbnail is taken again from that record. */
   handlePreviewRendered(event) {
+    const pages = event && event.detail && event.detail.pageCount;
+    if (pages) {
+      this.previewPageCount = pages;
+    }
     const t = this.template;
     if (
       event &&
@@ -1048,6 +1230,16 @@ export default class OdTemplateStudio extends NavigationMixin(
     if (!mod || !this.templateId) {
       return;
     }
+    const key = event.key.toLowerCase();
+    if ((key === "z" || key === "y") && !event.altKey) {
+      // In the editors the Studio's history replaces the browser's undo, which cannot
+      // follow inserts, restores and imports. Other fields keep their own undo.
+      if (this.fromEditor(event)) {
+        event.preventDefault();
+        this.undoRedo(key === "y" || event.shiftKey);
+      }
+      return;
+    }
     if (event.key === "s" || event.key === "S") {
       event.preventDefault();
       if (this.readOnly) {
@@ -1057,6 +1249,14 @@ export default class OdTemplateStudio extends NavigationMixin(
     } else if (event.key === "Enter") {
       event.preventDefault();
       this.handleRefreshPreview();
+    } else if (event.key === "\\") {
+      // Ctrl/Cmd+\ shows or hides the right panel (#200).
+      event.preventDefault();
+      if (this.panelOpen) {
+        this.setPanelOpen(false);
+      } else {
+        this.openPanel(this.panel);
+      }
     }
   }
 
@@ -1129,27 +1329,42 @@ export default class OdTemplateStudio extends NavigationMixin(
     return this.activeTab === "css" ? "code" : this.mode;
   }
 
-  /** Status bar placeholder: the problem count until #202 adds the problems list. */
-  get problemsSummary() {
-    const errors = this.errors.length;
-    const warnings = this.validationWarnings.length;
-    const parts = [];
-    if (errors) {
-      parts.push(`${errors} ${errors === 1 ? "error" : "errors"}`);
-    }
-    if (warnings) {
-      parts.push(`${warnings} ${warnings === 1 ? "warning" : "warnings"}`);
-    }
-    return parts.length ? parts.join(" · ") : "No problems";
+  /**
+   * The status bar's problems: validation errors and warnings, and the preview's error. A
+   * preview that is not showing is not rendered and can't say its error is gone, so its
+   * error is listed only while the preview shows.
+   */
+  get problems() {
+    return problemList({
+      errors: this.errors,
+      warnings: this.validationWarnings,
+      previewError: this.previewOpen ? this.previewError : null
+    });
   }
 
-  get problemsIcon() {
-    if (this.errors.length) {
-      return "utility:error";
-    }
-    return this.validationWarnings.length
-      ? "utility:warning"
-      : "utility:success";
+  /** Line and column in the HTML or CSS editor; none in Visual. */
+  get caretPosition() {
+    return this.activeTab === "visual" ? null : this._carets[this.activeTab];
+  }
+
+  handleCaret(event) {
+    const view = event.currentTarget === this.refs.css ? "css" : "code";
+    this._carets = { ...this._carets, [view]: event.detail };
+  }
+
+  /** The draft's version number, else the live one. */
+  get statusVersion() {
+    return this.draftVersionNumber || this.liveVersionNumber;
+  }
+
+  /** The preview's merge or render failure ({ message, line, column }), or null when it works. */
+  handlePreviewProblem(event) {
+    this.previewError = (event.detail && event.detail.error) || null;
+  }
+
+  handleProblemGoTo(event) {
+    const { source, line, column } = event.detail;
+    this.jumpToSource(source, line, column);
   }
 
   /** Status bar: page size, orientation and margin, as the preview renders them. */
@@ -1205,36 +1420,9 @@ export default class OdTemplateStudio extends NavigationMixin(
     return this.importing || this.readOnly;
   }
 
-  get hasValidationWarnings() {
-    return this.validationWarnings.length > 0;
-  }
-
-  get validationWarningItems() {
-    return warningItems(this.validationWarnings);
-  }
-
   /** Located field and relationship warnings, shown on the visual editor's chips. */
   get fieldWarnings() {
     return locatedFieldWarnings(this.validationWarnings);
-  }
-
-  get htmlWarnings() {
-    return warningsFor(this.validationWarnings, "html");
-  }
-
-  get cssWarnings() {
-    return warningsFor(this.validationWarnings, "css");
-  }
-
-  /** Some warnings are downgraded: the template normally renders in the browser or hosted. */
-  get hasNativeInfo() {
-    return hasNativeInfo(this.validationWarnings);
-  }
-
-  /** Opens the editor that holds the warning and moves the caret to it. */
-  handleWarningJump(event) {
-    const { source, line, column } = event.currentTarget.dataset;
-    this.jumpToSource(source, line, column);
   }
 
   /** The preview's merge error names a line and column in the template HTML. */
@@ -1296,6 +1484,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.bodyHtml = bodyHtml;
     this.css = css;
     this.baseLoaded = false;
+    this.remember(true);
   }
 
   handleVersionView(event) {

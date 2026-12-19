@@ -5,6 +5,7 @@
     data-renderer={rendererAttr}
     data-pages={pagesAttr}
     data-format={formatAttr}
+    data-watermark={watermarkAttr}
     data-email={emailAttr}
     data-bytes={bytesAttr}
     data-save-path={savePathAttr}
@@ -118,6 +119,17 @@
             disabled={formatDisabled}
             onchange={handleFormatChange}
           ></lightning-radio-group>
+        </template>
+        <template lwc:if={showWatermarkOption}>
+          <lightning-input
+            class="od-watermark slds-m-top_x-small"
+            type="checkbox"
+            label="Draft watermark"
+            field-level-help="Marks the preview and the file with DRAFT across every page."
+            checked={draftWatermark}
+            disabled={running}
+            onchange={handleWatermarkChange}
+          ></lightning-input>
         </template>
       </template>
 
@@ -342,6 +354,21 @@
         </template>
       </div>
 
+      <template lwc:if={queuedMessage}>
+        <div
+          class="od-queued slds-m-top_small slds-p-around_x-small slds-box slds-theme_shade"
+          role="status"
+        >
+          <lightning-icon
+            class="slds-m-right_x-small"
+            icon-name="utility:clock"
+            size="xx-small"
+            alternative-text="Queued"
+          ></lightning-icon>
+          {queuedMessage}
+        </div>
+      </template>
+
       <template lwc:if={hasResult}>
         <div class="od-result slds-m-top_small slds-p-around_small slds-box">
           <div class="slds-media slds-media_center">
@@ -460,5 +487,13 @@
         ></lightning-button>
       </template>
     </div>
+    <template lwc:if={showRecent}>
+      <div class={recentClass}>
+        <c-od-recent-documents
+          class="od-recent-documents"
+          record-id={recordId}
+        ></c-od-recent-documents>
+      </div>
+    </template>
   </div>
 </template>

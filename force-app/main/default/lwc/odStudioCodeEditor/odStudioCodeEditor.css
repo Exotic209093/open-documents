@@ -13,14 +13,8 @@
   tab-size: 2;
 }
 
-.od-position {
-  font-variant-numeric: tabular-nums;
-}
-
-.od-error,
-.od-warning {
-  text-align: left;
-  white-space: normal;
+.od-code-help {
+  padding-top: 0.125rem;
 }
 
 /* Hidden copy of the text before the caret, measured to place the field menu. */

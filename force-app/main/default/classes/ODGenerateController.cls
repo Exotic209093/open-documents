@@ -66,7 +66,16 @@ public with sharing class ODGenerateController {
     /** The saved file's name (generateWord only; null from the other methods). */
     @AuraEnabled
     public String fileName;
+    /** generateInBackground only: Queued or Succeeded. */
+    @AuraEnabled
+    public String status;
+    /** generateInBackground only: the service's message. */
+    @AuraEnabled
+    public String message;
   }
+
+  /** prepare's answer for a record whose data is too large to merge in a click. */
+  public static final String BACKGROUND_MESSAGE = 'This document is large. It will be generated in the background.';
 
   public class GenerationRow {
     @AuraEnabled
@@ -242,15 +251,24 @@ public with sharing class ODGenerateController {
    * Returns { generationId: Id, merge: ODMergeService.MergeResult } (the contract's PrepareResult).
    * The generation is Prepared until Generate (start) makes it Running, or complete, completeUploaded
    * or fail finishes it, so a page that closes before Generate leaves no Running row.
+   * A record whose data is too large for this transaction (ODBudget) returns
+   * { generationId: null, background: true, message } and inserts nothing; the card then offers
+   * generateInBackground.
    */
   @AuraEnabled
   public static Map<String, Object> prepare(Id templateId, Id recordId) {
     try {
       Document_Template__c t = activeTemplate(templateId);
-      ODMergeService.MergeResult m = ODMergeService.mergeVersion(
-        t.Active_Version__c,
-        recordId
-      );
+      ODMergeService.MergeResult m;
+      try {
+        m = ODMergeService.mergeVersion(t.Active_Version__c, recordId);
+      } catch (ODBudget.OverBudgetException e) {
+        return new Map<String, Object>{
+          'generationId' => null,
+          'background' => true,
+          'message' => BACKGROUND_MESSAGE
+        };
+      }
       Document_Generation__c g = new Document_Generation__c(
         Template_Version__c = t.Active_Version__c,
         Record_Id__c = String.valueOf(recordId),
@@ -415,13 +433,22 @@ public with sharing class ODGenerateController {
     }
   }
 
+  /**
+   * Server-side render with the native renderer (the Generate card's fallback). `watermark` is the
+   * card's draft watermark text (blank: none), drawn as for ODGenerationService.Request.watermark.
+   */
   @AuraEnabled
-  public static CompleteResult generateNative(Id templateId, Id recordId) {
+  public static CompleteResult generateNative(
+    Id templateId,
+    Id recordId,
+    String watermark
+  ) {
     try {
       ODGenerationService.Request req = new ODGenerationService.Request();
       req.templateId = templateId;
       req.recordId = recordId;
       req.renderer = ODGenerationService.RENDERER_NATIVE;
+      req.watermark = watermark;
       ODGenerationService.Result res = ODGenerationService.generate(req);
       if (res.success != true || res.contentDocumentId == null) {
         throw new ODException(res.message);
@@ -431,6 +458,42 @@ public with sharing class ODGenerateController {
       r.contentVersionId = res.contentVersionId;
       r.contentDocumentId = res.contentDocumentId;
       r.durationMs = res.durationMs;
+      return r;
+    } catch (Exception e) {
+      throw auraError(e);
+    }
+  }
+
+  /**
+   * Generates on the server for a record too large for a click (prepare returned background):
+   * ODGenerationService with the default renderer. Its data budget queues the document when it
+   * doesn't fit this transaction; when it fits after all, the file is saved now. Returns status and
+   * message, and the file Ids when Succeeded. Throws with the service's message on failure.
+   * `watermark` is the card's draft watermark text (blank: none), as for generateNative; a
+   * queued document keeps it.
+   */
+  @AuraEnabled
+  public static CompleteResult generateInBackground(
+    Id templateId,
+    Id recordId,
+    String watermark
+  ) {
+    try {
+      ODGenerationService.Request req = new ODGenerationService.Request();
+      req.templateId = templateId;
+      req.recordId = recordId;
+      req.watermark = watermark;
+      ODGenerationService.Result res = ODGenerationService.generate(req);
+      if (res.success != true) {
+        throw new ODException(res.message);
+      }
+      CompleteResult r = new CompleteResult();
+      r.generationId = res.generationId;
+      r.contentVersionId = res.contentVersionId;
+      r.contentDocumentId = res.contentDocumentId;
+      r.durationMs = res.durationMs;
+      r.status = res.status;
+      r.message = res.message;
       return r;
     } catch (Exception e) {
       throw auraError(e);

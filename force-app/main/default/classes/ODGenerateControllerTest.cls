@@ -278,6 +278,47 @@ private class ODGenerateControllerTest {
   }
 
   @IsTest
+  static void generateNativeDrawsTheCardWatermark() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Draft Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Draft',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODTestFactory.FakeRenderer fake = new ODTestFactory.FakeRenderer();
+      ODGenerationService.rendererOverride = fake;
+      ODGenerateController.CompleteResult drafted = ODGenerateController.generateNative(
+        t.Id,
+        a.Id,
+        ' DRAFT '
+      );
+      ODGenerateController.CompleteResult plain = ODGenerateController.generateNative(
+        t.Id,
+        a.Id,
+        null
+      );
+      Assert.isNotNull(drafted.contentDocumentId);
+      Assert.isNotNull(plain.contentDocumentId);
+      Assert.areEqual(new List<String>{ 'DRAFT', null }, fake.watermarks);
+      try {
+        ODGenerateController.generateNative(
+          t.Id,
+          a.Id,
+          'x'.repeat(ODGenerationService.MAX_WATERMARK_CHARS + 1)
+        );
+        Assert.fail('expected error');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('at most 50 characters'),
+          e.getMessage()
+        );
+      }
+    }
+  }
+
+  @IsTest
   static void generateNativeSavesTheFile() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'Server Co');
@@ -289,7 +330,8 @@ private class ODGenerateControllerTest {
       );
       ODGenerateController.CompleteResult r = ODGenerateController.generateNative(
         t.Id,
-        a.Id
+        a.Id,
+        null
       );
       Assert.isNotNull(r.contentDocumentId);
       Assert.areEqual(
@@ -302,7 +344,7 @@ private class ODGenerateControllerTest {
         .Renderer__c
       );
       try {
-        ODGenerateController.generateNative(t.Id, null);
+        ODGenerateController.generateNative(t.Id, null, null);
         Assert.fail('expected error');
       } catch (AuraHandledException e) {
         Assert.isTrue(
@@ -594,7 +636,8 @@ private class ODGenerateControllerTest {
       );
       ODGenerateController.CompleteResult r = ODGenerateController.generateNative(
         t.Id,
-        a.Id
+        a.Id,
+        null
       );
       Assert.isNotNull(r.contentDocumentId);
       Assert.areEqual(
@@ -803,7 +846,8 @@ private class ODGenerateControllerTest {
       ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
       ODGenerateController.CompleteResult done = ODGenerateController.generateNative(
         t.Id,
-        o.Id
+        o.Id,
+        null
       );
 
       Integer q0 = Limits.getQueries();
@@ -832,7 +876,8 @@ private class ODGenerateControllerTest {
       );
       ODGenerateController.CompleteResult cDone = ODGenerateController.generateNative(
         ct.Id,
-        c.Id
+        c.Id,
+        null
       );
       Map<String, Object> cd = ODGenerateController.getEmailDefaults(
         cDone.generationId
@@ -1106,7 +1151,8 @@ private class ODGenerateControllerTest {
       ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
       ODGenerateController.CompleteResult done = ODGenerateController.generateNative(
         t.Id,
-        a.Id
+        a.Id,
+        null
       );
       ODSettings.testOverride = ODTestFactory.emailSettings(
         'billing@example.com',

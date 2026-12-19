@@ -1,0 +1,74 @@
+@import "c/odStudioStyles";
+
+:host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.od-side {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* docs/design/prototype/studio.css `.sideHead`: 49 px, tabs left, the hide button right. */
+.od-side-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 3.0625rem;
+  padding: 0 0.5rem 0 1rem;
+  border-bottom: 1px solid var(--od-line);
+}
+
+.od-side-tabs {
+  align-self: stretch;
+}
+
+.od-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  min-width: var(--od-target-size);
+  border: 1px solid transparent;
+  border-radius: var(--od-radius);
+  background: transparent;
+  color: var(--od-ink-weak);
+}
+
+.od-icon-button:hover {
+  background: var(--od-hover);
+}
+
+.od-icon-button:focus-visible {
+  outline: 2px solid var(--od-focus);
+  outline-offset: 1px;
+}
+
+.od-side-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--slds-g-spacing-2, 0.5rem) var(--slds-g-spacing-3, 0.75rem);
+}
+
+/* Closed: a 3 rem column of icon buttons, one per tab (#201). */
+.od-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding-top: 0.625rem;
+}
+
+.od-rail-button {
+  width: 2rem;
+  height: 2rem;
+}

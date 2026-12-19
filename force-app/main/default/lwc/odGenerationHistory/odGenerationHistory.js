@@ -1,5 +1,6 @@
 import { LightningElement, api, wire } from "lwc";
 import { refreshApex } from "@salesforce/apex";
+import { CurrentPageReference } from "lightning/navigation";
 import {
   registerRefreshHandler,
   unregisterRefreshHandler
@@ -75,7 +76,15 @@ const STATUS_ICONS = {
 };
 
 export default class OdGenerationHistory extends LightningElement {
-  @api recordId;
+  /** Set on record pages. As a page (View all on the Generate card), c__recordId in the URL. */
+  @api
+  get recordId() {
+    return this._apiRecordId;
+  }
+  set recordId(value) {
+    this._apiRecordId = value;
+    this.syncRecordId();
+  }
 
   columns = COLUMNS;
   rows = [];
@@ -87,8 +96,27 @@ export default class OdGenerationHistory extends LightningElement {
   _wired;
   _refreshHandlerId;
   _resizeObserver;
+  _apiRecordId;
+  _stateRecordId;
+  /** The record whose generations are listed; the wire waits while it is undefined. */
+  _historyRecordId;
 
-  @wire(getHistory, { recordId: "$recordId", limitSize: HISTORY_LIMIT })
+  @wire(CurrentPageReference)
+  setPageRef(pageRef) {
+    const state = (pageRef && pageRef.state) || {};
+    this._stateRecordId = state.c__recordId;
+    this.syncRecordId();
+  }
+
+  syncRecordId() {
+    this._historyRecordId =
+      this._apiRecordId || this._stateRecordId || undefined;
+  }
+
+  @wire(getHistory, {
+    recordId: "$_historyRecordId",
+    limitSize: HISTORY_LIMIT
+  })
   wiredHistory(result) {
     this._wired = result;
     if (result.data) {

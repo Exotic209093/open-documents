@@ -12,6 +12,7 @@ import fail from "@salesforce/apex/ODGenerateController.fail";
 import start from "@salesforce/apex/ODGenerateController.start";
 import generateNative from "@salesforce/apex/ODGenerateController.generateNative";
 import generateWord from "@salesforce/apex/ODGenerateController.generateWord";
+import generateInBackground from "@salesforce/apex/ODGenerateController.generateInBackground";
 import getPacks from "@salesforce/apex/ODGenerateController.getPacks";
 import preparePack from "@salesforce/apex/ODGenerateController.preparePack";
 import {
@@ -44,6 +45,8 @@ import {
 export const SLOW_ENGINE_MS = 300;
 /** Give up on the engine and use the basic renderer after this long. */
 export const ENGINE_TIMEOUT_MS = 20000;
+/** Text of the Draft watermark option, drawn diagonally on every page. */
+export const DRAFT_WATERMARK = "DRAFT";
 
 const STEP_DEFS = [
   { key: "merge", label: "Merge" },
@@ -163,6 +166,8 @@ export default class OdGenerateDocument extends NavigationMixin(
   /** PDF or DOCX; defaults to the template's output format. Packs are always PDF. */
   format = "PDF";
   formatOptions = OUTPUT_FORMATS.map(({ label, value }) => ({ label, value }));
+  /** Draft watermark checkbox: marks the preview and the file with DRAFT on every page. */
+  draftWatermark = false;
   /** Per-part render timings while a pack is generated: { index, label, status, ms, pageCount }. */
   parts = [];
   emailOpen = false;
@@ -203,6 +208,8 @@ export default class OdGenerateDocument extends NavigationMixin(
   generateError;
   odState = "idle";
   warningsOpen = false;
+  /** Set when a document too large for a click was queued by generateInBackground. */
+  queuedMessage = null;
 
   _recordId;
   _connected = false;
@@ -505,6 +512,24 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.format = normalizeFormat(event.detail.value);
   }
 
+  /** Redraws a preview already on screen so it shows the watermark as the file will. */
+  handleWatermarkChange(event) {
+    this.draftWatermark = !!event.target.checked;
+    if (
+      this.prepared &&
+      !this.prepared.word &&
+      !this.running &&
+      (this.previewState === "ready" || this.previewState === "unavailable")
+    ) {
+      this.renderPreview();
+    }
+  }
+
+  /** The watermark text for renders and the basic renderer; blank when the option is off. */
+  get watermark() {
+    return this.draftWatermark ? DRAFT_WATERMARK : "";
+  }
+
   isPack(id) {
     return this.packs.some((p) => p.id === id);
   }
@@ -591,6 +616,10 @@ export default class OdGenerateDocument extends NavigationMixin(
         );
         return;
       }
+      if (res && res.background) {
+        this.selectBackground(res.message, now() - started);
+        return;
+      }
       this.prepared = res;
       this._completed = false;
       this.prepareWallMs = now() - started;
@@ -656,6 +685,29 @@ export default class OdGenerateDocument extends NavigationMixin(
     }
   }
 
+  /**
+   * The record's data is too large to merge in a click (prepare returned background): no preview,
+   * and Generate runs on the server (generateInBackground), which queues the document.
+   */
+  selectBackground(message, ms) {
+    this.prepared = { background: true, generationId: null, merge: null };
+    this._completed = false;
+    this.prepareWallMs = ms;
+    this.preparing = false;
+    this.prepareError = null;
+    this.clearPreview();
+    this.previewState = "unavailable";
+    this.previewNote = message;
+    this.setStep("merge", "done", ms);
+    ["engine", "render", "offer"].forEach((key) =>
+      this.setStep(key, "skipped")
+    );
+    if (this._generateWhenPrepared) {
+      this._generateWhenPrepared = false;
+      this.handleGenerate();
+    }
+  }
+
   releasePrepared(reason) {
     // While a generation runs (for example its file is saving) it finishes on its own and logs
     // its own outcome; cancelling it here would mislabel a saved file.
@@ -691,6 +743,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.emailSent = false;
     this.emailedTo = [];
     this.pendingFocus = null;
+    this.queuedMessage = null;
   }
 
   // ---------- preview ----------
@@ -707,13 +760,14 @@ export default class OdGenerateDocument extends NavigationMixin(
       marginMm:
         merge.marginMm !== undefined && merge.marginMm !== null
           ? Number(merge.marginMm)
-          : 20
+          : 20,
+      watermark: this.watermark
     };
   }
 
   async renderPreview() {
     const prepared = this.prepared;
-    if (!prepared || prepared.word) {
+    if (!prepared || prepared.word || prepared.background) {
       return;
     }
     if (!this._enginePromise) {
@@ -813,6 +867,10 @@ export default class OdGenerateDocument extends NavigationMixin(
     const prepared = this.prepared;
     if (prepared.word) {
       await this.generateWordFile(clickedAt);
+      return;
+    }
+    if (prepared.background) {
+      await this.generateOnServer(clickedAt);
       return;
     }
     const merge = prepared.merge || {};
@@ -1087,7 +1145,8 @@ export default class OdGenerateDocument extends NavigationMixin(
     try {
       const res = await generateNative({
         templateId: this.selectedTemplateId,
-        recordId: this._recordId
+        recordId: this._recordId,
+        watermark: this.watermark || null
       });
       this.setStep("render", "done", now() - started);
       // The server renders and saves in one call.
@@ -1155,6 +1214,53 @@ export default class OdGenerateDocument extends NavigationMixin(
     }
   }
 
+  /** A document too large for a click: generated by the server, usually queued for the background. */
+  async generateOnServer(clickedAt) {
+    this.running = true;
+    this.odState = "running";
+    this.generateError = null;
+    this.result = null;
+    this.queuedMessage = null;
+    this.renderer = "Native";
+    this.setStep("save", "pending");
+    this.setStep("total", "running");
+    try {
+      const res = await generateInBackground({
+        templateId: this.selectedTemplateId,
+        recordId: this._recordId,
+        watermark: this.watermark || null
+      });
+      if (res && res.status === "Queued") {
+        this._completed = true;
+        rememberLastTemplate(this.objectApiName, this.selectedTemplateId);
+        this.setStep("save", "skipped");
+        this.setStep("total", "done", this.prepareWallMs);
+        this.queuedMessage = res.message;
+        this.odState = "queued";
+        this.running = false;
+        this.dispatchEvent(new RefreshEvent());
+        return;
+      }
+      this.setStep("save", "done", 0);
+      this.finish(res, {
+        format: this.format,
+        fileName: null,
+        sizeBytes: null,
+        pageCount: null,
+        uploaded: false,
+        savePath: "native",
+        clickedAt
+      });
+    } catch (error) {
+      this.setStep("total", "error");
+      this.generateError = `The document could not be generated: ${reduceError(error)}`;
+      this._completed = true;
+      this.odState = "error";
+      this.running = false;
+      this.reportFailure(this.generateError, null);
+    }
+  }
+
   finish(res, info) {
     this._completed = true;
     rememberLastTemplate(this.objectApiName, this.selectedTemplateId);
@@ -1177,6 +1283,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.odState = "done";
     this.running = false;
     this.dispatchEvent(new RefreshEvent());
+    this.refreshRecent();
     this.dispatchEvent(
       new CustomEvent("generated", {
         detail: {
@@ -1250,6 +1357,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.emailSent = true;
     this.emailedTo = [...(detail.to || []), ...(detail.cc || [])];
     this.closeEmail();
+    this.refreshRecent();
     this.dispatchEvent(
       new ShowToastEvent({
         title: "Email sent",
@@ -1415,6 +1523,20 @@ export default class OdGenerateDocument extends NavigationMixin(
     return this.running;
   }
 
+  /** Templates and packs rendered from HTML; a Word template is filled on the server without one. */
+  get showWatermarkOption() {
+    return (
+      !!this.selectedTemplateId &&
+      !this.isWordTemplate(this.selectedTemplateId) &&
+      !this.prepareError &&
+      !this.result
+    );
+  }
+
+  get watermarkAttr() {
+    return this.watermark || "none";
+  }
+
   get formatAttr() {
     return this.isPackSelected ? "PDF" : this.format;
   }
@@ -1435,6 +1557,24 @@ export default class OdGenerateDocument extends NavigationMixin(
     return this.isAction
       ? "od-footer od-footer_action slds-m-top_medium slds-p-top_small slds-text-align_right"
       : "od-footer slds-card__footer slds-text-align_right";
+  }
+
+  /** The record page card lists the latest generations under Generate; the quick action and flows don't. */
+  get showRecent() {
+    return this.variant === "card" && !!this._recordId;
+  }
+
+  /** Hidden, not removed, while the e-mail composer is open, so the list keeps its data. */
+  get recentClass() {
+    return this.emailOpen ? "od-recent-wrap slds-hide" : "od-recent-wrap";
+  }
+
+  /** Reloads the recent documents list after a run or an email (the page RefreshEvent does too). */
+  refreshRecent() {
+    const recent = this.template.querySelector("c-od-recent-documents");
+    if (recent && typeof recent.refresh === "function") {
+      recent.refresh();
+    }
   }
 
   /** Preview, status, details and notes; hidden while the e-mail composer takes their place. */
@@ -1530,6 +1670,9 @@ export default class OdGenerateDocument extends NavigationMixin(
         variant: "success"
       };
     }
+    if (this.odState === "queued") {
+      return { label: "Queued", icon: "utility:clock" };
+    }
     if (this.odState === "saving") {
       return { label: "Saving to Files…" };
     }
@@ -1577,11 +1720,14 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (this.isPackSelected) {
       return "Generate pack";
     }
+    if (this.prepared && this.prepared.background) {
+      return "Generate in background";
+    }
     return this.format === "DOCX" ? "Generate Word file" : "Generate PDF";
   }
 
   get showGenerateButton() {
-    return !this.result && !this.generateError;
+    return !this.result && !this.generateError && !this.queuedMessage;
   }
 
   get showTimeline() {

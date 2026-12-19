@@ -47,6 +47,11 @@ jest.mock(
       setHeader: jest.fn(),
       setFooter: jest.fn(),
       setDpi: jest.fn(),
+      setWatermark: jest.fn(),
+      free: jest.fn()
+    };
+    const mark = {
+      setFontFamily: jest.fn(),
       free: jest.fn()
     };
     const page = {
@@ -96,7 +101,8 @@ jest.mock(
       WasmPageOptions: jest.fn(() => page),
       WasmRenderOptions: jest.fn(() => options),
       WasmPdfOptions: jest.fn(() => ({ setTitle: jest.fn(), free: jest.fn() })),
-      __mocks: { laid, doc, options, page }
+      WasmWatermarkOptions: jest.fn(() => mark),
+      __mocks: { laid, doc, options, page, mark }
     };
   },
   { virtual: true }
@@ -126,6 +132,7 @@ import {
 } from "c/odDocify";
 import init, {
   WasmDocument,
+  WasmWatermarkOptions,
   importDocx as importDocxJson
 } from "../docifyGlue";
 import getFileImage from "@salesforce/apex/ODFileImageController.getImage";
@@ -265,6 +272,29 @@ describe("c-od-docify", () => {
     const result = await renderPdf(MERGED, { title: "Quote Q-1" });
     expect(__mocks.laid.toPdfWithOptions).toHaveBeenCalled();
     expect(result.bytes.length).toBe(5);
+  });
+
+  describe("watermark", () => {
+    it("draws the trimmed text on every page in the document font, then frees the options", async () => {
+      await renderPdf(MERGED, { watermark: "  DRAFT  " });
+      expect(WasmWatermarkOptions).toHaveBeenCalledWith("DRAFT");
+      expect(__mocks.mark.setFontFamily).toHaveBeenCalledWith(["Outfit"]);
+      expect(__mocks.options.setWatermark).toHaveBeenCalledWith(__mocks.mark);
+      expect(__mocks.mark.free).toHaveBeenCalled();
+    });
+
+    it("applies to Word output and PNG previews too", async () => {
+      await renderDocx(MERGED, { watermark: "DRAFT" });
+      await renderPngPages(MERGED, { watermark: "DRAFT" }, { maxPages: 1 });
+      expect(__mocks.options.setWatermark).toHaveBeenCalledTimes(2);
+    });
+
+    it("draws none for a blank or missing watermark", async () => {
+      await renderPdf(MERGED, { watermark: "   " });
+      await renderPdf(MERGED, {});
+      expect(WasmWatermarkOptions).not.toHaveBeenCalled();
+      expect(__mocks.options.setWatermark).not.toHaveBeenCalled();
+    });
   });
 
   it("falls back to A4 for unknown page sizes", async () => {

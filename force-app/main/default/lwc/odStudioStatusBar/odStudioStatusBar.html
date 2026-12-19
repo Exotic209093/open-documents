@@ -1,0 +1,190 @@
+<template>
+  <div class="od-bar">
+    <template lwc:if={problemsOpen}>
+      <section
+        class="od-problem-list"
+        lwc:ref="list"
+        tabindex="-1"
+        aria-label="Problems"
+        onkeydown={handleListKeydown}
+      >
+        <div class="od-problem-head">
+          <h2 class="od-problem-title">Problems ({problemCount})</h2>
+          <button
+            class="slds-button od-icon-button od-problems-close"
+            type="button"
+            title="Close problems"
+            onclick={closeProblems}
+          >
+            <lightning-icon
+              icon-name="utility:close"
+              size="x-small"
+              alternative-text="Close problems"
+            ></lightning-icon>
+          </button>
+        </div>
+        <template lwc:if={hasProblems}>
+          <ul class="od-problem-rows">
+            <template for:each={rows} for:item="p">
+              <li key={p.key} class="od-problem" data-severity={p.severity}>
+                <lightning-icon
+                  icon-name={p.icon}
+                  variant={p.variant}
+                  size="xx-small"
+                  alternative-text={p.alt}
+                ></lightning-icon>
+                <span class="od-problem-text">{p.text}</span>
+                <template lwc:if={p.located}>
+                  <button
+                    class="slds-button od-problem-go"
+                    type="button"
+                    data-source={p.source}
+                    data-line={p.line}
+                    data-column={p.column}
+                    onclick={handleGoTo}
+                  >
+                    {p.goLabel}
+                  </button>
+                </template>
+              </li>
+            </template>
+          </ul>
+          <template lwc:if={hasNativeNotes}>
+            <p class="od-native-info">
+              This template normally renders in the browser or with the hosted
+              renderer, so the notes matter only if it falls back to the native
+              renderer.
+            </p>
+          </template>
+        </template>
+        <template lwc:else>
+          <p class="od-problem-empty">No problems found in this template.</p>
+        </template>
+      </section>
+    </template>
+
+    <button
+      class={problemsClass}
+      lwc:ref="problems"
+      type="button"
+      aria-expanded={problemsExpanded}
+      title={summary}
+      onclick={toggleProblems}
+    >
+      <lightning-icon
+        icon-name={problemsIcon}
+        size="xx-small"
+        alternative-text=""
+      ></lightning-icon>
+      <span class="od-problems-label">{problemsLabel}</span>
+    </button>
+    <span class="slds-assistive-text" role="status">{summary}</span>
+    <span class="od-divide" aria-hidden="true"></span>
+
+    <template lwc:if={hasConflict}>
+      <span class="od-conflict">
+        <span class="od-conflict-text" role="alert">
+          <lightning-icon
+            icon-name="utility:offline_cached"
+            variant="warning"
+            size="xx-small"
+            alternative-text="Warning"
+          ></lightning-icon>
+          {conflictText}
+        </span>
+        <button
+          class="slds-button od-bar-link od-review-conflict"
+          type="button"
+          disabled={conflictBusy}
+          title="Compare your draft with the newer one"
+          onclick={handleReview}
+        >
+          <lightning-icon
+            icon-name="utility:merge"
+            size="xx-small"
+            alternative-text=""
+          ></lightning-icon>
+          Review changes
+        </button>
+        <button
+          class="slds-button od-bar-outline od-keep-mine"
+          type="button"
+          disabled={conflictBusy}
+          title="Save your draft over the newer one"
+          onclick={handleKeepMine}
+        >
+          Keep mine
+        </button>
+        <button
+          class="slds-button od-bar-outline od-load-theirs"
+          type="button"
+          disabled={conflictBusy}
+          title="Replace your edits with the newer draft"
+          onclick={handleLoadTheirs}
+        >
+          Load theirs
+        </button>
+      </span>
+    </template>
+    <template lwc:else>
+      <span class={saveClass} title={save.title}>
+        <lightning-icon
+          icon-name={save.icon}
+          variant={saveIconVariant}
+          size="xx-small"
+          alternative-text=""
+        ></lightning-icon>
+        <span class="od-save-text">{save.text}</span>
+      </span>
+      <template lwc:if={isSaveError}>
+        <button
+          class="slds-button od-bar-link od-retry-save"
+          type="button"
+          title="Save the draft again"
+          onclick={handleRetry}
+        >
+          Retry
+        </button>
+      </template>
+    </template>
+    <span class="slds-assistive-text" aria-live="polite">{save.announce}</span>
+
+    <span class="od-grow"></span>
+    <span class="od-data"><slot name="data"></slot></span>
+
+    <template lwc:if={pageText}>
+      <span class="od-bar-text od-page-count">{pageText}</span>
+    </template>
+    <template lwc:if={caretText}>
+      <span class="od-divide" aria-hidden="true"></span>
+      <span class="od-bar-text od-caret">{caretText}</span>
+    </template>
+    <template lwc:if={pageSetup}>
+      <span class="od-divide" aria-hidden="true"></span>
+      <button
+        class="slds-button od-bar-button od-page-setup"
+        type="button"
+        title="Page setup: open Details"
+        onclick={handlePageSetup}
+      >
+        {pageSetup}
+      </button>
+    </template>
+    <template lwc:if={versionText}>
+      <span class="od-divide" aria-hidden="true"></span>
+      <button
+        class="slds-button od-bar-button od-version"
+        type="button"
+        title="Open History"
+        onclick={handleHistory}
+      >
+        <lightning-icon
+          icon-name="utility:clock"
+          size="xx-small"
+          alternative-text=""
+        ></lightning-icon>
+        {versionText}
+      </button>
+    </template>
+  </div>
+</template>

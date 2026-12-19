@@ -329,7 +329,8 @@ public with sharing class ODMergeService {
     );
     // The file name pattern is on the template, so it can change after publish: the stored plan
     // is only used while it still covers the pattern's fields. A caller's plan (draft preview)
-    // must cover every field path of the draft.
+    // must cover every field path of the draft. Both must use only plain names, as the planner
+    // writes them; any other plan is planned again.
     Boolean callerPlan = srcs.size() == 1 && srcs[0].callerPlan == true;
     Boolean storedPlan =
       srcs.size() == 1 &&
@@ -339,7 +340,12 @@ public with sharing class ODMergeService {
       !compiled[0].usesBlocks &&
       (callerPlan
         ? draftPlanCovers(srcs[0].plan, rootObject, paths)
-        : planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl));
+        : plainNames(
+            srcs[0].plan.fields,
+            srcs[0].plan.children,
+            srcs[0].plan.reroots,
+            0
+          ) && planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl));
     ODQueryPlanner.Plan plan = storedPlan
       ? srcs[0].plan
       : ODQueryPlanner.plan(rootObject, paths);

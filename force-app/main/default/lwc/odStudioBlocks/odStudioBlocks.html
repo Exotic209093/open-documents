@@ -1,0 +1,46 @@
+<template>
+  <div class="od-blocks">
+    <p class="od-blocks-intro">Inserts at the cursor.</p>
+    <template for:each={groups} for:item="group">
+      <div key={group.key} class="od-group">
+        <h3 class="od-group-head">
+          <button
+            class="slds-button od-group-toggle"
+            type="button"
+            data-group={group.key}
+            aria-expanded={group.ariaExpanded}
+            aria-controls={group.listId}
+            onclick={handleToggle}
+          >
+            <lightning-icon
+              icon-name={group.icon}
+              size="xx-small"
+              alternative-text=""
+            ></lightning-icon>
+            <span class="od-group-label">{group.label}</span>
+            <span class="od-group-count">{group.count}</span>
+          </button>
+        </h3>
+        <template lwc:if={group.expanded}>
+          <ul class="od-snippets" id={group.listId} aria-label={group.label}>
+            <template for:each={group.items} for:item="item">
+              <li key={item.key}>
+                <button
+                  class="slds-button od-snippet"
+                  type="button"
+                  data-group={item.group}
+                  data-index={item.index}
+                  title={item.title}
+                  onclick={handleInsert}
+                >
+                  <span class="od-snippet-label">{item.label}</span>
+                  <code class="od-snippet-code">{item.text}</code>
+                </button>
+              </li>
+            </template>
+          </ul>
+        </template>
+      </div>
+    </template>
+  </div>
+</template>
