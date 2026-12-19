@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import * as glue from "../engine/docifyGlue.mjs";
+import { chartDrawer } from "./charts.mjs";
 import {
   chromeBox,
   docxToHtml,
+  drawCharts,
   extractChrome,
+  hasCharts,
   needsCjkFonts,
   pageSettings
 } from "./html.mjs";
@@ -31,6 +34,21 @@ export function createRenderer(allowRemoteImages) {
   const cjk = ["NotoSansCJK-OD.ttf", "NotoSansKR-OD.ttf"].map(
     (file) => new WasmFont(engineFile(file))
   );
+  // Chart labels use the engine's fallback font, plus the CJK fonts when a label needs them.
+  let draw;
+  let chartFonts;
+  async function chartsAsImages(html) {
+    draw ??= await chartDrawer("DejaVu Sans");
+    chartFonts ??= {
+      base: [engineFile("DejaVuSans.ttf")],
+      cjk: ["DejaVuSans.ttf", "NotoSansCJK-OD.ttf", "NotoSansKR-OD.ttf"].map(
+        engineFile
+      )
+    };
+    return drawCharts(html, (svg, width) =>
+      draw(svg, width, needsCjkFonts(svg) ? chartFonts.cjk : chartFonts.base)
+    );
+  }
 
   return async function render({ docx, ...request }) {
     const started = performance.now();
@@ -68,8 +86,13 @@ export function createRenderer(allowRemoteImages) {
       };
     }
 
-    const parts = extractChrome(html);
-    const { images, warnings } = await loadImages(parts.images, allowRemote);
+    const charts = hasCharts(html)
+      ? await chartsAsImages(html)
+      : { html, warnings: [] };
+    const parts = extractChrome(charts.html);
+    const loaded = await loadImages(parts.images, allowRemote);
+    const { images } = loaded;
+    const warnings = [...charts.warnings, ...loaded.warnings];
     const { size, landscape, margin } = pageSettings(opts);
 
     let doc = new WasmDocument(parts.html);

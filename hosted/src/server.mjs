@@ -133,6 +133,10 @@ function renderRequest(body) {
   };
 }
 
+// What this service version can do beyond rendering, for clients that adapt to older versions
+// (ODHostedRenderer checks "charts" before sending inline SVG charts).
+export const FEATURES = Object.freeze(["charts"]);
+
 export function createService(
   config,
   {
@@ -199,7 +203,14 @@ export function createService(
         return json(405, { error: "Method not allowed" }, { Allow: method });
       if (path === "/v1/health") {
         const ok = pool.ready;
-        return json(ok ? 200 : 503, { ok, version, engine, image, revision });
+        return json(ok ? 200 : 503, {
+          ok,
+          version,
+          engine,
+          image,
+          revision,
+          features: FEATURES
+        });
       }
       const retry = auth.spend(key);
       if (retry)
