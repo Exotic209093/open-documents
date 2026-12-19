@@ -44,6 +44,7 @@ import {
 import { panelOf } from "c/odStudioRightPanel";
 import { loadRailState, saveRailState } from "c/odStudioRail";
 import { VersionPanel } from "c/odStudioVersionPanel";
+import { testRunNote } from "c/odStudioTest";
 import {
   StudioHistory,
   firstDifference,
@@ -64,7 +65,7 @@ export default class OdTemplateStudio extends NavigationMixin(
   loadingTemplate = false;
   loadError;
 
-  /** Editor view: "visual", "code" (HTML) or "css". */
+  /** Editor view: "visual", "code" (HTML), "css" or "test" (test mode). */
   activeTab = "visual";
   /** Last of Visual or HTML, where field inserts go. */
   mode = "visual";
@@ -164,6 +165,10 @@ export default class OdTemplateStudio extends NavigationMixin(
   _history = new StudioHistory();
   /** The next edit event is an insert: its own undo step, not typing. */
   _historyStep = false;
+  /** Test mode, once opened, stays mounted (hidden) so its results last while editing. */
+  testMounted = false;
+  /** Totals of the last test run (odStudioTest `testrun`), for the publish review. */
+  lastTestRun = null;
 
   /** Stops the workspace fit watcher (watchWorkspace). */
   _unwatchWorkspace = () => {};
@@ -511,6 +516,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.previewError = null;
     this.previewPageCount = null;
     this.pageSettings = {};
+    this.lastTestRun = null;
     const gallery = this.refs.gallery;
     if (this._galleryStale && gallery) {
       gallery.refresh();
@@ -520,6 +526,9 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   applyDetail(detail, id) {
     const d = detail || {};
+    if (!this.template || this.template.id !== id) {
+      this.lastTestRun = null;
+    }
     this.template = normalizeTemplate(d.template, id);
     const draft = d.draft || {};
     this._draft.load(d);
@@ -748,7 +757,7 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   // ---------- views and panels ----------
 
-  /** The header's Visual / Code switch; Code opens the last of HTML and CSS. */
+  /** The header's Visual / Code / Test switch; Code opens the last of HTML and CSS. */
   handleModeChange(event) {
     const mode = event.detail.mode;
     this.showTab(mode === "code" ? this._codeView || "code" : mode);
@@ -778,8 +787,11 @@ export default class OdTemplateStudio extends NavigationMixin(
     if (EDITOR_TABS.has(value)) {
       this.mode = value;
     }
-    if (value !== "visual") {
+    if (value === "code" || value === "css") {
       this._codeView = value;
+    }
+    if (value === "test") {
+      this.testMounted = true;
     }
     if (record) {
       this.syncViewState();
@@ -788,6 +800,10 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   /** Shows the right panel on a tab ("preview", "details" or "history"). */
   openPanel(panel) {
+    if (this.testActive) {
+      // The panel sits beside the editors: leave test mode to show it.
+      this.showTab(this.mode, false);
+    }
     this.panel = panelOf(panel);
     this.setPanelOpen(true);
     this.syncViewState();
@@ -845,6 +861,9 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   get bodyClass() {
+    if (this.testActive) {
+      return "od-body od-body_test";
+    }
     return `od-body${this.panelOpen && this.panelFocus ? " od-body_focus" : ""}`;
   }
 
@@ -870,7 +889,7 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   /** The header's Preview button: shows the preview, or hides the panel while it shows it. */
   handlePreviewToggle(event) {
-    if (event.detail.open) {
+    if (event.detail.open || this.testActive) {
       this.openPanel("preview");
     } else {
       this.setPanelOpen(false);
@@ -898,7 +917,7 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   get previewOpen() {
-    return this.panelOpen && this.panel === "preview";
+    return this.panelOpen && this.panel === "preview" && !this.testActive;
   }
 
   /**
@@ -906,7 +925,8 @@ export default class OdTemplateStudio extends NavigationMixin(
    * is hidden, so a hidden preview calls no Apex.
    */
   get panelShown() {
-    return this.panelOpen ? { [this.panel]: true } : {};
+    // Test mode hides the panel, so the preview is not rendered behind it.
+    return this.panelOpen && !this.testActive ? { [this.panel]: true } : {};
   }
 
   /**
@@ -937,7 +957,32 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   get codeActive() {
-    return this.activeTab !== "visual";
+    return this.activeTab === "code" || this.activeTab === "css";
+  }
+
+  get testActive() {
+    return this.activeTab === "test";
+  }
+
+  get canvasBodyClass() {
+    return `od-region-body od-canvas-body slds-is-relative${this.testActive ? " od-view_hidden" : ""}`;
+  }
+
+  get testViewClass() {
+    return this.testActive ? "od-test-view" : "od-test-view od-view_hidden";
+  }
+
+  // ---------- test mode ----------
+
+  /** odStudioTest finished a run: its totals and the content it tested. */
+  handleTestRun(event) {
+    this.lastTestRun = event.detail || null;
+  }
+
+  /** A block in the coverage list: show it in the HTML. */
+  handleTestJump(event) {
+    const { line, column } = event.detail || {};
+    this.jumpToSource("html", line, column);
   }
 
   // ---------- settings ----------
@@ -1198,7 +1243,8 @@ export default class OdTemplateStudio extends NavigationMixin(
       errors: this.errors.map((e) => warningText({ ...e, source: "html" })),
       warnings: fieldWarningsOf(this.validationWarnings).map(warningText),
       showActivate: !this.templateActive,
-      nothingToPublish
+      nothingToPublish,
+      testRun: testRunNote(this.lastTestRun, content)
     };
   }
 
@@ -1317,7 +1363,7 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   /** Hides the right panel, or shows it on its last tab. */
   togglePanel() {
-    if (this.panelOpen) {
+    if (this.panelOpen && !this.testActive) {
       this.setPanelOpen(false);
     } else {
       this.openPanel(this.panel);
@@ -1336,7 +1382,8 @@ export default class OdTemplateStudio extends NavigationMixin(
       panelOpen: this.panelOpen,
       previewShown: !!this.refs.preview,
       hasDraft: this.hasDraft,
-      hasLive: !!this.liveVersionId
+      hasLive: !!this.liveVersionId,
+      testing: this.testActive
     };
   }
 
@@ -1367,6 +1414,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       visual: () => this.showTab("visual"),
       html: () => this.showTab("code"),
       css: () => this.showTab("css"),
+      test: () => this.showTab("test"),
       undo: () => this.undoRedo(false),
       redo: () => this.undoRedo(true),
       save: () => this._draft.forceSave(),
@@ -1390,6 +1438,14 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   /** Refreshes the preview; a hidden preview opens instead, and renders as it mounts. */
   handleRefreshPreview() {
+    if (this.testActive) {
+      // Ctrl/Cmd+Enter in test mode runs the tests again.
+      const test = this.refs.test;
+      if (test) {
+        test.runAll();
+      }
+      return;
+    }
     if (!this.previewOpen) {
       this.openPanel("preview");
       return;
@@ -1452,8 +1508,11 @@ export default class OdTemplateStudio extends NavigationMixin(
       : null;
   }
 
-  /** The header's Visual / Code switch: CSS counts as Code. */
+  /** The header's Visual / Code / Test switch: CSS counts as Code. */
   get editorMode() {
+    if (this.activeTab === "test") {
+      return "test";
+    }
     return this.activeTab === "css" ? "code" : this.mode;
   }
 
@@ -1472,7 +1531,7 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   /** Line and column in the HTML or CSS editor; none in Visual. */
   get caretPosition() {
-    return this.activeTab === "visual" ? null : this._carets[this.activeTab];
+    return this.codeActive ? this._carets[this.activeTab] : null;
   }
 
   handleCaret(event) {

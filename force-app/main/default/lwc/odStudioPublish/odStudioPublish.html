@@ -56,6 +56,20 @@
           <span>Validation passed.</span>
         </p>
       </template>
+      <template lwc:if={hasTestRun}>
+        <p class={testRunClass}>
+          <lightning-icon
+            icon-name={testRunIcon}
+            variant={testRunVariant}
+            size="xx-small"
+            alternative-text=""
+          ></lightning-icon>
+          <span
+            >{testRun.text}
+            <template lwc:if={testRunHint}> {testRunHint}</template></span
+          >
+        </p>
+      </template>
       <template lwc:if={showSwitch}>
         <lightning-input
           class="od-publish-active slds-m-bottom_small"

@@ -92,9 +92,11 @@
         <span>Code</span>
       </button>
       <button
-        class="od-mode od-mode_test"
-        aria-disabled="true"
-        title="Testing with sample records arrives in a later release"
+        class={testClass}
+        data-mode="test"
+        aria-pressed={testPressed}
+        title="Test the draft with real records"
+        onclick={handleMode}
       >
         <lightning-icon
           icon-name="utility:task"
@@ -102,7 +104,6 @@
           alternative-text=""
         ></lightning-icon>
         <span>Test</span>
-        <span class="slds-assistive-text">(coming later)</span>
       </button>
     </div>
 

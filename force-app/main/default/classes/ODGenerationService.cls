@@ -32,6 +32,14 @@ public with sharing class ODGenerationService {
    */
   public static final String STATUS_PREPARED = 'Prepared';
   public static final String STATUS_CANCELLED = 'Cancelled';
+  /**
+   * Result.status of a request left out by Request.skipUnchanged. It is a result only: nothing is
+   * saved for it, so no Document_Generation__c row has this status.
+   */
+  public static final String STATUS_SKIPPED = 'Skipped';
+  /** Most generations one skipUnchanged lookup reads (the newest of the call's records). */
+  @TestVisible
+  private static Integer unchangedLookupRows = 2000;
   /** Busy answers (429, 503, 504) from the hosted renderer before a generation fails. */
   public static final Integer MAX_HOSTED_ATTEMPTS = 5;
   /** Longest delay before a queued retry (AsyncOptions allows up to 10 minutes). */
@@ -128,13 +136,20 @@ public with sharing class ODGenerationService {
     public String watermark;
     /** Optional output format: PDF or DOCX (any case). Blank = the template's Output_Format__c. */
     public String format;
+    /**
+     * True: generate nothing when the merged document equals the record's newest generation of
+     * the template that has a file (same Content_Hash__c) and that file still exists. The Result
+     * is then Skipped and points at that generation and file; no row or file is written. Default
+     * false. See withoutUnchanged for the requests that are always generated.
+     */
+    public Boolean skipUnchanged;
   }
 
   public class Result {
-    /** True for Succeeded and Queued. */
+    /** True for Succeeded, Queued and Skipped. */
     @AuraEnabled
     public Boolean success;
-    /** Succeeded, Queued or Failed. */
+    /** Succeeded, Queued, Skipped (Request.skipUnchanged) or Failed. */
     @AuraEnabled
     public String status;
     /** One of the ERR_* codes when status is Failed, else null. */
@@ -204,6 +219,9 @@ public with sharing class ODGenerationService {
     WordGroup wordGroup;
     /** Warnings of a Word item (HTML items keep theirs on `merged`). */
     List<String> warnings = new List<String>();
+    /** Request.skipUnchanged: the generation this item's document equals, and its file. */
+    Document_Generation__c unchanged;
+    ContentDocument unchangedFile;
   }
 
   /** One Word template version compiled once, with the records of every item that uses it. */
@@ -294,6 +312,9 @@ public with sharing class ODGenerationService {
     }
     resolveTemplates(items);
     mergeAll(items);
+    // Unchanged documents (Request.skipUnchanged) stop here: no render, file, row, email or event.
+    List<Item> all = items;
+    items = withoutUnchanged(all);
     renderAll(items);
     saveAll(items);
     emailAll(items);
@@ -301,10 +322,132 @@ public with sharing class ODGenerationService {
     storeRequests(items, jobId);
     publishEvents(items);
     List<Result> results = new List<Result>();
-    for (Item it : items) {
+    for (Item it : all) {
       results.add(toResult(it));
     }
     return results;
+  }
+
+  /**
+   * The items still to generate: `items` without those that asked for skipUnchanged and whose
+   * merged document has the content hash of the record's newest succeeded generation of the
+   * template that has a file, when that file still exists. Two user-mode queries for the whole
+   * call, and none when no request asks. A generation or file the user can't see counts as
+   * missing, so the record is generated.
+   *
+   * Always generated: a template whose output changes with time ($Now, $Today: no hash is
+   * stored), a Word template, a pack part, a request that emails the file, a request a background
+   * job is finishing (Request.generationId), and a record whose newest generation with a file has
+   * no hash (the Generate card stores none) or is not among the unchangedLookupRows newest of
+   * this call's records. The hash covers the format and the renderer the request would use.
+   */
+  private static List<Item> withoutUnchanged(List<Item> items) {
+    List<Item> asked = new List<Item>();
+    Set<String> recordIds = new Set<String>();
+    Set<Id> templateIds = new Set<Id>();
+    for (Item it : items) {
+      if (
+        it.req.skipUnchanged == true &&
+        it.error == null &&
+        !it.queued &&
+        it.merged != null &&
+        it.merged.timeBased != true &&
+        it.req.generationId == null &&
+        it.req.packId == null &&
+        !wantsEmail(it.req)
+      ) {
+        asked.add(it);
+        recordIds.add(String.valueOf(it.req.recordId));
+        templateIds.add(it.tpl.Id);
+      }
+    }
+    if (asked.isEmpty()) {
+      return items;
+    }
+    // Newest first, so the first row of a template and record is its latest.
+    Map<String, Document_Generation__c> latest = new Map<String, Document_Generation__c>();
+    for (Document_Generation__c g : [
+      SELECT
+        Id,
+        Record_Id__c,
+        Content_Hash__c,
+        Output_File_Id__c,
+        Template_Version__r.Template__c
+      FROM Document_Generation__c
+      WHERE
+        Record_Id__c IN :recordIds
+        AND Template_Version__r.Template__c IN :templateIds
+        AND Status__c = :STATUS_SUCCEEDED
+        AND Output_File_Id__c != NULL
+        AND Pack__c = NULL
+        AND Record_Count__c = NULL
+      WITH USER_MODE
+      ORDER BY CreatedDate DESC, Name DESC
+      LIMIT :unchangedLookupRows
+    ]) {
+      String key = unchangedKey(
+        g.Template_Version__r.Template__c,
+        g.Record_Id__c
+      );
+      if (!latest.containsKey(key)) {
+        latest.put(key, g);
+      }
+    }
+    Set<Id> fileIds = new Set<Id>();
+    for (Item it : asked) {
+      Document_Generation__c g = latest.get(
+        unchangedKey(it.tpl.Id, String.valueOf(it.req.recordId))
+      );
+      if (
+        g == null ||
+        String.isBlank(g.Content_Hash__c) ||
+        !(g.Output_File_Id__c instanceof Id)
+      ) {
+        continue;
+      }
+      // As saveAll stores it, with the renderer and watermark renderAll would use.
+      String hash = contentHash(
+        it.merged.html,
+        it.format,
+        it.renderer == null ? RENDERER_NATIVE : it.renderer,
+        it.req.watermark
+      );
+      if (hash == g.Content_Hash__c) {
+        it.unchanged = g;
+        fileIds.add((Id) g.Output_File_Id__c);
+      }
+    }
+    if (fileIds.isEmpty()) {
+      return items;
+    }
+    // A deleted file is not found here (the recycle bin is left out), so its record is generated.
+    Map<Id, ContentDocument> files = new Map<Id, ContentDocument>(
+      [
+        SELECT Id, LatestPublishedVersionId
+        FROM ContentDocument
+        WHERE Id IN :fileIds
+        WITH USER_MODE
+      ]
+    );
+    List<Item> rest = new List<Item>();
+    for (Item it : items) {
+      ContentDocument file = it.unchanged == null
+        ? null
+        : files.get((Id) it.unchanged.Output_File_Id__c);
+      if (file == null) {
+        it.unchanged = null;
+        rest.add(it);
+      } else {
+        it.unchangedFile = file;
+        // Only the warnings are still needed.
+        it.merged.html = null;
+      }
+    }
+    return rest;
+  }
+
+  private static String unchangedKey(Id templateId, String recordId) {
+    return String.valueOf(templateId) + recordId;
   }
 
   /**
@@ -1165,6 +1308,7 @@ public with sharing class ODGenerationService {
           SELECT
             Id,
             Source_Docx_Id__c,
+            Data_Model_Version__c,
             Template__r.Root_Object__c,
             Template__r.File_Name_Pattern__c,
             Template__r.Email_Subject__c,
@@ -1226,7 +1370,8 @@ public with sharing class ODGenerationService {
             ? ''
             : v.Template__r.File_Name_Pattern__c,
           plain,
-          html
+          html,
+          ODDataModel.pinned(v.Data_Model_Version__c)
         );
         inChunks(grp, new WordChunk(wg));
       } catch (Exception e) {
@@ -2015,6 +2160,19 @@ public with sharing class ODGenerationService {
       r.success = true;
       r.status = STATUS_QUEUED;
       r.message = it.queuedMessage == null ? QUEUED_MESSAGE : it.queuedMessage;
+      return r;
+    }
+    if (it.unchanged != null) {
+      r.success = true;
+      r.status = STATUS_SKIPPED;
+      r.generationId = it.unchanged.Id;
+      r.contentDocumentId = it.unchangedFile.Id;
+      r.contentVersionId = it.unchangedFile.LatestPublishedVersionId;
+      r.downloadUrl = downloadUrl(r.contentDocumentId);
+      r.message =
+        'Skipped: ' +
+        it.fileName +
+        ' is unchanged since it was last generated.';
       return r;
     }
     r.success = true;
