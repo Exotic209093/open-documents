@@ -11,6 +11,12 @@ public with sharing class ODQueryGraph {
   public static final Integer PLAN_FORMAT = 2;
   public static final String KIND_ROOT = 'root';
   public static final String KIND_KEYED = 'keyed';
+  /**
+   * Deepest data level the resolver loads: 2 (a list inside a list), as the planner allows. A
+   * stored plan with deeper nodes (for example an edited Query_Tree__c) still runs exactly the
+   * queries it ran before this engine: levels below this are ignored, not queried.
+   */
+  public static final Integer MAX_LEVELS = 2;
 
   /** One query step. */
   public class Step {
@@ -29,10 +35,15 @@ public with sharing class ODQueryGraph {
   }
 
   /**
-   * The plan's steps, level by level and, within a level, in tree order. Works on any plan the
-   * planner wrote, with or without `v`, and on trees of any depth.
+   * The plan's steps, level by level and, within a level, in tree order, down to MAX_LEVELS.
+   * Works on any plan the planner wrote, with or without `v`.
    */
   public static List<Step> compile(ODQueryPlanner.Plan plan) {
+    return compile(plan, MAX_LEVELS);
+  }
+
+  /** As compile(plan), stopping after data level maxLevel (at least 1). */
+  public static List<Step> compile(ODQueryPlanner.Plan plan, Integer maxLevel) {
     List<Step> steps = new List<Step>();
     Step root = new Step();
     root.id = 0;
@@ -49,7 +60,7 @@ public with sharing class ODQueryGraph {
       levelNodes.add(c);
     }
     Integer level = 1;
-    while (!levelNodes.isEmpty()) {
+    while (!levelNodes.isEmpty() && level < maxLevel) {
       level++;
       List<String> nextPaths = new List<String>();
       List<ODQueryPlanner.ChildPlan> nextNodes = new List<ODQueryPlanner.ChildPlan>();

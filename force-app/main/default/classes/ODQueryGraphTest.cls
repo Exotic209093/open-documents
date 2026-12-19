@@ -167,11 +167,12 @@ private class ODQueryGraphTest {
   }
 
   /**
-   * The executor is not limited to two levels: a hand-built three-level tree (the planner still
-   * stops at two) runs one keyed step per level, keyed by the level above.
+   * A hand-built three-level tree (an edited Query_Tree__c; the planner stops at two) runs the
+   * same queries as before this engine: the third level is ignored, not queried. compile with a
+   * higher maxLevel gives one keyed step per level, keyed by the level above.
    */
   @IsTest
-  static void executorRunsDeeperTreesLevelByLevel() {
+  static void deeperStoredTreesStopAtMaxLevels() {
     System.runAs(ODTestFactory.adminUser()) {
       List<Account> accounts = new List<Account>();
       for (Integer i = 0; i < 3; i++) {
@@ -208,29 +209,26 @@ private class ODQueryGraphTest {
       p.children[0].children[0].children.add(cc);
 
       List<ODQueryGraph.Step> steps = ODQueryGraph.compile(p);
-      Assert.areEqual(3, steps.size(), describeSteps(steps));
-      Assert.areEqual(3, steps[2].level);
-      Assert.areEqual('contacts.cases.casecomments', steps[2].node);
-      Assert.areEqual('contacts.cases', steps[2].keyNode);
+      Assert.areEqual(2, steps.size(), describeSteps(steps));
+      Assert.areEqual('contacts.cases', steps[1].node);
+
+      List<ODQueryGraph.Step> deep = ODQueryGraph.compile(p, 3);
+      Assert.areEqual(3, deep.size(), describeSteps(deep));
+      Assert.areEqual(3, deep[2].level);
+      Assert.areEqual('contacts.cases.casecomments', deep[2].node);
+      Assert.areEqual('contacts.cases', deep[2].keyNode);
 
       Set<Id> ids = new Map<Id, Account>(accounts).keySet();
       Integer q0 = Limits.getQueries();
       ODDataResolver.Result r = ODDataResolver.resolve(p, ids);
-      Assert.areEqual(3, Limits.getQueries() - q0, 'one query per level');
+      Assert.areEqual(2, Limits.getQueries() - q0, 'third level not queried');
       Assert.isTrue(r.warnings.isEmpty(), String.valueOf(r.warnings));
       for (Id aid : ids) {
         List<Object> cs = (List<Object>) r.records.get(aid).get('contacts');
         Assert.areEqual(1, cs.size());
-        List<Object> ks = (List<Object>) ((Map<String, Object>) cs[0])
-          .get('cases');
-        Assert.areEqual(1, ks.size());
-        List<Object> cms = (List<Object>) ((Map<String, Object>) ks[0])
-          .get('casecomments');
-        Assert.areEqual(2, cms.size());
-        Assert.areEqual(
-          'CaseComment',
-          ((Map<String, Object>) cms[0]).get('@type')
-        );
+        Map<String, Object> kase = (Map<String, Object>) ((List<Object>) ((Map<String, Object>) cs[0])
+          .get('cases'))[0];
+        Assert.isFalse(kase.containsKey('casecomments'), String.valueOf(kase));
       }
     }
   }
