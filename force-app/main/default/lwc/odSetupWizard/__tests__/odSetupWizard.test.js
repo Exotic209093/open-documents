@@ -15,11 +15,10 @@ import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
 import { loadEngine, engineInfo } from "c/odDocify";
 
-jest.mock(
-  "c/odDocify",
-  () => ({ loadEngine: jest.fn(), engineInfo: jest.fn() }),
-  { virtual: true }
-);
+jest.mock("c/odDocify", () => ({
+  loadEngine: jest.fn(),
+  engineInfo: jest.fn()
+}));
 
 jest.mock(
   "@salesforce/apex/ODSetupController.getStatus",

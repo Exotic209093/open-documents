@@ -11,6 +11,19 @@ import {
 } from "c/odUtils";
 
 export const MAX_DOCX_BYTES = 10 * 1024 * 1024;
+/**
+ * Why a File can't be imported as a Word document (not .docx, or over MAX_DOCX_BYTES),
+ * or "" when it can. The New template dialog shows the same messages.
+ */
+export function docxFileError(file) {
+  if (!/\.docx$/i.test((file && file.name) || "")) {
+    return "Choose a Word document (.docx). Older .doc files need to be saved as .docx first.";
+  }
+  if (file.size > MAX_DOCX_BYTES) {
+    return `${file.name} is ${formatBytes(file.size)}. Word documents up to ${formatBytes(MAX_DOCX_BYTES)} can be imported.`;
+  }
+  return "";
+}
 /** Document_Template_Version__c.Body_Html__c length. */
 export const MAX_TEMPLATE_HTML = 131072;
 /** Picture types ODTemplateController.saveTemplateImage stores as Files. */
@@ -242,16 +255,9 @@ export default class OdStudioWordImportReview extends LightningModal {
   async importFile(file) {
     this.error = null;
     this.fileName = file.name;
-    if (!/\.docx$/i.test(file.name || "")) {
-      this.fail(
-        "Choose a Word document (.docx). Older .doc files need to be saved as .docx first."
-      );
-      return;
-    }
-    if (file.size > MAX_DOCX_BYTES) {
-      this.fail(
-        `${file.name} is ${formatBytes(file.size)}. Word documents up to ${formatBytes(MAX_DOCX_BYTES)} can be imported.`
-      );
+    const problem = docxFileError(file);
+    if (problem) {
+      this.fail(problem);
       return;
     }
     this.busy = true;

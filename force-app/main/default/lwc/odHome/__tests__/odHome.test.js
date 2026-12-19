@@ -21,19 +21,15 @@ jest.mock("lightning/navigation", () => {
   NavigationMixin.GenerateUrl = GenerateUrl;
   return { NavigationMixin };
 });
-jest.mock(
-  "c/odDocify",
-  () => ({
-    loadEngine: jest.fn(),
-    renderPdf: jest.fn(),
-    renderSvgPages: jest.fn(),
-    renderPngPages: jest.fn(),
-    engineInfo: jest.fn(),
-    uploadPdf: jest.fn(),
-    toBase64: jest.fn()
-  }),
-  { virtual: true }
-);
+jest.mock("c/odDocify", () => ({
+  loadEngine: jest.fn(),
+  renderPdf: jest.fn(),
+  renderSvgPages: jest.fn(),
+  renderPngPages: jest.fn(),
+  engineInfo: jest.fn(),
+  uploadPdf: jest.fn(),
+  toBase64: jest.fn()
+}));
 jest.mock(
   "@salesforce/apex/ODGenerateController.getMetrics",
   () => ({ default: jest.fn() }),

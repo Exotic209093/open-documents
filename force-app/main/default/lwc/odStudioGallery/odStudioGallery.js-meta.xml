@@ -2,5 +2,6 @@
 <LightningComponentBundle xmlns="http://soap.sforce.com/2006/04/metadata">
     <apiVersion>68.0</apiVersion>
     <isExposed>false</isExposed>
-    <description>Template Studio template list.</description>
+    <description
+  >Template Studio gallery: every template as its first page in a grid, with search and New template.</description>
 </LightningComponentBundle>

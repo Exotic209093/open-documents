@@ -476,6 +476,24 @@ private class ODTemplateCompilerTest {
   }
 
   @IsTest
+  static void skipsPlatformCacheOnceUnavailable() {
+    // Either the org has a default partition (flag stays false) or the first failure sets it.
+    ODTemplateCompiler.compileCached('probe1', '{{Name}}');
+    ODTemplateCompiler.orgCacheUnavailable = true;
+    ODTemplateCompiler.Template a = ODTemplateCompiler.compileCached(
+      'probe2',
+      '{{Name}}'
+    );
+    Assert.isTrue(a.isValid(), 'compiles without Platform Cache');
+    Assert.areEqual(
+      a,
+      ODTemplateCompiler.compileCached('probe2', '{{Other}}'),
+      'the static cache still applies'
+    );
+    Assert.isTrue(ODTemplateCompiler.orgCacheUnavailable);
+  }
+
+  @IsTest
   static void tildeWhitespaceMarkersAreAccepted() {
     ODTemplateCompiler.Template t = ODTemplateCompiler.compile('{{~Name~}}');
     Assert.isTrue(t.isValid());
