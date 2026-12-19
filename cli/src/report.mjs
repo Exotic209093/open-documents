@@ -74,16 +74,23 @@ export function formatLint(dir, { ok, problems }) {
   return lines.join("\n") + "\n";
 }
 
-// GET /opendocs/v1/grammar → { helpers: { name: [min, max, example?] }, blocks, loopVars, globals, whereOps }.
+// GET /opendocs/v1/grammar → { helpers: { name: [min, max, example?] }, blocks, loopVars, globals, whereOps,
+// limits: { maxParentHops, maxLoopDepth, maxModelNodes } }.
 export function formatGrammar(grammar) {
   const list = (items) => (items || []).join(" ");
   const lines = [
     `Blocks:          ${list(grammar.blocks)}`,
     `Loop variables:  ${list(grammar.loopVars)}`,
     `Globals:         ${list(grammar.globals)}`,
-    `where operators: ${list(grammar.whereOps)}`,
-    "Helpers (arguments):"
+    `where operators: ${list(grammar.whereOps)}`
   ];
+  const limits = grammar.limits;
+  if (limits) {
+    lines.push(
+      `Limits:          ${limits.maxParentHops} lookups in a path, ${limits.maxLoopDepth} levels of loops`
+    );
+  }
+  lines.push("Helpers (arguments):");
   const helpers = Object.entries(grammar.helpers || {}).sort(([a], [b]) =>
     a.localeCompare(b, "en", { sensitivity: "base" })
   );

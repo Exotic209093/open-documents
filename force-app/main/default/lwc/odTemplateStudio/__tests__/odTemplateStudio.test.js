@@ -233,6 +233,15 @@ const galleryShown = (el) => {
 const editEvent = (value) => new CustomEvent("edit", { detail: { value } });
 /** The editor view shown in the canvas: "visual", "code" (HTML) or "css". */
 const view = (el) => $(el, ".od-canvas").dataset.view;
+/** True when the right panel is on screen (it stays in the page, hidden, to keep the settings form). */
+const panelOnScreen = (el) => {
+  const panel = $(el, ".od-panel");
+  return !!panel && !panel.classList.contains("od-view_hidden");
+};
+/** True when the Details form is on screen; it stays mounted behind the other tabs. */
+const settingsOnScreen = (el) =>
+  panelOnScreen(el) &&
+  !$(el, "c-od-studio-settings").classList.contains("od-view_hidden");
 /** Switches the right panel to "preview", "details" or "history". */
 async function showPanel(el, panel) {
   $(el, "c-od-studio-right-panel").dispatchEvent(
@@ -899,11 +908,12 @@ describe("c-od-template-studio", () => {
       header(el).dispatchEvent(new CustomEvent("settings"));
       await drain();
       expect(panelValue(el)).toBe("details");
-      expect($(el, "c-od-studio-settings")).not.toBeNull();
+      expect(settingsOnScreen(el)).toBe(true);
       expect($(el, "c-od-studio-preview")).toBeNull();
       header(el).dispatchEvent(new CustomEvent("history"));
       await drain();
       expect(panelValue(el)).toBe("history");
+      expect(settingsOnScreen(el)).toBe(false);
       expect($(el, "c-od-studio-versions")).not.toBeNull();
       // The document stays on screen in its editor view.
       expect(tabValue(el)).toBe("visual");
@@ -2282,13 +2292,49 @@ describe("c-od-template-studio", () => {
       const focus = jest.spyOn(header, "focusPreview");
       $(el, "c-od-studio-right-panel").dispatchEvent(new CustomEvent("hide"));
       await drain();
-      expect($(el, ".od-panel")).toBeNull();
+      expect(panelOnScreen(el)).toBe(false);
+      // A hidden preview is not rendered, so it calls no Apex.
+      expect($(el, "c-od-studio-preview")).toBeNull();
       expect(focus).toHaveBeenCalled();
       expect(header.previewOpen).toBe(false);
       // Template settings opens the panel again, on Details.
       header.dispatchEvent(new CustomEvent("settings"));
       await drain();
-      expect($(el, "c-od-studio-settings")).not.toBeNull();
+      expect(settingsOnScreen(el)).toBe(true);
+    });
+
+    it("keeps unsaved settings while another tab shows or the panel is hidden", async () => {
+      const el = await mountOpen();
+      const nameInput = () =>
+        $(el, "c-od-studio-settings").shadowRoot.querySelector(
+          '[data-field="name"]'
+        );
+      const saveButton = () =>
+        [
+          ...$(el, "c-od-studio-settings").shadowRoot.querySelectorAll(
+            "lightning-button"
+          )
+        ].find((button) => button.label === "Save settings");
+      await showPanel(el, "details");
+      expect(saveButton().disabled).toBe(true);
+      const input = nameInput();
+      input.value = "Renamed, not saved";
+      input.dispatchEvent(new CustomEvent("change"));
+      await drain();
+      expect(saveButton().disabled).toBe(false);
+
+      await showPanel(el, "preview");
+      expect(settingsOnScreen(el)).toBe(false);
+      await showPanel(el, "history");
+      $(el, "c-od-studio-right-panel").dispatchEvent(new CustomEvent("hide"));
+      await drain();
+      expect(panelOnScreen(el)).toBe(false);
+      $(el, "c-od-studio-header").dispatchEvent(new CustomEvent("settings"));
+      await drain();
+
+      expect(settingsOnScreen(el)).toBe(true);
+      expect(nameInput().value).toBe("Renamed, not saved");
+      expect(saveButton().disabled).toBe(false);
     });
 
     it("shows View and Compare over the editor until Back to editing", async () => {
@@ -2371,7 +2417,8 @@ describe("c-od-template-studio", () => {
         new CustomEvent("preview", { detail: { open: false } })
       );
       await drain();
-      expect($(el, ".od-panel")).toBeNull();
+      expect(panelOnScreen(el)).toBe(false);
+      expect($(el, "c-od-studio-preview")).toBeNull();
       expect($(el, ".od-canvas")).not.toBeNull();
     });
 

@@ -4,7 +4,7 @@ The short version of [contracts.md](contracts.md) for agents that write template
 
 ## Tags
 
-- `{{Name}}`, `{{Account.Owner.Name}}`: field, formatted for its type and locale, HTML-escaped. Paths are relative to the current context (the record, or the row inside `#each`). At most five lookups.
+- `{{Name}}`, `{{Account.Owner.Name}}`: field, formatted for its type and locale, HTML-escaped. Paths are relative to the current context (the record, or the row inside `#each`). At most 50 lookups.
 - `{{{Description}}}`: unescaped, sanitised. Rich text fields only.
 - `{{#each OpportunityLineItems}}…{{else}}…{{/each}}`: one row per child record; `{{else}}` when there are none. `{{../Name}}` is the parent context.
 - `{{@index}}` (0-based), `{{@number}}` (1-based), `{{@first}}`, `{{@last}}`: loop variables.
@@ -46,15 +46,15 @@ Every helper works as a subexpression in parentheses: `{{currency (mul (sum Oppo
 
 ## Workflow
 
-Steps 2 to 4 and 6 are Apex: run them with `sf apex run --target-org <alias>` and print the result with `System.debug(JSON.serialize(…))`. They run as you, with your access.
+Steps 2 to 4 and 6 are Apex: run them with `sf apex run --target-org <alias>` and print the result with `System.debug(JSON.serialize(…))`. They run as you, with your access. With an MCP client, use [`od mcp`](mcp.md) instead.
 
 1. **Find templates**: `POST /services/data/v68.0/actions/custom/apex/ODFindTemplatesAction` with `{"inputs":[{"objectApiName":"Opportunity"}]}` returns `templateNames`, `templateIds`, `summary`. Reuse one if you can; a guessed name logs a `Failed` generation. Over REST, `GET /services/apexrest/opendocs/v1/templates?object=Opportunity` lists them, and `GET …/templates/{id or name}` returns a template's settings and its draft (or latest) `html`, `css`, `versionId` and `stamp`.
-2. **Describe fields**: `GET /services/apexrest/opendocs/v1/describe/Opportunity` (or `/describe/Opportunity.OpportunityLineItems` for a loop) returns `{ o, f, r, c }`: fields as `"Amount:currency"`, lookups `{ "Account": "Account" }` (merge `{{Account.Name}}`), child relationships `{ "OpportunityLineItems": "OpportunityLineItem" }`. Add `?q=amount` to filter, `children=false`, `labels=true`. About 2.4 KB for Opportunity, a 40th of `sf sobject describe`. From Apex, `ODTemplateController.describeFields('Opportunity')` returns the same with labels and paths.
+2. **Describe fields**: `GET /services/apexrest/opendocs/v1/describe/Opportunity` (or `/describe/Opportunity.OpportunityLineItems` for a loop) returns `{ o, f, r, c }`: fields as `"Amount:currency"`, lookups `{ "Account": "Account" }` (merge `{{Account.Name}}`), child relationships `{ "OpportunityLineItems": "OpportunityLineItem" }`. Add `?q=amount` to filter, `children=false`, `labels=true`. About 2.4 KB for Opportunity. From Apex, `ODTemplateController.describeFields('Opportunity')` returns the same with labels and paths.
 3. **Write**: `Id t = ODTemplateController.createTemplate('Quote', 'Opportunity', 'A4', 'Portrait');` then `Id v = ODTemplateController.saveDraft(t, html, css);`. Page sizes `A4`, `Letter`, `Legal`, `A3`; `Portrait` or `Landscape`. Over REST (Open Documents Admin), `PUT …/templates/{id or name}` with `{html, css, rootObject, settings, expectedStamp}` creates the template if the name is new, saves settings and draft, and returns `templateId`, `versionId`, `stamp` and `lint`. Send the last `stamp` as `expectedStamp`; a 409 `DRAFT_CONFLICT` means the draft changed, so read it again.
 4. **Validate**: `ODTemplateController.validate(html, css, t)` returns `valid`, `errors` and `warnings` with `line`, `column` and a message that names the fix. Field warnings need the template Id.
 5. **Preview**: `POST /services/apexrest/opendocs/v1/preview` with `{"html":…,"css":…,"recordId":"006…"}` (or `{"templateId":"a00…","recordId":"006…"}` for the published version) returns `{out, w, queryMs, mergeMs}`: `out` is the merged document as readable text (table rows as tab-separated cells, cut to 4,000 characters; send `maxChars` for more, or `"as":"html"` for the merged HTML) and `w` the warnings, such as a field you can't read. Nothing is saved.
 6. **Publish**: `ODTemplateController.publishVersion(v)` (REST: `POST …/templates/{id or name}/publish` with `expectedStamp`) returns the field `warnings`; it refuses a template with errors.
-7. **Generate**: `POST /services/apexrest/opendocs/v1/generate` with `{"templateName":"Quote","recordId":"006…"}` (also `fileName`, `attachToRecord`, `renderer`, `locale`, `language`, `emailTo`), or the `Generate Document` invocable (`ODGenerateDocumentAction`). 200 `Succeeded`, 202 `Queued` (poll `GET /services/apexrest/opendocs/v1/generations/{generationId}`), 404 or 422 failed, 400 bad request.
+7. **Generate**: `POST /services/apexrest/opendocs/v1/generate` with `{"templateName":"Quote","recordId":"006…"}` (also `fileName`, `attachToRecord`, `renderer`, `locale`, `language`, `emailTo`), or the `Generate Document` invocable (`ODGenerateDocumentAction`). 200 `Succeeded`, 202 `Queued` (poll `GET …/generations/{generationId}`), 404 or 422 failed, 400 bad request.
 
 ### Error codes
 
