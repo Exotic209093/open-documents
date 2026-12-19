@@ -1,5 +1,6 @@
 /**
- * REST API for reading templates, so agents and scripts can see a template's settings and body.
+ * REST API for reading and saving templates, so agents and scripts can see and change a
+ * template's settings and body through the same checks as Template Studio.
  * GET /services/apexrest/opendocs/v1/templates[?object=Opportunity]
  *   → 200 [{ id, name, object, active, version, locked }], by name. `version` is the active
  *     version's number. Templates whose Required_Permission__c the caller lacks are left out.
@@ -12,12 +13,38 @@
  * Reads in user mode through ODTemplateController. A template that is missing, not shared with
  * the caller or restricted by Required_Permission__c is a 404 TEMPLATE_NOT_FOUND; a caller who
  * can't read templates gets 403 NO_ACCESS. Errors are { errorCode, message }.
+ * PUT /services/apexrest/opendocs/v1/templates/{templateId or name}
+ *   with { html, css?, rootObject? (new templates only), settings?, expectedStamp? }
+ *   → 201 (created) or 200 { templateId, versionId, stamp, lint }. A name no template has creates
+ *     one (createTemplate); then saveSettings (settings use the GET's keys) and saveDraft with
+ *     expectedStamp. Leaving css out keeps the current CSS. `lint` is the lint endpoint's terse
+ *     form. Nothing is saved on an error: 409 DRAFT_CONFLICT, 403 TEMPLATE_LOCKED, 403 NO_ACCESS
+ *     without create and edit access to templates (Admin only), 404, or 400 INVALID_REQUEST.
  */
 @RestResource(urlMapping='/opendocs/v1/templates/*')
 global with sharing class ODTemplatesRest {
   public static final String ERR_NO_ACCESS = 'NO_ACCESS';
   public static final String ERR_READ_FAILED = 'READ_FAILED';
+  public static final String ERR_TEMPLATE_LOCKED = 'TEMPLATE_LOCKED';
+  public static final String NO_SAVE_ACCESS_MESSAGE = 'Saving templates needs create and edit access to templates and their versions, which the Open Documents Admin permission set grants.';
   private static final String PATH = '/v1/templates';
+  /** PUT settings keys, as the GET names them, and the Document_Template__c fields they set. */
+  private static final Map<String, String> SETTING_FIELDS = new Map<String, String>{
+    'name' => 'Name',
+    'description' => 'Description__c',
+    'active' => 'Active__c',
+    'locked' => 'Locked__c',
+    'requiredPermission' => 'Required_Permission__c',
+    'pageSize' => 'Page_Size__c',
+    'orientation' => 'Orientation__c',
+    'marginMm' => 'Margin_mm__c',
+    'fileNamePattern' => 'File_Name_Pattern__c',
+    'preferredRenderer' => 'Preferred_Renderer__c',
+    'outputFormat' => 'Output_Format__c',
+    'emailSubject' => 'Email_Subject__c',
+    'emailBody' => 'Email_Body__c',
+    'emailFromAddress' => 'Email_From_Address__c'
+  };
 
   @HttpGet
   global static void getTemplates() {
@@ -101,33 +128,220 @@ global with sharing class ODTemplatesRest {
   }
 
   /**
-   * The Id of the template the key names (an Id, or a name, ignoring case) that the caller may
-   * use, or null. By name it prefers an active template, then the most recently changed.
+   * Creates the template when the name is new, then saves its settings and draft in one
+   * transaction (all or nothing). See the class comment.
    */
+  @HttpPut
+  global static void putTemplate() {
+    RestRequest req = RestContext.request;
+    RestResponse res = RestContext.response;
+    res.addHeader('Content-Type', 'application/json');
+    if (!canSave()) {
+      ODRest.respondError(res, 403, ERR_NO_ACCESS, NO_SAVE_ACCESS_MESSAGE);
+      return;
+    }
+    String key = templateKey(req);
+    String html;
+    String css;
+    String rootObject;
+    Datetime expectedStamp;
+    Map<String, Object> settings;
+    try {
+      Map<String, Object> body = ODRest.parseBody(req);
+      html = ODRest.textField(body, 'html');
+      css = ODRest.textField(body, 'css');
+      rootObject = ODRest.textField(body, 'rootObject');
+      expectedStamp = ODRest.datetimeField(body, 'expectedStamp');
+      settings = settingsField(body);
+      if (String.isBlank(key)) {
+        throw new ODRest.FieldException(
+          'Put the template Id or name in the URL: /opendocs/v1/templates/{idOrName}.'
+        );
+      }
+      if (html == null) {
+        throw new ODRest.FieldException('Provide "html", the template body.');
+      }
+    } catch (ODRest.FieldException e) {
+      ODRest.respondError(
+        res,
+        400,
+        ODGenerationService.ERR_INVALID_REQUEST,
+        e.getMessage()
+      );
+      return;
+    }
+    List<Document_Template__c> found = candidates(key);
+    Document_Template__c t = usable(found);
+    if (t == null && (!found.isEmpty() || ODRest.toId(key) != null)) {
+      ODRest.respondError(
+        res,
+        404,
+        ODGenerationService.ERR_TEMPLATE_NOT_FOUND,
+        'Template "' + key + '" was not found, or you don\'t have access to it.'
+      );
+      return;
+    }
+    String badRoot = t == null
+      ? (String.isBlank(rootObject)
+          ? 'A new template needs "rootObject", the API name of its object.'
+          : null)
+      : (String.isNotBlank(rootObject) &&
+          !rootObject.trim().equalsIgnoreCase(t.Root_Object__c)
+          ? '"rootObject" can only be set when creating a template; this one uses ' +
+            t.Root_Object__c +
+            '.'
+          : null);
+    if (badRoot != null) {
+      ODRest.respondError(
+        res,
+        400,
+        ODGenerationService.ERR_INVALID_REQUEST,
+        badRoot
+      );
+      return;
+    }
+    if (t != null && !ODTemplateAccess.canEdit(t)) {
+      ODRest.respondError(
+        res,
+        403,
+        ERR_TEMPLATE_LOCKED,
+        ODTemplateAccess.lockedMessage(t.Name)
+      );
+      return;
+    }
+    Savepoint sp = Database.setSavepoint();
+    try {
+      Id templateId = t != null
+        ? t.Id
+        : ODTemplateController.createTemplate(
+            key,
+            rootObject.trim(),
+            null,
+            null
+          );
+      ODTemplateController.saveSettings(templateId, fieldNames(settings));
+      if (css == null) {
+        css = currentCss(templateId);
+      }
+      ODTemplateController.DraftSaveResult saved = ODTemplateController.saveDraft(
+        templateId,
+        html,
+        css,
+        t == null ? null : expectedStamp
+      );
+      Map<String, Object> lint = ODTemplateLintRest.terse(
+        ODTemplateController.lint(
+          html,
+          css,
+          ODTemplateController.templateFor(templateId),
+          null
+        )
+      );
+      ODRest.respond(
+        res,
+        t == null ? 201 : 200,
+        new Map<String, Object>{
+          'templateId' => templateId,
+          'versionId' => saved.id,
+          'stamp' => saved.stamp,
+          'lint' => lint
+        },
+        false
+      );
+    } catch (Exception e) {
+      Database.rollback(sp);
+      String message = e.getMessage();
+      Boolean conflict =
+        message != null &&
+        message.startsWith(ODTemplateController.DRAFT_CONFLICT);
+      ODRest.respondError(
+        res,
+        conflict ? 409 : 400,
+        conflict
+          ? ODTemplateController.DRAFT_CONFLICT
+          : ODGenerationService.ERR_INVALID_REQUEST,
+        message
+      );
+    }
+  }
+
+  /** True when the caller can create and edit templates and versions (Open Documents Admin). */
+  private static Boolean canSave() {
+    return Schema.SObjectType.Document_Template__c.isCreateable() &&
+      Schema.SObjectType.Document_Template__c.isUpdateable() &&
+      Schema.SObjectType.Document_Template_Version__c.isCreateable() &&
+      Schema.SObjectType.Document_Template_Version__c.isUpdateable();
+  }
+
+  /** "settings" as a map, or an empty map when it is missing. */
+  private static Map<String, Object> settingsField(Map<String, Object> body) {
+    Object v = body.get('settings');
+    if (v != null && !(v instanceof Map<String, Object>)) {
+      throw new ODRest.FieldException('"settings" must be a JSON object.');
+    }
+    return v == null ? new Map<String, Object>() : (Map<String, Object>) v;
+  }
+
+  /** The settings with the GET's keys (pageSize) turned into field names (Page_Size__c). */
+  private static Map<String, Object> fieldNames(Map<String, Object> settings) {
+    Map<String, Object> out = new Map<String, Object>();
+    for (String key : settings.keySet()) {
+      String field = SETTING_FIELDS.get(key);
+      out.put(field == null ? key : field, settings.get(key));
+    }
+    return out;
+  }
+
+  /** The CSS of the template's latest version, kept when a save leaves "css" out. */
+  private static String currentCss(Id templateId) {
+    List<Document_Template_Version__c> vs = [
+      SELECT Css__c
+      FROM Document_Template_Version__c
+      WHERE Template__c = :templateId
+      WITH USER_MODE
+      ORDER BY Version_Number__c DESC
+      LIMIT 1
+    ];
+    return vs.isEmpty() ? null : vs[0].Css__c;
+  }
+
+  /** The Id of the template the key names that the caller may use, or null (see candidates). */
   private static Id resolve(String key) {
+    return usable(candidates(key))?.Id;
+  }
+
+  /**
+   * The templates the key names (an Id, or a name, ignoring case) in user mode. By name, active
+   * templates first, then the most recently changed.
+   */
+  private static List<Document_Template__c> candidates(String key) {
     Id id = ODRest.toId(key);
     if (id != null && id.getSObjectType() != Document_Template__c.SObjectType) {
       id = null;
     }
-    List<Document_Template__c> ts = id != null
+    return id != null
       ? [
-          SELECT Id, Required_Permission__c
+          SELECT Id, Name, Root_Object__c, Locked__c, Required_Permission__c
           FROM Document_Template__c
           WHERE Id = :id
           WITH USER_MODE
           LIMIT 1
         ]
       : [
-          SELECT Id, Required_Permission__c
+          SELECT Id, Name, Root_Object__c, Locked__c, Required_Permission__c
           FROM Document_Template__c
           WHERE Name = :key
           WITH USER_MODE
           ORDER BY Active__c DESC, LastModifiedDate DESC
           LIMIT 200
         ];
+  }
+
+  /** The first template the caller may use (Required_Permission__c), or null. */
+  private static Document_Template__c usable(List<Document_Template__c> ts) {
     for (Document_Template__c t : ts) {
       if (ODTemplateAccess.canUse(t)) {
-        return t.Id;
+        return t;
       }
     }
     return null;

@@ -28,6 +28,62 @@ private class ODNativeRendererTest {
   }
 
   @IsTest
+  static void watermarkStepsEscapedLettersAlongTheDiagonal() {
+    Assert.areEqual('', ODNativeRenderer.watermarkHtml(' ', 'A4', null, 20));
+    String a4 = ODNativeRenderer.watermarkHtml(' DRAFT ', 'A4', null, 20);
+    Assert.isTrue(a4.startsWith('<div class="od-watermark"'), a4);
+    Assert.isTrue(a4.contains('position: fixed'), a4);
+    Assert.isTrue(a4.contains('width: 170mm; height: 257mm'), a4);
+    Assert.areEqual(5, a4.countMatches('position: absolute'), a4);
+    // 136 mm of diagonal for 5 letters: 35.4 mm type, first letter bottom left, last top right.
+    Assert.isTrue(a4.contains('font-size: 35.4mm'), a4);
+    Assert.isTrue(a4.contains('left: 18.2mm; top: 165.2mm;">D<'), a4);
+    Assert.isTrue(a4.contains('left: 127mm; top: 56.4mm;">T<'), a4);
+
+    String landscape = ODNativeRenderer.watermarkHtml(
+      'A <B',
+      'letter',
+      'Landscape',
+      10
+    );
+    Assert.isTrue(
+      landscape.contains('width: 259.4mm; height: 195.9mm'),
+      landscape
+    );
+    Assert.areEqual(
+      3,
+      landscape.countMatches('position: absolute'),
+      'spaces are skipped'
+    );
+    Assert.isTrue(landscape.contains('>&lt;<'), landscape);
+    Assert.isFalse(landscape.contains('><<'), landscape);
+    Assert.isTrue(
+      ODNativeRenderer.watermarkHtml('X', 'Tabloid', null, null)
+        .contains('width: 170mm; height: 257mm'),
+      'unknown sizes use A4 with the default margin'
+    );
+    Assert.isTrue(
+      ODNativeRenderer.watermarkHtml('X', 'A4', null, 20)
+        .contains('font-size: 40mm'),
+      'type is at most 40 mm'
+    );
+  }
+
+  @IsTest
+  static void rendersWatermarkOnEveryPage() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODMergeService.MergeResult m = merged(
+        '<p style="page-break-after: always">One</p><p>Two</p>'
+      );
+      m.watermark = 'DRAFT';
+      m.warnings = new List<String>();
+      Blob pdf = new ODNativeRenderer().render(m);
+      Assert.isTrue(pdf.size() > 0);
+      Assert.isTrue(m.warnings.isEmpty(), String.valueOf(m.warnings));
+    }
+  }
+
+  @IsTest
   static void movesRunningElementsDropsQrAndWarnsOnModernCss() {
     System.runAs(ODTestFactory.adminUser()) {
       List<String> warnings = new List<String>();
