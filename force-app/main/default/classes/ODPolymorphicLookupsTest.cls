@@ -403,6 +403,117 @@ private class ODPolymorphicLookupsTest {
     Assert.areEqual('Opportunity/Account/Contract//', html);
   }
 
+  // ------------------------------------------------------------------ fields the user can't read
+
+  /**
+   * #494: a Name field copied into a WHEN branch can be one the running user can't read
+   * (Contract Name in a default org). The branch leaves it out, so the user-mode query runs.
+   */
+  @IsTest
+  static void nameFieldsTheUserCantReadStayOutOfTheBranch() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Fixture f = tasks();
+      String body = '<b>{{What.Name}}</b><i>{{What.Account.Name}}</i>';
+      ODQueryPlanner.Plan p = plan('Task', body);
+      String soql = ODQueryPlanner.rootSoql(p);
+      Assert.isTrue(soql.contains('TYPEOF What WHEN '), soql);
+      Integer q0 = Limits.getQueries();
+      ODDataResolver.Result r = ODDataResolver.resolve(
+        p,
+        new Set<Id>{ f.onOpp.Id, f.onAcct.Id }
+      );
+      Assert.areEqual(p.steps.size(), Limits.getQueries() - q0, 'queries');
+      Assert.areEqual(0, ODDataResolver.fallbackQueries, 'fallback');
+      Assert.isTrue(r.warnings.isEmpty(), String.valueOf(r.warnings));
+      String deal = mergeHtml(body, 'Task', f.onOpp.Id);
+      Assert.isTrue(deal.contains('<b>Poly Deal</b>'), deal);
+      Assert.isTrue(deal.contains('<i>Poly Account</i>'), deal);
+    }
+  }
+
+  @IsTest
+  static void aBranchFieldTheUserCantReadIsLeftOutWithAWarning() {
+    User u = ODTestFactory.user(
+      new List<String>{ 'Open_Documents_User' },
+      new List<String>{ 'Phone' },
+      null
+    );
+    System.runAs(new User(Id = UserInfo.getUserId())) {
+      PermissionSet ps = new PermissionSet(
+        Name = 'OD_Test_Task_What',
+        Label = 'OD Test Task What'
+      );
+      insert ps;
+      insert new FieldPermissions(
+        ParentId = ps.Id,
+        SobjectType = 'Task',
+        Field = 'Task.WhatId',
+        PermissionsRead = true
+      );
+      insert new PermissionSetAssignment(
+        AssigneeId = u.Id,
+        PermissionSetId = ps.Id
+      );
+    }
+    Account a = new Account(
+      Name = 'Poly Account',
+      Phone = '555',
+      Industry = 'Energy',
+      OwnerId = u.Id
+    );
+    insert a;
+    Task onAcct = new Task(
+      Subject = 'On account',
+      WhatId = a.Id,
+      OwnerId = u.Id
+    );
+    Task onNothing = new Task(Subject = 'On nothing', OwnerId = u.Id);
+    insert new List<Task>{ onAcct, onNothing };
+    System.runAs(u) {
+      String warning = 'You don\'t have access to Account.Industry, so it was left blank.';
+
+      // Industry is left out of the query, and the branch stays for Phone.
+      ODQueryPlanner.Plan p = plan(
+        'Task',
+        '{{What.Phone}}{{What.Industry}}{{typeOf What}}'
+      );
+      String soql = ODQueryPlanner.rootSoql(p);
+      Assert.isTrue(soql.contains('WHEN Account THEN '), soql);
+      Assert.isTrue(soql.contains('Phone'), soql);
+      Assert.isFalse(soql.contains('Industry'), soql);
+      Integer q0 = Limits.getQueries();
+      ODDataResolver.Result r = ODDataResolver.resolve(
+        p,
+        new Set<Id>{ onAcct.Id, onNothing.Id }
+      );
+      Assert.areEqual(p.steps.size(), Limits.getQueries() - q0, 'queries');
+      Map<String, Object> what = (Map<String, Object>) r.records.get(onAcct.Id)
+        .get('what');
+      Assert.areEqual('Account', what.get('@type'));
+      Assert.areEqual('555', what.get('phone'));
+      Assert.isFalse(what.containsKey('industry'), String.valueOf(what));
+      Assert.areEqual(new List<String>{ warning }, r.warnings);
+
+      // No field left: the branch loads the Id, so the lookup still has its object type.
+      p = plan('Task', '{{What.Industry}}');
+      soql = ODQueryPlanner.rootSoql(p);
+      Assert.isTrue(soql.contains('WHEN Account THEN Id'), soql);
+      Assert.isFalse(soql.contains('Industry'), soql);
+      q0 = Limits.getQueries();
+      r = ODDataResolver.resolve(p, new Set<Id>{ onAcct.Id });
+      Assert.areEqual(p.steps.size(), Limits.getQueries() - q0, 'queries');
+      what = (Map<String, Object>) r.records.get(onAcct.Id).get('what');
+      Assert.areEqual('Account', what.get('@type'));
+      Assert.isFalse(what.containsKey('industry'), String.valueOf(what));
+      Assert.areEqual(new List<String>{ warning }, r.warnings);
+
+      // A row whose lookup points nowhere has nothing to warn about.
+      r = ODDataResolver.resolve(p, new Set<Id>{ onNothing.Id });
+      Assert.isTrue(r.warnings.isEmpty(), String.valueOf(r.warnings));
+      Assert.areEqual(0, ODDataResolver.fallbackQueries, 'fallback');
+    }
+  }
+
   // ------------------------------------------------------------------ stored plans
 
   @IsTest
