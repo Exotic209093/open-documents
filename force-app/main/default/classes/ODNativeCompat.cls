@@ -33,7 +33,8 @@ public with sharing class ODNativeCompat {
     @AuraEnabled
     public Integer count;
 
-    private Integer offset = 0;
+    /** Source position for sorting; transient so JSON.serialize leaves it out. */
+    private transient Integer offset = 0;
 
     public Warning(
       String feature,
@@ -200,6 +201,7 @@ public with sharing class ODNativeCompat {
 
   private static final String QR_MESSAGE = 'QR codes are drawn by the in-browser and hosted renderers. The native renderer leaves them out.';
   private static final String BARCODE_MESSAGE = 'Barcodes are drawn by the in-browser and hosted renderers. The native renderer leaves them out.';
+  private static final String CHART_MESSAGE = 'Charts are drawn by the in-browser renderer. The native and hosted renderers show them as tables.';
 
   private static final Pattern HTML_COMMENTS = Pattern.compile(
     '<!--[\\s\\S]*?(?:-->|$)|\\{\\{!--[\\s\\S]*?(?:--\\}\\}|$)|\\{\\{![^}]*(?:\\}\\}|$)'
@@ -220,7 +222,7 @@ public with sharing class ODNativeCompat {
     '\\{\\{(?!!)([^}]*)\\}\\}'
   );
   private static final Pattern HELPER = Pattern.compile(
-    '(?:^\\{?~?\\s*|\\(\\s*)(qr|barcode)(?=\\s)'
+    '(?:^\\{?~?\\s*|\\(\\s*)(qr|barcode|chart)(?=\\s)'
   );
 
   /**
@@ -365,7 +367,7 @@ public with sharing class ODNativeCompat {
     return regions;
   }
 
-  /** `{{qr …}}` and `{{barcode …}}`, also as subexpressions, outside merge-tag comments. */
+  /** `{{qr …}}`, `{{barcode …}}` and `{{chart …}}`, also as subexpressions, outside merge-tag comments. */
   private static void helpers(String html, String severity, List<Warning> out) {
     List<Integer> skip = ranges(TAG_COMMENTS, html);
     Map<String, Integer> firsts = new Map<String, Integer>();
@@ -409,6 +411,21 @@ public with sharing class ODNativeCompat {
           html,
           firsts.get('barcode'),
           counts.get('barcode')
+        )
+      );
+    }
+    if (firsts.containsKey('chart')) {
+      // Always a warning: the hosted renderer also shows charts as tables, so server-side
+      // generation never draws them.
+      out.add(
+        located(
+          'chart',
+          CHART_MESSAGE,
+          SOURCE_HTML,
+          SEVERITY_WARNING,
+          html,
+          firsts.get('chart'),
+          counts.get('chart')
         )
       );
     }

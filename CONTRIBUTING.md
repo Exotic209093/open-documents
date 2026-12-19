@@ -37,7 +37,21 @@ sf project deploy start --source-dir force-app --target-org od-dev
 sf apex run test --target-org od-dev --code-coverage --result-format human --wait 10
 ```
 
-`npm run verify` runs Prettier, ESLint and the Lightning web component Jest tests.
+`npm run verify` runs Prettier, ESLint, the permission set check (`npm run check:permissions`, which fails if a class, field, page or tab is not granted in the permission sets; see [docs/contracts.md](docs/contracts.md#permissions)), the static resource size check (`npm run check:resources`, which prints each static resource's size, warns above 4,900,000 bytes and fails above Salesforce's 5,242,880-byte limit), the script unit tests and the Lightning web component Jest tests.
+
+`npm run test:unit:coverage` runs the Jest tests with line coverage for every component `.js` file (tests and the generated `odDocify/docifyGlue.js` excluded) and writes the report to the git-ignored `coverage/` folder. No coverage threshold is enforced.
+
+### Code Analyzer
+
+```sh
+npm run scan
+```
+
+`npm run scan` runs [Salesforce Code Analyzer](https://developer.salesforce.com/docs/platform/salesforce-code-analyzer/overview) on `force-app` with the Recommended, AppExchange and Security rule selectors, including the Graph Engine, and compares the findings with [docs/code-analyzer-baseline.json](docs/code-analyzer-baseline.json). It fails on any Security- or AppExchange-tagged finding, or any High or Critical finding, whose rule and file are not in the baseline, and summarises the rest. It takes a few minutes.
+
+It needs the CLI plugin (`sf plugins install code-analyzer`), Java 11 or later, and Python 3.10 or later for the flow engine, so it is not part of `npm run verify`. Running it is optional for a pull request and required before a package version. If it reports a new finding, fix the code. Add a baseline entry (rule, file, reason, and a link to the section of [docs/security-review.md](docs/security-review.md) that explains it) only for a false positive or an accepted design decision, and say so in the pull request. Remove entries the scan reports as matching nothing.
+
+To compare an earlier result without rerunning the analyzer: `npm run scan -- --input <results.json>`.
 
 ## Code rules
 

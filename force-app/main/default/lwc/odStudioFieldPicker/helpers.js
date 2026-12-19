@@ -13,6 +13,13 @@ export const HELPER_GROUPS = [
       { label: "Default when blank", text: '{{default Phone "n/a"}}' },
       { label: "Upper case", text: "{{upper Name}}" },
       { label: "Lower case", text: "{{lower Name}}" },
+      { label: "Capital first letters", text: "{{capitalize Name}}" },
+      { label: "Trim spaces", text: "{{trim Name}}" },
+      { label: "Shorten (truncate)", text: "{{truncate Description 80}}" },
+      { label: "Replace text", text: '{{replace Name "Ltd" "Limited"}}' },
+      { label: "Keep line breaks", text: "{{lines Description}}" },
+      { label: "Picklist API value", text: "{{value StageName}}" },
+      { label: "Checkbox as words", text: '{{yesno IsPrivate "Yes" "No"}}' },
       {
         label: "Join text (concat)",
         text: '{{concat "https://example.com/pay?ref=" Name}}'
@@ -25,6 +32,15 @@ export const HELPER_GROUPS = [
     label: "Formatting",
     items: [
       { label: "Date", text: '{{date CloseDate "d MMMM yyyy"}}' },
+      {
+        label: "Date plus days",
+        text: '{{date (addDays CloseDate 30) "d MMMM yyyy"}}'
+      },
+      {
+        label: "Date plus months",
+        text: '{{date (addMonths CloseDate 12) "d MMMM yyyy"}}'
+      },
+      { label: "Days between", text: "{{daysBetween CreatedDate $Today}}" },
       { label: "Number", text: "{{number Quantity 2}}" },
       { label: "Currency", text: "{{currency Amount}}" },
       { label: "Percent", text: "{{percent Discount}}" },
@@ -50,7 +66,11 @@ export const HELPER_GROUPS = [
       { label: "At most (lte)", text: "{{#if (lte Amount 100)}}{{/if}}" },
       { label: "And", text: "{{#if (and Phone Email)}}{{/if}}" },
       { label: "Or", text: "{{#if (or Phone Email)}}{{/if}}" },
-      { label: "Not", text: "{{#if (not IsClosed)}}{{/if}}" }
+      { label: "Not", text: "{{#if (not IsClosed)}}{{/if}}" },
+      {
+        label: "Overdue (date before today)",
+        text: "{{#if (lt (addDays CloseDate 30) $Today)}}Overdue{{/if}}"
+      }
     ]
   },
   {
@@ -94,6 +114,10 @@ export const HELPER_GROUPS = [
       {
         label: "Group with subtotals (groupBy)",
         text: '{{#each (groupBy OpportunityLineItems "Product2.Family")}}\n  {{Key}}: {{Count}} lines, {{currency (sum Rows "TotalPrice")}}\n  {{#each Rows}}{{Product2.Name}}{{/each}}\n{{/each}}'
+      },
+      {
+        label: "Chart (bar, line or pie)",
+        text: '{{chart OpportunityLineItems "bar" "Product2.Name" "TotalPrice"}}'
       }
     ]
   },

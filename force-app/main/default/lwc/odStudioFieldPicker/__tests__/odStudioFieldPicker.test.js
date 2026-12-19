@@ -1,9 +1,6 @@
 import { createElement } from "lwc";
-import OdStudioFieldPicker, {
-  childTableHtml,
-  pickColumns,
-  tagFor
-} from "c/odStudioFieldPicker";
+import OdStudioFieldPicker from "c/odStudioFieldPicker";
+import { clearFieldCache } from "c/odStudioFields";
 import describeFields from "@salesforce/apex/ODTemplateController.describeFields";
 import { HELPER_GROUPS } from "../helpers";
 
@@ -68,7 +65,16 @@ const LINE_ITEM = [
   { apiName: "Quantity", label: "Quantity", type: "double" },
   { apiName: "UnitPrice", label: "Sales Price", type: "currency" },
   { apiName: "CreatedDate", label: "Created", type: "datetime" },
-  { apiName: "ServiceDate", label: "Date", type: "date" }
+  { apiName: "ServiceDate", label: "Date", type: "date" },
+  { apiName: "LastSyncTime", label: "Last Sync Time", type: "datetime" },
+  {
+    apiName: "Product2Id",
+    label: "Product",
+    type: "reference",
+    referenceTo: "Product2",
+    relationshipName: "Product2"
+  },
+  { apiName: "TotalPrice", label: "Total Price", type: "currency" }
 ];
 
 function mount() {
@@ -101,28 +107,7 @@ describe("c-od-studio-field-picker", () => {
       document.body.removeChild(document.body.firstChild);
     }
     jest.clearAllMocks();
-  });
-
-  it("picks the helper for each field type", () => {
-    expect(tagFor("Amount", "currency")).toBe("{{currency Amount}}");
-    expect(tagFor("CloseDate", "date")).toBe("{{date CloseDate}}");
-    expect(tagFor("CreatedDate", "datetime")).toBe("{{date CreatedDate}}");
-    expect(tagFor("Discount__c", "percent")).toBe("{{percent Discount__c}}");
-    expect(tagFor("Name", "string")).toBe("{{Name}}");
-  });
-
-  it("builds a child table scaffold with useful columns", () => {
-    const cols = pickColumns(LINE_ITEM);
-    expect(cols.map((c) => c.apiName)).toEqual([
-      "Name",
-      "Quantity",
-      "UnitPrice",
-      "ServiceDate"
-    ]);
-    const html = childTableHtml("OpportunityLineItems", cols);
-    expect(html).toContain("{{#each OpportunityLineItems}}");
-    expect(html).toContain("<td>{{currency UnitPrice}}</td>");
-    expect(html).toContain("{{/each}}");
+    clearFieldCache();
   });
 
   it("inserts fields with the right helper", async () => {
@@ -179,7 +164,14 @@ describe("c-od-studio-field-picker", () => {
     const detail = handler.mock.calls[0][0].detail;
     expect(detail.isHtml).toBe(true);
     expect(detail.text).toContain("{{#each OpportunityLineItems}}");
-    expect(detail.text).toContain("{{currency UnitPrice}}");
+    expect(detail.text).toContain(
+      "<thead><tr><th>Product</th><th>Quantity</th><th>Unit Price</th><th>Total</th></tr></thead>"
+    );
+    expect(detail.text).toContain(
+      "<tr><td>{{Product2.Name}}</td><td>{{Quantity}}</td>" +
+        "<td>{{currency UnitPrice}}</td><td>{{currency TotalPrice}}</td></tr>"
+    );
+    expect(detail.text).not.toContain("LastSyncTime");
   });
 
   it("filters fields by search", async () => {
@@ -232,6 +224,7 @@ describe("c-od-studio-field-picker", () => {
       "(sortBy ",
       "(limit ",
       "(groupBy ",
+      "{{chart ",
       "{{Key}}",
       "{{Count}}",
       "Rows",
@@ -239,6 +232,16 @@ describe("c-od-studio-field-picker", () => {
       "{{default ",
       "{{upper ",
       "{{lower ",
+      "(addDays ",
+      "(addMonths ",
+      "{{daysBetween ",
+      "{{truncate ",
+      "{{replace ",
+      "{{trim ",
+      "{{capitalize ",
+      "{{lines ",
+      "{{value ",
+      "{{yesno ",
       "{{image ",
       "{{qr ",
       "$Org.Name",

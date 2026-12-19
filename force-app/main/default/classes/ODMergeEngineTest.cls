@@ -69,6 +69,360 @@ private class ODMergeEngineTest {
   }
 
   @IsTest
+  static void sanitiserRepeatsUntilNothingIsLeft() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, String> cases = new Map<String, String>{
+        'nested script' => '<p>a</p><scr<script>ipt>alert(1)</scr<script>ipt>',
+        'nested close' => '<scr<script>ipt>alert(1)</scr</script>ipt>',
+        'slash before onerror' => '<img/onerror=alert(1) src=x>',
+        'slash before onload' => '<svg/onload=alert(1)>',
+        'quote before onerror' => '<img src="x"onerror="alert(1)">',
+        'entity href' => '<a href="&#106;avascript&#58;alert(1)">a</a>',
+        'hex entity href' => '<a href="&#X6A;&#x61;vascript:alert(1)">a</a>',
+        'named entity href' => '<a href="javascript&colon;alert(1)">a</a>',
+        'tab entity href' => '<a href="java&Tab;script:alert(1)">a</a>',
+        'srcdoc iframe' => '<iframe srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"></iframe>',
+        'srcdoc elsewhere' => '<p srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;">p</p>',
+        'formaction' => '<button formaction="javascript:alert(1)">b</button>',
+        'unclosed script' => '<p>a</p><script src=https://x.example/a.js',
+        'css escape' => '<p style="background:url(java\\73 cript:alert(1))">p</p>',
+        'css comment' => '<p style="width:expr/**/ession(alert(1))">p</p>',
+        'html data url' => '<a href="data:text/html;base64,PHNjcmlwdD4=">a</a>'
+      };
+      for (String label : cases.keySet()) {
+        String html = ODMergeEngine.sanitizeHtml(cases.get(label));
+        String lower = html.toLowerCase();
+        Assert.isFalse(lower.contains('<script'), label + ': ' + html);
+        Assert.isFalse(lower.contains('<svg'), label + ': ' + html);
+        Assert.isFalse(lower.contains('<iframe'), label + ': ' + html);
+        Assert.isFalse(lower.contains('onerror'), label + ': ' + html);
+        Assert.isFalse(lower.contains('onload'), label + ': ' + html);
+        Assert.isFalse(lower.contains('srcdoc'), label + ': ' + html);
+        Assert.isFalse(lower.contains('formaction'), label + ': ' + html);
+        Assert.isFalse(lower.contains('javascript'), label + ': ' + html);
+        Assert.isFalse(lower.contains('&#106;'), label + ': ' + html);
+        Assert.isFalse(lower.contains('ession('), label + ': ' + html);
+        Assert.isFalse(lower.contains('data:text/html'), label + ': ' + html);
+      }
+      Assert.areEqual(
+        '<p>a</p>',
+        ODMergeEngine.sanitizeHtml(cases.get('nested script'))
+      );
+      Assert.areEqual(
+        '<img/ src=x>',
+        ODMergeEngine.sanitizeHtml(cases.get('slash before onerror'))
+      );
+      Assert.areEqual(
+        '<a href="#">a</a>',
+        ODMergeEngine.sanitizeHtml(cases.get('entity href'))
+      );
+
+      // More nesting than the pass limit: the markup is escaped as text.
+      String deep = '<scr'.repeat(12) + '<script>' + 'ipt>'.repeat(12);
+      String flat = ODMergeEngine.sanitizeHtml(deep + 'alert(1)');
+      Assert.isFalse(flat.containsIgnoreCase('<script'), flat);
+      Assert.isTrue(flat.contains('&lt;'), flat);
+
+      String rich =
+        '<h2 style="color:#336">Title</h2><p><b>Bold</b>, <i>italic</i> and <u>under</u></p>' +
+        '<ul><li>one</li></ul><ol><li>two</li></ol>' +
+        '<table border="1"><tr><th>H</th></tr><tr><td style="background-image:url(https://example.com/bg.png)">1</td></tr></table>' +
+        '<a href="https://example.com/a?b=1&amp;c=2">web</a> <a href="mailto:a@example.com">mail</a> ' +
+        '<a href="tel:+441234567890">tel</a> <a href="/lightning/r/Account/001000000000001AAA/view">rel</a>' +
+        '<img src="/sfc/servlet.shepherd/version/download/068000000000001AAA" alt="f">' +
+        '<img src="data:image/png;base64,AA==" alt="d">';
+      Assert.areEqual(
+        rich,
+        ODMergeEngine.sanitizeHtml(rich),
+        'normal rich text keeps its markup'
+      );
+    }
+  }
+
+  private static ODMergeEngine.Output merged(String source, Object value) {
+    return output(source, new Map<String, Object>{ 'v' => value }, null);
+  }
+
+  @IsTest
+  static void unsafeUrlsMergedIntoAttributesBecomeHash() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String ctrl = String.fromCharArray(new List<Integer>{ 1 });
+      List<String> unsafe = new List<String>{
+        'javascript:alert(1)',
+        ' JaVaScRiPt:alert(1)',
+        'java\tscript:alert(1)',
+        'java\nscript:alert(1)',
+        ctrl + 'javascript:alert(1)',
+        'vbscript:msgbox(1)',
+        'data:text/html;base64,PHNjcmlwdD4=',
+        'DATA:text/html,<script>alert(1)</script>',
+        '&#106;avascript:alert(1)',
+        '&#x6A;avascript&#58;alert(1)',
+        'javascript&colon;alert(1)'
+      };
+      for (String v : unsafe) {
+        ODMergeEngine.Output o = merged(
+          '<a href="{{V}}">a</a><img src="{{V}}"><a href=\'{{{V}}}\'>b</a>',
+          v
+        );
+        Assert.areEqual(
+          '<a href="#">a</a><img src="#"><a href=\'#\'>b</a>',
+          o.html,
+          v
+        );
+        Assert.isTrue(
+          String.join(o.warnings, ' ').contains('not a safe link'),
+          String.valueOf(o.warnings)
+        );
+      }
+      String fileUrl = '/sfc/servlet.shepherd/version/download/068000000000001AAA';
+      Map<String, String> safe = new Map<String, String>{
+        'https://example.com/a?b=1&c=2' => 'https://example.com/a?b=1&amp;c=2',
+        'http://example.com/' => 'http://example.com/',
+        'mailto:a@example.com' => 'mailto:a@example.com',
+        'tel:+441234567890' => 'tel:+441234567890',
+        '/lightning/r/Account/001000000000001AAA/view' => '/lightning/r/Account/001000000000001AAA/view',
+        'page.html#top' => 'page.html#top',
+        fileUrl => fileUrl,
+        'data:image/png;base64,AA==' => 'data:image/png;base64,AA=='
+      };
+      for (String v : safe.keySet()) {
+        ODMergeEngine.Output o = merged('<a href="{{V}}">a</a>', v);
+        Assert.areEqual('<a href="' + safe.get(v) + '">a</a>', o.html, v);
+        Assert.isTrue(o.warnings.isEmpty(), String.valueOf(o.warnings));
+      }
+    }
+  }
+
+  @IsTest
+  static void attributeChecksSeeTheWholeMergedValue() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Object> data = new Map<String, Object>{
+        'a' => 'java',
+        'b' => 'script:alert(1)',
+        'path' => 'docs/a.pdf',
+        'pad' => 'java' +
+        '\t'.repeat(300) +
+        '\n'.repeat(300),
+        'rows' => new List<Object>{
+          new Map<String, Object>{ 'u' => 'java' },
+          new Map<String, Object>{ 'u' => 'script:x' }
+        }
+      };
+      List<String> p = output(
+          '<a href="{{A}}{{B}}">1</a>|<a href="java{{B}}">2</a>|' +
+            '<a href="https://example.com/{{Path}}">3</a>|' +
+            '{{#each Rows}}<a href="{{U}}">r</a>{{/each}}|' +
+            '<a href="{{#if A}}{{A}}{{/if}}{{B}}">4</a>|' +
+            '<a href="{{#each Rows}}{{U}}{{/each}}">5</a>|' +
+            '<a href={{#each Rows}}{{U}}{{/each}}>6</a>|' +
+            '<a href="{{Pad}}{{B}}">7</a>',
+          data,
+          null
+        )
+        .html.split('\\|', -1);
+      Assert.areEqual('<a href="java#">1</a>', p[0]);
+      Assert.areEqual('<a href="java#">2</a>', p[1]);
+      Assert.areEqual('<a href="https://example.com/docs/a.pdf">3</a>', p[2]);
+      Assert.areEqual(
+        '<a href="java">r</a><a href="script:x">r</a>',
+        p[3],
+        'each value starts afresh'
+      );
+      Assert.areEqual('<a href="java#">4</a>', p[4]);
+      Assert.areEqual(
+        '<a href="java#">5</a>',
+        p[5],
+        'loop rows in one value are checked together'
+      );
+      Assert.areEqual('<a href=java#>6</a>', p[6]);
+      Assert.areEqual(
+        '<a href="java' + '\t'.repeat(300) + '\n'.repeat(300) + '#">7</a>',
+        p[7],
+        'a long earlier value is not cut short'
+      );
+    }
+  }
+
+  @IsTest
+  static void richTextAlwaysEndsAsText() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String source = '<div>{{{Description}}}</div><p title="{{Name}}">';
+      Map<String, String> cases = new Map<String, String>{
+        '<a title="' => ' href=javascript:alert(1) x',
+        '<img src=x alt="' => 'x onerror=alert(1)'
+      };
+      for (String description : cases.keySet()) {
+        String name = cases.get(description);
+        ODMergeEngine.Output o = output(
+          source,
+          new Map<String, Object>{
+            'description' => description,
+            'name' => name
+          },
+          null
+        );
+        Assert.areEqual(
+          '<div>&lt;' +
+            description.substring(1) +
+            '</div><p title="' +
+            name +
+            '">',
+          o.html
+        );
+      }
+      Map<String, String> sanitised = new Map<String, String>{
+        'a<!-- c -->b' => 'ab',
+        '<p>a</p><!-- <a title="' => '<p>a</p>&lt;!-- &lt;a title="',
+        '<!DOCTYPE html><p>x</p><?xml x?>' => '<p>x</p>',
+        '<textarea>x</textarea><title>y</title><plaintext>z' => 'xyz',
+        'a < b <b>c</b> d<' => 'a &lt; b <b>c</b> d&lt;',
+        '<p class="a>b" title=\'c\'>x</p><br/>' => '<p class="a>b" title=\'c\'>x</p><br/>',
+        '<a href="x"title="y">' => '&lt;a href="x"title="y">'
+      };
+      for (String html : sanitised.keySet()) {
+        Assert.areEqual(
+          sanitised.get(html),
+          ODMergeEngine.sanitizeHtml(html),
+          html
+        );
+      }
+
+      // In a comment, {{{ }}} is escaped so it can't end the comment early.
+      Map<String, Object> data = new Map<String, Object>{
+        'x' => '-->',
+        'y' => 'javascript:alert(1)',
+        'tag' => '!--'
+      };
+      Assert.areEqual(
+        '<!-- --&gt; <a href="javascript:alert(1)"> -->',
+        output('<!-- {{{X}}} <a href="{{Y}}"> -->', data, null).html
+      );
+      // A merged element name can't start a comment or other markup.
+      ODMergeEngine.Output o = output('<{{Tag}} title="x">', data, null);
+      Assert.areEqual('< title="x">', o.html);
+      Assert.isTrue(
+        String.join(o.warnings, ' ').contains('could run script'),
+        String.valueOf(o.warnings)
+      );
+    }
+  }
+
+  @IsTest
+  static void unsafeStylesMergedIntoAttributesAreLeftOut() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<String> unsafe = new List<String>{
+        'url(javascript:alert(1))',
+        'url("JavaScript:alert(1)")',
+        'expression(alert(1))',
+        'ex\\70ression(alert(1))',
+        'e/**/xpression(alert(1))',
+        '&#101;xpression(alert(1))',
+        'url(java\tscript:alert(1))',
+        'url(vbscript:x)',
+        '-moz-binding:url(https://x.example/a.xml)',
+        'url(data:text/html;base64,PHNjcmlwdD4=)'
+      };
+      for (String v : unsafe) {
+        ODMergeEngine.Output o = merged(
+          '<div style="color:red;background:{{V}}">d</div><style>.a{background:{{V}}}</style>',
+          v
+        );
+        Assert.areEqual(
+          '<div style="color:red;background:">d</div><style>.a{background:}</style>',
+          o.html,
+          v
+        );
+        Assert.isTrue(
+          String.join(o.warnings, ' ').contains('could run script'),
+          String.valueOf(o.warnings)
+        );
+      }
+      for (
+        String v : new List<String>{
+          '#ffffff',
+          'url(https://example.com/a.png)',
+          'url(/sfc/servlet.shepherd/version/download/068000000000001AAA)'
+        }
+      ) {
+        ODMergeEngine.Output o = merged(
+          '<div style="background:{{V}}">d</div>',
+          v
+        );
+        Assert.areEqual('<div style="background:' + v + '">d</div>', o.html);
+        Assert.isTrue(o.warnings.isEmpty(), String.valueOf(o.warnings));
+      }
+    }
+  }
+
+  @IsTest
+  static void valuesInScriptPositionsAreLeftOut() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Object> data = new Map<String, Object>{
+        'id' => '1',
+        'html' => '<script>alert(1)</script>',
+        'level' => '2',
+        'tag' => 'script',
+        'blank' => '',
+        'attr' => 'nowrap',
+        'event' => 'onclick',
+        'sneaky' => 'a=1 onmouseover=alert(1)',
+        'click' => 'nclick',
+        'url' => 'x onclick=alert(1)',
+        'name' => 'href',
+        'quote' => '" onclick="x',
+        'bad' => 'javascript:alert(1)'
+      };
+      List<String> p = output(
+          '<p onclick="go(\'{{Id}}\')">1</p>|<p onclick="{{Blank}}">2</p>|' +
+            '<iframe srcdoc="{{Html}}"></iframe>|<script>var x = "{{Id}}";</script>|' +
+            '<h{{Level}}>t</h{{Level}}>|<{{Tag}}>|<td {{Attr}}>|<td {{Event}}>|' +
+            '<td {{Sneaky}}>|<td o{{Click}}="{{Id}}">|<a href={{Url}}>u</a>|' +
+            '<a {{Name}}="{{Bad}}">n</a>|<div on{{Blank}}click="{{Id}}">|' +
+            '<a href="{{{Quote}}}">q</a>|a < {{Level}} <{{Level}}|<p title="{{Bad}}">{{Bad}}</p>',
+          data,
+          null
+        )
+        .html.split('\\|', -1);
+      Assert.areEqual('<p onclick="go(\'\')">1</p>', p[0]);
+      Assert.areEqual('<p onclick="">2</p>', p[1]);
+      Assert.areEqual('<iframe srcdoc=""></iframe>', p[2]);
+      Assert.areEqual('<script>var x = "";</script>', p[3]);
+      Assert.areEqual('<h2>t</h2>', p[4], 'digits are allowed in a tag name');
+      Assert.areEqual('<>', p[5]);
+      Assert.areEqual('<td nowrap>', p[6]);
+      Assert.areEqual('<td >', p[7]);
+      Assert.areEqual('<td a&#61;1&#32;onmouseover&#61;alert(1)>', p[8]);
+      Assert.areEqual('<td o="1">', p[9]);
+      Assert.areEqual('<a href=x&#32;onclick&#61;alert(1)>u</a>', p[10]);
+      Assert.areEqual('<a href="#">n</a>', p[11]);
+      Assert.areEqual('<div onclick="">', p[12]);
+      Assert.areEqual('<a href="&quot; onclick=&quot;x">q</a>', p[13]);
+      Assert.areEqual('a < 2 <2', p[14]);
+      Assert.areEqual(
+        '<p title="javascript:alert(1)">javascript:alert(1)</p>',
+        p[15],
+        'text and other attributes are only escaped'
+      );
+    }
+  }
+
+  @IsTest
+  static void plainTextMergesAreNotChecked() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODMergeEngine.Options opts = new ODMergeEngine.Options();
+      opts.escape = false;
+      ODMergeEngine.Output o = ODMergeEngine.render(
+        ODTemplateCompiler.compile('<a href="{{V}}">'),
+        new Map<String, Object>{ 'v' => 'javascript:x' },
+        null,
+        opts
+      );
+      Assert.areEqual('<a href="javascript:x">', o.html);
+    }
+  }
+
+  @IsTest
   static void loopsWithPositionsElseAndParentContext() {
     System.runAs(ODTestFactory.adminUser()) {
       Map<String, Object> data = new Map<String, Object>{
@@ -383,6 +737,36 @@ private class ODMergeEngineTest {
         String.join(o.warnings, ' ').contains('only available inside {{#each}}')
       );
       Assert.isTrue(ODMergeEngine.defaultGlobals(null).isEmpty());
+    }
+  }
+
+  @IsTest
+  static void userAndOrgGlobalsLoadOncePerTransaction() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Set<String> used = new Set<String>{ 'user', 'org' };
+      Integer q0 = Limits.getQueries();
+      Map<String, Object> first = ODMergeEngine.defaultGlobals(used);
+      Integer q1 = Limits.getQueries();
+      Assert.areEqual(2, q1 - q0, 'one User and one Organization query');
+      ((Map<String, Object>) first.get('user')).put('name', 'Changed');
+      Map<String, Object> second = ODMergeEngine.defaultGlobals(used);
+      Assert.areEqual(
+        0,
+        Limits.getQueries() - q1,
+        'cached for the transaction'
+      );
+      Assert.areEqual(
+        UserInfo.getName(),
+        ((Map<String, Object>) second.get('user')).get('name'),
+        'callers get copies'
+      );
+      Assert.areEqual(
+        UserInfo.getOrganizationName(),
+        ((Map<String, Object>) second.get('org')).get('name')
+      );
+      ODMergeEngine.resetGlobalsCache();
+      ODMergeEngine.defaultGlobals(new Set<String>{ 'user' });
+      Assert.areEqual(1, Limits.getQueries() - q1, 'reloads after a reset');
     }
   }
 
@@ -881,6 +1265,318 @@ private class ODMergeEngineTest {
       Assert.areEqual('empty', p[10]);
       Assert.areEqual('INV-7/1;INV-7/2;', p[11]);
       Assert.areEqual('INV-7', p[12]);
+    }
+  }
+
+  private static Map<String, Object> dateData() {
+    return new Map<String, Object>{
+      'name' => 'Acme',
+      'closedate' => Date.newInstance(2026, 1, 31),
+      'leap' => Date.newInstance(2024, 1, 31),
+      'feb29' => Date.newInstance(2024, 2, 29),
+      'created' => Datetime.newInstance(2026, 6, 9, 14, 5, 0),
+      'iso' => '2026-03-09',
+      'nothing' => null,
+      'blank' => ''
+    };
+  }
+
+  @IsTest
+  static void dateArithmeticAddsDaysAndMonths() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODMergeEngine.Output o = output(
+        '{{date (addMonths CloseDate 1) "yyyy-MM-dd"}}|' +
+          '{{date (addMonths Leap 1) "yyyy-MM-dd"}}|' +
+          '{{date (addMonths Feb29 12) "yyyy-MM-dd"}}|' +
+          '{{date (addDays Feb29 1) "yyyy-MM-dd"}}|' +
+          '{{date (addDays Leap 29) "yyyy-MM-dd"}}|' +
+          '{{date (addDays CloseDate -31) "yyyy-MM-dd"}}|' +
+          '{{date (addMonths CloseDate -2) "yyyy-MM-dd"}}|' +
+          '{{date (addDays Created 1) "yyyy-MM-dd HH:mm"}}|' +
+          '{{date (addMonths Created 1) "yyyy-MM-dd HH:mm"}}|' +
+          '{{date (addDays Iso 1) "yyyy-MM-dd"}}|' +
+          '{{addDays CloseDate 1}}|' +
+          '{{addDays Nothing 1}}|{{addDays CloseDate Nothing}}|{{date (addDays Nothing 30) "yyyy"}}|' +
+          '{{addMonths Blank 1}}|{{daysBetween Nothing CloseDate}}|' +
+          '{{daysBetween Leap Feb29}}|{{daysBetween Feb29 Leap}}|{{daysBetween CloseDate Created}}|' +
+          '{{number (daysBetween Iso "2026-03-19") 0}}|{{add (daysBetween Leap Feb29) 1}}|' +
+          '{{date (addDays CloseDate 1.9) "yyyy-MM-dd"}}|{{addDays Name 1}}',
+        dateData(),
+        null
+      );
+      List<String> p = o.html.split('\\|', -1);
+      Assert.areEqual('2026-02-28', p[0], 'month end');
+      Assert.areEqual('2024-02-29', p[1], 'leap year month end');
+      Assert.areEqual('2025-02-28', p[2], '29 February plus a year');
+      Assert.areEqual('2024-03-01', p[3]);
+      Assert.areEqual('2024-02-29', p[4]);
+      Assert.areEqual('2025-12-31', p[5], 'negative days');
+      Assert.areEqual('2025-11-30', p[6], 'negative months');
+      Assert.areEqual('2026-06-10 14:05', p[7], 'a Datetime keeps its time');
+      Assert.areEqual('2026-07-09 14:05', p[8]);
+      Assert.areEqual('2026-03-10', p[9], 'ISO text');
+      Assert.areEqual(
+        Date.newInstance(2026, 2, 1).format(),
+        p[10],
+        'a Date stays a Date'
+      );
+      for (Integer i = 11; i <= 15; i++) {
+        Assert.areEqual('', p[i], 'blank in, blank out: ' + i);
+      }
+      Assert.areEqual('29', p[16]);
+      Assert.areEqual('-29', p[17]);
+      Assert.areEqual('129', p[18], 'Date to Datetime');
+      Assert.areEqual(ODMergeEngine.formatFixed(10, 0), p[19]);
+      Assert.areEqual('30', p[20]);
+      Assert.areEqual('2026-02-01', p[21], 'decimals are dropped');
+      Assert.areEqual('', p[22]);
+      Assert.isTrue(
+        String.join(o.warnings, ' ').contains('{{addDays}} needs a date'),
+        String.valueOf(o.warnings)
+      );
+    }
+  }
+
+  @IsTest
+  static void dateArithmeticInConditionsAgainstToday() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String src =
+        '{{#if (lt (addDays CloseDate 30) $Today)}}overdue{{else}}open{{/if}}|' +
+        '{{#if (eq Created $Today)}}today{{else}}other{{/if}}|' +
+        '{{#if (gt Created $Today)}}later{{else}}not later{{/if}}|' +
+        '{{#if (lt $Today Created)}}before{{else}}not before{{/if}}|' +
+        '{{#if (gte (addMonths CloseDate 1) "2026-02-28")}}text{{/if}}';
+      Map<String, Object> march = new Map<String, Object>{
+        'today' => Date.newInstance(2026, 3, 9)
+      };
+      Map<String, Object> june = new Map<String, Object>{
+        'today' => Date.newInstance(2026, 6, 9)
+      };
+      Assert.areEqual(
+        'overdue|other|later|before|text',
+        output(src, dateData(), march).html
+      );
+      Map<String, Object> early = dateData();
+      early.put('closedate', Date.newInstance(2026, 6, 1));
+      Assert.areEqual(
+        'open|today|not later|not before|text',
+        output(src, early, june).html
+      );
+      Date day = Date.newInstance(2026, 6, 9);
+      Assert.areEqual(
+        0,
+        ODMergeEngine.compareValues(
+          day,
+          Datetime.newInstance(2026, 6, 9, 23, 59, 0)
+        )
+      );
+      Assert.areEqual(
+        -1,
+        ODMergeEngine.compareValues(
+          day,
+          Datetime.newInstance(2026, 6, 10, 0, 1, 0)
+        )
+      );
+      Assert.areEqual(
+        1,
+        ODMergeEngine.compareValues(
+          Datetime.newInstance(2026, 6, 10, 0, 1, 0),
+          day
+        )
+      );
+      Assert.areEqual(
+        -1,
+        ODMergeEngine.compareValues(
+          Datetime.newInstance(2026, 6, 9, 10, 0, 0),
+          Datetime.newInstance(2026, 6, 9, 11, 0, 0)
+        ),
+        'two Datetimes compare by instant'
+      );
+    }
+  }
+
+  @IsTest
+  static void textHelpers() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, Object> data = new Map<String, Object>{
+        'name' => 'Acme Ltd',
+        'desc' => 'Line <1>\r\nLine & 2\nLine 3\rEnd',
+        'emoji' => 'ab😀cd',
+        'blank' => '  ',
+        'padded' => '  Acme  ',
+        'lowername' => 'mary ann  smith',
+        'nothing' => null,
+        'amount' => 1234.5
+      };
+      String html = run(
+        '{{truncate Name 4}}|{{truncate Name 5}}|{{truncate Name 50}}|{{truncate Name 4 "..."}}|' +
+          '{{truncate Name 4 ""}}|{{truncate Emoji 3}}|{{truncate Emoji 2}}|{{truncate Emoji 4 ""}}|' +
+          '{{truncate Nothing 3}}|{{truncate Name Nothing}}|{{truncate Name -1}}|{{truncate "<b>bold</b>" 3}}|' +
+          '{{replace Name "Ltd" "Limited"}}|{{replace "a.b.c" "." "-"}}|{{replace Name "" "x"}}|' +
+          '{{replace Name " Ltd" Nothing}}|{{replace Nothing "a" "b"}}|[{{trim Padded}}]|' +
+          '{{capitalize LowerName}}|{{capitalize (lower "JOHN SMITH")}}|[{{capitalize Nothing}}]|' +
+          '{{lines Desc}}|[{{lines Nothing}}]|{{{lines Desc}}}|' +
+          '{{#if (trim Blank)}}x{{else}}empty{{/if}}|{{default (trim Blank) "n/a"}}|' +
+          '{{default (truncate Name 4) "n/a"}}|{{#if (lines Desc)}}has{{/if}}|' +
+          '{{#if (eq (replace Name " Ltd" "") "Acme")}}match{{/if}}|{{trim Amount}}|' +
+          '{{upper (truncate Name 4 "")}}',
+        data
+      );
+      List<String> p = html.split('\\|', -1);
+      Assert.areEqual('Acme…', p[0]);
+      Assert.areEqual(
+        'Acme…',
+        p[1],
+        'trailing space removed before the ellipsis'
+      );
+      Assert.areEqual('Acme Ltd', p[2]);
+      Assert.areEqual('Acme...', p[3]);
+      Assert.areEqual('Acme', p[4]);
+      Assert.areEqual('ab😀…', p[5], 'a surrogate pair counts as one');
+      Assert.areEqual('ab…', p[6], 'a surrogate pair is never split');
+      Assert.areEqual('ab😀c', p[7]);
+      Assert.areEqual('', p[8]);
+      Assert.areEqual('Acme Ltd', p[9]);
+      Assert.areEqual('…', p[10]);
+      Assert.areEqual('&lt;b&gt;…', p[11], 'escaped on output');
+      Assert.areEqual('Acme Limited', p[12]);
+      Assert.areEqual('a-b-c', p[13], 'literal, not a regular expression');
+      Assert.areEqual('Acme Ltd', p[14]);
+      Assert.areEqual('Acme', p[15]);
+      Assert.areEqual('', p[16]);
+      Assert.areEqual('[Acme]', p[17]);
+      Assert.areEqual('Mary Ann  Smith', p[18]);
+      Assert.areEqual('John Smith', p[19]);
+      Assert.areEqual('[]', p[20]);
+      Assert.areEqual(
+        'Line &lt;1&gt;<br>Line &amp; 2<br>Line 3<br>End',
+        p[21],
+        'escaped, then line breaks'
+      );
+      Assert.areEqual('[]', p[22]);
+      Assert.areEqual(p[21], p[23]);
+      Assert.areEqual('empty', p[24]);
+      Assert.areEqual('n/a', p[25]);
+      Assert.areEqual('Acme…', p[26]);
+      Assert.areEqual('has', p[27]);
+      Assert.areEqual('match', p[28]);
+      Assert.areEqual((1234.5).format(), p[29]);
+      Assert.areEqual('ACME', p[30]);
+    }
+  }
+
+  @IsTest
+  static void picklistsPrintLabelsAndCompareApiValues() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Schema.DescribeFieldResult renderer = Document_Template__c.Preferred_Renderer__c.getDescribe();
+      String label;
+      for (Schema.PicklistEntry pe : renderer.getPicklistValues()) {
+        if (pe.getValue() == 'In_Browser') {
+          label = pe.getLabel();
+        }
+      }
+      Assert.isNotNull(label);
+      String active = Document_Template__c.Active__c.getDescribe().getName();
+      String locked = Document_Template__c.Locked__c.getDescribe().getName();
+      Map<String, Object> data = new Map<String, Object>{
+        '@type' => Document_Template__c.SObjectType.getDescribe().getName(),
+        renderer.getName().toLowerCase() => 'In_Browser',
+        active.toLowerCase() => true,
+        locked.toLowerCase() => false,
+        'name' => 'T'
+      };
+      String f = renderer.getName();
+      String src =
+        '{{' +
+        f +
+        '}}|{{value ' +
+        f +
+        '}}|{{#if (eq ' +
+        f +
+        ' "In_Browser")}}api{{/if}}|' +
+        '{{#if (eq ' +
+        f +
+        ' "' +
+        label +
+        '")}}label{{else}}no{{/if}}|{{upper ' +
+        f +
+        '}}|' +
+        '{{default ' +
+        f +
+        ' "x"}}|{{concat "r=" ' +
+        f +
+        '}}|{{{' +
+        f +
+        '}}}|{{lines ' +
+        f +
+        '}}|' +
+        '{{yesno ' +
+        active +
+        '}}|{{yesno ' +
+        locked +
+        '}}|{{yesno ' +
+        active +
+        ' "On" "Off"}}|' +
+        '{{yesno ' +
+        locked +
+        ' "On" "Off"}}|{{yesno Nothing "On"}}|{{' +
+        active +
+        '}}|' +
+        '{{value Nothing}}|{{value Name}}|{{Name}}';
+      String html = run(src, data);
+      List<String> p = html.split('\\|', -1);
+      Assert.areEqual(label, p[0], 'PicklistEntry.getLabel()');
+      Assert.areNotEqual('In_Browser', p[0]);
+      Assert.areEqual('In_Browser', p[1]);
+      Assert.areEqual('api', p[2], 'eq compares the API value');
+      Assert.areEqual('no', p[3]);
+      Assert.areEqual(label.toUpperCase(), p[4]);
+      Assert.areEqual(label, p[5]);
+      Assert.areEqual('r=' + label, p[6]);
+      Assert.areEqual(label, p[7]);
+      Assert.areEqual(ODMergeEngine.escapeHtml(label), p[8]);
+      Assert.areEqual('Yes', p[9]);
+      Assert.areEqual('No', p[10]);
+      Assert.areEqual('On', p[11]);
+      Assert.areEqual('Off', p[12]);
+      Assert.areEqual('No', p[13], 'blank is no; the second word defaults');
+      Assert.areEqual('true', p[14], 'a checkbox alone still prints true');
+      Assert.areEqual('', p[15]);
+      Assert.areEqual('T', p[16]);
+      Assert.areEqual('T', p[17]);
+    }
+  }
+
+  @IsTest
+  static void multiSelectLabelsAreJoined() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, String> labels = new Map<String, String>{
+        'A' => 'Alpha',
+        'B_2' => 'Beta two',
+        'In_Progress' => 'In Progress'
+      };
+      Assert.areEqual(
+        'Alpha, Beta two, Z',
+        ODMergeEngine.pickLabel('multipicklist', labels, 'A;B_2;Z')
+      );
+      Assert.areEqual(
+        'Alpha',
+        ODMergeEngine.pickLabel('multipicklist', labels, 'A')
+      );
+      Assert.areEqual(
+        'In Progress',
+        ODMergeEngine.pickLabel('picklist', labels, 'In_Progress')
+      );
+      Assert.areEqual(
+        'Retired',
+        ODMergeEngine.pickLabel('picklist', labels, 'Retired'),
+        'a value without an entry prints as stored'
+      );
+      Assert.areEqual(
+        'A;B',
+        ODMergeEngine.pickLabel('picklist', labels, 'A;B')
+      );
+      Assert.isNull(ODMergeEngine.truncateText(null, 3, '…'));
     }
   }
 }

@@ -5,11 +5,17 @@
     <inlineHelpText>Where the generation job is.</inlineHelpText>
     <label>Status</label>
     <required>false</required>
+    <trackHistory>true</trackHistory>
     <type>Picklist</type>
     <valueSet>
         <restricted>true</restricted>
         <valueSetDefinition>
             <sorted>false</sorted>
+            <value>
+                <fullName>Prepared</fullName>
+                <default>false</default>
+                <label>Prepared</label>
+            </value>
             <value>
                 <fullName>Queued</fullName>
                 <default>true</default>

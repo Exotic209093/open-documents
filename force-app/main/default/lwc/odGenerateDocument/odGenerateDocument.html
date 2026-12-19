@@ -6,13 +6,18 @@
     data-pages={pagesAttr}
     data-format={formatAttr}
     data-email={emailAttr}
+    data-bytes={bytesAttr}
+    data-save-path={savePathAttr}
+    data-content-version={contentVersionAttr}
+    data-engine={engineState}
+    data-engine-ms={engineMsAttr}
   >
     <template lwc:if={isAction}>
       <h2 class="slds-text-heading_medium slds-hyphenate slds-p-bottom_small">
-        Generate Document
+        Generate document
       </h2>
     </template>
-    <template lwc:else>
+    <template lwc:elseif={showHeader}>
       <div class="slds-card__header slds-grid">
         <header class="slds-media slds-media_center slds-has-flexi-truncate">
           <div class="slds-media__figure">
@@ -23,7 +28,7 @@
             ></lightning-icon>
           </div>
           <div class="slds-media__body">
-            <h2 class="slds-card__header-title">Generate Document</h2>
+            <h2 class="slds-card__header-title">Generate document</h2>
           </div>
         </header>
       </div>
@@ -55,29 +60,46 @@
           <p class="slds-text-heading_small slds-m-top_small">
             No document templates for this record yet
           </p>
-          <p class="slds-text-color_weak slds-m-top_xx-small">
-            An admin can create one in Template Studio and mark it active.
-          </p>
-          <lightning-button
-            class="od-open-studio slds-m-top_small"
-            label="Open Template Studio"
-            icon-name="utility:new_window"
-            onclick={handleOpenStudio}
-          ></lightning-button>
+          <template lwc:if={canCreateTemplates}>
+            <lightning-button
+              class="od-open-studio slds-m-top_small"
+              label={createTemplateLabel}
+              icon-name="utility:add"
+              onclick={handleOpenStudio}
+            ></lightning-button>
+          </template>
+          <template lwc:else>
+            <p class="od-ask-admin slds-text-color_weak slds-m-top_xx-small">
+              {askAdminMessage}
+            </p>
+          </template>
+        </div>
+      </template>
+
+      <template lwc:if={presetError}>
+        <div class="od-preset-error slds-text-color_error" role="alert">
+          {presetError}
         </div>
       </template>
 
       <template lwc:if={hasTemplates}>
-        <lightning-combobox
-          class="od-template-picker"
-          name="template"
-          label={pickerLabel}
-          placeholder={pickerPlaceholder}
-          options={templateOptions}
-          value={selectedTemplateId}
-          onchange={handleTemplateChange}
-          disabled={running}
-        ></lightning-combobox>
+        <template lwc:if={showPicker}>
+          <lightning-combobox
+            class="od-template-picker"
+            name="template"
+            label={pickerLabel}
+            placeholder={pickerPlaceholder}
+            options={templateOptions}
+            value={selectedTemplateId}
+            onchange={handleTemplateChange}
+            onpointerenter={handlePickerIntent}
+            onfocusin={handlePickerIntent}
+            disabled={running}
+          ></lightning-combobox>
+        </template>
+        <template lwc:elseif={presetLabel}>
+          <p class="od-preset-name slds-text-heading_small">{presetLabel}</p>
+        </template>
         <template lwc:if={selectedDescription}>
           <p
             class="slds-text-body_small slds-text-color_weak slds-m-top_xx-small"
@@ -115,164 +137,213 @@
         </div>
       </template>
 
-      <div class={previewSectionClass}>
-        <p class="slds-text-title slds-m-bottom_xx-small">{previewSummary}</p>
-        <template lwc:if={isPreviewLoading}>
-          <div class="od-preview-wait slds-is-relative">
-            <lightning-spinner
-              alternative-text={previewLoadingLabel}
-              size="small"
-            ></lightning-spinner>
-            <p class="od-wait-label slds-text-body_small slds-text-color_weak">
-              {previewLoadingLabel}
-            </p>
-          </div>
-        </template>
-        <template lwc:if={isPreviewUnavailable}>
-          <p class="od-preview-note slds-text-body_small slds-text-color_weak">
-            {previewNote}
-          </p>
-        </template>
-        <div class={previewContainerClass}>
-          <template for:each={previewPages} for:item="page">
-            <img
-              key={page.key}
-              class="od-page slds-box slds-box_xx-small"
-              src={page.src}
-              alt={page.alt}
-            />
+      <div class={workAreaClass}>
+        <div class={previewSectionClass} onpointerenter={handleIntent}>
+          <p class="slds-text-title slds-m-bottom_xx-small">{previewSummary}</p>
+          <template lwc:if={isPreviewDeferred}>
+            <div class="od-preview-deferred slds-p-around_small slds-box">
+              <lightning-button
+                class="od-show-preview"
+                variant="base"
+                label="Show preview"
+                icon-name="utility:preview"
+                onclick={handleIntent}
+                onfocusin={handleIntent}
+              ></lightning-button>
+            </div>
           </template>
-        </div>
-      </div>
-
-      <template lwc:if={showTimeline}>
-        <ol class="od-timeline slds-m-top_small" aria-label="Generation steps">
-          <template for:each={timeline} for:item="step">
-            <li
-              key={step.key}
-              class={step.itemClass}
-              data-step={step.key}
-              data-ms={step.msAttr}
-              data-status={step.status}
+          <template lwc:if={isPreviewLoading}>
+            <div class="od-preview-wait slds-is-relative">
+              <lightning-spinner
+                alternative-text={previewLoadingLabel}
+                size="small"
+              ></lightning-spinner>
+              <p
+                class="od-wait-label slds-text-body_small slds-text-color_weak"
+              >
+                {previewLoadingLabel}
+              </p>
+            </div>
+          </template>
+          <template lwc:if={isPreviewUnavailable}>
+            <p
+              class="od-preview-note slds-text-body_small slds-text-color_weak"
             >
-              <lightning-icon
-                class="slds-m-right_x-small"
-                icon-name={step.iconName}
-                variant={step.iconVariant}
-                alternative-text={step.iconAlt}
-                size="xx-small"
-              ></lightning-icon>
-              <span class="slds-col od-step-label">
-                {step.label}
-                <template lwc:if={step.detail}>
-                  <span
-                    class="slds-text-color_weak slds-text-body_small slds-m-left_x-small"
-                    >{step.detail}</span
-                  >
-                </template>
-              </span>
-              <span class="od-step-ms slds-text-body_small"
-                >{step.msLabel}</span
-              >
-            </li>
+              {previewNote}
+            </p>
           </template>
-        </ol>
-        <template lwc:if={hasParts}>
-          <ol class="od-parts slds-p-left_large" aria-label="Pack parts">
-            <template for:each={partRows} for:item="part">
-              <li
-                key={part.key}
-                class={part.itemClass}
-                data-part={part.number}
-                data-ms={part.msAttr}
-                data-status={part.status}
-              >
+          <div class={previewContainerClass}>
+            <template for:each={previewPages} for:item="page">
+              <img
+                key={page.key}
+                class="od-page slds-box slds-box_xx-small"
+                src={page.src}
+                alt={page.alt}
+              />
+            </template>
+          </div>
+        </div>
+
+        <p class="od-status" role="status" aria-live="polite">
+          <template lwc:if={statusLabel}>
+            <span
+              class="od-status-line slds-grid slds-grid_vertical-align-center slds-m-top_small"
+            >
+              <template lwc:if={statusIcon}>
                 <lightning-icon
                   class="slds-m-right_x-small"
-                  icon-name={part.iconName}
-                  variant={part.iconVariant}
-                  alternative-text={part.iconAlt}
-                  size="xx-small"
+                  icon-name={statusIcon}
+                  variant={statusIconVariant}
+                  alternative-text=""
+                  size="x-small"
                 ></lightning-icon>
-                <span class="slds-col slds-truncate slds-text-body_small">
-                  {part.label}
-                  <span class="slds-text-color_weak slds-m-left_x-small"
-                    >{part.detail}</span
-                  >
-                </span>
-                <span class="od-step-ms slds-text-body_small"
-                  >{part.msLabel}</span
-                >
-              </li>
-            </template>
-          </ol>
-        </template>
-        <p class="od-engine slds-text-body_small slds-text-color_weak">
-          {engineSummary}
+              </template>
+              <span class="od-status-text">{statusLabel}</span>
+            </span>
+          </template>
         </p>
-      </template>
 
-      <template lwc:if={hasWarnings}>
-        <div class="od-warnings slds-m-top_small">
-          <button
-            class="slds-button od-warnings-toggle"
-            aria-expanded={warningsOpen}
-            onclick={handleToggleWarnings}
+        <template lwc:if={generateError}>
+          <div
+            class="od-generate-error slds-m-top_small slds-text-color_error"
+            role="alert"
+          >
+            {generateError}
+          </div>
+        </template>
+
+        <template lwc:if={showTimeline}>
+          <details class="od-details slds-m-top_x-small">
+            <summary class="od-details-summary slds-text-body_small">
+              Details
+            </summary>
+            <ol
+              class="od-timeline slds-m-top_x-small"
+              aria-label="Generation steps"
+            >
+              <template for:each={timeline} for:item="step">
+                <li
+                  key={step.key}
+                  class={step.itemClass}
+                  data-step={step.key}
+                  data-ms={step.msAttr}
+                  data-status={step.status}
+                >
+                  <lightning-icon
+                    class="slds-m-right_x-small"
+                    icon-name={step.iconName}
+                    variant={step.iconVariant}
+                    alternative-text={step.iconAlt}
+                    size="xx-small"
+                  ></lightning-icon>
+                  <span class="slds-col od-step-label">
+                    {step.label}
+                    <template lwc:if={step.detail}>
+                      <span
+                        class="slds-text-color_weak slds-text-body_small slds-m-left_x-small"
+                        >{step.detail}</span
+                      >
+                    </template>
+                  </span>
+                  <span class="od-step-ms slds-text-body_small"
+                    >{step.msLabel}</span
+                  >
+                </li>
+              </template>
+            </ol>
+            <template lwc:if={hasParts}>
+              <ol class="od-parts slds-p-left_large" aria-label="Pack parts">
+                <template for:each={partRows} for:item="part">
+                  <li
+                    key={part.key}
+                    class={part.itemClass}
+                    data-part={part.number}
+                    data-ms={part.msAttr}
+                    data-status={part.status}
+                  >
+                    <lightning-icon
+                      class="slds-m-right_x-small"
+                      icon-name={part.iconName}
+                      variant={part.iconVariant}
+                      alternative-text={part.iconAlt}
+                      size="xx-small"
+                    ></lightning-icon>
+                    <span class="slds-col slds-truncate slds-text-body_small">
+                      {part.label}
+                      <span class="slds-text-color_weak slds-m-left_x-small"
+                        >{part.detail}</span
+                      >
+                    </span>
+                    <span class="od-step-ms slds-text-body_small"
+                      >{part.msLabel}</span
+                    >
+                  </li>
+                </template>
+              </ol>
+            </template>
+            <template lwc:if={previewTiming}>
+              <p
+                class="od-preview-ms slds-text-body_small slds-text-color_weak"
+              >
+                {previewTiming}
+              </p>
+            </template>
+            <p class="od-engine slds-text-body_small slds-text-color_weak">
+              {engineSummary}
+            </p>
+          </details>
+        </template>
+
+        <template lwc:if={hasWarnings}>
+          <div class="od-warnings slds-m-top_small">
+            <button
+              class="slds-button od-warnings-toggle"
+              aria-expanded={warningsOpen}
+              onclick={handleToggleWarnings}
+            >
+              <lightning-icon
+                class="slds-m-right_xx-small"
+                icon-name={warningsIcon}
+                size="xx-small"
+                alternative-text=""
+              ></lightning-icon>
+              <lightning-icon
+                class="slds-m-right_xx-small"
+                icon-name="utility:warning"
+                variant="warning"
+                size="xx-small"
+                alternative-text="Warning"
+              ></lightning-icon>
+              {warningsLabel}
+            </button>
+            <template lwc:if={warningsOpen}>
+              <ul class="od-warning-list slds-list_dotted slds-text-body_small">
+                <template for:each={warningItems} for:item="w">
+                  <li key={w.key}>{w.text}</li>
+                </template>
+              </ul>
+            </template>
+          </div>
+        </template>
+
+        <template lwc:if={fallbackMessage}>
+          <div
+            class="od-fallback slds-m-top_small slds-p-around_x-small slds-box slds-theme_shade"
+            role="status"
           >
             <lightning-icon
-              class="slds-m-right_xx-small"
-              icon-name={warningsIcon}
+              class="slds-m-right_x-small"
+              icon-name="utility:info"
               size="xx-small"
-              alternative-text=""
+              alternative-text="Note"
             ></lightning-icon>
-            <lightning-icon
-              class="slds-m-right_xx-small"
-              icon-name="utility:warning"
-              variant="warning"
-              size="xx-small"
-              alternative-text="Warning"
-            ></lightning-icon>
-            {warningsLabel}
-          </button>
-          <template lwc:if={warningsOpen}>
-            <ul class="od-warning-list slds-list_dotted slds-text-body_small">
-              <template for:each={warningItems} for:item="w">
-                <li key={w.key}>{w.text}</li>
-              </template>
-            </ul>
-          </template>
-        </div>
-      </template>
-
-      <template lwc:if={fallbackMessage}>
-        <div
-          class="od-fallback slds-m-top_small slds-p-around_x-small slds-box slds-theme_shade"
-          role="status"
-        >
-          <lightning-icon
-            class="slds-m-right_x-small"
-            icon-name="utility:info"
-            size="xx-small"
-            alternative-text="Note"
-          ></lightning-icon>
-          {fallbackMessage}
-        </div>
-      </template>
-
-      <template lwc:if={generateError}>
-        <div
-          class="od-generate-error slds-m-top_small slds-text-color_error"
-          role="alert"
-        >
-          {generateError}
-        </div>
-      </template>
+            {fallbackMessage}
+          </div>
+        </template>
+      </div>
 
       <template lwc:if={hasResult}>
-        <div
-          class="od-result slds-m-top_small slds-p-around_small slds-box"
-          role="status"
-        >
+        <div class="od-result slds-m-top_small slds-p-around_small slds-box">
           <div class="slds-media slds-media_center">
             <div class="slds-media__figure">
               <lightning-icon
@@ -289,9 +360,42 @@
               <p class="od-file-meta slds-text-body_small slds-text-color_weak">
                 {resultMeta}
               </p>
+              <template lwc:if={emailSentLabel}>
+                <p
+                  class="od-email-sent slds-text-body_small slds-truncate"
+                  title={emailSentLabel}
+                >
+                  <lightning-icon
+                    class="slds-m-right_xx-small"
+                    icon-name="utility:success"
+                    variant="success"
+                    size="xx-small"
+                    alternative-text=""
+                  ></lightning-icon>
+                  {emailSentLabel}
+                </p>
+              </template>
             </div>
           </div>
-          <template lwc:if={hasFile}>
+          <template lwc:if={hasLocalFile}>
+            <div class="slds-m-top_small slds-button-group-row">
+              <template lwc:if={canOpenLocal}>
+                <a
+                  class="od-open-local slds-button slds-button_neutral"
+                  href={result.localUrl}
+                  target="_blank"
+                  >Open</a
+                >
+              </template>
+              <a
+                class="od-download-local slds-button slds-button_neutral slds-m-left_x-small"
+                href={result.localUrl}
+                download={result.fileName}
+                >Download</a
+              >
+            </div>
+          </template>
+          <template lwc:if={showFileActions}>
             <div class="slds-m-top_small slds-button-group-row">
               <lightning-button
                 class="od-preview-file"
@@ -325,7 +429,7 @@
         </div>
         <template lwc:if={emailOpen}>
           <c-od-email-composer
-            class="slds-m-top_small"
+            class="od-email-composer slds-m-top_small"
             generation-id={result.generationId}
             file-name={result.fileName}
             onsent={handleEmailSent}
@@ -351,6 +455,8 @@
           icon-name="utility:download"
           disabled={generateDisabled}
           onclick={handleGenerate}
+          onpointerenter={handleIntent}
+          onfocusin={handleIntent}
         ></lightning-button>
       </template>
     </div>

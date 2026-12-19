@@ -1,0 +1,19 @@
+<template>
+  <template lwc:if={hasRecord}>
+    <c-od-generate-document
+      variant="flow"
+      record-id={recordId}
+      template-id={templateId}
+      template-name={templateName}
+      default-format={format}
+      auto-generate={autoGenerate}
+      ongenerated={handleGenerated}
+      onfailed={handleFailed}
+    ></c-od-generate-document>
+  </template>
+  <template lwc:else>
+    <div class="od-no-record slds-text-color_error" role="alert">
+      {noRecordMessage}
+    </div>
+  </template>
+</template>

@@ -52,6 +52,18 @@ private class ODGenerationJobTest {
       ];
       Assert.areEqual('Failed', g.Status__c);
       Assert.isTrue(g.Error__c.contains('CPU time limit exceeded'), g.Error__c);
+      Test.getEventBus().deliver();
+      Assert.areEqual(
+        1,
+        ODGenerationEvents.published.size(),
+        'one event for the row the finalizer failed'
+      );
+      Document_Generation_Event__e e = ODGenerationEvents.published[0];
+      Assert.areEqual(String.valueOf(queued.Id), e.Generation_Id__c);
+      Assert.areEqual('Failed', e.Status__c);
+      Assert.areEqual('Native', e.Renderer__c);
+      Assert.isTrue(e.Error__c.contains('CPU time limit exceeded'));
+      Assert.isTrue(ODGenerationEvents.results[0].isSuccess());
       Assert.areEqual(
         'Succeeded',
         [SELECT Status__c FROM Document_Generation__c WHERE Id = :done.Id]

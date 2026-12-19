@@ -8,6 +8,7 @@ import { readConfig } from "../src/config.mjs";
 import { createRenderer } from "../src/renderer.mjs";
 import { createService } from "../src/server.mjs";
 import { quote } from "./quote.mjs";
+import { wordFile } from "../test/word-file.mjs";
 
 const runs = Number(process.env.OD_BENCH_RUNS ?? 64);
 if (!Number.isSafeInteger(runs) || runs < 8)
@@ -65,8 +66,8 @@ try {
     Authorization: `Bearer ${key}`,
     "Content-Type": "application/json"
   };
-  const request = async (payload) => {
-    const response = await fetch(base + "/v1/render", {
+  const request = async (payload, path = "/v1/render") => {
+    const response = await fetch(base + path, {
       method: "POST",
       headers,
       body: payload
@@ -108,6 +109,28 @@ try {
       results.push({ rows, mode: `HTTP ×${concurrency}`, ...result });
     }
   }
+
+  // One Word file (a letter with a 200-row table) through POST /v1/convert.
+  const docx = wordFile("Quote Q-001 for Example Account", { rows: 200 });
+  const convertPayload = JSON.stringify({
+    docxBase64: Buffer.from(docx).toString("base64"),
+    fileName: "Quote Q-001.docx"
+  });
+  const convertDirect = async () => {
+    const { pageCount, bytes } = await directRender({ docx, format: "pdf" });
+    assert.equal(Buffer.from(bytes.subarray(0, 4)).toString(), "%PDF");
+    return pageCount;
+  };
+  await convertDirect();
+  const baseline = await measure(convertDirect, 1);
+  results.push({ rows: 200, mode: "Word direct sequential", ...baseline });
+  await request(convertPayload, "/v1/convert");
+  const converted = await measure(
+    () => request(convertPayload, "/v1/convert"),
+    1
+  );
+  assert.equal(converted.pages, baseline.pages);
+  results.push({ rows: 200, mode: "Word HTTP ×1", ...converted });
 } finally {
   await service.close();
 }

@@ -2,10 +2,14 @@
  * REST API: POST /services/apexrest/opendocs/v1/generate
  * Body: {"templateName": "Quote", "recordId": "006...", "fileName": "optional", "attachToRecord": true}
  *       or {"templateId": "a00...", "recordId": "006..."}. The template may also be given as the
- *       last URL segment: /opendocs/v1/generate/Quote. Optional "locale" ("de_DE") formats dates,
- *       numbers and currency; optional "language" ("de") sets {{$Language}}.
- * Response: the generation result as JSON (200 on success, 400 for bad input, 422 when
- * generation fails).
+ *       last URL segment: /opendocs/v1/generate/Quote. Optional "renderer" ("Native" or "Hosted"),
+ *       "emailTo" (an array, or one string of addresses separated by commas or semicolons),
+ *       "emailSubject" and "emailBody" email the file; optional "locale" ("de_DE") formats dates,
+ *       numbers and currency; optional "language" ("de") sets {{$Language}}; optional "watermark"
+ *       ("DRAFT", at most 50 characters) is drawn diagonally on every page.
+ * Response: the generation result as JSON. 200 Succeeded, 202 Queued (read it later with
+ * GET /opendocs/v1/generations/{generationId}), 400 for bad input (the message names the field),
+ * 404 when the template or record is not found, 422 when generation fails otherwise.
  */
 @RestResource(urlMapping='/opendocs/v1/generate/*')
 global with sharing class ODGenerateRest {
@@ -14,38 +18,27 @@ global with sharing class ODGenerateRest {
     RestRequest req = RestContext.request;
     RestResponse res = RestContext.response;
     res.addHeader('Content-Type', 'application/json');
-    Map<String, Object> body;
-    try {
-      String raw = req.requestBody == null ? '' : req.requestBody.toString();
-      body = String.isBlank(raw)
-        ? new Map<String, Object>()
-        : (Map<String, Object>) JSON.deserializeUntyped(raw);
-    } catch (Exception e) {
-      respond(res, 400, error('The request body must be a JSON object.'));
-      return;
-    }
     ODGenerationService.Request r = new ODGenerationService.Request();
     try {
-      r.templateId = toId(body.get('templateId'));
-      r.templateName = (String) body.get('templateName');
-      r.recordId = toId(body.get('recordId'));
-      r.fileName = (String) body.get('fileName');
-      r.attachToRecord = body.get('attachToRecord') != false;
-    } catch (Exception e) {
-      respond(
-        res,
-        400,
-        error('templateId and recordId must be Salesforce Ids.')
-      );
+      Map<String, Object> body = ODRest.parseBody(req);
+      r.templateId = ODRest.idField(body, 'templateId');
+      r.templateName = ODRest.textField(body, 'templateName');
+      r.recordId = ODRest.idField(body, 'recordId');
+      r.fileName = ODRest.textField(body, 'fileName');
+      r.attachToRecord = ODRest.booleanField(body, 'attachToRecord') != false;
+      r.renderer = rendererField(body, 'renderer');
+      r.emailTo = addressesField(body, 'emailTo');
+      r.emailSubject = ODRest.textField(body, 'emailSubject');
+      r.emailBody = ODRest.textField(body, 'emailBody');
+      r.locale = ODRest.textField(body, 'locale');
+      r.language = ODRest.textField(body, 'language');
+      r.watermark = ODRest.textField(body, 'watermark');
+    } catch (ODRest.FieldException e) {
+      respond(res, 400, error(e.getMessage()));
       return;
     }
     if (r.templateId == null && String.isBlank(r.templateName)) {
-      String tail = req.requestURI == null
-        ? ''
-        : EncodingUtil.urlDecode(
-            req.requestURI.substringAfterLast('/'),
-            'UTF-8'
-          );
+      String tail = ODRest.lastSegment(req);
       if (String.isNotBlank(tail) && tail != 'generate') {
         r.templateName = tail;
       }
@@ -61,31 +54,101 @@ global with sharing class ODGenerateRest {
       );
       return;
     }
-    r.locale = text(body.get('locale'));
-    r.language = text(body.get('language'));
     try {
       ODLocale.resolve(r.locale, r.language);
     } catch (ODException e) {
-      respond(res, 400, error(e.getMessage()));
+      ODGenerationService.Result bad = error(e.getMessage());
+      bad.errorCode = ODGenerationService.ERR_INVALID_LOCALE;
+      respond(res, 400, bad);
       return;
     }
     ODGenerationService.Result result = ODGenerationService.generate(r);
-    respond(res, result.success == true ? 200 : 422, result);
+    respond(res, statusCode(result), result);
   }
 
-  private static String text(Object v) {
-    return v == null ? null : String.valueOf(v);
+  /** 200 Succeeded, 202 Queued, 404 template or record not found, 400 bad input, else 422. */
+  @TestVisible
+  private static Integer statusCode(ODGenerationService.Result result) {
+    if (result.status == ODGenerationService.STATUS_QUEUED) {
+      return 202;
+    }
+    if (result.success == true) {
+      return 200;
+    }
+    switch on result.errorCode {
+      when 'TEMPLATE_NOT_FOUND', 'RECORD_NOT_FOUND' {
+        return 404;
+      }
+      when 'INVALID_REQUEST', 'INVALID_LOCALE' {
+        return 400;
+      }
+      when else {
+        return 422;
+      }
+    }
   }
 
-  private static Id toId(Object v) {
-    return v == null || String.isBlank(String.valueOf(v))
-      ? null
-      : Id.valueOf(String.valueOf(v));
+  private static String rendererField(Map<String, Object> body, String key) {
+    String v = ODRest.textField(body, key);
+    if (String.isBlank(v)) {
+      return null;
+    }
+    for (
+      String allowed : new List<String>{
+        ODGenerationService.RENDERER_NATIVE,
+        ODGenerationService.RENDERER_HOSTED
+      }
+    ) {
+      if (allowed.equalsIgnoreCase(v.trim())) {
+        return allowed;
+      }
+    }
+    throw new ODRest.FieldException(
+      '"' + key + '" must be "Native" or "Hosted".'
+    );
+  }
+
+  /** An array of strings, or one string of addresses separated by commas or semicolons. */
+  private static List<String> addressesField(
+    Map<String, Object> body,
+    String key
+  ) {
+    Object v = body.get(key);
+    if (v == null) {
+      return null;
+    }
+    String message =
+      '"' +
+      key +
+      '" must be an array of email addresses or a comma-separated string.';
+    List<String> out = new List<String>();
+    if (v instanceof String) {
+      for (String part : ((String) v).split('[,;]')) {
+        if (String.isNotBlank(part)) {
+          out.add(part.trim());
+        }
+      }
+      return out;
+    }
+    if (!(v instanceof List<Object>)) {
+      throw new ODRest.FieldException(message);
+    }
+    for (Object item : (List<Object>) v) {
+      if (!(item instanceof String)) {
+        throw new ODRest.FieldException(message);
+      }
+      if (String.isNotBlank((String) item)) {
+        out.add(((String) item).trim());
+      }
+    }
+    return out;
   }
 
   private static ODGenerationService.Result error(String message) {
     ODGenerationService.Result r = new ODGenerationService.Result();
     r.success = false;
+    r.status = ODGenerationService.STATUS_FAILED;
+    r.errorCode = ODGenerationService.ERR_INVALID_REQUEST;
     r.message = message;
     return r;
   }
@@ -95,7 +158,6 @@ global with sharing class ODGenerateRest {
     Integer status,
     ODGenerationService.Result result
   ) {
-    res.statusCode = status;
-    res.responseBody = Blob.valueOf(JSON.serialize(result, true));
+    ODRest.respond(res, status, result, true);
   }
 }

@@ -31,6 +31,12 @@ public with sharing class ODEmailDocumentAction {
     public List<String> emailCc;
 
     @InvocableVariable(
+      label='Email Bcc'
+      description='Optional BCC addresses. At most 25. Recipients don\'t see them.'
+    )
+    public List<String> emailBcc;
+
+    @InvocableVariable(
       label='Email Subject'
       description='Optional email subject. Leave blank to use the template\'s Email Subject (merged with the record), or the file name if the template has none.'
     )
@@ -58,7 +64,7 @@ public with sharing class ODEmailDocumentAction {
 
     @InvocableVariable(
       label='Recipients'
-      description='The To and CC addresses the email was sent to, after removing blanks and duplicates.'
+      description='The To and CC addresses the email was sent to, after removing blanks and duplicates. BCC addresses are not listed.'
     )
     public List<String> recipients;
   }
@@ -104,6 +110,8 @@ public with sharing class ODEmailDocumentAction {
       m.contentVersionId = file.Id;
       m.toAddresses = inp.emailTo;
       m.ccAddresses = inp.emailCc;
+      m.bccAddresses = inp.emailBcc;
+      m.fromAutomation = true;
       m.subject = String.isNotBlank(inp.emailSubject)
         ? inp.emailSubject
         : textOr(texts, 'subject');
@@ -303,7 +311,11 @@ public with sharing class ODEmailDocumentAction {
   }
 
   private static String noFileMessage(Document_Generation__c g) {
-    if (g.Status__c == 'Queued' || g.Status__c == 'Running') {
+    if (
+      g.Status__c == 'Prepared' ||
+      g.Status__c == 'Queued' ||
+      g.Status__c == 'Running'
+    ) {
       return 'This document is still being generated (status ' +
         g.Status__c +
         '). Email it once the generation has succeeded.';

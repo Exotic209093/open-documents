@@ -1,20 +1,23 @@
 import { readFileSync } from "node:fs";
-import {
-  initSync,
-  WasmDocument,
-  WasmFont,
-  WasmLaidOut,
-  WasmPageOptions,
-  WasmRenderOptions
-} from "../engine/docifyGlue.mjs";
+import * as glue from "../engine/docifyGlue.mjs";
 import {
   chromeBox,
+  docxToHtml,
   extractChrome,
   needsCjkFonts,
   pageSettings
 } from "./html.mjs";
 import { loadImages } from "./images.mjs";
 
+const {
+  initSync,
+  WasmDocument,
+  WasmFont,
+  WasmLaidOut,
+  WasmPageOptions,
+  WasmRenderOptions,
+  WasmWatermarkOptions
+} = glue;
 const engineFile = (name) =>
   readFileSync(new URL(`../engine/${name}`, import.meta.url));
 
@@ -29,8 +32,32 @@ export function createRenderer(allowRemoteImages) {
     (file) => new WasmFont(engineFile(file))
   );
 
-  return async function render({ html, format, ...opts }) {
+  return async function render({ docx, ...request }) {
     const started = performance.now();
+    if (!docx) return layout(request, started, allowRemoteImages);
+    if (typeof glue.importDocx !== "function") {
+      return {
+        status: 501,
+        error: "This Docify build does not support Word import"
+      };
+    }
+    let imported;
+    try {
+      imported = JSON.parse(glue.importDocx(docx, true));
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) throw error;
+      // Importer messages can include document content.
+      return { status: 400, error: "docxBase64 is not a readable Word file" };
+    }
+    // Pictures come from the file; a linked picture is never fetched.
+    return layout({ ...docxToHtml(imported), format: "pdf" }, started, false);
+  };
+
+  async function layout(
+    { html, format, watermark, ...opts },
+    started,
+    allowRemote
+  ) {
     if (
       format === "docx" &&
       typeof WasmLaidOut.prototype.toDocx !== "function"
@@ -42,15 +69,13 @@ export function createRenderer(allowRemoteImages) {
     }
 
     const parts = extractChrome(html);
-    const { images, warnings } = await loadImages(
-      parts.images,
-      allowRemoteImages
-    );
+    const { images, warnings } = await loadImages(parts.images, allowRemote);
     const { size, landscape, margin } = pageSettings(opts);
 
     let doc = new WasmDocument(parts.html);
     let page;
     let options;
+    let mark;
     let laid;
     try {
       if (parts.css) doc = doc.withCss(parts.css);
@@ -75,19 +100,27 @@ export function createRenderer(allowRemoteImages) {
       options.setPage(page);
       if (parts.header) options.setHeader(chromeBox(parts.header, opts), true);
       if (parts.footer) options.setFooter(chromeBox(parts.footer, opts), true);
+      if (watermark) {
+        // Diagonal, light grey, on every page (the engine's defaults, in the document font).
+        mark = new WasmWatermarkOptions(watermark);
+        mark.setFontFamily(["Outfit"]);
+        options.setWatermark(mark);
+      }
 
       laid = doc.layout(options);
       return {
         bytes: format === "docx" ? laid.toDocx() : laid.toPdf(),
         pageCount: laid.pageCount(),
         ms: Math.round(performance.now() - started),
-        warnings
+        warnings,
+        watermark: Boolean(watermark)
       };
     } finally {
       laid?.free();
+      mark?.free();
       options?.free();
       page?.free();
       doc.free();
     }
-  };
+  }
 }

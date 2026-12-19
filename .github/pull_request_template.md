@@ -6,7 +6,8 @@
 
 This repository has no CI, so record what you ran locally.
 
-- [ ] `npm run verify` (Prettier, ESLint, LWC Jest tests)
+- [ ] `npm run verify` (Prettier, ESLint, permission set check, static resource size check, script tests, LWC Jest tests)
+- [ ] `npm run scan` (Code Analyzer against the baseline; required before a package version)
 - [ ] Deployed to a fresh scratch org: `sf project deploy start --source-dir force-app --target-org <alias>`
 - [ ] Apex tests pass in that scratch org: `sf apex run test --target-org <alias> --code-coverage --wait 10`
 - [ ] Not applicable (documentation only)

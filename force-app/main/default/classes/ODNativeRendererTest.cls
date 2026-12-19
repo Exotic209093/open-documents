@@ -28,6 +28,62 @@ private class ODNativeRendererTest {
   }
 
   @IsTest
+  static void watermarkStepsEscapedLettersAlongTheDiagonal() {
+    Assert.areEqual('', ODNativeRenderer.watermarkHtml(' ', 'A4', null, 20));
+    String a4 = ODNativeRenderer.watermarkHtml(' DRAFT ', 'A4', null, 20);
+    Assert.isTrue(a4.startsWith('<div class="od-watermark"'), a4);
+    Assert.isTrue(a4.contains('position: fixed'), a4);
+    Assert.isTrue(a4.contains('width: 170mm; height: 257mm'), a4);
+    Assert.areEqual(5, a4.countMatches('position: absolute'), a4);
+    // 136 mm of diagonal for 5 letters: 35.4 mm type, first letter bottom left, last top right.
+    Assert.isTrue(a4.contains('font-size: 35.4mm'), a4);
+    Assert.isTrue(a4.contains('left: 18.2mm; top: 165.2mm;">D<'), a4);
+    Assert.isTrue(a4.contains('left: 127mm; top: 56.4mm;">T<'), a4);
+
+    String landscape = ODNativeRenderer.watermarkHtml(
+      'A <B',
+      'letter',
+      'Landscape',
+      10
+    );
+    Assert.isTrue(
+      landscape.contains('width: 259.4mm; height: 195.9mm'),
+      landscape
+    );
+    Assert.areEqual(
+      3,
+      landscape.countMatches('position: absolute'),
+      'spaces are skipped'
+    );
+    Assert.isTrue(landscape.contains('>&lt;<'), landscape);
+    Assert.isFalse(landscape.contains('><<'), landscape);
+    Assert.isTrue(
+      ODNativeRenderer.watermarkHtml('X', 'Tabloid', null, null)
+        .contains('width: 170mm; height: 257mm'),
+      'unknown sizes use A4 with the default margin'
+    );
+    Assert.isTrue(
+      ODNativeRenderer.watermarkHtml('X', 'A4', null, 20)
+        .contains('font-size: 40mm'),
+      'type is at most 40 mm'
+    );
+  }
+
+  @IsTest
+  static void rendersWatermarkOnEveryPage() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODMergeService.MergeResult m = merged(
+        '<p style="page-break-after: always">One</p><p>Two</p>'
+      );
+      m.watermark = 'DRAFT';
+      m.warnings = new List<String>();
+      Blob pdf = new ODNativeRenderer().render(m);
+      Assert.isTrue(pdf.size() > 0);
+      Assert.isTrue(m.warnings.isEmpty(), String.valueOf(m.warnings));
+    }
+  }
+
+  @IsTest
   static void movesRunningElementsDropsQrAndWarnsOnModernCss() {
     System.runAs(ODTestFactory.adminUser()) {
       List<String> warnings = new List<String>();
@@ -92,7 +148,7 @@ private class ODNativeRendererTest {
   }
 
   @IsTest
-  static void inlinesFilesImagesAsDataUris() {
+  static void leavesFilesImagesForTheEngineAndWarnsAboutUnusableOnes() {
     System.runAs(ODTestFactory.adminUser()) {
       ContentVersion img = new ContentVersion(
         Title = 'logo',
@@ -113,24 +169,64 @@ private class ODNativeRendererTest {
         WHERE Id = :img.Id
       ];
       txt = [SELECT Id FROM ContentVersion WHERE Id = :txt.Id];
+      String images =
+        '<img src="/sfc/servlet.shepherd/version/download/' +
+        img.Id +
+        '">' +
+        '<img src="/sfc/servlet.shepherd/document/download/' +
+        img.ContentDocumentId +
+        '">';
+      // Blob.toPdf loads Files URLs itself and ignores data URIs, so the URLs stay.
       List<String> warnings = new List<String>();
       String html = ODNativeRenderer.prepareHtml(
-        '<body><img src="/sfc/servlet.shepherd/version/download/' +
-          img.Id +
-          '">' +
-          '<img src="/sfc/servlet.shepherd/document/download/' +
-          img.ContentDocumentId +
-          '">' +
-          '<img src="/sfc/servlet.shepherd/version/download/' +
-          txt.Id +
-          '"></body>',
+        '<body>' + images + '</body>',
         warnings
       );
-      Assert.areEqual(2, html.countMatches('data:image/png;base64,'), html);
-      Assert.isTrue(
-        String.join(warnings, ' ').contains('could not be included'),
-        String.valueOf(warnings)
-      );
+      Assert.areEqual('<body>' + images + '</body>', html);
+      Assert.isTrue(warnings.isEmpty(), String.valueOf(warnings));
+
+      // A File that is not an image, or that doesn't exist, gets one warning.
+      for (
+        String src : new List<String>{
+          '/sfc/servlet.shepherd/version/download/' + txt.Id,
+          '/sfc/servlet.shepherd/version/download/' +
+          ODTestFactory.fakeId(ContentVersion.SObjectType)
+        }
+      ) {
+        warnings = new List<String>();
+        ODNativeRenderer.prepareHtml(
+          '<body>' + images + '<img src="' + src + '"></body>',
+          warnings
+        );
+        Assert.areEqual(1, warnings.size(), src);
+        Assert.isTrue(
+          warnings[0].contains('could not be included'),
+          warnings[0]
+        );
+      }
+    }
+  }
+
+  @IsTest
+  static void warnsAboutHiddenAndNonImageFilesAndKeepsTheirUrls() {
+    Id hidden = ODFileImagesTest.hiddenPng();
+    System.runAs(ODTestFactory.adminUser()) {
+      ContentVersion notes = ODFileImagesTest.textFile('notes');
+      // Blob.toPdf loads Files URLs itself, so nothing is inlined; unusable Files still warn.
+      for (Id fileId : new List<Id>{ notes.Id, hidden }) {
+        List<String> warnings = new List<String>();
+        String body =
+          '<body>' +
+          ODFileImagesTest.img(ODFileImagesTest.VERSION_PATH, fileId) +
+          '</body>';
+        String html = ODNativeRenderer.prepareHtml(body, warnings);
+        Assert.areEqual(body, html);
+        Assert.areEqual(1, warnings.size(), String.valueOf(warnings));
+        Assert.isTrue(
+          warnings[0].contains('could not be included'),
+          warnings[0]
+        );
+      }
     }
   }
 

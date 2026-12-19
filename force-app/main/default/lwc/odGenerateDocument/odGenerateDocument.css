@@ -53,3 +53,12 @@
   border-left: 2px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
   margin-left: 0.5rem;
 }
+
+.od-status-text {
+  font-weight: var(--slds-g-font-weight-bold, 700);
+}
+
+.od-details-summary {
+  cursor: pointer;
+  color: var(--slds-g-color-on-surface-1, var(--lwc-colorTextWeak));
+}

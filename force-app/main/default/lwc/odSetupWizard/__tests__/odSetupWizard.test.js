@@ -2,7 +2,8 @@ import { createElement } from "lwc";
 import OdSetupWizard, {
   POLL_LIMIT,
   POLL_MS,
-  SEARCH_DELAY_MS
+  SEARCH_DELAY_MS,
+  parseDomains
 } from "c/odSetupWizard";
 import getStatus from "@salesforce/apex/ODSetupController.getStatus";
 import searchUsers from "@salesforce/apex/ODSetupController.searchUsers";
@@ -11,6 +12,13 @@ import saveSettings from "@salesforce/apex/ODSetupController.saveSettings";
 import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymentStatus";
 import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
+import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
+import { loadEngine, engineInfo } from "c/odDocify";
+
+jest.mock("c/odDocify", () => ({
+  loadEngine: jest.fn(),
+  engineInfo: jest.fn()
+}));
 
 jest.mock(
   "@salesforce/apex/ODSetupController.getStatus",
@@ -47,6 +55,11 @@ jest.mock(
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
+jest.mock(
+  "@salesforce/apex/ODSetupController.scheduleMaintenance",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
 
 const STATUS = {
   adminCount: 1,
@@ -57,9 +70,16 @@ const STATUS = {
     hostedEnabled: false,
     namedCredential: null,
     warnOnNativeFallback: true,
+    publishEvents: true,
     brandPrimaryColor: null,
     brandLogoUrl: null,
-    brandCompanyName: null
+    brandCompanyName: null,
+    retentionDays: null,
+    abandonedAfterMinutes: 60,
+    emailFromAddress: null,
+    emailAllowedDomains: null,
+    emailFromAutomation: true,
+    emailLogActivity: false
   },
   branding: {
     primarycolor: "#0176d3",
@@ -67,7 +87,8 @@ const STATUS = {
     logourl: null,
     companyname: "Northwind Traders"
   },
-  emailDeliverability: true
+  emailDeliverability: true,
+  maintenance: { scheduled: false, nextRun: null, state: null }
 };
 
 const DONE_STATUS = {
@@ -76,7 +97,13 @@ const DONE_STATUS = {
   userCount: 5,
   templateCount: 6,
   hasSamples: true,
-  branding: { ...STATUS.branding, primarycolor: "#1b5e20" }
+  hasGenerated: true,
+  branding: { ...STATUS.branding, primarycolor: "#1b5e20" },
+  maintenance: {
+    scheduled: true,
+    nextRun: "2026-12-15T02:00:00.000Z",
+    state: "WAITING"
+  }
 };
 
 async function settle(times = 6) {
@@ -113,6 +140,8 @@ function setValue(el, sel, value) {
 describe("c-od-setup-wizard", () => {
   beforeEach(() => {
     getStatus.mockResolvedValue(STATUS);
+    loadEngine.mockResolvedValue(undefined);
+    engineInfo.mockReturnValue({ loaded: true, loadMs: 412 });
   });
 
   afterEach(() => {
@@ -123,32 +152,214 @@ describe("c-od-setup-wizard", () => {
     jest.useRealTimers();
   });
 
-  it("shows each step as done or not done and opens the first unfinished one", async () => {
+  const states = (el, sel) =>
+    Array.from($$(el, `${sel} lightning-vertical-navigation-item-icon`)).map(
+      (i) => `${i.name}:${i.dataset.state}`
+    );
+
+  it("counts only the required steps and opens the first unfinished one", async () => {
     const el = await mount();
-    const items = $$(el, "lightning-vertical-navigation-item-icon");
-    expect(Array.from(items).map((i) => i.dataset.state)).toEqual([
-      "todo",
-      "todo",
-      "done",
-      "todo",
-      "manual"
+    expect(states(el, ".od-nav-required")).toEqual([
+      "permissions:todo",
+      "templates:todo",
+      "action:manual",
+      "maintenance:todo",
+      "generated:todo"
     ]);
-    expect(items[2].iconName).toBe("utility:success");
-    expect($(el, ".od-setup-progress").textContent).toBe("1 of 4 done");
+    expect(states(el, ".od-nav-settings")).toEqual([
+      "branding:default",
+      "rendering:default",
+      "email:default"
+    ]);
+    const labels = Array.from(
+      $$(el, "lightning-vertical-navigation-item-icon")
+    ).map((i) => i.label);
+    expect(labels).toEqual([
+      "Permissions",
+      "Templates",
+      "Generate action",
+      "Generation log",
+      "First document",
+      "Branding",
+      "Rendering",
+      "Email"
+    ]);
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "4 steps to do, 1 to check by hand"
+    );
     expect($(el, ".od-setup-step").dataset.step).toBe("permissions");
+    // The engine loaded, so it is a header status line, not a step.
+    expect($(el, ".od-engine-status").textContent).toBe(
+      "Render engine loaded in 412 ms"
+    );
+    expect($(el, ".od-own-access").textContent).toContain(
+      "You have access to Open Documents setup."
+    );
     expect($(el, ".od-access-summary").textContent).toBe(
       "1 admin and 0 users have Open Documents access."
     );
   });
 
-  it("collapses when every step is done and expands on request", async () => {
+  it("folds to one line with a Review button when the required steps are done", async () => {
     getStatus.mockResolvedValue(DONE_STATUS);
     const el = await mount();
-    expect($(el, ".od-setup-progress").textContent).toBe("4 of 4 done");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "Setup complete, 1 to check by hand"
+    );
     expect($(el, "lightning-vertical-navigation")).toBeNull();
-    click(el, "lightning-button-icon.od-setup-toggle");
+    expect($(el, "lightning-button-icon.od-setup-toggle")).toBeNull();
+    click(el, "lightning-button.od-setup-review");
     await settle(1);
     expect($(el, "lightning-vertical-navigation")).not.toBeNull();
+    expect($(el, "lightning-button.od-setup-review")).toBeNull();
+    expect(states(el, ".od-nav-required")).toEqual([
+      "permissions:done",
+      "templates:done",
+      "action:manual",
+      "maintenance:done",
+      "generated:done"
+    ]);
+    // A theme colour and the default rendering and email settings are fine as they are.
+    expect(states(el, ".od-nav-settings")).toEqual([
+      "branding:default",
+      "rendering:default",
+      "email:default"
+    ]);
+    await goTo(el, "action");
+    expect($(el, ".od-step-state").textContent).toBe("Check by hand");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "Setup complete, 1 to check by hand"
+    );
+    await goTo(el, "generated");
+    expect($(el, ".od-generated-summary").textContent).toBe(
+      "Documents have been generated in this org."
+    );
+
+    // The chevron folds it back to the one-line summary.
+    click(el, "lightning-button-icon.od-setup-toggle");
+    await settle(1);
+    expect($(el, "lightning-vertical-navigation")).toBeNull();
+    expect($(el, "lightning-button.od-setup-review")).not.toBeNull();
+  });
+
+  it("makes the first document the last required step", async () => {
+    getStatus.mockResolvedValue({ ...DONE_STATUS, hasGenerated: false });
+    const el = await mount();
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "1 step to do, 1 to check by hand"
+    );
+    expect($(el, "lightning-button.od-setup-review")).toBeNull();
+    expect($(el, ".od-setup-step").dataset.step).toBe("generated");
+    expect($(el, ".od-generated-summary").textContent).toBe(
+      "No document has been generated yet."
+    );
+  });
+
+  it("turns the engine into a required step only when it fails to load", async () => {
+    getStatus.mockResolvedValue(DONE_STATUS);
+    loadEngine.mockRejectedValue(new Error("blocked by CSP"));
+    const el = await mount();
+    expect($(el, ".od-engine-status")).toBeNull();
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "1 step to do, 1 to check by hand"
+    );
+    expect(states(el, ".od-nav-required")[0]).toBe("engine:error");
+    expect($(el, ".od-setup-step").dataset.step).toBe("engine");
+    expect($(el, ".od-step-state").textContent).toBe("Problem");
+    const detail = $(el, ".od-engine-detail").textContent;
+    expect(detail).toContain("blocked by CSP");
+    expect(detail).toContain("basic server renderer");
+
+    // Checking again after the engine loads removes the step and completes setup.
+    loadEngine.mockResolvedValue(undefined);
+    const refresh = jest.fn();
+    el.addEventListener("refresh", refresh);
+    click(el, "lightning-button-icon.od-setup-refresh");
+    await settle();
+    expect(refresh).toHaveBeenCalled();
+    expect(states(el, ".od-nav-required")).not.toContain("engine:error");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "Setup complete, 1 to check by hand"
+    );
+    expect($(el, ".od-engine-status").textContent).toContain("412 ms");
+  });
+
+  it("counts one step left in the singular", async () => {
+    getStatus.mockResolvedValue({
+      ...DONE_STATUS,
+      maintenance: { scheduled: false, nextRun: null, state: null }
+    });
+    // The steps stay open while one is left.
+    const el = await mount();
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "1 step to do, 1 to check by hand"
+    );
+    expect($(el, ".od-setup-step").dataset.step).toBe("maintenance");
+  });
+
+  it("shows settings as Default or Customised, never Not done", async () => {
+    getStatus.mockResolvedValue({
+      ...STATUS,
+      emailDeliverability: false,
+      settings: {
+        ...STATUS.settings,
+        brandCompanyName: "Contoso",
+        publishEvents: false,
+        emailAllowedDomains: "example.com"
+      }
+    });
+    const el = await mount();
+    expect(states(el, ".od-nav-settings")).toEqual([
+      "branding:custom",
+      "rendering:custom",
+      "email:custom"
+    ]);
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "4 steps to do, 1 to check by hand"
+    );
+    await goTo(el, "rendering");
+    expect($(el, ".od-step-state").textContent).toBe("Customised");
+    expect($(el, ".od-setup-step h3").textContent).toBe("Rendering");
+
+    getStatus.mockResolvedValue({ ...STATUS, emailDeliverability: false });
+    click(el, "lightning-button-icon.od-setup-refresh");
+    await settle();
+    expect(states(el, ".od-nav-settings")).toEqual([
+      "branding:default",
+      "rendering:default",
+      "email:default"
+    ]);
+    for (const name of ["branding", "rendering", "email"]) {
+      // eslint-disable-next-line no-await-in-loop
+      await goTo(el, name);
+      expect($(el, ".od-step-state").textContent).toBe("Default");
+    }
+  });
+
+  // ODBranding.get() sets source to "settings" only when the colour is overridden.
+  it.each([
+    ["a company name", { brandCompanyName: "Contoso" }, "theme"],
+    ["a logo URL", { brandLogoUrl: "/resource/logo" }, "default"]
+  ])(
+    "shows Branding as Customised with only %s saved",
+    async (_what, overrides, source) => {
+      getStatus.mockResolvedValue({
+        ...STATUS,
+        settings: { ...STATUS.settings, ...overrides },
+        branding: { ...STATUS.branding, source }
+      });
+      const el = await mount();
+      expect(states(el, ".od-nav-settings")).toContain("branding:custom");
+    }
+  );
+
+  it("shows Branding as Default when the source is the theme and nothing is saved", async () => {
+    getStatus.mockResolvedValue({
+      ...STATUS,
+      branding: { ...STATUS.branding, source: "theme" }
+    });
+    const el = await mount();
+    expect(states(el, ".od-nav-settings")).toContain("branding:default");
   });
 
   it("explains when the user can't run setup", async () => {
@@ -160,6 +371,52 @@ describe("c-od-setup-wizard", () => {
       "Setup is for Open Documents admins."
     );
     expect($(el, "lightning-vertical-navigation")).toBeNull();
+  });
+
+  it("only tells users who cannot generate to get a permission set", async () => {
+    getStatus.mockRejectedValue({
+      body: {
+        message:
+          "You do not have access to the Apex class named 'ODSetupController'."
+      }
+    });
+    const el = await mount();
+    const text = () => $(el, ".od-setup-error").textContent;
+    expect(text()).not.toContain("permission set");
+
+    el.canGenerate = true;
+    await settle(1);
+    expect(text()).toBe(
+      "Setup is for Open Documents admins. You can generate documents; ask an admin if a setting needs to change."
+    );
+
+    el.canGenerate = false;
+    await settle(1);
+    expect(text()).toContain("'ODSetupController'");
+    expect(text()).toContain(
+      "you need the Open Documents User or Open Documents Admin permission set."
+    );
+  });
+
+  it("keeps other setup errors for users who can generate", async () => {
+    getStatus.mockRejectedValue({ body: { message: "Request timed out." } });
+    const el = createElement("c-od-setup-wizard", { is: OdSetupWizard });
+    el.canGenerate = true;
+    document.body.appendChild(el);
+    await settle();
+    expect($(el, ".od-setup-error").textContent).toBe(
+      "Setup is for Open Documents admins. Request timed out."
+    );
+  });
+
+  it("shows an engine failure when the steps are not shown", async () => {
+    getStatus.mockRejectedValue({
+      body: { message: "You do not have access to ODSetupController." }
+    });
+    loadEngine.mockRejectedValue(new Error("blocked by CSP"));
+    const el = await mount();
+    expect($(el, ".od-engine-status")).toBeNull();
+    expect($(el, ".od-engine-error").textContent).toContain("blocked by CSP");
   });
 
   describe("permissions", () => {
@@ -271,6 +528,9 @@ describe("c-od-setup-wizard", () => {
         "Northwind Traders"
       );
       expect($(el, ".od-brand").textContent).toContain("Salesforce defaults");
+      expect($(el, ".od-brand-intro").textContent).toContain(
+        "through the {{$Brand.*}} tags."
+      );
     });
 
     it("saves overrides and polls the deployment until it succeeds", async () => {
@@ -377,6 +637,19 @@ describe("c-od-setup-wizard", () => {
       await settle(1);
       expect(saveSettings).not.toHaveBeenCalled();
       expect($(el, "[data-deploy]").textContent).toContain("Named Credential");
+      expect($(el, ".od-hosted-warning")).toBeNull();
+    });
+
+    it("warns when the hosted renderer is on without a Named Credential", async () => {
+      getStatus.mockResolvedValue({
+        ...STATUS,
+        settings: { ...STATUS.settings, hostedEnabled: true }
+      });
+      const el = await mount();
+      await goTo(el, "rendering");
+      expect($(el, ".od-hosted-warning").textContent).toContain(
+        "no Named Credential"
+      );
     });
 
     it("saves rendering settings", async () => {
@@ -395,10 +668,33 @@ describe("c-od-setup-wizard", () => {
         values: {
           hostedEnabled: true,
           namedCredential: "OD_Renderer",
-          warnOnNativeFallback: true
+          warnOnNativeFallback: true,
+          publishEvents: true
         }
       });
       expect($(el, "[data-deploy]").dataset.deploy).toBe("done");
+    });
+
+    it("turns generation events off", async () => {
+      saveSettings.mockResolvedValue("0Af000000000003AAA");
+      getDeploymentStatus.mockResolvedValue("Succeeded");
+      const el = await mount();
+      await goTo(el, "rendering");
+      const events = $(el, "lightning-input.od-publish-events");
+      expect(events.checked).toBe(true);
+      events.checked = false;
+      events.dispatchEvent(new CustomEvent("change"));
+      await settle(1);
+      click(el, "lightning-button.od-save-rendering");
+      await settle(10);
+      expect(saveSettings).toHaveBeenCalledWith({
+        values: {
+          hostedEnabled: false,
+          namedCredential: null,
+          warnOnNativeFallback: true,
+          publishEvents: false
+        }
+      });
     });
 
     it("tests the saved connection", async () => {
@@ -473,7 +769,221 @@ describe("c-od-setup-wizard", () => {
         "/lightning/setup/ObjectManager/Account/PageLayouts/view"
       );
       expect($(el, ".od-step-state").textContent).toBe("Check by hand");
+      expect($(el, ".od-email-note")).toBeNull();
+    });
+  });
+
+  describe("email", () => {
+    it("shows deliverability and the saved email settings", async () => {
+      getStatus.mockResolvedValue({
+        ...STATUS,
+        emailDeliverability: false,
+        settings: {
+          ...STATUS.settings,
+          emailFromAddress: "billing@example.com",
+          emailAllowedDomains: "example.com, .partner.org",
+          emailFromAutomation: false,
+          emailLogActivity: true
+        }
+      });
+      const el = await mount();
+      // Deliverability is explained on the step but never makes it "Not done".
+      expect(states(el, ".od-nav-settings")).toContain("email:custom");
+      await goTo(el, "email");
       expect($(el, ".od-email-note").textContent).toContain("deliverability");
+      expect($(el, "lightning-input.od-email-from").value).toBe(
+        "billing@example.com"
+      );
+      expect($(el, "lightning-textarea.od-email-domains").value).toBe(
+        "example.com, .partner.org"
+      );
+      expect($(el, "lightning-input.od-email-automation").checked).toBe(false);
+      expect($(el, "lightning-input.od-email-activity").checked).toBe(true);
+    });
+
+    it("saves the allowed domains and the automation switch", async () => {
+      saveSettings.mockResolvedValue("0Af000000000003AAA");
+      getDeploymentStatus.mockResolvedValue("Succeeded");
+      const el = await mount();
+      await goTo(el, "email");
+      expect($(el, ".od-email-ok")).not.toBeNull();
+      setValue(
+        el,
+        "lightning-textarea.od-email-domains",
+        " Example.com;\n.Partner.org, example.com "
+      );
+      const automation = $(el, "lightning-input.od-email-automation");
+      expect(automation.checked).toBe(true);
+      automation.checked = false;
+      automation.dispatchEvent(new CustomEvent("change"));
+      setValue(el, "lightning-input.od-email-from", " billing@example.com ");
+      await settle(1);
+      click(el, "lightning-button.od-save-email");
+      await settle(10);
+      expect(saveSettings).toHaveBeenCalledWith({
+        values: {
+          emailFromAddress: "billing@example.com",
+          emailAllowedDomains: "example.com, .partner.org",
+          emailFromAutomation: false,
+          emailLogActivity: false
+        }
+      });
+      expect($(el, "[data-deploy]").dataset.deploy).toBe("done");
+    });
+
+    it("clears the domain list to allow any domain", async () => {
+      saveSettings.mockResolvedValue("0Af000000000004AAA");
+      getDeploymentStatus.mockResolvedValue("Succeeded");
+      getStatus.mockResolvedValue({
+        ...STATUS,
+        settings: { ...STATUS.settings, emailAllowedDomains: "example.com" }
+      });
+      const el = await mount();
+      await goTo(el, "email");
+      setValue(el, "lightning-textarea.od-email-domains", "  ");
+      click(el, "lightning-button.od-save-email");
+      await settle(10);
+      expect(saveSettings.mock.calls[0][0].values).toEqual(
+        expect.objectContaining({
+          emailAllowedDomains: null,
+          emailFromAutomation: true
+        })
+      );
+    });
+
+    it("checks the address and domains before saving", async () => {
+      const el = await mount();
+      await goTo(el, "email");
+      setValue(el, "lightning-input.od-email-from", "billing");
+      click(el, "lightning-button.od-save-email");
+      await settle(1);
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect($(el, "[data-deploy]").textContent).toContain("email address");
+
+      setValue(el, "lightning-input.od-email-from", "");
+      setValue(el, "lightning-textarea.od-email-domains", "example.com, nope");
+      click(el, "lightning-button.od-save-email");
+      await settle(1);
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect($(el, "[data-deploy]").textContent).toContain('"nope"');
+    });
+
+    it("parses domain lists like the server", () => {
+      expect(parseDomains(" A.com ;@b.org\n a.com ")).toEqual([
+        "a.com",
+        "b.org"
+      ]);
+      expect(parseDomains(null)).toEqual([]);
+    });
+  });
+
+  describe("generation log", () => {
+    it("shows the retention fields and that maintenance is not scheduled", async () => {
+      getStatus.mockResolvedValue({
+        ...STATUS,
+        settings: { ...STATUS.settings, retentionDays: 365 }
+      });
+      const el = await mount();
+      await goTo(el, "maintenance");
+      expect($(el, ".od-setup-step").dataset.step).toBe("maintenance");
+      expect($(el, "lightning-input.od-retention-days").value).toBe("365");
+      expect($(el, "lightning-input.od-abandoned-minutes").value).toBe("60");
+      expect($(el, ".od-maintenance-summary").textContent).toBe(
+        "Log maintenance is not scheduled."
+      );
+      expect($(el, ".od-maintenance-next")).toBeNull();
+      const button = $(el, "lightning-button.od-schedule-maintenance");
+      expect(button.label).toBe("Schedule daily");
+      expect(button.disabled).toBe(false);
+      expect($(el, ".od-step-state").textContent).toBe("Not done");
+    });
+
+    it("saves both fields, with blank retention meaning keep everything", async () => {
+      saveSettings.mockResolvedValue("0Af000000000003AAA");
+      getDeploymentStatus.mockResolvedValue("Succeeded");
+      const el = await mount();
+      await goTo(el, "maintenance");
+      setValue(el, "lightning-input.od-retention-days", " 90 ");
+      setValue(el, "lightning-input.od-abandoned-minutes", "30");
+      click(el, "lightning-button.od-save-log");
+      await settle(10);
+      expect(saveSettings).toHaveBeenCalledWith({
+        values: { retentionDays: 90, abandonedAfterMinutes: 30 }
+      });
+      expect($(el, "[data-deploy]").dataset.deploy).toBe("done");
+
+      saveSettings.mockClear();
+      setValue(el, "lightning-input.od-retention-days", "");
+      setValue(el, "lightning-input.od-abandoned-minutes", "");
+      click(el, "lightning-button.od-save-log");
+      await settle(10);
+      expect(saveSettings).toHaveBeenCalledWith({
+        values: { retentionDays: null, abandonedAfterMinutes: null }
+      });
+    });
+
+    it("checks the numbers before saving", async () => {
+      const el = await mount();
+      await goTo(el, "maintenance");
+      setValue(el, "lightning-input.od-retention-days", "0");
+      click(el, "lightning-button.od-save-log");
+      await settle(1);
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect($(el, "[data-deploy]").textContent).toContain("1 to 3,650 days");
+
+      setValue(el, "lightning-input.od-retention-days", "30");
+      setValue(el, "lightning-input.od-abandoned-minutes", "2.5");
+      click(el, "lightning-button.od-save-log");
+      await settle(1);
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect($(el, "[data-deploy]").textContent).toContain("5 to 10,080");
+    });
+
+    it("schedules the maintenance job and shows when it runs next", async () => {
+      scheduleMaintenance.mockResolvedValue({
+        scheduled: true,
+        nextRun: "2026-12-15T02:00:00.000Z",
+        state: "WAITING"
+      });
+      const el = await mount();
+      const toasts = [];
+      el.addEventListener("lightning__showtoast", (e) => toasts.push(e.detail));
+      await goTo(el, "maintenance");
+      click(el, "lightning-button.od-schedule-maintenance");
+      await settle();
+      expect(scheduleMaintenance).toHaveBeenCalled();
+      expect(toasts[0].variant).toBe("success");
+      expect($(el, ".od-maintenance-summary").textContent).toBe(
+        "Log maintenance is scheduled to run every day."
+      );
+      expect($(el, ".od-maintenance-next").value).toBe(
+        "2026-12-15T02:00:00.000Z"
+      );
+      const button = $(el, "lightning-button.od-schedule-maintenance");
+      expect(button.label).toBe("Scheduled");
+      expect(button.disabled).toBe(true);
+      expect($(el, ".od-step-state").textContent).toBe("Done");
+    });
+
+    it("reports a schedule that fails", async () => {
+      scheduleMaintenance.mockRejectedValue({
+        body: { message: "You need the Open Documents Admin permission set." }
+      });
+      const el = await mount();
+      const toasts = [];
+      el.addEventListener("lightning__showtoast", (e) => toasts.push(e.detail));
+      await goTo(el, "maintenance");
+      click(el, "lightning-button.od-schedule-maintenance");
+      await settle();
+      expect(toasts[0]).toEqual(
+        expect.objectContaining({
+          title: "Not scheduled",
+          variant: "error"
+        })
+      );
+      expect($(el, "lightning-button.od-schedule-maintenance").disabled).toBe(
+        false
+      );
     });
   });
 });

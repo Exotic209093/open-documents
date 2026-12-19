@@ -17,6 +17,21 @@
         <type>Text</type>
     </nameField>
     <pluralLabel>Document Packs</pluralLabel>
+    <searchLayouts>
+        <customTabListAdditionalFields
+    >Root_Object__c</customTabListAdditionalFields>
+        <customTabListAdditionalFields>Active__c</customTabListAdditionalFields>
+        <lookupDialogsAdditionalFields
+    >Root_Object__c</lookupDialogsAdditionalFields>
+        <lookupDialogsAdditionalFields>Active__c</lookupDialogsAdditionalFields>
+        <lookupPhoneDialogsAdditionalFields
+    >Root_Object__c</lookupPhoneDialogsAdditionalFields>
+        <lookupPhoneDialogsAdditionalFields
+    >Active__c</lookupPhoneDialogsAdditionalFields>
+        <searchResultsAdditionalFields
+    >Root_Object__c</searchResultsAdditionalFields>
+        <searchResultsAdditionalFields>Active__c</searchResultsAdditionalFields>
+    </searchLayouts>
     <sharingModel>ReadWrite</sharingModel>
     <visibility>Public</visibility>
 </CustomObject>

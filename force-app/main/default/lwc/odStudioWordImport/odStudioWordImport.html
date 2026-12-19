@@ -1,12 +1,19 @@
 <template>
-  <lightning-button
-    class="od-import-word"
-    label="Import Word"
-    title="Replace the draft with a Word document (.docx, up to 10 MB)"
-    icon-name="utility:upload"
-    disabled={disabled}
-    onclick={handleChoose}
-  ></lightning-button>
+  <div class="slds-grid slds-grid_vertical-align-center">
+    <lightning-button
+      class="od-import-word"
+      label="Import Word"
+      title="Replace the draft with a Word document (.docx, up to 10 MB)"
+      icon-name="utility:upload"
+      disabled={disabled}
+      onclick={handleChoose}
+    ></lightning-button>
+    <p
+      class="od-import-help slds-m-left_x-small slds-text-body_small slds-text-color_weak"
+    >
+      {helpText}
+    </p>
+  </div>
   <input
     lwc:ref="file"
     class="od-file-input slds-assistive-text"
@@ -16,175 +23,4 @@
     aria-hidden="true"
     onchange={handleFile}
   />
-
-  <template lwc:if={open}>
-    <section
-      role="dialog"
-      tabindex="-1"
-      aria-modal="true"
-      aria-labelledby="od-import-title"
-      class="od-import-dialog slds-modal slds-fade-in-open slds-modal_medium"
-      onkeydown={handleKeydown}
-    >
-      <div class="slds-modal__container">
-        <div class="slds-modal__header">
-          <h1 id="od-import-title" class="slds-modal__title slds-hyphenate">
-            {title}
-          </h1>
-          <template lwc:if={summary}>
-            <p
-              class="od-import-summary slds-m-top_x-small slds-text-body_small"
-            >
-              {summary}
-            </p>
-          </template>
-        </div>
-        <div class="slds-modal__content slds-p-around_medium slds-is-relative">
-          <template lwc:if={busy}>
-            <div class="od-import-wait">
-              <lightning-spinner
-                alternative-text="Converting the Word document"
-                size="medium"
-              ></lightning-spinner>
-            </div>
-          </template>
-          <template lwc:if={error}>
-            <p class="od-import-error slds-text-color_error" role="alert">
-              {error}
-            </p>
-          </template>
-          <template lwc:if={result}>
-            <p class="slds-text-body_regular slds-m-bottom_small">
-              Importing replaces the draft's HTML and CSS. Published versions
-              are not changed. {sourceNote}
-            </p>
-
-            <template lwc:if={hasWarnings}>
-              <h2 class="slds-text-title_caps slds-m-bottom_x-small">
-                Conversion notes
-              </h2>
-              <ul class="od-import-warnings slds-m-bottom_medium">
-                <template for:each={warningRows} for:item="w">
-                  <li
-                    key={w.key}
-                    class="slds-grid slds-grid_vertical-align-start slds-p-vertical_xxx-small slds-text-body_small"
-                  >
-                    <lightning-icon
-                      class="slds-m-right_x-small"
-                      icon-name={w.iconName}
-                      variant={w.iconVariant}
-                      size="xx-small"
-                      alternative-text=""
-                    ></lightning-icon>
-                    <span class="slds-col">{w.text}</span>
-                  </li>
-                </template>
-              </ul>
-            </template>
-
-            <h2 class="slds-text-title_caps slds-m-bottom_x-small">
-              Merge fields
-            </h2>
-            <template lwc:if={hasRows}>
-              <template lwc:if={unmatchedNote}>
-                <p
-                  class="od-unmatched slds-text-body_small slds-text-color_weak slds-m-bottom_x-small"
-                >
-                  {unmatchedNote}
-                </p>
-              </template>
-              <template lwc:if={fieldsError}>
-                <p class="slds-text-body_small slds-text-color_error">
-                  Fields could not be listed: {fieldsError}
-                </p>
-              </template>
-              <ul class="od-mappings slds-has-dividers_top-space">
-                <template for:each={mappingRows} for:item="row">
-                  <li
-                    key={row.key}
-                    class="od-mapping slds-item slds-grid slds-wrap slds-grid_vertical-align-center slds-gutters_x-small"
-                    data-path={row.path}
-                  >
-                    <div
-                      class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2"
-                    >
-                      <p class="slds-truncate" title={row.original}>
-                        {row.original}
-                        <template lwc:if={row.occurrencesLabel}>
-                          <span
-                            class="slds-text-color_weak slds-m-left_xx-small"
-                            >{row.occurrencesLabel}</span
-                          >
-                        </template>
-                      </p>
-                      <p
-                        class="slds-text-body_small slds-text-color_weak slds-truncate"
-                      >
-                        {row.tag}
-                        <template lwc:if={row.renamed}>
-                          <span class="slds-badge slds-m-left_x-small"
-                            >Guessed</span
-                          >
-                        </template>
-                        <template lwc:if={row.needsReview}>
-                          <span
-                            class="slds-badge slds-badge_lightest slds-m-left_x-small"
-                            >No match</span
-                          >
-                        </template>
-                      </p>
-                    </div>
-                    <div
-                      class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2"
-                    >
-                      <lightning-combobox
-                        class="od-map"
-                        label="Salesforce field"
-                        variant="label-hidden"
-                        data-key={row.key}
-                        options={row.options}
-                        value={row.value}
-                        onchange={handleMap}
-                      ></lightning-combobox>
-                    </div>
-                  </li>
-                </template>
-              </ul>
-            </template>
-            <template lwc:else>
-              <p class="slds-text-body_small slds-text-color_weak">
-                No merge fields were found. Add them afterwards from the Fields
-                tab.
-              </p>
-            </template>
-
-            <template lwc:if={hasPageSettings}>
-              <lightning-input
-                class="od-apply-page slds-m-top_medium"
-                type="checkbox"
-                label={pageSettingsLabel}
-                checked={applyPageSettings}
-                onchange={handleApplyPage}
-              ></lightning-input>
-            </template>
-          </template>
-        </div>
-        <div class="slds-modal__footer">
-          <lightning-button
-            class="od-import-cancel"
-            label="Cancel"
-            onclick={handleCancel}
-          ></lightning-button>
-          <lightning-button
-            class="od-import-confirm slds-m-left_x-small"
-            variant="brand"
-            label="Replace draft"
-            disabled={confirmDisabled}
-            onclick={handleConfirm}
-          ></lightning-button>
-        </div>
-      </div>
-    </section>
-    <div class="slds-backdrop slds-backdrop_open" role="presentation"></div>
-  </template>
 </template>

@@ -200,6 +200,11 @@ private class ODEmailDocumentActionTest {
         Status__c = 'Queued',
         Renderer__c = 'Native'
       );
+      Document_Generation__c prepared = new Document_Generation__c(
+        Record_Id__c = a.Id,
+        Status__c = 'Prepared',
+        Renderer__c = 'In_Browser'
+      );
       Document_Generation__c failed = new Document_Generation__c(
         Record_Id__c = a.Id,
         Status__c = 'Failed',
@@ -210,7 +215,12 @@ private class ODEmailDocumentActionTest {
         Status__c = 'Cancelled',
         Renderer__c = 'Native'
       );
-      insert new List<Document_Generation__c>{ queued, failed, cancelled };
+      insert new List<Document_Generation__c>{
+        queued,
+        failed,
+        cancelled,
+        prepared
+      };
       ODEmailDocumentAction.Input blankId = input(null);
       List<ODEmailDocumentAction.Output> outs = ODEmailDocumentAction.email(
         new List<ODEmailDocumentAction.Input>{
@@ -218,10 +228,11 @@ private class ODEmailDocumentActionTest {
           input(failed.Id),
           input(cancelled.Id),
           input(ODTestFactory.fakeId(Document_Generation__c.SObjectType)),
-          blankId
+          blankId,
+          input(prepared.Id)
         }
       );
-      Assert.areEqual(5, outs.size());
+      Assert.areEqual(6, outs.size());
       for (ODEmailDocumentAction.Output o : outs) {
         Assert.isFalse(o.success);
         Assert.isTrue(o.recipients.isEmpty());
@@ -231,6 +242,8 @@ private class ODEmailDocumentActionTest {
       Assert.isTrue(outs[2].message.contains('no file'));
       Assert.isTrue(outs[3].message.contains('not found'));
       Assert.isTrue(outs[4].message.contains('not found'));
+      Assert.isTrue(outs[5].message.contains('still being generated'));
+      Assert.isTrue(outs[5].message.contains('Prepared'), outs[5].message);
       Assert.areEqual(0, Limits.getEmailInvocations());
       Assert.areEqual(
         0,
@@ -256,6 +269,54 @@ private class ODEmailDocumentActionTest {
       )[0];
       Assert.isFalse(o.success);
       Assert.isTrue(o.message.contains('not found'), o.message);
+    }
+  }
+
+  @IsTest
+  static void bccAndTheAutomationSwitchApply() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Bcc Approved');
+      insert a;
+      ODTestFactory.template('Bcc quote', 'Account', '<p>{{Name}}</p>');
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerateDocumentAction.Output gen = generate('Bcc quote', a.Id);
+      ODTestFactory.FakeEmailSender f = new ODTestFactory.FakeEmailSender();
+      ODEmailService.sender = f;
+
+      ODEmailDocumentAction.Input inp = input(gen.generationId);
+      inp.emailBcc = new List<String>{ 'audit@example.com' };
+      ODEmailDocumentAction.Output o = ODEmailDocumentAction.email(
+        new List<ODEmailDocumentAction.Input>{ inp }
+      )[0];
+      Assert.isTrue(o.success, o.message);
+      Assert.areEqual(new List<String>{ 'approved@example.com' }, o.recipients);
+      Assert.areEqual(
+        'approved@example.com',
+        [
+          SELECT Emailed_To__c
+          FROM Document_Generation__c
+          WHERE Id = :gen.generationId
+        ]
+        .Emailed_To__c
+      );
+      Assert.areEqual(
+        new List<String>{ 'audit@example.com' },
+        f.sent[0].getBccAddresses()
+      );
+      Assert.isTrue(ODEmailDocumentAction.lastMessages[0].fromAutomation);
+
+      ODSettings.testOverride = ODTestFactory.emailSettings(
+        null,
+        null,
+        false,
+        false
+      );
+      o = ODEmailDocumentAction.email(
+        new List<ODEmailDocumentAction.Input>{ input(gen.generationId) }
+      )[0];
+      Assert.isFalse(o.success);
+      Assert.areEqual(ODEmailService.AUTOMATION_OFF, o.message);
+      Assert.areEqual(1, f.calls, 'nothing more was sent');
     }
   }
 }

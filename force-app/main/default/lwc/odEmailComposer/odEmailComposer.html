@@ -110,6 +110,13 @@
           </div>
         </template>
 
+        <template lwc:if={fromLine}>
+          <p
+            class="od-from slds-text-body_small slds-text-color_weak slds-m-bottom_x-small"
+          >
+            {fromLine}
+          </p>
+        </template>
         <lightning-input
           class="od-subject slds-m-bottom_x-small"
           label="Subject"
@@ -152,7 +159,10 @@
             {sendError}
           </p>
         </template>
-        <div class="slds-m-top_small slds-text-align_right">
+        <div
+          class="slds-m-top_small slds-text-align_right"
+          onmousedown={handleActionMousedown}
+        >
           <lightning-button
             class="od-cancel-email"
             label="Cancel"

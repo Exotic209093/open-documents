@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<ValidationRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Email_Log_Kept</fullName>
+    <active>true</active>
+    <description
+  >Emailed To and Emailed At can be updated when a later email is logged, but not cleared once set.</description>
+    <errorConditionFormula>AND(
+  NOT(ISNEW()),
+  OR(
+    AND(NOT(ISBLANK(PRIORVALUE(Emailed_To__c))), ISBLANK(Emailed_To__c)),
+    AND(NOT(ISBLANK(PRIORVALUE(Emailed_At__c))), ISBLANK(Emailed_At__c))
+  )
+)</errorConditionFormula>
+    <errorMessage
+  >The email log on a generation can&apos;t be cleared.</errorMessage>
+</ValidationRule>

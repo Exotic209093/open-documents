@@ -8,13 +8,24 @@ Some features below are marked **(next release)**. They are in the project's con
 
 1. Open a record (an Account, Opportunity, Contact or Case, or any object your admin set up).
 2. Open the **Generate Document** panel on the page, or press the **Generate Document** button in the actions menu.
-3. Pick a **Template**. Only active templates for this kind of record are listed. A short description appears under the picker, and a preview of the first page appears below it.
-4. Press **Generate**. A timeline shows each step (merge, render, save) with its time in milliseconds. A typical one-page document takes about one second from click to saved file.
-5. When it finishes, the file is saved in the record's **Files** and a link appears. Open it, download it, or press **Generate again**.
+3. Pick a **Template**. Only active templates for this kind of record are listed. A short description appears under the picker, and a preview of the first page appears below it. When there is only one template it is chosen for you, and its preview appears when you point at it or press **Show preview** (the render engine is not downloaded until you are about to use it).
+4. Press **Generate**. One status line tells you where it is: **Ready**, **Generating…**, **Saving to Files…**, then **Saved to Files** (or **Failed**, with the reason below it). The file is ready to **Open** or **Download** a fraction of a second after the click, while it is still saving to Salesforce Files; a typical one-page document is saved about one second after the click. Open **Details** to see how long each step (merge, engine start, render, preparing the file, save) took.
+5. When it finishes, the file is saved in the record's **Files**. Preview it, download it, email it, or press **Generate again**. If saving fails, you can still download the copy you have.
 
 Warnings appear above the preview in plain words: a field you cannot read printed blank, an image could not load, or the template uses CSS the engine did not understand. A warning does not stop the document. Tell the template's author if it needs fixing.
 
 The **Generation History** panel (if your admin added it) lists the documents already generated for this record, with who made them, how long each took, and a link to the file.
+
+### Generate documents for many records
+
+1. Open a list view of Accounts, Contacts, Opportunities or Cases (or any object your admin set up) and select the records, up to 2,000.
+2. Press **Generate Documents** at the top of the list. If you do not see it, ask your admin to add it.
+3. Pick a **Template**. Only active templates for that kind of record are listed.
+4. Press **Generate**. One document per record is generated in the background and saved to each record's **Files**.
+
+The page shows how many documents have **succeeded**, **failed** and are still **queued**, and updates every few seconds. You can leave it; the work carries on. Each failure links to its record and to its Document Generation, with the reason. Press **Back to list** to return to the list view, or **Generate with another template** to run the same records again.
+
+Documents made this way are drawn on the server, by the hosted renderer if your admin turned it on, otherwise by Salesforce's own PDF engine. A template that uses modern CSS can look different from the button on a record page.
 
 ### Email a document **(next release)**
 
@@ -30,20 +41,22 @@ A pack is several templates generated together, for example a cover letter, a qu
 
 Template authors work in **Template Studio** (the Open Documents app, **Template Studio** tab). You need the **Open Documents Admin** permission set.
 
-**The layout.** On the left are two tabs: **Templates** (search, and **New** to create one) and **Fields**. In the middle are the editor tabs **Visual**, **Code** (the template HTML), **CSS**, **Settings** and **Versions**. On the right is a live preview.
+**The layout.** The Studio opens on a gallery of every template, each shown as its first page, with a search box and **New template**. Choose a template to open it. On the left is the **Fields** list. In the middle are the editor tabs **Visual**, **Code** (the template HTML), **CSS**, **Settings** and **Versions**. On the right is a live preview. **Templates**, at the top left, takes you back to the gallery with your search as you left it; the browser's Back button does the same.
 
 ### Create a template
 
-1. Press **New**. Give it a **Name**, choose the **Object** it is built from (the "root object": Opportunity, Account, a custom object), a **Page size** (A4, Letter, Legal) and an **Orientation**.
-2. Edit the content (below). The preview refreshes as you type. Press **Refresh preview** or Ctrl+Enter to force it.
-3. Pick a **Preview record** above the preview (search by name) so you see real data.
+1. In the gallery, press **New template**. Give it a **Name**, choose the **Object** it is built from (the "root object": Opportunity, Account, a custom object), a **Page size** (A4, Letter, Legal) and an **Orientation**.
+2. Edit the content (below). The preview refreshes as you type; the pages stay on screen with a thin bar above them while it updates. Press **Refresh preview** or Ctrl+Enter to force it. If the template has an error, the preview keeps the last pages that worked, says **Showing the last good preview** with the error, and **Go to line** takes you to it.
+3. Pick a **Preview record** above the preview so you see real data: type to search by name, or open the list with the Down arrow. Studio remembers your choice for each object and uses it for that object's other templates.
 4. Press **Publish**. Publishing checks the template, makes it the active version and archives the previous one. Until you publish, users keep generating with the last published version. Edits are saved as a **Draft**.
 
 If the template has a mistake (an unknown helper, a missing `{{/each}}`), Publish stops and shows the line and column.
 
 ### Visual mode
 
-Visual mode is a word-processor view. Use the toolbar for headings (H1 to H3), paragraph, bold, italic, underline, bulleted and numbered lists, alignment, **Insert table**, **Insert image by URL**, **Page break**, **Header** and **Footer**. Click a field in the **Fields** tab to drop its tag at the cursor. Tags show as text such as `{{Name}}` and print as values.
+Visual mode is a word-processor view. Use the toolbar for headings (H1 to H3), paragraph, bold, italic, underline, bulleted and numbered lists, alignment, **Insert table**, **Insert image by URL**, **Page break**, **Header** and **Footer**. Click a field in the **Fields** list to drop its tag at the cursor. Tags show as text such as `{{Name}}` and print as values.
+
+You can also type `{{` to pick a field without leaving the text. A list of the object's fields opens at the cursor; keep typing to narrow it (`{{clo` finds Close Date), use the Up and Down arrows to move, and press Enter or Tab to insert the tag, formatted for the field type as the field picker does. Press Escape to close the list and keep what you typed. Pasted text never opens the list.
 
 Visual mode is best for letters and simple layouts. Switch to Code for anything detailed. Visual mode keeps your tags and CSS, but it may tidy the HTML.
 
@@ -51,14 +64,16 @@ Visual mode is best for letters and simple layouts. Switch to Code for anything 
 
 The **Code** tab is the template's HTML with merge tags. The **CSS** tab is its stylesheet. Write ordinary HTML and CSS. The editor shows errors and warnings for the template when you save.
 
+To insert a field while you type in the **Code** tab, type `{{`. A list of the object's fields opens at the cursor. Keep typing to narrow it (by label or API name), use the Up and Down arrows to pick one, then press Enter or Tab to insert its tag, formatted for the field type as in the field picker: `{{am` then Enter gives `{{currency Amount}}` on an Opportunity template. Esc closes the list and keeps what you typed. Ctrl+Z undoes the insert in browsers that support it. Tab indents when the list is closed; press Esc, then Tab, to leave the editor.
+
 ### The field picker
 
-Open the **Fields** tab. It lists the fields of the template's object.
+The **Fields** list, left of the editor, shows the fields of the template's object.
 
-- Click a field to insert its merge tag at the cursor, formatted for the field type (a currency field inserts `{{currency Amount}}`, a percent field `{{percent Probability}}`, a date field `{{date CloseDate}}`). A date with no pattern prints in your locale's short format. Add a pattern to change it: `{{date CloseDate "d MMMM yyyy"}}`.
+- Click a field to insert its merge tag at the cursor, formatted for the field type (a currency field inserts `{{currency Amount}}`, a percent field `{{percent Probability}}`, a date field `{{date CloseDate}}`, a checkbox `{{yesno IsPrivate "Yes" "No"}}`). A date with no pattern prints in your locale's short format. Add a pattern to change it: `{{date CloseDate "d MMMM yyyy"}}`.
 - Click the arrow on a lookup (Account, Owner) to open the parent record and pick its fields, which inserts paths such as `{{Account.Owner.Name}}`.
 - Click a child list (Opportunity Products, Contacts, Cases) to insert a ready-made table with a loop, using the first useful columns. Edit the columns afterwards.
-- **Helpers** (below the field list) inserts snippets for conditions, formatting, sums, QR codes, images and headers.
+- **Helpers** (below the field list) inserts snippets for conditions, formatting, date arithmetic, text changes, sums, QR codes, images and headers.
 
 ### Settings
 
@@ -74,7 +89,20 @@ Open the **Fields** tab. It lists the fields of the template's object.
 
 ### Versions
 
-**Versions** lists every published version. Each publish creates a new numbered version. Old versions stay for the record.
+**Versions** lists the draft and every published version. Each publish creates a new numbered version and records who published it (**Published By**). Old versions stay for the record: a published or archived version can't be edited, from Template Studio or anywhere else, so edit the draft and publish again. Import a Word file into the draft, not into a published version. Each row has:
+
+- **View**: the version's HTML and CSS, read-only.
+- **Compare**: a line-by-line comparison **With the current draft** (what is in the editor now) or **With the live version**. Lines marked − are only in the version you chose; lines marked + are only in the one you compare it with. Long unchanged stretches are folded.
+- **Restore as draft**: copies the version's HTML and CSS into the draft. Nothing published changes: the old version keeps its number, and publishing the draft creates a new one. For example, restoring version 1 while version 3 is live makes draft version 4, and publishing it makes version 4 live. If you have a draft or unsaved changes, the Studio asks first, because they are replaced.
+
+### Two people editing one template
+
+The Studio saves your draft about 1.5 seconds after you stop typing. If someone else (or you, in another browser tab) saved the same draft since you opened it, the Studio does not overwrite their work. It stops saving and shows who changed the draft and when, with two choices:
+
+- **Load their version** replaces what is in your editor with theirs. Copy anything you want to keep first.
+- **Keep mine** saves your version over theirs.
+
+Publishing checks the same thing, so you never publish a draft you have not seen.
 
 ## Tags: every one, with an example
 
@@ -92,6 +120,7 @@ Examples below use an Opportunity.
 | `{{Account.Name}}`       | A field from the parent Account.                                                                                                 |
 | `{{Account.Owner.Name}}` | Two levels up: the Account's owner.                                                                                              |
 | `{{{Description}}}`      | Three braces print rich text with its formatting. Use only for **rich text fields**. Scripts and `on…` attributes are removed.   |
+| `{{StageName}}`          | A picklist prints its **label** in your language. See [Picklists and checkboxes](#picklists-and-checkboxes).                     |
 
 ### Loops
 
@@ -140,20 +169,25 @@ Comparison helpers go inside brackets: `eq` (equal), `ne` (not equal), `gt`, `gt
 {{#if (or IsWon IsClosed)}}Finished{{/if}} {{#if (not IsClosed)}}Open{{/if}}
 ```
 
-Text comparison is case-sensitive: `(eq "a" "A")` is false. Numbers compare as numbers, even when one side is text: `(eq "10" 10.0)` is true. Dates compare as dates.
+Text comparison is case-sensitive: `(eq "a" "A")` is false. Numbers compare as numbers, even when one side is text: `(eq "10" 10.0)` is true. Dates compare as dates. A date and a date-time field compare by day, so `(eq CreatedDate $Today)` is true for a record created today. A picklist compares its API value, not its label.
 
 ### Formatting
 
-| Tag                                       | Example result                                                                                                   |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `{{date CloseDate "d MMMM yyyy"}}`        | `9 March 2026`. With no pattern, the date uses your locale.                                                      |
-| `{{date CreatedDate "yyyy-MM-dd HH:mm"}}` | `2026-03-09 14:05`. Patterns follow Java `SimpleDateFormat`: `yyyy`, `MM`, `MMM`, `MMMM`, `dd`, `d`, `HH`, `mm`. |
-| `{{number Quantity 2}}`                   | `1,234.50`. The second value is the number of decimals.                                                          |
-| `{{currency Amount}}`                     | The amount in the record's currency (multi-currency orgs) or your org's.                                         |
-| `{{currency Amount "USD"}}`               | In a currency you choose, by ISO code.                                                                           |
-| `{{percent Discount}}`                    | `12.5%` for a value of 12.5. `{{percent Discount 2}}` gives `12.50%`.                                            |
-| `{{default Phone "n/a"}}`                 | The value, or `n/a` when blank.                                                                                  |
-| `{{upper Name}}`, `{{lower Name}}`        | Upper or lower case.                                                                                             |
+| Tag                                       | Example result                                                                                                                             |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `{{date CloseDate "d MMMM yyyy"}}`        | `9 March 2026`. With no pattern, the date uses your locale.                                                                                |
+| `{{date CreatedDate "yyyy-MM-dd HH:mm"}}` | `2026-03-09 14:05`. Patterns follow Java `SimpleDateFormat`: `yyyy`, `MM`, `MMM`, `MMMM`, `dd`, `d`, `HH`, `mm`.                           |
+| `{{number Quantity 2}}`                   | `1,234.50`. The second value is the number of decimals.                                                                                    |
+| `{{currency Amount}}`                     | The amount in the record's currency (multi-currency orgs) or your org's.                                                                   |
+| `{{currency Amount "USD"}}`               | In a currency you choose, by ISO code.                                                                                                     |
+| `{{percent Discount}}`                    | `12.5%` for a value of 12.5. `{{percent Discount 2}}` gives `12.50%`.                                                                      |
+| `{{default Phone "n/a"}}`                 | The value, or `n/a` when blank.                                                                                                            |
+| `{{upper Name}}`, `{{lower Name}}`        | Upper or lower case.                                                                                                                       |
+| `{{capitalize Name}}`                     | `Mary Ann Smith` for `mary ann smith`: the first letter of each word in capitals. For text in capitals, use `{{capitalize (lower Name)}}`. |
+| `{{trim Name}}`                           | Removes spaces at the start and end.                                                                                                       |
+| `{{truncate Description 80}}`             | The first 80 characters, then `…` if anything was cut. Choose the ending: `{{truncate Description 80 "..."}}`, or `""` for none.           |
+| `{{replace Name "Ltd" "Limited"}}`        | Replaces every `Ltd` with `Limited`. The text is matched exactly, capitals included.                                                       |
+| `{{lines Description}}`                   | Keeps the line breaks of a multi-line field (an address or a description).                                                                 |
 
 ### Totals and arithmetic
 
@@ -167,6 +201,38 @@ OpportunityLineItems)) 2}}
 - `{{count List}}` and `{{sum List "Field"}}` work on a child list. They give plain numbers, so wrap them in `currency` or `number` with brackets, as above.
 - `{{add a b}}`, `{{sub a b}}`, `{{mul a b}}`, `{{div a b}}` and `{{round x 2}}` work on numbers and can be nested. Dividing by zero prints nothing and adds a warning. `round` with no second value rounds to whole numbers.
 - A missing number counts as nothing: the result is blank rather than an error.
+
+### Dates
+
+```html
+Due: {{date (addDays CloseDate 30) "d MMMM yyyy"}} Renewal: {{date (addMonths
+Contract_Start__c 12) "d MMMM yyyy"}} Open for {{daysBetween CreatedDate
+$Today}} days. {{#if (lt (addDays CloseDate 30) $Today)}}Overdue{{/if}}
+```
+
+- `{{addDays Date 30}}` and `{{addMonths Date 12}}` add days or months. Use a negative number to go back: `{{addDays CloseDate -7}}`. A date-time keeps its time.
+- Adding months keeps the day, or uses the last day of a shorter month: 31 January plus one month is 28 February (29 February in a leap year).
+- `{{daysBetween A B}}` is the number of days from A to B. It is negative when B is earlier.
+- Wrap them in `date` to choose the format, as above. They also work inside conditions.
+- A blank date prints nothing.
+
+### Text
+
+The text helpers in the [Formatting](#formatting) table can be combined and used inside conditions and `default`: `{{default (trim Phone) "n/a"}}`, `{{#if (trim Phone)}}…{{/if}}`, `{{upper (truncate Name 20)}}`.
+
+### Picklists and checkboxes
+
+| Tag                                      | Result                                                                                                                                    |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `{{Status__c}}`                          | The picklist value's label, for example `In Progress` for the API value `In_Progress`. A multi-select picklist prints `Red, Green, Blue`. |
+| `{{value Status__c}}`                    | The API value as stored: `In_Progress`, or `Red;Green;Blue` for a multi-select picklist.                                                  |
+| `{{yesno IsPrivate}}`                    | `Yes` when the checkbox is ticked, `No` when it is not.                                                                                   |
+| `{{yesno IsPrivate "Private" "Public"}}` | Your own words for ticked and not ticked.                                                                                                 |
+
+- Labels are in the language of the person generating the document. A Flow or REST request's **Language** does not change them.
+- Comparisons use the API value, so `{{#if (eq Status__c "In_Progress")}}` keeps working if an admin renames or translates the label.
+- `upper`, `lower`, `truncate`, `replace`, `trim`, `capitalize`, `lines`, `concat` and `default` use the label. `{{Key}}` in a `groupBy` loop prints the API value.
+- A checkbox on its own, `{{IsPrivate}}`, prints `true` or `false`.
 
 ### Filtering, sorting and grouping lists
 
@@ -224,6 +290,12 @@ To change the template's own text by language, test `$Language` (always lower ca
 
 `{{!-- This note is removed from the document --}}`
 
+### Content blocks **(next release)**
+
+`{{> Standard_Terms}}` puts the published content of the content block named `Standard Terms` (or `Standard_Terms`) here. Write standard terms, a header or a footer once as a block, and every template that includes it uses the block's latest published version, so publishing a change to the block changes them all. The block's tags use the record of the template that includes it: inside `{{#each Contacts}}` they read the contact.
+
+A block is a template with Template Type `Block` and no root object. For now, create it and its versions as records; Template Studio support is coming. A block that doesn't exist, two blocks with the same name, or a block that includes itself are errors when you check or publish the template.
+
 ### Images
 
 See the Images section below: `{{image …}}`.
@@ -236,6 +308,17 @@ See the Images section below: `{{image …}}`.
 | `{{barcode Name}}` **(next release)** | A Code 128 barcode of the value. Plain characters (ASCII) only. Other characters print nothing and add a warning. |
 
 Both are drawn by the in-browser and hosted renderers. The native renderer leaves them out and warns. Control the size with CSS: `img.od-qr { width: 30mm; height: 30mm; }` and `img.od-barcode { height: 12mm; }`.
+
+### Charts **(next release)**
+
+`{{chart OpportunityLineItems "bar" "Product2.Name" "TotalPrice"}}` draws a chart of a related list: the list, the type (`"bar"`, `"line"` or `"pie"`), then the field for the labels and the field for the values, all but the list in quotes. Bars, the line and the first slice use your brand colour.
+
+- Choose and order the rows first: `{{chart (limit (sortBy OpportunityLineItems "TotalPrice" "desc") 8) "bar" "Product2.Name" "TotalPrice"}}`. A bar or line chart shows at most 50 rows and a pie 12 slices; a pie leaves out values of 0 or less.
+- Count per value with `groupBy`: `{{chart (groupBy OpportunityLineItems "Product2.Family") "pie" "Key" "Count"}}`.
+- An empty list prints nothing, so wrap a heading in `{{#if OpportunityLineItems}}…{{/if}}`.
+- The in-browser renderer draws the chart. The native and hosted renderers show a table of the labels and values instead, and warn.
+
+![A bar chart of revenue by product, a line chart of monthly bookings and a pie chart of order lines per product family, each in the brand colour, as the in-browser renderer draws them.](images/charts-in-browser.png)
 
 ## Headers, footers and page breaks
 
@@ -268,9 +351,11 @@ In the in-browser renderer, images must come from Salesforce Files, static resou
 
 ## Word import **(next release)**
 
-You can start from a Word document. In Template Studio, create a template and choose the Word import option, then pick your `.docx`. The browser converts it to HTML and CSS. Open Documents finds merge fields in the Word file (Word MERGEFIELDs, and text like `«Name»` or `{{Name}}`) and rewrites them as tags such as `{{Name}}`. Any it cannot match to a field it lists, so you can map each one by hand.
+You can start from a Word document. In Template Studio, click **New**, choose **A Word file** under **Start from**, pick your `.docx`, choose the object and click **Create**. The import review opens, and **Replace draft** fills the new template from the document. To replace the draft of a template you already have, use **Import Word** instead. The browser converts it to HTML and CSS. Open Documents finds merge fields in the Word file (Word MERGEFIELDs, and text like `«Name»` or `{{Name}}`) and rewrites them as tags such as `{{Name}}`. Any it cannot match to a field it lists, so you can map each one by hand.
 
 Check the result in the preview. Complicated Word features (text boxes, floating shapes, columns) may need adjusting in Code mode. The original Word file is kept on the template version.
+
+Pictures in the Word file (a logo, a signature) are saved once each as Salesforce Files on the template, and the template points at them, so the HTML stays small and easy to edit. Anyone who can read the template can see them. A picture over 3 MB, or in a format other than PNG, JPEG, GIF, BMP or WebP, stays inside the HTML, and the import message says so. The native renderer cannot draw a picture kept inside the HTML, so upload it to Files instead. If the converted document would still be too long for a template (131,072 characters), the import dialog warns you before you confirm.
 
 Word is an **import** route only. Templates are stored as HTML. To produce a Word file from a template, set **Output format** to Word **(next release)**.
 
@@ -282,7 +367,7 @@ The in-browser and hosted renderers (the same engine) draw modern CSS. The nativ
 - Avoid `border-radius`, shadows, gradients and web fonts. Use `Arial`, `Helvetica`, `Georgia` or `Times New Roman` and let the renderer map them.
 - Set colours with `{{$Brand.PrimaryColor}}` in `style` attributes, so branding follows the org.
 - Use real units: `mm` and `pt`, not `vh` or `vw`.
-- For multi-line text from a field (an address or a description), add `white-space: pre-line` to its class, so line breaks show.
+- For multi-line text from a field (an address or a description), use `{{lines Description}}`, or add `white-space: pre-line` to its class, so line breaks show.
 - Add `body { overflow-wrap: break-word; }` so long words and URLs do not run off the page.
 - Use `page-break-inside: avoid` on table rows, totals and signature blocks.
 - Put QR codes and barcodes only in templates that are generated in the browser or by a hosted renderer. The native renderer leaves them out.
@@ -328,4 +413,4 @@ Template for **Account** (a one-page statement):
 <p>Total value on record: {{currency (sum Opportunities "Amount")}}</p>
 ```
 
-The five sample templates (install them from the Home page) are complete, tested designs for Opportunity (a quote and a proposal), Account, Contact and Case. Copy one and change it.
+The seven sample templates (install them from the Home page) are complete, tested designs for Opportunity (a quote, a proposal, an order confirmation and an invoice with tax), Account, Contact and Case. Copy one and change it.

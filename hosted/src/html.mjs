@@ -130,3 +130,40 @@ export function extractChrome(html) {
     barcodes
   };
 }
+
+// Match docxBodyToTemplate in odDocify, for a literal import: pictures become data URIs, Word
+// headers and footers become .od-header / .od-footer, PAGE and NUMPAGES fields .od-page / .od-pages.
+// Literal text braces arrive as character references, so only the importer's own tokens match.
+export function docxToHtml({ body, pageSetup = {}, images = [] }) {
+  const sources = new Map(
+    images.map(({ sha8, mime, base64 }) => [
+      sha8,
+      `data:${mime};base64,${base64}`
+    ])
+  );
+  const html = String(body ?? "")
+    .replace(
+      /\{\{idoc_image 'img-([0-9a-f]{8})'\}\}/g,
+      (match, sha) => sources.get(sha) ?? ""
+    )
+    .replace(
+      /\{\{#section name="(header|footer)"(?: firstPage="skip")?\}\}([\s\S]*?)\{\{\/section\}\}/g,
+      (match, kind, inner) => `<div class="od-${kind}">${inner}</div>`
+    )
+    .replaceAll("{{pageNumber}}", '<span class="od-page"></span>')
+    .replaceAll("{{pageCount}}", '<span class="od-pages"></span>');
+  const marginsCm = [
+    pageSetup.marginTopCm,
+    pageSetup.marginRightCm,
+    pageSetup.marginBottomCm,
+    pageSetup.marginLeftCm
+  ].filter((n) => typeof n === "number");
+  return {
+    html: `<!doctype html><html><body>${html}</body></html>`,
+    pageSize: pageSetup.pageSize || "A4",
+    orientation: pageSetup.orientation || "Portrait",
+    marginMm: marginsCm.length
+      ? Math.round((Math.min(...marginsCm) * 10 + Number.EPSILON) * 10) / 10
+      : 20
+  };
+}

@@ -9,6 +9,9 @@ public with sharing class ODMergeService {
   public static final String DEFAULT_FILE_NAME_PATTERN = '{{Name}}';
   public static final String FORMAT_PDF = 'PDF';
   public static final String FORMAT_DOCX = 'DOCX';
+  /** Document_Template__c.Template_Type__c values. */
+  public static final String TEMPLATE_TYPE_HTML = 'HTML';
+  public static final String TEMPLATE_TYPE_WORD = 'Word';
   private static final Pattern TAGS = Pattern.compile('<[^>]*>');
   private static final Pattern UNSAFE_FILE_CHARS = Pattern.compile(
     '[\\\\/:*?"<>|\\u0000-\\u001F]'
@@ -42,6 +45,20 @@ public with sharing class ODMergeService {
     /** The template this part came from (packs). */
     @AuraEnabled
     public String templateName;
+    /** Drafts only: the query plan used, as JSON, to pass back to mergeDraft on the next preview. */
+    @AuraEnabled
+    public String plan;
+    /**
+     * The start of `html` up to and including the opening tag of the template CSS element, so
+     * html = pageHead + the template CSS with every "</style" written "<\/style" (blank CSS:
+     * nothing) + '</style></head><body>' + the merged body + '</body></html>'. Template Studio
+     * uses it to redraw a CSS edit from the last merge without calling Apex.
+     */
+    @AuraEnabled
+    public String pageHead;
+    /** Text the renderer draws diagonally on every page (set by ODGenerationService), or null. */
+    @AuraEnabled
+    public String watermark;
   }
 
   /** Everything needed to merge: template source plus page options. */
@@ -62,6 +79,12 @@ public with sharing class ODMergeService {
     public String preferredRenderer;
     public String emailSubject;
     public String emailBody;
+    /**
+     * The plan came from the caller (a draft preview), not from a published version: it is used
+     * only when it was planned for this root object and covers every field path, and it is
+     * returned on MergeResult.plan.
+     */
+    public Boolean callerPlan = false;
   }
 
   /** Result of mergeShared: per record, one MergeResult per source (in order) and the merged texts. */
@@ -83,10 +106,36 @@ public with sharing class ODMergeService {
     String rootObject,
     Id recordId
   ) {
+    return mergeDraft(bodyHtml, css, rootObject, recordId, null);
+  }
+
+  /**
+   * As above, reusing `plan` (MergeResult.plan from an earlier preview) while it was planned for
+   * the same root object, reported no field warnings and covers the draft's field paths;
+   * otherwise the draft is planned again. The query runs in user mode either way. The result carries the plan used.
+   */
+  public static MergeResult mergeDraft(
+    String bodyHtml,
+    String css,
+    String rootObject,
+    Id recordId,
+    String plan
+  ) {
     Source src = new Source();
     src.bodyHtml = bodyHtml;
     src.css = css;
     src.rootObject = rootObject;
+    src.callerPlan = true;
+    if (String.isNotBlank(plan)) {
+      try {
+        src.plan = (ODQueryPlanner.Plan) JSON.deserialize(
+          plan,
+          ODQueryPlanner.Plan.class
+        );
+      } catch (Exception e) {
+        src.plan = null;
+      }
+    }
     return single(src, recordId);
   }
 
@@ -192,7 +241,11 @@ public with sharing class ODMergeService {
     ODTemplateCompiler.Template body;
     ODTemplateCompiler.Template fileTpl;
     List<String> warnings = new List<String>();
+    String pageHead;
     String head;
+    Boolean usesBlocks = false;
+    /** The source's body with its content blocks in place (src.bodyHtml when it has none). */
+    String bodyHtml;
   }
 
   /**
@@ -265,11 +318,19 @@ public with sharing class ODMergeService {
       paths,
       used
     );
+    // The file name pattern is on the template, so it can change after publish: the stored plan
+    // is only used while it still covers the pattern's fields. A caller's plan (draft preview)
+    // must cover every field path of the draft.
+    Boolean callerPlan = srcs.size() == 1 && srcs[0].callerPlan == true;
     Boolean storedPlan =
       srcs.size() == 1 &&
       srcs[0].plan != null &&
       plainTpls.isEmpty() &&
-      htmlTpls.isEmpty();
+      htmlTpls.isEmpty() &&
+      !compiled[0].usesBlocks &&
+      (callerPlan
+        ? draftPlanCovers(srcs[0].plan, rootObject, paths)
+        : planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl));
     ODQueryPlanner.Plan plan = storedPlan
       ? srcs[0].plan
       : ODQueryPlanner.plan(rootObject, paths);
@@ -290,6 +351,7 @@ public with sharing class ODMergeService {
       plan = ODQueryPlanner.plan(rootObject, paths);
       data = ODDataResolver.resolve(plan, ids);
     }
+    String planJson = callerPlan ? JSON.serialize(plan) : null;
     Integer parts = srcs.size();
     Integer n = Math.max(1, data.records.size());
     Long setupMs = System.currentTimeMillis() - t0 - data.queryMs;
@@ -303,7 +365,8 @@ public with sharing class ODMergeService {
     htmlOpts.locale = locale;
     plainOpts.locale = locale;
     for (Compiled c : compiled) {
-      c.head = documentHead(c.src, c.body);
+      c.pageHead = pageHead(c.src, c.bodyHtml);
+      c.head = c.pageHead + templateCss(c.src.css) + '</style></head><body>';
     }
 
     Shared out = new Shared();
@@ -333,6 +396,7 @@ public with sharing class ODMergeService {
         r.outputFormat = c.src.outputFormat;
         r.fileName = safeFileName(fn.html, c.src.outputFormat);
         r.templateName = c.src.templateName;
+        r.pageHead = c.pageHead;
         r.pageSize = c.src.pageSize;
         r.orientation = c.src.orientation;
         r.marginMm = c.src.marginMm;
@@ -343,6 +407,7 @@ public with sharing class ODMergeService {
         // Record data comes from SObjects, so the engine only reports $ variables and
         // helper problems here; invalid fields were already reported by the planner.
         r.warnings.addAll(o.warnings);
+        r.plan = planJson;
         r.queryMs = data.queryMs / share;
         r.mergeMs = (Integer) ((System.currentTimeMillis() - m0) +
         setupMs / share);
@@ -372,17 +437,43 @@ public with sharing class ODMergeService {
     String prefix = named && String.isNotBlank(src.templateName)
       ? 'Template "' + src.templateName + '": '
       : '';
+    c.bodyHtml = src.bodyHtml;
     c.body = ODTemplateCompiler.compileCached(src.cacheKey, src.bodyHtml);
     if (!c.body.isValid()) {
       throw new ODException(
         prefix + 'The template has errors. ' + c.body.errors[0].toString()
       );
     }
+    if (!c.body.includes.isEmpty()) {
+      // Content blocks: merge the template with each block's published markup in place. A block
+      // can change after this version was published, so problems are warnings here.
+      ODContentBlocks.Expansion ex = ODContentBlocks.expand(
+        src.bodyHtml,
+        c.body,
+        null
+      );
+      for (ODTemplateCompiler.TemplateError e : ex.errors) {
+        c.warnings.add(prefix + e.toString());
+      }
+      c.body = ODTemplateCompiler.compileCached(
+        hashKey('bk', src.cacheKey, ex.key),
+        ex.body
+      );
+      if (!c.body.isValid()) {
+        throw new ODException(
+          prefix +
+            'The template has errors with its content blocks. ' +
+            c.body.errors[0].toString()
+        );
+      }
+      c.usesBlocks = true;
+      c.bodyHtml = ex.body;
+    }
     String pattern = String.isBlank(src.fileNamePattern)
       ? DEFAULT_FILE_NAME_PATTERN
       : src.fileNamePattern;
     c.fileTpl = ODTemplateCompiler.compileCached(
-      src.cacheKey == null ? null : src.cacheKey + 'fn',
+      fileNameCacheKey(src.cacheKey, pattern),
       pattern
     );
     if (!c.fileTpl.isValid()) {
@@ -393,6 +484,225 @@ public with sharing class ODMergeService {
       c.fileTpl = ODTemplateCompiler.compile(DEFAULT_FILE_NAME_PATTERN);
     }
     return c;
+  }
+
+  /**
+   * Compile cache key of a file name pattern: 'fn' plus a hash of the version's key and the pattern
+   * text. The pattern is a template setting, so editing it doesn't change the version's key. Kept
+   * short so the Platform Cache key stays within 50 characters (160 bits of SHA-256).
+   */
+  @TestVisible
+  private static String fileNameCacheKey(String versionKey, String pattern) {
+    return hashKey('fn', versionKey, pattern);
+  }
+
+  /** `prefix` plus 40 hex characters of SHA-256 of the version's key and `text`; null without a key. */
+  private static String hashKey(String prefix, String versionKey, String text) {
+    if (versionKey == null) {
+      return null;
+    }
+    return prefix +
+      EncodingUtil.convertToHex(
+          Crypto.generateDigest(
+            'SHA-256',
+            Blob.valueOf(versionKey + '\n' + (text == null ? '' : text))
+          )
+        )
+        .left(40);
+  }
+
+  /**
+   * True when a stored plan (built at publish) queries every field the file name pattern uses,
+   * or already reported it as invalid. Plain root fields are checked by name without describes;
+   * anything else is planned on its own and compared.
+   */
+  @TestVisible
+  private static Boolean planCovers(
+    ODQueryPlanner.Plan stored,
+    String rootObject,
+    ODTemplateCompiler.Template fileTpl
+  ) {
+    Set<String> known = lowerSet(stored.fields);
+    known.addAll(lowerSet(stored.invalidPaths));
+    Map<String, Set<String>> fnPaths = fileTpl.collectFieldPaths();
+    Boolean simple = true;
+    for (String ctx : fnPaths.keySet()) {
+      Set<String> ps = fnPaths.get(ctx);
+      if (String.isNotEmpty(ctx)) {
+        simple = false;
+        break;
+      }
+      if (!known.containsAll(lowerSet(new List<String>(ps)))) {
+        simple = false;
+        break;
+      }
+    }
+    if (simple) {
+      return true;
+    }
+    ODQueryPlanner.Plan fn = ODQueryPlanner.plan(rootObject, fnPaths);
+    return known.containsAll(lowerSet(fn.invalidPaths)) &&
+      coversFields(stored.fields, stored.children, fn.fields, fn.children);
+  }
+
+  private static final Pattern PLAN_NAME = Pattern.compile(
+    '[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*){0,5}'
+  );
+
+  /**
+   * True when a plan the caller passed back (draft preview) is for `rootObject`, reported no
+   * invalid field paths or loops, and loads every field path in `paths`. A plan with warnings is
+   * never reused: the field or loop it reported may exist, or be readable, by now. Checked by name
+   * only, without describes: a path the planner rewrites (such as {{Account}} to Account.Name) is
+   * not covered, so the draft is planned again. Names in the plan must be plain field and object
+   * names, as the planner writes them; a malformed plan is planned again.
+   */
+  @TestVisible
+  private static Boolean draftPlanCovers(
+    ODQueryPlanner.Plan p,
+    String rootObject,
+    Map<String, Set<String>> paths
+  ) {
+    if (
+      p == null ||
+      String.isBlank(rootObject) ||
+      p.objectName == null ||
+      !p.objectName.equalsIgnoreCase(rootObject) ||
+      (p.warnings != null && !p.warnings.isEmpty()) ||
+      (p.pathWarnings != null && !p.pathWarnings.isEmpty()) ||
+      !plainNames(p.fields, p.children, 0)
+    ) {
+      return false;
+    }
+    for (String ctx : paths.keySet()) {
+      List<String> have = p.fields;
+      if (String.isNotEmpty(ctx)) {
+        ODQueryPlanner.ChildPlan c = childPlan(
+          p.children,
+          ctx.toLowerCase().split('\\.')
+        );
+        if (c == null) {
+          return false;
+        }
+        have = c.fields;
+      }
+      Set<String> loaded = lowerSet(have);
+      for (String path : paths.get(ctx)) {
+        if (String.isNotBlank(path) && !loaded.contains(path.toLowerCase())) {
+          return false;
+        }
+      }
+    }
+    p.warnings = new List<String>();
+    p.invalidPaths = new List<String>();
+    p.pathWarnings = new List<ODQueryPlanner.PathWarning>();
+    return true;
+  }
+
+  private static ODQueryPlanner.ChildPlan childPlan(
+    List<ODQueryPlanner.ChildPlan> children,
+    List<String> segs
+  ) {
+    ODQueryPlanner.ChildPlan found = null;
+    List<ODQueryPlanner.ChildPlan> level = children;
+    for (String seg : segs) {
+      if (level == null) {
+        return null;
+      }
+      found = null;
+      for (ODQueryPlanner.ChildPlan c : level) {
+        if (c.key == seg) {
+          found = c;
+          break;
+        }
+      }
+      if (found == null) {
+        return null;
+      }
+      level = found.children;
+    }
+    return found;
+  }
+
+  /**
+   * True when every name the SOQL is built from is a plain (dotted) API name, at most two loop
+   * levels, with no null lists or entries.
+   */
+  private static Boolean plainNames(
+    List<String> fields,
+    List<ODQueryPlanner.ChildPlan> children,
+    Integer level
+  ) {
+    if (fields == null || fields.isEmpty()) {
+      return false;
+    }
+    for (String f : fields) {
+      if (f == null || !PLAN_NAME.matcher(f).matches()) {
+        return false;
+      }
+    }
+    if (children == null) {
+      return false;
+    }
+    if (children.isEmpty()) {
+      return true;
+    }
+    if (level >= 2) {
+      return false;
+    }
+    for (ODQueryPlanner.ChildPlan c : children) {
+      if (
+        c == null ||
+        c.relationshipName == null ||
+        !c.relationshipName.toLowerCase().equals(c.key) ||
+        !PLAN_NAME.matcher(c.relationshipName).matches() ||
+        c.objectName == null ||
+        !PLAN_NAME.matcher(c.objectName).matches() ||
+        c.parentField == null ||
+        !PLAN_NAME.matcher(c.parentField).matches() ||
+        !plainNames(c.fields, c.children, level + 1)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static Boolean coversFields(
+    List<String> haveFields,
+    List<ODQueryPlanner.ChildPlan> haveChildren,
+    List<String> needFields,
+    List<ODQueryPlanner.ChildPlan> needChildren
+  ) {
+    if (!lowerSet(haveFields).containsAll(lowerSet(needFields))) {
+      return false;
+    }
+    Map<String, ODQueryPlanner.ChildPlan> byKey = new Map<String, ODQueryPlanner.ChildPlan>();
+    if (haveChildren != null) {
+      for (ODQueryPlanner.ChildPlan c : haveChildren) {
+        byKey.put(c.key, c);
+      }
+    }
+    for (ODQueryPlanner.ChildPlan need : needChildren) {
+      ODQueryPlanner.ChildPlan have = byKey.get(need.key);
+      if (
+        have == null ||
+        !coversFields(have.fields, have.children, need.fields, need.children)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static Set<String> lowerSet(List<String> values) {
+    Set<String> out = new Set<String>();
+    if (values != null) {
+      for (String v : values) {
+        out.add(v == null ? null : v.toLowerCase());
+      }
+    }
+    return out;
   }
 
   private static Map<String, ODTemplateCompiler.Template> compileTexts(
@@ -486,11 +796,12 @@ public with sharing class ODMergeService {
 
   // ------------------------------------------------------------------ document
 
-  private static String documentHead(
-    Source src,
-    ODTemplateCompiler.Template body
-  ) {
-    String bodyText = src.bodyHtml == null ? '' : src.bodyHtml;
+  /**
+   * The document up to and including the opening tag of the template CSS element. `bodyHtml` is
+   * the body with its content blocks in place, so a header or footer in a block counts.
+   */
+  private static String pageHead(Source src, String bodyHtml) {
+    String bodyText = bodyHtml == null ? '' : bodyHtml;
     // Page setup and running header/footer CSS are for the native renderer only. They go in their
     // own <style data-od-native> element, which the in-browser renderer skips (it sets the page and
     // chrome through its own options).
@@ -505,14 +816,16 @@ public with sharing class ODMergeService {
     ) {
       nativeCss.add(runningCss());
     }
-    String templateCss = String.isBlank(src.css)
-      ? ''
-      : STYLE_CLOSE.matcher(src.css).replaceAll('<\\\\/style');
     return '<!doctype html><html><head><meta charset="utf-8"><style data-od-native="true">' +
       String.join(nativeCss, '\n') +
-      '</style><style>' +
-      templateCss +
-      '</style></head><body>';
+      '</style><style>';
+  }
+
+  /** Template CSS as it goes in its <style> element: "</style" is written "<\/style"; blank is nothing. */
+  private static String templateCss(String css) {
+    return String.isBlank(css)
+      ? ''
+      : STYLE_CLOSE.matcher(css).replaceAll('<\\\\/style');
   }
 
   /** The @page rule for size, orientation and margin, with running header/footer boxes when the body has them. */
@@ -586,6 +899,13 @@ public with sharing class ODMergeService {
   /** PDF or DOCX; blank and unknown values are PDF. */
   public static String normaliseFormat(String format) {
     return FORMAT_DOCX.equalsIgnoreCase(format) ? FORMAT_DOCX : FORMAT_PDF;
+  }
+
+  /** HTML or Word; blank and unknown values are HTML (templates created before the field existed). */
+  public static String normaliseTemplateType(String templateType) {
+    return TEMPLATE_TYPE_WORD.equalsIgnoreCase(templateType)
+      ? TEMPLATE_TYPE_WORD
+      : TEMPLATE_TYPE_HTML;
   }
 
   /** Makes a merged file name safe for file systems and appends the format's extension (.pdf or .docx). */

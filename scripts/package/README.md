@@ -58,6 +58,7 @@ Check first that:
 
 - The coverage shown by `sf package version report --package <04t id> --target-dev-hub <alias>` is at least 75%.
 - `npm run verify` passes on the commit the version was built from.
+- `npm run scan` (Code Analyzer against `docs/code-analyzer-baseline.json`, see [CONTRIBUTING.md](../../CONTRIBUTING.md#code-analyzer)) passes on that commit.
 - You installed the version in a clean scratch org and generated a document.
 
 ## Switch to managed (namespace `opendocs`)
@@ -83,7 +84,7 @@ A managed package prefixes custom metadata, Apex and Visualforce. Check each of 
 
 - **Upload bridge domain.** `ODUploadBridge` works out the Lightning origin from the Visualforce host name by looking for `--c.` (the host of a page in an org without a namespace). A page from a package in the `opendocs` namespace is served from `<domain>--opendocs.vf.force.com`. Change the bridge to read the segment between `--` and `.vf` (or compare against the page's own `window.location.hostname` pattern), and update the check in `odDocify.uploadPdf`. Test the over-3 MB upload path in a scratch org with the managed version installed.
 - **`/apex/ODUploadBridge` URL.** In a namespaced package the Visualforce page is `/apex/opendocs__ODUploadBridge`. Use the namespace-aware path in `odDocify`.
-- **REST resource.** `ODGenerateRest` is at `/services/apexrest/opendocs/v1/generate`. Apex REST adds the namespace as the first URL segment (`/services/apexrest/opendocs/opendocs/v1/generate` if the `urlMapping` still starts with `/opendocs/`). Decide on one path and document it.
+- **REST resources.** `ODGenerateRest` is at `/services/apexrest/opendocs/v1/generate`, `ODGenerationStatusRest` at `/services/apexrest/opendocs/v1/generations/{id}`, `ODDescribeRest` at `/services/apexrest/opendocs/v1/describe/{path}` and `ODPreviewRest` at `/services/apexrest/opendocs/v1/preview`. Apex REST adds the namespace as the first URL segment (`/services/apexrest/opendocs/opendocs/v1/generate` if the `urlMapping` still starts with `/opendocs/`). Decide on one path for all of them, and update the REST API section of `docs/admin-guide.md`.
 - **Custom object and field names in Apex strings.** Dynamic SOQL, `Schema.describe` calls and `Document_Template__c`-style names in strings need the `opendocs__` prefix. The code reads sObject names through `Schema` where it can; search for string literals that contain `__c` before the first managed build.
 - **Flow and Agentforce actions.** The invocable action names change from `ODGenerateDocumentAction` to `opendocs__ODGenerateDocumentAction`. Tell action users.
 - **Static resources.** `@salesforce/resourceUrl/odDocify` resolves with the namespace. The LWC imports need no change.
@@ -92,6 +93,8 @@ A managed package prefixes custom metadata, Apex and Visualforce. Check each of 
 - **Tests.** Apex tests that hard-code `Document_Template__c` as a string need the namespace. Run the whole suite in a scratch org with the namespace set (`"namespace": "opendocs"` in `config/project-scratch-def.json`).
 
 After the first managed version, later versions use `--code-coverage` and `--installation-key-bypass` the same way, and the package becomes upgradable. Keep `versionNumber` ascending.
+
+**App navigation on upgrade.** The tabs in `Open_Documents.app-meta.xml` are package metadata. An unlocked upgrade replaces them like any other component. Whether a managed upgrade changes the navigation bar of an app already installed in a subscriber org is not tested yet ([#245](https://github.com/Exotic209093/open-documents/issues/245)): before relying on it, install one managed version in a scratch org, then upgrade to a version with a different tab list and open the app. Users who personalised their navigation bar can keep their own list until they reset it.
 
 ## Files
 

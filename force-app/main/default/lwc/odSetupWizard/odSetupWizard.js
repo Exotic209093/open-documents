@@ -1,4 +1,4 @@
-import { LightningElement } from "lwc";
+import { LightningElement, api } from "lwc";
 import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import getStatus from "@salesforce/apex/ODSetupController.getStatus";
 import searchUsers from "@salesforce/apex/ODSetupController.searchUsers";
@@ -6,8 +6,16 @@ import assignPermissionSet from "@salesforce/apex/ODSetupController.assignPermis
 import saveSettings from "@salesforce/apex/ODSetupController.saveSettings";
 import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymentStatus";
 import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
+import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
-import { formatMs, now, objectLayoutsUrl, reduceError } from "c/odUtils";
+import { loadEngine, engineInfo } from "c/odDocify";
+import {
+  formatMs,
+  now,
+  objectLayoutsUrl,
+  reduceError,
+  samplesInstalledToast
+} from "c/odUtils";
 
 export const SEARCH_DELAY_MS = 300;
 export const POLL_MS = 1000;
@@ -21,24 +29,75 @@ export const ACTION_OBJECTS = [
   { apiName: "Case", label: "Case" }
 ];
 
+/**
+ * Required steps count towards progress (the Generate action can't be detected, so it is
+ * checked by hand). The render engine is a step only while it fails to load; otherwise it is
+ * a status line in the card header. Settings are optional: they read Default or Customised,
+ * never Not done.
+ */
 const STEPS = [
-  { name: "permissions", label: "Permissions" },
-  { name: "branding", label: "Branding" },
-  { name: "rendering", label: "Rendering" },
-  { name: "templates", label: "Templates" },
-  { name: "action", label: "Generate action" }
+  { name: "engine", label: "Render engine", required: true },
+  { name: "permissions", label: "Permissions", required: true },
+  { name: "templates", label: "Templates", required: true },
+  { name: "action", label: "Generate action", required: true },
+  { name: "maintenance", label: "Generation log", required: true },
+  { name: "generated", label: "First document", required: true },
+  { name: "branding", label: "Branding", required: false },
+  { name: "rendering", label: "Rendering", required: false },
+  { name: "email", label: "Email", required: false }
 ];
 
+const STATE_VIEW = {
+  done: { iconName: "utility:success", stateLabel: "Done" },
+  todo: { iconName: "utility:routing_offline", stateLabel: "Not done" },
+  error: { iconName: "utility:error", stateLabel: "Problem" },
+  manual: { iconName: "utility:info", stateLabel: "Check by hand" },
+  default: { iconName: "utility:settings", stateLabel: "Default" },
+  custom: { iconName: "utility:edit", stateLabel: "Customised" }
+};
+
+/** Limits for the generation log settings (ODSetupController.saveSettings checks them too). */
+export const RETENTION_MAX_DAYS = 3650;
+export const ABANDONED_MIN_MINUTES = 5;
+export const ABANDONED_MAX_MINUTES = 10080;
+
 const HEX = /^#[0-9a-f]{6}$/i;
+const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+const DOMAIN =
+  /^\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+
+/**
+ * Allowed recipient domains as the server stores them: lowercase, no blanks or duplicates,
+ * separated by ", ". Commas, semicolons, spaces and new lines separate entries.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function parseDomains(text) {
+  const seen = new Set();
+  return String(text || "")
+    .split(/[,;\s]+/)
+    .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+    .filter((d) => d && !seen.has(d) && seen.add(d));
+}
 /** ODBranding's fallback colour; only compared against, never used for styling. */
 const SLDS_DEFAULT_BRAND = "#0176d3";
 
 /**
- * Setup wizard on the Open Documents home page (docs/contracts.md, "Setup").
- * Five steps: permissions, branding, rendering, templates and the Generate action.
- * Each step shows done or not done from ODSetupController.getStatus.
+ * Setup card on the Open Documents home page (docs/contracts.md, "Setup"), the only setup
+ * checklist there. Required steps: permissions, templates, the Generate action, the generation
+ * log (retention and the scheduled maintenance job) and a first generated document, plus the
+ * render engine while it fails to load. Optional settings: branding, rendering and email.
+ * States come from ODSetupController.getStatus and odDocify.loadEngine. When every required
+ * step is done the card shows one line, "Setup complete", with a Review button.
  */
 export default class OdSetupWizard extends LightningElement {
+  /**
+   * Whether the user can generate documents, as the host page found out (odHome: whether
+   * getMetrics succeeded); undefined while unknown. Only changes the text shown when
+   * getStatus fails, so a user with Open Documents User is not told to get it.
+   */
+  @api canGenerate;
+
   brandTag = "{{$Brand.*}}";
   actionObjects = ACTION_OBJECTS.map((o) => ({
     ...o,
@@ -49,8 +108,13 @@ export default class OdSetupWizard extends LightningElement {
   statusError;
   loading = true;
   activeStep = "permissions";
-  collapsed = false;
-  _autoCollapsed = false;
+  /** null follows the progress: one line when setup is complete, open otherwise. */
+  collapsed = null;
+  _stepChosen = false;
+
+  // render engine: checking | done | error
+  engineState = "checking";
+  engineDetail = "";
 
   // permissions
   searchTerm = "";
@@ -60,9 +124,10 @@ export default class OdSetupWizard extends LightningElement {
   selectedUserIds = [];
   assigning = false;
 
-  // branding and rendering forms
+  // branding, rendering and email forms
   brandForm = {};
   renderForm = {};
+  emailForm = {};
   savingSection;
   deployState;
   deployMessage;
@@ -74,12 +139,17 @@ export default class OdSetupWizard extends LightningElement {
   // samples
   installing = false;
 
+  // generation log
+  logForm = {};
+  scheduling = false;
+
   _searchTimer;
   _pollTimer;
   _searchSeq = 0;
 
   connectedCallback() {
     this.loadStatus();
+    this.checkEngine();
   }
 
   disconnectedCallback() {
@@ -94,21 +164,52 @@ export default class OdSetupWizard extends LightningElement {
       this.status = status || {};
       this.statusError = null;
       this.resetForms();
-      if (!this._autoCollapsed) {
-        // Open on the first unfinished step; collapse when everything is done.
-        this._autoCollapsed = true;
-        const firstTodo = this.stepStates.find((s) => s.state === "todo");
-        if (firstTodo) {
-          this.activeStep = firstTodo.name;
-        } else {
-          this.collapsed = true;
-        }
-      }
+      this.openFirstUnfinished();
     } catch (error) {
       this.status = null;
       this.statusError = reduceError(error);
     } finally {
       this.loading = false;
+    }
+  }
+
+  /** Opens the first unfinished required step once, before the user picks one. */
+  openFirstUnfinished() {
+    if (this._stepChosen || !this.status) {
+      return;
+    }
+    const first = this.stepStates.find(
+      (s) => s.state === "todo" || s.state === "error"
+    );
+    if (first) {
+      this._stepChosen = true;
+      this.activeStep = first.name;
+    }
+  }
+
+  async checkEngine() {
+    const started = now();
+    this.engineState = "checking";
+    try {
+      await loadEngine();
+      const info = (engineInfo && engineInfo()) || {};
+      const ms =
+        info.loadMs !== undefined && info.loadMs !== null
+          ? info.loadMs
+          : now() - started;
+      this.engineState = "done";
+      this.engineDetail = `Render engine loaded in ${formatMs(ms)}`;
+      if (this.activeStep === "engine") {
+        // The step goes away once the engine loads.
+        this.activeStep = "permissions";
+      }
+    } catch (error) {
+      this.engineState = "error";
+      this.engineDetail = `The in-browser engine did not load: ${reduceError(error)}. Documents use the basic server renderer until it loads.`;
+      if (!this._stepChosen) {
+        this._stepChosen = true;
+        this.activeStep = "engine";
+      }
     }
   }
 
@@ -122,25 +223,45 @@ export default class OdSetupWizard extends LightningElement {
     this.renderForm = {
       hostedEnabled: !!s.hostedEnabled,
       namedCredential: s.namedCredential || "",
-      warnOnNativeFallback: !!s.warnOnNativeFallback
+      warnOnNativeFallback: !!s.warnOnNativeFallback,
+      publishEvents: s.publishEvents !== false
+    };
+    this.logForm = {
+      retentionDays: s.retentionDays == null ? "" : String(s.retentionDays),
+      abandonedAfterMinutes:
+        s.abandonedAfterMinutes == null ? "" : String(s.abandonedAfterMinutes)
+    };
+    this.emailForm = {
+      emailFromAddress: s.emailFromAddress || "",
+      emailAllowedDomains: s.emailAllowedDomains || "",
+      emailFromAutomation: s.emailFromAutomation !== false,
+      emailLogActivity: !!s.emailLogActivity
     };
   }
 
   // ---------- navigation ----------
 
   handleStepSelect(event) {
+    this._stepChosen = true;
     this.activeStep = event.detail.name;
   }
 
   handleToggle() {
-    this.collapsed = !this.collapsed;
+    this.collapsed = !this.isCollapsed;
+  }
+
+  handleReview() {
+    this.collapsed = false;
   }
 
   handleRefresh() {
     this.loadStatus();
+    this.checkEngine();
+    // The home page reloads its usage numbers too.
+    this.dispatchEvent(new CustomEvent("refresh"));
   }
 
-  // ---------- step 1: permissions ----------
+  // ---------- permissions ----------
 
   handleSearch(event) {
     this.searchTerm = event.target.value || "";
@@ -217,7 +338,7 @@ export default class OdSetupWizard extends LightningElement {
     }
   }
 
-  // ---------- steps 2 and 3: settings ----------
+  // ---------- settings: branding and rendering ----------
 
   handleBrandField(event) {
     const field = event.target.dataset.field;
@@ -291,8 +412,49 @@ export default class OdSetupWizard extends LightningElement {
     this.save("rendering", {
       hostedEnabled: !!f.hostedEnabled,
       namedCredential: nc || null,
-      warnOnNativeFallback: !!f.warnOnNativeFallback
+      warnOnNativeFallback: !!f.warnOnNativeFallback,
+      publishEvents: !!f.publishEvents
     });
+  }
+
+  // ---------- settings: email ----------
+
+  handleEmailField(event) {
+    const field = event.target.dataset.field;
+    const value =
+      event.target.type === "checkbox" || event.target.type === "toggle"
+        ? event.target.checked
+        : event.target.value;
+    this.emailForm = { ...this.emailForm, [field]: value };
+  }
+
+  handleSaveEmail() {
+    const f = this.emailForm;
+    const from = String(f.emailFromAddress || "").trim();
+    if (from && !EMAIL.test(from)) {
+      this.emailError("Enter one email address, such as billing@example.com.");
+      return;
+    }
+    const domains = parseDomains(f.emailAllowedDomains);
+    const bad = domains.find((d) => !DOMAIN.test(d));
+    if (bad) {
+      this.emailError(
+        `"${bad}" is not a domain. Use domains such as example.com, or .example.com to allow its subdomains too.`
+      );
+      return;
+    }
+    this.save("email", {
+      emailFromAddress: from || null,
+      emailAllowedDomains: domains.length ? domains.join(", ") : null,
+      emailFromAutomation: !!f.emailFromAutomation,
+      emailLogActivity: !!f.emailLogActivity
+    });
+  }
+
+  emailError(message) {
+    this.deployState = "error";
+    this.savingSection = "email";
+    this.deployMessage = message;
   }
 
   /**
@@ -370,20 +532,70 @@ export default class OdSetupWizard extends LightningElement {
     }
   }
 
-  // ---------- step 4: templates ----------
+  // ---------- generation log ----------
+
+  handleLogField(event) {
+    const field = event.target.dataset.field;
+    this.logForm = { ...this.logForm, [field]: event.target.value };
+  }
+
+  handleSaveLog() {
+    const retention = String(this.logForm.retentionDays ?? "").trim();
+    const abandoned = String(this.logForm.abandonedAfterMinutes ?? "").trim();
+    const days = Number(retention);
+    const minutes = Number(abandoned);
+    let problem;
+    if (
+      retention &&
+      !(Number.isInteger(days) && days >= 1 && days <= RETENTION_MAX_DAYS)
+    ) {
+      problem = `Keep generations for 1 to ${RETENTION_MAX_DAYS.toLocaleString("en-US")} days, or leave it blank to keep them all.`;
+    } else if (
+      abandoned &&
+      !(
+        Number.isInteger(minutes) &&
+        minutes >= ABANDONED_MIN_MINUTES &&
+        minutes <= ABANDONED_MAX_MINUTES
+      )
+    ) {
+      problem = `Use ${ABANDONED_MIN_MINUTES} to ${ABANDONED_MAX_MINUTES.toLocaleString("en-US")} minutes, or leave it blank for 60.`;
+    }
+    if (problem) {
+      this.deployState = "error";
+      this.savingSection = "log";
+      this.deployMessage = problem;
+      return;
+    }
+    this.save("log", {
+      retentionDays: retention ? days : null,
+      abandonedAfterMinutes: abandoned ? minutes : null
+    });
+  }
+
+  async handleScheduleMaintenance() {
+    this.scheduling = true;
+    try {
+      const info = (await scheduleMaintenance()) || {};
+      this.status = { ...this.status, maintenance: info };
+      this.toast(
+        "Log maintenance scheduled",
+        "It runs every day as you, and tidies the generation log.",
+        "success"
+      );
+    } catch (error) {
+      this.toast("Not scheduled", reduceError(error), "error");
+    } finally {
+      this.scheduling = false;
+    }
+  }
+
+  // ---------- templates ----------
 
   async handleInstallSamples() {
     this.installing = true;
     try {
       const result = await installSamples();
-      const n = Number(result && result.created) || 0;
-      this.toast(
-        n ? "Sample templates installed" : "Samples already installed",
-        n
-          ? `${n} sample template${n === 1 ? " is" : "s are"} ready in Template Studio.`
-          : "Every sample template already exists.",
-        "success"
-      );
+      this.dispatchEvent(new ShowToastEvent(samplesInstalledToast(result)));
       await this.loadStatus();
       this.dispatchEvent(new CustomEvent("samplesinstalled"));
     } catch (error) {
@@ -441,55 +653,124 @@ export default class OdSetupWizard extends LightningElement {
     };
   }
 
-  /** done | todo | manual for each step. */
+  /**
+   * Required steps: done | todo | manual (the Generate action).
+   * Settings: default | custom.
+   */
   get stepStates() {
     const c = this.counts;
     const s = this.settings;
-    const b = this.branding;
-    const state = {
+    const done = {
       permissions: c.admins > 0 && c.admins + c.users > 1,
-      branding: !!b.source && b.source !== "default",
-      rendering: !s.hostedEnabled || !!s.namedCredential,
-      templates: c.templates > 0 || !!(this.status && this.status.hasSamples)
+      templates: c.templates > 0 || !!(this.status && this.status.hasSamples),
+      maintenance: this.maintenance.scheduled,
+      generated: !!(this.status && this.status.hasGenerated)
     };
-    return STEPS.map((step) => ({
-      ...step,
-      state:
-        step.name === "action" ? "manual" : state[step.name] ? "done" : "todo"
-    }));
-  }
-
-  get navItems() {
-    return this.stepStates.map((s, index) => {
-      let iconName = "utility:routing_offline";
-      let stateLabel = "Not done";
-      if (s.state === "done") {
-        iconName = "utility:success";
-        stateLabel = "Done";
-      } else if (s.state === "manual") {
-        iconName = "utility:touch_action";
-        stateLabel = "Check by hand";
+    const custom = {
+      // Any saved override; ODBranding sets source to "settings" only for the colour.
+      branding: !!(s.brandPrimaryColor || s.brandLogoUrl || s.brandCompanyName),
+      rendering:
+        !!s.hostedEnabled ||
+        !!s.namedCredential ||
+        s.warnOnNativeFallback === false ||
+        s.publishEvents === false,
+      email:
+        !!s.emailFromAddress ||
+        !!s.emailAllowedDomains ||
+        s.emailFromAutomation === false ||
+        !!s.emailLogActivity
+    };
+    const steps = STEPS.filter(
+      (step) => step.name !== "engine" || this.engineState === "error"
+    );
+    return steps.map((step) => {
+      let state;
+      if (step.name === "engine") {
+        state = "error";
+      } else if (!step.required) {
+        state = custom[step.name] ? "custom" : "default";
+      } else if (step.name === "action") {
+        state = "manual";
+      } else {
+        state = done[step.name] ? "done" : "todo";
       }
-      return {
-        ...s,
-        key: s.name,
-        navLabel: `${index + 1}. ${s.label}`,
-        iconName,
-        stateLabel
-      };
+      return { ...step, state };
     });
   }
 
-  get doneCount() {
-    return this.stepStates.filter((s) => s.state === "done").length;
+  get navItems() {
+    return this.stepStates.map((s) => ({
+      ...s,
+      key: s.name,
+      ...STATE_VIEW[s.state]
+    }));
   }
 
-  get trackedCount() {
-    return this.stepStates.filter((s) => s.state !== "manual").length;
+  get requiredItems() {
+    return this.navItems.filter((s) => s.required);
   }
 
+  get settingItems() {
+    return this.navItems.filter((s) => !s.required);
+  }
+
+  /** Required steps that can be checked and are not done yet (a failing engine counts). */
+  get todoCount() {
+    return this.stepStates.filter(
+      (s) => s.state === "todo" || s.state === "error"
+    ).length;
+  }
+
+  /** Every required step is done (the Generate action is checked by hand). */
+  get isComplete() {
+    return !!this.status && this.todoCount === 0;
+  }
+
+  /** Required steps that can't be detected (the Generate action). */
+  get manualCount() {
+    return this.stepStates.filter((s) => s.state === "manual").length;
+  }
+
+  /** "3 steps to do, 1 to check by hand"; the hand-checked step is never counted as done. */
   get progressLabel() {
-    return `${this.doneCount} of ${this.trackedCount} done`;
+    const n = this.todoCount;
+    const m = this.manualCount;
+    const checked = n
+      ? `${n} step${n === 1 ? "" : "s"} to do`
+      : "Setup complete";
+    return m ? `${checked}, ${m} to check by hand` : checked;
+  }
+
+  /**
+   * Why the steps are not shown when getStatus fails. A user who can generate but not run
+   * setup (Open Documents User) is told so; the permission set hint is only for users the
+   * host page found cannot generate either.
+   */
+  get setupErrorMessage() {
+    const prefix = "Setup is for Open Documents admins.";
+    if (this.canGenerate === true) {
+      return /ODSetupController/.test(this.statusError || "")
+        ? `${prefix} You can generate documents; ask an admin if a setting needs to change.`
+        : `${prefix} ${this.statusError}`;
+    }
+    const hint =
+      this.canGenerate === false
+        ? " To generate documents, you need the Open Documents User or Open Documents Admin permission set."
+        : "";
+    return `${prefix} ${this.statusError}${hint}`;
+  }
+
+  /** An engine failure outside the steps, for when they are not shown (no setup access, or folded). */
+  get showEngineError() {
+    return this.engineState === "error" && !this.hasStatus;
+  }
+
+  /** The render engine's one-line status in the header; a failure becomes a step instead. */
+  get engineStatusLabel() {
+    if (this.engineState === "checking") {
+      return "Loading the render engine…";
+    }
+    return this.engineState === "done" ? this.engineDetail : "";
   }
 
   get currentStep() {
@@ -498,7 +779,7 @@ export default class OdSetupWizard extends LightningElement {
 
   get stepHeading() {
     const s = this.currentStep;
-    return s ? s.navLabel : "";
+    return s ? s.label : "";
   }
 
   get stepStateLabel() {
@@ -510,6 +791,12 @@ export default class OdSetupWizard extends LightningElement {
     const s = this.currentStep;
     if (s && s.state === "done") {
       return "od-step-state slds-badge slds-theme_success";
+    }
+    if (s && s.state === "default") {
+      return "od-step-state slds-badge slds-badge_lightest";
+    }
+    if (s && s.state === "error") {
+      return "od-step-state slds-badge slds-theme_error";
     }
     return "od-step-state slds-badge";
   }
@@ -530,23 +817,59 @@ export default class OdSetupWizard extends LightningElement {
     return this.activeStep === "templates";
   }
 
+  get isEmail() {
+    return this.activeStep === "email";
+  }
+
   get isAction() {
     return this.activeStep === "action";
   }
 
+  get isMaintenance() {
+    return this.activeStep === "maintenance";
+  }
+
+  get isEngine() {
+    return this.activeStep === "engine";
+  }
+
+  get isGenerated() {
+    return this.activeStep === "generated";
+  }
+
+  get isCollapsed() {
+    return this.collapsed === null ? this.isComplete : this.collapsed;
+  }
+
   get hasStatus() {
-    return !!this.status && !this.collapsed;
+    return !!this.status && !this.isCollapsed;
+  }
+
+  /** Setup is complete and folded to its one-line summary. */
+  get showReview() {
+    return this.isComplete && this.isCollapsed;
+  }
+
+  /** Complete and folded: Review opens the steps instead of the chevron. */
+  get showToggle() {
+    return !this.showReview;
   }
 
   get toggleIcon() {
-    return this.collapsed ? "utility:chevrondown" : "utility:chevronup";
+    return this.isCollapsed ? "utility:chevrondown" : "utility:chevronup";
   }
 
   get toggleLabel() {
-    return this.collapsed ? "Show setup steps" : "Hide setup steps";
+    return this.isCollapsed ? "Show setup steps" : "Hide setup steps";
   }
 
   // permissions view
+
+  get generatedSummary() {
+    return this.status && this.status.hasGenerated
+      ? "Documents have been generated in this org."
+      : "No document has been generated yet.";
+  }
 
   get accessSummary() {
     const c = this.counts;
@@ -632,6 +955,11 @@ export default class OdSetupWizard extends LightningElement {
     );
   }
 
+  /** The hosted renderer is on but has no Named Credential, so automation can't use it. */
+  get hostedMissingCredential() {
+    return !!this.settings.hostedEnabled && !this.settings.namedCredential;
+  }
+
   get testHint() {
     return this.testDisabled && !this.testing
       ? "Save a Named Credential with the hosted renderer switched on to test it."
@@ -659,6 +987,14 @@ export default class OdSetupWizard extends LightningElement {
 
   get renderingSaveState() {
     return this.savingSection === "rendering" ? this.deployView : null;
+  }
+
+  get logSaveState() {
+    return this.savingSection === "log" ? this.deployView : null;
+  }
+
+  get emailSaveState() {
+    return this.savingSection === "email" ? this.deployView : null;
   }
 
   get deployView() {
@@ -695,5 +1031,30 @@ export default class OdSetupWizard extends LightningElement {
     return this.status && this.status.emailDeliverability === false
       ? "E-mail deliverability is off in this org, so users can't e-mail documents yet. An admin can change it in Setup, Deliverability."
       : "";
+  }
+
+  // generation log view
+
+  get maintenance() {
+    const m = (this.status && this.status.maintenance) || {};
+    return { scheduled: !!m.scheduled, nextRun: m.nextRun || null };
+  }
+
+  get maintenanceSummary() {
+    return this.maintenance.scheduled
+      ? "Log maintenance is scheduled to run every day."
+      : "Log maintenance is not scheduled.";
+  }
+
+  get hasNextRun() {
+    return !!this.maintenance.nextRun;
+  }
+
+  get scheduleLabel() {
+    return this.maintenance.scheduled ? "Scheduled" : "Schedule daily";
+  }
+
+  get scheduleDisabled() {
+    return this.scheduling || this.maintenance.scheduled;
   }
 }

@@ -1,7 +1,8 @@
 /**
  * Backs the setup wizard on the Open Documents home page: status, permission set assignment,
- * Document Settings (custom metadata, written through an Apex metadata deployment) and the
- * hosted renderer connection test. Admin only (Open Documents Admin permission set).
+ * Document Settings (custom metadata, written through an Apex metadata deployment), placing the
+ * Generate action on page layouts and the hosted renderer connection test. Admin only (Open
+ * Documents Admin permission set).
  */
 public with sharing class ODSetupController {
   public static final String ADMIN_SET = 'Open_Documents_Admin';
@@ -32,12 +33,27 @@ public with sharing class ODSetupController {
     public Integer templateCount;
     @AuraEnabled
     public Boolean hasSamples = false;
+    /** At least one generation the user can see succeeded (the last required setup step). */
+    @AuraEnabled
+    public Boolean hasGenerated = false;
     @AuraEnabled
     public SettingsInfo settings;
     @AuraEnabled
     public Map<String, Object> branding;
     @AuraEnabled
     public Boolean emailDeliverability;
+    @AuraEnabled
+    public MaintenanceInfo maintenance;
+  }
+
+  /** Whether ODMaintenanceJob is scheduled, and when it runs next. */
+  public class MaintenanceInfo {
+    @AuraEnabled
+    public Boolean scheduled = false;
+    @AuraEnabled
+    public Datetime nextRun;
+    @AuraEnabled
+    public String state;
   }
 
   public class SettingsInfo {
@@ -55,6 +71,25 @@ public with sharing class ODSetupController {
     public String brandCompanyName;
     @AuraEnabled
     public Decimal maxChildRows;
+    @AuraEnabled
+    public Decimal retentionDays;
+    @AuraEnabled
+    public Decimal abandonedAfterMinutes;
+    /** Publish Document_Generation_Event__e when a generation finishes. */
+    @AuraEnabled
+    public Boolean publishEvents;
+    /** Default From address (an Org-Wide Email Address); blank sends as the user. */
+    @AuraEnabled
+    public String emailFromAddress;
+    /** Log document emails as activities on the record. */
+    @AuraEnabled
+    public Boolean emailLogActivity;
+    /** Domains documents may be emailed to, as `a.com, .b.com`; blank allows any. */
+    @AuraEnabled
+    public String emailAllowedDomains;
+    /** Whether Flow, REST, batch and Agentforce may send email. */
+    @AuraEnabled
+    public Boolean emailFromAutomation;
   }
 
   public class UserRow {
@@ -97,9 +132,18 @@ public with sharing class ODSetupController {
         LIMIT 50000
       ];
       st.hasSamples = hasSamples();
+      st.hasGenerated =
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Status__c = :ODGenerationService.STATUS_SUCCEEDED
+          WITH USER_MODE
+          LIMIT 1
+        ] > 0;
       st.settings = settingsInfo(ODSettings.get());
       st.branding = ODBranding.get().toMap();
       st.emailDeliverability = ODEmailService.deliverabilityEnabled();
+      st.maintenance = maintenanceInfo();
       return st;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
@@ -161,7 +205,47 @@ public with sharing class ODSetupController {
     i.brandLogoUrl = s.Brand_Logo_Url__c;
     i.brandCompanyName = s.Brand_Company_Name__c;
     i.maxChildRows = s.Max_Child_Rows__c;
+    i.retentionDays = s.Generation_Retention_Days__c;
+    i.abandonedAfterMinutes = s.Abandoned_After_Minutes__c;
+    i.publishEvents = s.Publish_Events__c != false;
+    i.emailFromAddress = s.Email_From_Address__c;
+    i.emailLogActivity = s.Email_Log_Activity__c == true;
+    i.emailAllowedDomains = s.Email_Allowed_Domains__c;
+    i.emailFromAutomation = s.Email_From_Automation__c != false;
     return i;
+  }
+
+  // ------------------------------------------------------------------ log maintenance
+
+  private static MaintenanceInfo maintenanceInfo() {
+    MaintenanceInfo m = new MaintenanceInfo();
+    CronTrigger ct = ODMaintenanceJob.scheduled();
+    if (ct != null) {
+      m.scheduled = true;
+      m.nextRun = ct.NextFireTime;
+      m.state = ct.State;
+    }
+    return m;
+  }
+
+  /**
+   * Schedules ODMaintenanceJob daily as the current user, unless it is already scheduled. The
+   * job runs in user mode, so the user needs to be able to update and delete generations.
+   */
+  @AuraEnabled
+  public static MaintenanceInfo scheduleMaintenance() {
+    try {
+      Schema.DescribeSObjectResult d = Schema.SObjectType.Document_Generation__c;
+      if (!d.isUpdateable() || !d.isDeletable()) {
+        throw new ODException(
+          'You need the Open Documents Admin permission set to schedule log maintenance.'
+        );
+      }
+      ODMaintenanceJob.schedule();
+      return maintenanceInfo();
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
   }
 
   // ------------------------------------------------------------------ users
@@ -299,24 +383,15 @@ public with sharing class ODSetupController {
   /**
    * Writes the Document_Settings.Default record through a metadata deployment and returns the
    * deployment Id. Keys: hostedEnabled, namedCredential, warnOnNativeFallback, brandPrimaryColor,
-   * brandLogoUrl, brandCompanyName, maxChildRows. Values not given keep their current value.
+   * brandLogoUrl, brandCompanyName, maxChildRows, retentionDays, abandonedAfterMinutes,
+   * publishEvents, emailFromAddress, emailLogActivity, emailAllowedDomains,
+   * emailFromAutomation. Values not given keep their current value.
    * The caller needs Customize Application or Modify Metadata.
    */
   @AuraEnabled
   public static Id saveSettings(Map<String, Object> values) {
     try {
-      if (
-        !callerHas(
-          new List<String>{
-            'PermissionsCustomizeApplication',
-            'PermissionsModifyMetadata'
-          }
-        )
-      ) {
-        throw new ODException(
-          'You need the Customize Application permission to change Open Documents settings.'
-        );
-      }
+      requireCustomize('change Open Documents settings');
       Metadata.DeployContainer container = buildContainer(
         ODSettings.get(),
         values == null ? new Map<String, Object>() : values
@@ -352,6 +427,9 @@ public with sharing class ODSetupController {
         }
         when 'warnOnNativeFallback' {
           s.warnOnNativeFallback = toBoolean(v);
+        }
+        when 'publishEvents' {
+          s.publishEvents = toBoolean(v);
         }
         when 'namedCredential' {
           if (String.isNotBlank(str) && !API_NAME.matcher(str).matches()) {
@@ -392,6 +470,43 @@ public with sharing class ODSetupController {
           }
           s.maxChildRows = d.intValue();
         }
+        when 'retentionDays' {
+          Decimal d = ODMergeEngine.toDecimal(v);
+          if (String.isNotBlank(str) && (d == null || d < 1 || d > 3650)) {
+            throw new ODException(
+              'Keep generations for 1 to 3,650 days, or leave it blank to keep them all.'
+            );
+          }
+          s.retentionDays = String.isBlank(str) ? null : d.intValue();
+        }
+        when 'abandonedAfterMinutes' {
+          Decimal d = ODMergeEngine.toDecimal(v);
+          if (String.isNotBlank(str) && (d == null || d < 5 || d > 10080)) {
+            throw new ODException(
+              'Abandoned after must be 5 to 10,080 minutes, or blank for 60.'
+            );
+          }
+          s.abandonedAfterMinutes = String.isBlank(str)
+            ? ODSettings.DEFAULT_ABANDONED_MINUTES
+            : d.intValue();
+        }
+        when 'emailFromAddress' {
+          if (String.isNotBlank(str) && !ODEmailService.isAddress(str)) {
+            throw new ODException(
+              '"' + str + '" is not a valid email address for the From address.'
+            );
+          }
+          s.emailFromAddress = String.isBlank(str) ? null : str;
+        }
+        when 'emailLogActivity' {
+          s.emailLogActivity = toBoolean(v);
+        }
+        when 'emailAllowedDomains' {
+          s.emailAllowedDomains = ODEmailService.normaliseDomains(str);
+        }
+        when 'emailFromAutomation' {
+          s.emailFromAutomation = toBoolean(v);
+        }
         when else {
           throw new ODException('"' + key + '" is not a setting.');
         }
@@ -413,12 +528,37 @@ public with sharing class ODSetupController {
     md.values.add(field(prefix, 'Brand_Primary_Color__c', s.brandPrimaryColor));
     md.values.add(field(prefix, 'Brand_Logo_Url__c', s.brandLogoUrl));
     md.values.add(field(prefix, 'Brand_Company_Name__c', s.brandCompanyName));
+    md.values.add(field(prefix, 'Publish_Events__c', s.publishEvents));
     md.values.add(
       field(
         prefix,
         'Max_Child_Rows__c',
         s.maxChildRows == null ? ODQueryPlanner.CHILD_ROW_CAP : s.maxChildRows
       )
+    );
+    md.values.add(
+      field(prefix, 'Generation_Retention_Days__c', s.retentionDays)
+    );
+    md.values.add(
+      field(
+        prefix,
+        'Abandoned_After_Minutes__c',
+        s.abandonedAfterMinutes == null
+          ? ODSettings.DEFAULT_ABANDONED_MINUTES
+          : s.abandonedAfterMinutes
+      )
+    );
+    // Not edited by the wizard: keep the stored value.
+    md.values.add(
+      field(prefix, 'Bulk_Parallel_Jobs__c', current.Bulk_Parallel_Jobs__c)
+    );
+    md.values.add(field(prefix, 'Email_From_Address__c', s.emailFromAddress));
+    md.values.add(field(prefix, 'Email_Log_Activity__c', s.emailLogActivity));
+    md.values.add(
+      field(prefix, 'Email_Allowed_Domains__c', s.emailAllowedDomains)
+    );
+    md.values.add(
+      field(prefix, 'Email_From_Automation__c', s.emailFromAutomation)
     );
     Metadata.DeployContainer container = new Metadata.DeployContainer();
     container.addMetadata(md);
@@ -458,7 +598,7 @@ public with sharing class ODSetupController {
     }
   }
 
-  /** Records the outcome of a settings deployment for getDeploymentStatus. */
+  /** Records the outcome of a settings or layout deployment for getDeploymentStatus. */
   public class DeployCallback implements Metadata.DeployCallback {
     public void handleResult(
       Metadata.DeployResult result,
@@ -531,6 +671,345 @@ public with sharing class ODSetupController {
       LIMIT :extra
     ];
     Database.delete(old, AccessLevel.SYSTEM_MODE);
+  }
+
+  // ------------------------------------------------------------------ Generate action placement
+
+  /** The quick action that opens odGenerateDocument; each supported object has one. */
+  public static final String GENERATE_ACTION = 'OD_Generate_Document';
+  /** Objects that ship the Generate action, in the order the wizard lists them. */
+  public static final List<String> ACTION_OBJECTS = new List<String>{
+    'Account',
+    'Contact',
+    'Opportunity',
+    'Case'
+  };
+  /** Layout names checked per object: the standard layouts Salesforce creates. Metadata API names. */
+  private static final List<String> LAYOUT_NAMES = new List<String>{
+    '{0} Layout',
+    '{0} %28Marketing%29 Layout',
+    '{0} %28Sales%29 Layout',
+    '{0} %28Support%29 Layout'
+  };
+  /** Standard buttons a layout shows in Lightning until its actions are overridden. */
+  private static final List<String> DEFAULT_BUTTONS = new List<String>{
+    'Edit',
+    'Delete',
+    'Clone',
+    'ChangeOwnerOne',
+    'ChangeRecordType',
+    'Share',
+    'RecordShareHierarchy',
+    'PrintableView'
+  };
+  /** Metadata.Operations.retrieve takes at most 10 names per call. */
+  private static final Integer RETRIEVE_BATCH = 10;
+  /** The default global publisher layout, whose actions layouts without their own inherit. */
+  private static final String GLOBAL_LAYOUT = 'Global-Global Layout';
+
+  /** Test seam: the layouts retrieve returns in tests, where the Metadata API can't run. */
+  @TestVisible
+  private static List<Metadata.Layout> testLayouts = new List<Metadata.Layout>();
+
+  /** One page layout and whether its Lightning actions include the Generate action. */
+  public class LayoutPlacement {
+    @AuraEnabled
+    public String objectName;
+    @AuraEnabled
+    public String layoutFullName;
+    @AuraEnabled
+    public String layoutName;
+    @AuraEnabled
+    public Boolean hasAction = false;
+  }
+
+  /**
+   * The standard page layouts of Account, Contact, Opportunity and Case that exist in the org,
+   * and whether each has the Generate Document action in its Lightning actions. The caller needs
+   * Customize Application or Modify Metadata.
+   */
+  @AuraEnabled
+  public static List<LayoutPlacement> getActionPlacement() {
+    try {
+      requireCustomize('check where the Generate action is');
+      List<String> names = new List<String>();
+      for (String obj : ACTION_OBJECTS) {
+        for (String pattern : LAYOUT_NAMES) {
+          names.add(
+            obj + '-' + String.format(pattern, new List<String>{ obj })
+          );
+        }
+      }
+      List<LayoutPlacement> out = new List<LayoutPlacement>();
+      for (Metadata.Layout l : retrieveLayouts(names)) {
+        LayoutPlacement p = new LayoutPlacement();
+        p.objectName = l.fullName.substringBefore('-');
+        p.layoutFullName = l.fullName;
+        p.layoutName = EncodingUtil.urlDecode(
+          l.fullName.substringAfter('-'),
+          'UTF-8'
+        );
+        p.hasAction = hasGenerateAction(l);
+        out.add(p);
+      }
+      return out;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /**
+   * Adds the Generate Document action to the Lightning actions of the given layouts (Metadata API
+   * names, as returned by getActionPlacement) in one deployment, and returns its Id for
+   * getDeploymentStatus. Returns null when every layout already has the action. A layout that
+   * still inherits its actions gets an explicit list: the action first, then the standard buttons,
+   * its custom buttons and the publisher actions it showed before (its own, or the global
+   * publisher layout's when it has none).
+   */
+  @AuraEnabled
+  public static Id addActionToLayouts(List<String> layoutFullNames) {
+    try {
+      requireCustomize('add the Generate action to page layouts');
+      Set<String> wanted = new Set<String>();
+      for (
+        String n : layoutFullNames == null
+          ? new List<String>()
+          : layoutFullNames
+      ) {
+        String name = n == null ? '' : n.trim();
+        if (
+          !name.contains('-') ||
+          !ACTION_OBJECTS.contains(name.substringBefore('-'))
+        ) {
+          throw new ODException(
+            '"' +
+              name +
+              '" is not a page layout of ' +
+              String.join(ACTION_OBJECTS, ', ') +
+              '.'
+          );
+        }
+        wanted.add(name);
+      }
+      if (wanted.isEmpty()) {
+        throw new ODException('Choose at least one page layout.');
+      }
+      List<Metadata.Layout> layouts = retrieveLayouts(new List<String>(wanted));
+      if (layouts.size() < wanted.size()) {
+        Set<String> found = new Set<String>();
+        for (Metadata.Layout l : layouts) {
+          found.add(l.fullName);
+        }
+        wanted.removeAll(found);
+        throw new ODException(
+          'Page layout not found: ' +
+          String.join(new List<String>(wanted), ', ')
+        );
+      }
+      Metadata.DeployContainer container = new Metadata.DeployContainer();
+      List<Metadata.QuickActionListItem> globalActions;
+      for (Metadata.Layout l : layouts) {
+        if (
+          globalActions == null &&
+          l.platformActionList == null &&
+          l.quickActionList == null
+        ) {
+          globalActions = globalPublisherActions();
+        }
+        if (addGenerateAction(l, globalActions)) {
+          container.addMetadata(l);
+        }
+      }
+      lastContainer = container;
+      if (container.getMetadata().isEmpty()) {
+        return null;
+      }
+      if (Test.isRunningTest()) {
+        return fakeDeploymentId;
+      }
+      return Metadata.Operations.enqueueDeployment(
+        container,
+        new DeployCallback()
+      );
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  private static void requireCustomize(String what) {
+    if (
+      !callerHas(
+        new List<String>{
+          'PermissionsCustomizeApplication',
+          'PermissionsModifyMetadata'
+        }
+      )
+    ) {
+      throw new ODException(
+        'You need the Customize Application permission to ' + what + '.'
+      );
+    }
+  }
+
+  /** The layouts that exist among `names`, in batches the Metadata API accepts. */
+  private static List<Metadata.Layout> retrieveLayouts(List<String> names) {
+    List<Metadata.Layout> out = new List<Metadata.Layout>();
+    if (Test.isRunningTest()) {
+      Set<String> wanted = new Set<String>(names);
+      for (Metadata.Layout l : testLayouts) {
+        if (wanted.contains(l.fullName)) {
+          out.add(l);
+        }
+      }
+      return out;
+    }
+    for (Integer i = 0; i < names.size(); i += RETRIEVE_BATCH) {
+      List<String> batch = new List<String>();
+      for (Integer j = i; j < Math.min(i + RETRIEVE_BATCH, names.size()); j++) {
+        batch.add(names[j]);
+      }
+      for (
+        Metadata.Metadata m : Metadata.Operations.retrieve(
+          Metadata.MetadataType.Layout,
+          batch
+        )
+      ) {
+        out.add((Metadata.Layout) m);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The actions of the global publisher layout, which a layout without its own publisher actions
+   * shows. Refuses rather than convert such a layout without them.
+   */
+  private static List<Metadata.QuickActionListItem> globalPublisherActions() {
+    List<Metadata.Layout> found = retrieveLayouts(
+      new List<String>{ GLOBAL_LAYOUT }
+    );
+    if (found.isEmpty()) {
+      throw new ODException(
+        'The global publisher layout could not be read, so a page layout that uses its actions ' +
+        'can\'t be changed without losing them. Add the Generate action in the page layout editor.'
+      );
+    }
+    Metadata.QuickActionList actions = found[0].quickActionList;
+    return actions == null ||
+      actions.quickActionListItems == null
+      ? new List<Metadata.QuickActionListItem>()
+      : actions.quickActionListItems;
+  }
+
+  /** The action's name in a layout of the given object, with the package namespace when packaged. */
+  private static String generateActionName(String objectName) {
+    String ns = namespace();
+    return objectName +
+      '.' +
+      (String.isBlank(ns) ? '' : ns + '__') +
+      GENERATE_ACTION;
+  }
+
+  @TestVisible
+  private static Boolean hasGenerateAction(Metadata.Layout l) {
+    if (
+      l.platformActionList == null ||
+      l.platformActionList.platformActionListItems == null
+    ) {
+      return false;
+    }
+    String name = generateActionName(l.fullName.substringBefore('-'));
+    for (
+      Metadata.PlatformActionListItem item : l.platformActionList.platformActionListItems
+    ) {
+      if (name.equalsIgnoreCase(item.actionName)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Adds the action to the layout's Lightning actions; false when it is already there.
+   * `globalActions` are the global publisher layout's actions, used when the layout inherits them.
+   */
+  @TestVisible
+  private static Boolean addGenerateAction(
+    Metadata.Layout l,
+    List<Metadata.QuickActionListItem> globalActions
+  ) {
+    if (hasGenerateAction(l)) {
+      return false;
+    }
+    Metadata.PlatformActionListItem action = actionItem(
+      generateActionName(l.fullName.substringBefore('-')),
+      Metadata.PlatformActionTypeEnum.QuickAction
+    );
+    if (l.platformActionList != null) {
+      // The admin already chose these actions: keep their order and add ours last.
+      if (l.platformActionList.platformActionListItems == null) {
+        l.platformActionList.platformActionListItems = new List<Metadata.PlatformActionListItem>();
+      }
+      Integer last = -1;
+      for (
+        Metadata.PlatformActionListItem item : l.platformActionList.platformActionListItems
+      ) {
+        last = Math.max(last, item.sortOrder == null ? -1 : item.sortOrder);
+      }
+      action.sortOrder = last + 1;
+      l.platformActionList.platformActionListItems.add(action);
+      return true;
+    }
+    // Overriding the inherited actions: keep what the layout showed, with ours first.
+    List<Metadata.PlatformActionListItem> items = new List<Metadata.PlatformActionListItem>{
+      action
+    };
+    Set<String> excluded = new Set<String>(
+      l.excludeButtons == null ? new List<String>() : l.excludeButtons
+    );
+    for (String b : DEFAULT_BUTTONS) {
+      if (!excluded.contains(b)) {
+        items.add(
+          actionItem(b, Metadata.PlatformActionTypeEnum.StandardButton)
+        );
+      }
+    }
+    for (
+      String b : l.customButtons == null ? new List<String>() : l.customButtons
+    ) {
+      items.add(actionItem(b, Metadata.PlatformActionTypeEnum.CustomButton));
+    }
+    List<Metadata.QuickActionListItem> publisher = l.quickActionList == null
+      ? globalActions
+      : l.quickActionList.quickActionListItems;
+    if (publisher != null) {
+      for (Metadata.QuickActionListItem q : publisher) {
+        items.add(
+          actionItem(
+            q.quickActionName,
+            Metadata.PlatformActionTypeEnum.QuickAction
+          )
+        );
+      }
+    }
+    for (Integer i = 0; i < items.size(); i++) {
+      items[i].sortOrder = i;
+    }
+    Metadata.PlatformActionList actions = new Metadata.PlatformActionList();
+    actions.actionListContext = Metadata.PlatformActionListContextEnum.Record;
+    actions.platformActionListItems = items;
+    l.platformActionList = actions;
+    return true;
+  }
+
+  private static Metadata.PlatformActionListItem actionItem(
+    String name,
+    Metadata.PlatformActionTypeEnum type
+  ) {
+    Metadata.PlatformActionListItem item = new Metadata.PlatformActionListItem();
+    item.actionName = name;
+    item.actionType = type;
+    return item;
   }
 
   // ------------------------------------------------------------------ hosted renderer

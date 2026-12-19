@@ -1,7 +1,8 @@
 /**
  * Renders a compiled template against a data tree (Map<String, Object> with lowercase keys,
  * child relationships as List<Object>). Never throws on data: missing values render blank and
- * add a warning. Every {{ }} output is HTML-escaped; {{{ }}} output is sanitised.
+ * add a warning. Every {{ }} output is HTML-escaped; {{{ }}} output is sanitised. With
+ * Options.xmlText (Word parts) every value is printed as escaped text instead.
  */
 public with sharing class ODMergeEngine {
   private static final Set<String> ZERO_DECIMAL_CURRENCIES = new Set<String>{
@@ -51,22 +52,114 @@ public with sharing class ODMergeEngine {
   private static final Pattern DANGEROUS_BLOCK = Pattern.compile(
     '(?is)<(script|style|iframe|object|embed|noscript|template|svg|math)\\b[^>]*>.*?</\\1\\s*>'
   );
+  // An unclosed dangerous tag at the end is removed too: the template's own markup could close it.
+  // Raw-text elements (textarea, title, xmp and others) would turn the template after them into text.
   private static final Pattern DANGEROUS_TAG = Pattern.compile(
-    '(?i)</?(script|style|iframe|object|embed|frame|frameset|applet|base|link|meta|form|noscript|template|svg|math)\\b[^>]*>'
+    '(?i)</?(script|style|iframe|object|embed|frame|frameset|applet|base|link|meta|form|noscript|template|svg|math|textarea|title|xmp|plaintext|noembed|noframes)\\b[^>]*(?:>|$)'
   );
+  // Comments, doctypes and processing instructions: a value can't hide markup in them.
+  private static final Pattern MARKUP_DECL = Pattern.compile(
+    '(?s)<!--.*?-->|<[!?][^>]*>'
+  );
+  // A merged element name: only name characters, so it can't start a comment or end the tag.
+  private static final Pattern ELEMENT_NAME = Pattern.compile(
+    '[A-Za-z0-9_.:-]*'
+  );
+  // Browsers start an attribute name after whitespace, "/" or a closing quote.
   private static final Pattern EVENT_ATTR = Pattern.compile(
-    '(?i)\\s+on[a-z0-9_:-]+\\s*=\\s*("[^"]*"|\'[^\']*\'|[^\\s>]+)'
+    '(?i)(?:\\s+|(?<=[/"\']))(?:on[a-z0-9_:-]+|srcdoc|formaction)\\s*=\\s*("[^"]*"|\'[^\']*\'|[^\\s>]+)'
   );
   private static final Pattern URL_ATTR = Pattern.compile(
-    '(?i)(\\s(?:href|src|action|formaction|xlink:href|background|poster|data|style)\\s*=\\s*)("[^"]*"|\'[^\']*\'|[^\\s>]+)'
+    '(?i)((?:\\s+|(?<=[/"\']))(href|src|action|xlink:href|background|poster|data|cite|longdesc|usemap|srcset|style)\\s*=\\s*)("[^"]*"|\'[^\']*\'|[^\\s>]+)'
   );
+  private static final Integer SANITIZE_PASSES = 8;
+  // Attribute names that run script; 'on' covers every event attribute.
+  private static final List<String> SCRIPT_ATTRS = new List<String>{
+    'on',
+    'srcdoc',
+    'formaction'
+  };
+  // Elements that run script or change how the markup after them is read.
+  private static final List<String> SCRIPT_ELEMENTS = new List<String>{
+    'script',
+    'style',
+    'iframe',
+    'frame',
+    'object',
+    'embed',
+    'applet',
+    'base',
+    'link',
+    'meta',
+    'form',
+    'noscript',
+    'noembed',
+    'noframes',
+    'template',
+    'svg',
+    'math',
+    'textarea',
+    'title',
+    'xmp',
+    'plaintext',
+    'portal'
+  };
+  /** Attributes whose merged value is checked as a URL (docs/contracts.md, Rules). */
+  private static final Set<String> URL_ATTRS = new Set<String>{
+    'href',
+    'src',
+    'action',
+    'background',
+    'xlink:href',
+    'poster',
+    'data',
+    'cite',
+    'longdesc',
+    'usemap',
+    'srcset',
+    'codebase',
+    'dynsrc',
+    'lowsrc',
+    'ping'
+  };
+  private static final List<String> UNSAFE_URL_PARTS = new List<String>{
+    'javascript:',
+    'vbscript:',
+    'livescript:',
+    'data:text/html',
+    'data:application/xhtml',
+    'expression('
+  };
+  private static final List<String> UNSAFE_STYLE_PARTS = new List<String>{
+    'expression(',
+    'javascript:',
+    'vbscript:',
+    'data:text/html',
+    '-moz-binding',
+    'behavior:'
+  };
   private static final Pattern NON_ASCII = Pattern.compile('[^\\x00-\\x7F]');
+  /** Control characters XML 1.0 does not allow (tab, line feed and carriage return are allowed). */
+  private static final Pattern XML_FORBIDDEN = Pattern.compile(
+    '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]'
+  );
   private static final Pattern ENTITY = Pattern.compile(
-    '&#(x?)([0-9a-fA-F]+);?'
+    '&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?'
+  );
+  private static final Pattern CSS_ESCAPE = Pattern.compile(
+    '\\\\(?:([0-9a-fA-F]{1,6})\\s?|(.))'
+  );
+  private static final Pattern CSS_COMMENT = Pattern.compile(
+    '(?s)/\\*.*?(?:\\*/|$)'
   );
 
   private static String cachedDecimalSep;
   private static String cachedDecimalLocale;
+  // $User and $Org don't change within a transaction: one query each, as ODBranding does for $Brand.
+  // Both queries run in user mode, so the maps are kept for one user (System.runAs in tests).
+  private static Map<String, Object> cachedUser;
+  private static Map<String, Object> cachedOrg;
+  private static Id cachedGlobalsUserId;
 
   /** Merge output. */
   public class Output {
@@ -82,6 +175,12 @@ public with sharing class ODMergeEngine {
     public String defaultCurrency;
     /** Requested locale; null (or one without formats) formats in the running user's locale. */
     public ODLocale locale;
+    /**
+     * Output goes into XML text (a Word part), not HTML. Every value loses the control characters
+     * XML forbids and is escaped as text, {{{ }}} included (one warning per tag); image, qr and
+     * barcode print nothing (one warning per helper); lines keeps its line breaks as text.
+     */
+    public Boolean xmlText = false;
   }
 
   /** Pre-escaped markup produced by helpers such as image and qr. */
@@ -147,7 +246,7 @@ public with sharing class ODMergeEngine {
 
   /**
    * Values for the $ variables the template uses: $Org, $User, $Brand, $Today, $Now, $Locale,
-   * $Language. Only the ones in `used` are loaded (each costs at most one query).
+   * $Language. Only the ones in `used` are loaded (each costs at most one query per transaction).
    */
   public static Map<String, Object> defaultGlobals(Set<String> used) {
     return defaultGlobals(used, null);
@@ -190,6 +289,37 @@ public with sharing class ODMergeEngine {
   }
 
   private static Map<String, Object> loadUser() {
+    checkGlobalsUser();
+    if (cachedUser == null) {
+      cachedUser = queryUser();
+    }
+    return cachedUser.clone();
+  }
+
+  private static Map<String, Object> loadOrg() {
+    checkGlobalsUser();
+    if (cachedOrg == null) {
+      cachedOrg = queryOrg();
+    }
+    return cachedOrg.clone();
+  }
+
+  private static void checkGlobalsUser() {
+    Id uid = UserInfo.getUserId();
+    if (cachedGlobalsUserId != uid) {
+      resetGlobalsCache();
+      cachedGlobalsUserId = uid;
+    }
+  }
+
+  @TestVisible
+  private static void resetGlobalsCache() {
+    cachedUser = null;
+    cachedOrg = null;
+    cachedGlobalsUserId = null;
+  }
+
+  private static Map<String, Object> queryUser() {
     Map<String, Object> m = new Map<String, Object>{
       'name' => UserInfo.getName(),
       'firstname' => UserInfo.getFirstName(),
@@ -217,7 +347,7 @@ public with sharing class ODMergeEngine {
     return m;
   }
 
-  private static Map<String, Object> loadOrg() {
+  private static Map<String, Object> queryOrg() {
     Map<String, Object> m = new Map<String, Object>{
       'name' => UserInfo.getOrganizationName(),
       'id' => UserInfo.getOrganizationId()
@@ -263,8 +393,9 @@ public with sharing class ODMergeEngine {
   }
 
   /**
-   * Sanitises rich text for {{{ }}}: removes script, style, iframe, object (and similar) tags,
-   * on* event attributes and javascript:/vbscript:/data:text/html URLs.
+   * Sanitises rich text for {{{ }}} and email bodies: removes script, style, iframe, object (and
+   * similar) tags, on*, srcdoc and formaction attributes, and unsafe URLs and styles. The passes
+   * repeat until the output stops changing, so removing one piece can't assemble another.
    */
   public static String sanitizeHtml(String s) {
     if (String.isEmpty(s)) {
@@ -273,7 +404,53 @@ public with sharing class ODMergeEngine {
     if (!s.contains('<')) {
       return s;
     }
+    String out = s;
+    for (Integer i = 0; i < SANITIZE_PASSES; i++) {
+      String next = sanitizePass(out);
+      if (next.equals(out)) {
+        return closeOpenMarkup(out);
+      }
+      out = next;
+    }
+    // Still changing after every pass: keep the text, drop the markup.
+    return escapeHtml(out);
+  }
+
+  /**
+   * Escapes every "<" that doesn't start a whole tag (ODTemplateCompiler.WHOLE_TAG), so the
+   * output always ends as text. An unclosed tag or attribute quote could otherwise take in the
+   * template's markup after the value, which the compiler reads as if the value weren't there.
+   */
+  private static String closeOpenMarkup(String s) {
+    Integer lt = s.indexOf('<');
+    if (lt < 0) {
+      return s;
+    }
+    Matcher m = ODTemplateCompiler.WHOLE_TAG.matcher(s);
+    Integer n = s.length();
+    List<String> parts = new List<String>();
+    Integer last = 0;
+    while (lt >= 0) {
+      m.region(lt, n);
+      if (m.lookingAt()) {
+        lt = s.indexOf('<', m.end());
+      } else {
+        parts.add(s.substring(last, lt));
+        parts.add('&lt;');
+        last = lt + 1;
+        lt = s.indexOf('<', last);
+      }
+    }
+    if (parts.isEmpty()) {
+      return s;
+    }
+    parts.add(s.substring(last));
+    return String.join(parts, '');
+  }
+
+  private static String sanitizePass(String s) {
     String out = DANGEROUS_BLOCK.matcher(s).replaceAll('');
+    out = MARKUP_DECL.matcher(out).replaceAll('');
     out = DANGEROUS_TAG.matcher(out).replaceAll('');
     out = EVENT_ATTR.matcher(out).replaceAll('');
     Matcher m = URL_ATTR.matcher(out);
@@ -281,8 +458,11 @@ public with sharing class ODMergeEngine {
     Integer last = 0;
     Boolean changed = false;
     while (m.find()) {
-      String value = m.group(2);
-      if (isDangerousUrl(value)) {
+      String value = unquote(m.group(3));
+      Boolean unsafe = m.group(2).equalsIgnoreCase('style')
+        ? isUnsafeStyle(value)
+        : isUnsafeUrl(value);
+      if (unsafe) {
         parts.add(out.substring(last, m.start()));
         parts.add(m.group(1) + '"#"');
         last = m.end();
@@ -296,19 +476,75 @@ public with sharing class ODMergeEngine {
     return String.join(parts, '');
   }
 
-  private static Boolean isDangerousUrl(String raw) {
-    String v = raw;
-    if (v.startsWith('"') || v.startsWith('\'')) {
-      v = v.substring(1, v.length() - 1);
+  private static String unquote(String raw) {
+    if (
+      raw.length() >= 2 &&
+      (raw.startsWith('"') || raw.startsWith('\'')) &&
+      raw.endsWith(raw.left(1))
+    ) {
+      return raw.substring(1, raw.length() - 1);
     }
-    if (v.contains('&')) {
-      v = decodeEntities(v);
+    return raw;
+  }
+
+  /**
+   * True when a URL attribute value could run script: javascript:, vbscript: or an HTML data:
+   * URL anywhere, after decoding character references and removing whitespace and controls.
+   */
+  private static Boolean isUnsafeUrl(String raw) {
+    if (String.isEmpty(raw)) {
+      return false;
     }
-    v = v.replaceAll('[\\s\\u0000-\\u001F]', '').toLowerCase();
-    return v.contains('javascript:') ||
-      v.contains('vbscript:') ||
-      v.contains('data:text/html') ||
-      v.contains('expression(');
+    String v = raw.contains('&') ? decodeEntities(raw) : raw;
+    return containsAny(squash(v), UNSAFE_URL_PARTS);
+  }
+
+  /**
+   * True when a style value could run script, after decoding character references and CSS
+   * escapes and removing comments, whitespace and controls.
+   */
+  private static Boolean isUnsafeStyle(String raw) {
+    if (String.isEmpty(raw)) {
+      return false;
+    }
+    String v = raw.contains('&') ? decodeEntities(raw) : raw;
+    if (v.contains('\\')) {
+      v = decodeCssEscapes(v);
+    }
+    if (v.contains('/*')) {
+      v = CSS_COMMENT.matcher(v).replaceAll('');
+    }
+    return containsAny(squash(v), UNSAFE_STYLE_PARTS);
+  }
+
+  private static String squash(String v) {
+    return v.replaceAll('[\\s\\u0000-\\u001F\\u007F]', '').toLowerCase();
+  }
+
+  private static Boolean containsAny(String v, List<String> parts) {
+    for (String p : parts) {
+      if (v.contains(p)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String decodeCssEscapes(String s) {
+    Matcher m = CSS_ESCAPE.matcher(s);
+    List<String> parts = new List<String>();
+    Integer last = 0;
+    while (m.find()) {
+      parts.add(s.substring(last, m.start()));
+      if (m.group(1) != null) {
+        parts.add(fromCode(hexToInt(m.group(1)), ''));
+      } else {
+        parts.add(m.group(2));
+      }
+      last = m.end();
+    }
+    parts.add(s.substring(last));
+    return String.join(parts, '');
   }
 
   private static String decodeEntities(String s) {
@@ -317,14 +553,15 @@ public with sharing class ODMergeEngine {
     Integer last = 0;
     while (m.find()) {
       parts.add(s.substring(last, m.start()));
+      Integer code;
       try {
-        Integer code = m.group(1) == ''
-          ? Integer.valueOf(m.group(2))
-          : hexToInt(m.group(2));
-        parts.add(String.fromCharArray(new List<Integer>{ code }));
+        code = m.group(1) != null
+          ? hexToInt(m.group(1))
+          : Integer.valueOf(m.group(2));
       } catch (Exception e) {
-        parts.add(m.group(0));
+        code = null;
       }
+      parts.add(fromCode(code, m.group(0)));
       last = m.end();
     }
     parts.add(s.substring(last));
@@ -332,6 +569,62 @@ public with sharing class ODMergeEngine {
       .replace('&colon;', ':')
       .replace('&Tab;', '')
       .replace('&NewLine;', '');
+  }
+
+  // The character for a code point, or `fallback` when it isn't one.
+  private static String fromCode(Integer code, String fallback) {
+    if (code == null || code < 0 || code > 1114111) {
+      return fallback;
+    }
+    try {
+      return String.fromCharArray(new List<Integer>{ code });
+    } catch (Exception e) {
+      return fallback;
+    }
+  }
+
+  /**
+   * Escapes a value for an attribute. In an unquoted value (`quote` empty) whitespace, = and `
+   * are escaped too, so the value can't end the attribute or start another.
+   */
+  private static String escapeAttr(String s, String quote) {
+    String e = escapeHtml(s);
+    if (String.isNotEmpty(quote) || String.isEmpty(e)) {
+      return e;
+    }
+    return e.replace(' ', '&#32;')
+      .replace('\t', '&#9;')
+      .replace('\n', '&#10;')
+      .replace('\r', '&#13;')
+      .replace('\f', '&#12;')
+      .replace('=', '&#61;')
+      .replace('`', '&#96;')
+      .replace('/', '&#47;');
+  }
+
+  /**
+   * True when a merged element or attribute name starts with one of `names`, or is the start of
+   * one (template text after the tag could complete it).
+   */
+  private static Boolean isNamePart(String name, List<String> names) {
+    String v = name == null ? '' : name.trim().toLowerCase();
+    if (v == '') {
+      return false;
+    }
+    for (String p : names) {
+      if (v.startsWith(p) || p.startsWith(v)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // True for an attribute (or style element) whose merged values are checked with the value so far.
+  private static Boolean checksValue(String attr) {
+    return attr != null &&
+      (attr == '*' ||
+      attr == 'style' ||
+      URL_ATTRS.contains(attr));
   }
 
   private static Integer hexToInt(String hex) {
@@ -611,6 +904,9 @@ public with sharing class ODMergeEngine {
     Map<String, Map<Object, String>> dateCache = new Map<String, Map<Object, String>>();
     // Requested locale with its own formats; null formats in the running user's locale.
     ODLocale loc;
+    // The checked attribute value (or style element) being rendered, as rendered so far: template
+    // text and merged values, not shortened (see inTag).
+    String attrSoFar = '';
 
     Renderer(Map<String, Object> globals, Options opts) {
       this.globals = globals;
@@ -645,12 +941,44 @@ public with sharing class ODMergeEngine {
         Integer k = n.kind;
         if (k == ODTemplateCompiler.NODE_TEXT) {
           out.add(n.text);
+          if (!checksValue(n.attr)) {
+            attrSoFar = '';
+          } else if (n.attrReset == true) {
+            attrSoFar = n.attrText;
+          } else {
+            attrSoFar += n.attrText;
+          }
         } else if (k == ODTemplateCompiler.NODE_VAR) {
           String s = display(n.expr, f);
-          out.add(lastSafe || !opts.escape ? s : escapeHtml(s));
+          if (opts.xmlText) {
+            if (n.tripleStash == true) {
+              // A {{{ }}} compiled without HTML tracking (ODDocxMerge) is already escaped.
+              warnings.add(
+                '{{{' +
+                  tagLabel(n.expr) +
+                  '}}} was printed as text, because a Word template can\'t hold HTML.'
+              );
+            }
+            out.add(xmlValue(n, s));
+          } else if (lastSafe || !opts.escape) {
+            out.add(s);
+          } else {
+            out.add(n.attr == null ? escapeHtml(s) : inTag(n, s));
+          }
         } else if (k == ODTemplateCompiler.NODE_RAW) {
           String s = display(n.expr, f);
-          out.add(lastSafe || !opts.escape ? s : sanitizeHtml(s));
+          if (opts.xmlText) {
+            warnings.add(
+              '{{{' +
+                tagLabel(n.expr) +
+                '}}} was printed as text, because a Word template can\'t hold HTML.'
+            );
+            out.add(xmlValue(n, s));
+          } else if (lastSafe || !opts.escape) {
+            out.add(s);
+          } else {
+            out.add(n.attr == null ? sanitizeHtml(s) : inTag(n, s));
+          }
         } else if (k == ODTemplateCompiler.NODE_EACH) {
           renderEach(n, f);
         } else {
@@ -661,6 +989,96 @@ public with sharing class ODMergeEngine {
           run(t ? n.body : n.elseBody, f);
         }
       }
+    }
+
+    /** A value for XML text: control characters XML forbids removed, then escaped as text. */
+    String xmlValue(ODTemplateCompiler.Node n, String s) {
+      String v = String.isEmpty(s) || !XML_FORBIDDEN.matcher(s).find()
+        ? s
+        : XML_FORBIDDEN.matcher(s).replaceAll('');
+      return n.attr == null ? escapeHtml(v) : inTag(n, v);
+    }
+
+    /** The path of a tag for warnings, or the helper name when the tag calls one. */
+    String tagLabel(ODTemplateCompiler.Expr e) {
+      if (e.rawPath != null) {
+        return e.rawPath;
+      }
+      return e.helper != null ? e.helper : String.valueOf(e.literal);
+    }
+
+    /** XML text mode: a helper that only prints HTML prints nothing. */
+    String xmlLeftOut(String helper) {
+      warnings.add(
+        'The ' +
+          helper +
+          ' helper prints HTML, which a Word template can\'t hold, so it was left out.'
+      );
+      return '';
+    }
+
+    /**
+     * A value merged inside a tag (docs/contracts.md, Rules). `n.attr` is the attribute name, or
+     * '#tag' (element name), '#name' (attribute name), '#script' (script element), '#comment'
+     * (comment) or '*' (an attribute whose name is itself merged).
+     */
+    String inTag(ODTemplateCompiler.Node n, String s) {
+      String a = n.attr;
+      Boolean empty = String.isEmpty(s);
+      if (a == '#comment') {
+        return escapeHtml(s);
+      }
+      if (a == '#tag') {
+        String name = n.attrPrefix + s;
+        if (
+          !empty &&
+          (!ELEMENT_NAME.matcher(name).matches() ||
+          isNamePart(name, SCRIPT_ELEMENTS))
+        ) {
+          return leftOut('an element name');
+        }
+        return escapeAttr(s, '');
+      }
+      if (a == '#name') {
+        if (!empty && isNamePart(n.attrPrefix + s, SCRIPT_ATTRS)) {
+          return leftOut('an attribute name');
+        }
+        return escapeAttr(s, '');
+      }
+      if (a == '#script') {
+        return empty ? s : leftOut('a script');
+      }
+      if (a.startsWith('on') || SCRIPT_ATTRS.contains(a)) {
+        return empty ? s : leftOut('the ' + a + ' attribute');
+      }
+      // The attribute's value as rendered so far: template text and earlier values in it,
+      // including those from earlier loop rows.
+      Boolean checked = checksValue(a);
+      String base = checked ? attrSoFar : '';
+      String value = s;
+      if ((a == '*' || URL_ATTRS.contains(a)) && isUnsafeUrl(base + s)) {
+        warnings.add(
+          'A merged value in a ' +
+            (a == '*' ? 'link' : a) +
+            ' attribute is not a safe link, so "#" was used instead.'
+        );
+        value = '#';
+      } else if ((a == '*' || a == 'style') && isUnsafeStyle(base + s)) {
+        value = leftOut('a style');
+      }
+      if (checked) {
+        attrSoFar = base + value;
+      }
+      return escapeAttr(value, n.attrQuote);
+    }
+
+    String leftOut(String place) {
+      warnings.add(
+        'A merged value was left out of ' +
+          place +
+          ' because it could run script.'
+      );
+      return '';
     }
 
     void renderEach(ODTemplateCompiler.Node n, Frame f) {
@@ -810,7 +1228,10 @@ public with sharing class ODMergeEngine {
         return '';
       }
       if (v instanceof String) {
-        return (String) v;
+        return e.kind == ODTemplateCompiler.EXPR_PATH &&
+          lastContainer != null
+          ? labelFor(e, (String) v)
+          : (String) v;
       }
       if (v instanceof SafeHtml) {
         lastSafe = true;
@@ -848,6 +1269,51 @@ public with sharing class ODMergeEngine {
         }
       }
       return toText(v);
+    }
+
+    /**
+     * The label of a picklist value (labels of a multi-select value, joined with ", ") when the
+     * path just evaluated is a picklist field of an SObject; otherwise the value as stored.
+     */
+    String labelFor(ODTemplateCompiler.Expr e, String v) {
+      Object type = lastContainer.get('@type');
+      if (!(type instanceof String)) {
+        return v;
+      }
+      String typeName = (String) type;
+      if (e.cachedType != typeName) {
+        e.cachedType = typeName;
+        e.cachedKind = ODQueryPlanner.fieldKind(typeName, lastField);
+      }
+      String kind = e.cachedKind;
+      if (kind != 'picklist' && kind != 'multipicklist') {
+        return v;
+      }
+      return pickLabel(
+        kind,
+        ODQueryPlanner.picklistLabels(typeName, lastField),
+        v
+      );
+    }
+
+    /** A value with picklist labels applied: what default and concat pass on. */
+    Object evalLabelled(ODTemplateCompiler.Expr x, Frame f) {
+      Object v = eval(x, f);
+      if (
+        v instanceof String &&
+        x.kind == ODTemplateCompiler.EXPR_PATH &&
+        lastContainer != null
+      ) {
+        return labelFor(x, (String) v);
+      }
+      return v;
+    }
+
+    /** The input of the text helpers: the value as text, with picklist labels; never null. */
+    String evalText(ODTemplateCompiler.Expr x, Frame f) {
+      String s = toText(evalLabelled(x, f));
+      clearLast();
+      return s;
     }
 
     String currencyFor(Map<String, Object> container, Frame f) {
@@ -1015,21 +1481,24 @@ public with sharing class ODMergeEngine {
             : 0;
         }
         when 16 {
-          Object v = eval(a[0], f);
+          Object v = evalLabelled(a[0], f);
           if (
             v == null || (v instanceof String && String.isBlank((String) v))
           ) {
-            return eval(a[1], f);
+            return evalLabelled(a[1], f);
           }
           return v;
         }
         when 17 {
-          return toText(eval(a[0], f)).toUpperCase();
+          return evalText(a[0], f).toUpperCase();
         }
         when 18 {
-          return toText(eval(a[0], f)).toLowerCase();
+          return evalText(a[0], f).toLowerCase();
         }
         when 19 {
+          if (opts.xmlText) {
+            return xmlLeftOut('image');
+          }
           String src = imageSrc(toText(eval(a[0], f)));
           if (src == null) {
             return '';
@@ -1058,6 +1527,9 @@ public with sharing class ODMergeEngine {
           );
         }
         when 26 {
+          if (opts.xmlText) {
+            return xmlLeftOut('barcode');
+          }
           return barcode(toText(eval(a[0], f)));
         }
         when 27 {
@@ -1079,13 +1551,86 @@ public with sharing class ODMergeEngine {
         when 31 {
           List<String> parts = new List<String>();
           for (ODTemplateCompiler.Expr x : a) {
-            parts.add(concatText(eval(x, f)));
+            parts.add(concatText(evalLabelled(x, f)));
           }
           lastContainer = null;
           return String.join(parts, '');
         }
+        when 32, 33 {
+          return shiftDate(
+            code == 32 ? 'addDays' : 'addMonths',
+            eval(a[0], f),
+            toDecimal(eval(a[1], f))
+          );
+        }
+        when 34 {
+          Date x = dayOf(dateArg(eval(a[0], f), 'daysBetween'));
+          Date y = dayOf(dateArg(eval(a[1], f), 'daysBetween'));
+          clearLast();
+          return x == null ||
+            y == null
+            ? null
+            : Decimal.valueOf(x.daysBetween(y));
+        }
+        when 35 {
+          String s = evalText(a[0], f);
+          Decimal n = toDecimal(eval(a[1], f));
+          String ellipsis = a.size() > 2 ? toText(eval(a[2], f)) : '…';
+          clearLast();
+          return truncateText(s, n, ellipsis);
+        }
+        when 36 {
+          String s = evalText(a[0], f);
+          String target = toText(eval(a[1], f));
+          String replacement = toText(eval(a[2], f));
+          clearLast();
+          return String.isEmpty(target) ? s : s.replace(target, replacement);
+        }
+        when 37 {
+          return evalText(a[0], f).trim();
+        }
+        when 38 {
+          return capitalizeWords(evalText(a[0], f));
+        }
+        when 39 {
+          String s = evalText(a[0], f);
+          if (String.isEmpty(s)) {
+            return '';
+          }
+          if (opts.xmlText) {
+            return s.replace('\r\n', '\n').replace('\r', '\n');
+          }
+          return new SafeHtml(
+            escapeHtml(s)
+              .replace('\r\n', '\n')
+              .replace('\r', '\n')
+              .replace('\n', '<br>')
+          );
+        }
+        when 40 {
+          Object v = eval(a[0], f);
+          clearLast();
+          return v;
+        }
+        when 41 {
+          Boolean yes = truthy(eval(a[0], f));
+          clearLast();
+          if (yes) {
+            return a.size() > 1 ? toText(eval(a[1], f)) : 'Yes';
+          }
+          return a.size() > 2 ? toText(eval(a[2], f)) : 'No';
+        }
+        when 42 {
+          if (opts.xmlText) {
+            return xmlLeftOut('chart');
+          }
+          return chart(e, f);
+        }
         when else {
           // qr (the only remaining helper; the compiler rejects unknown names)
+          if (opts.xmlText) {
+            return xmlLeftOut('qr');
+          }
           String value = toText(eval(a[0], f));
           if (String.isEmpty(value)) {
             return '';
@@ -1100,6 +1645,61 @@ public with sharing class ODMergeEngine {
           );
         }
       }
+    }
+
+    /** {{chart List "type" "LabelField" "ValueField"}} (docs/contracts.md, Charts). */
+    Object chart(ODTemplateCompiler.Expr e, Frame f) {
+      List<ODTemplateCompiler.Expr> a = e.args;
+      List<Object> rows = asList(eval(a[0], f));
+      String labelPath = (String) a[2].literal;
+      String valuePath = (String) a[3].literal;
+      List<String> labelSegs = labelPath.toLowerCase().split('\\.');
+      List<String> labelRaw = labelPath.split('\\.');
+      List<String> valueSegs = valuePath.toLowerCase().split('\\.');
+      List<String> valueRaw = valuePath.split('\\.');
+      String type = ((String) a[1].literal).toLowerCase();
+      Boolean pie = type == 'pie';
+      List<String> labels = new List<String>();
+      List<Decimal> values = new List<Decimal>();
+      // Rows past the chart's limit are not read; build() warns about them. A pie leaves out
+      // values of 0 or less, so only positive values count towards its limit.
+      Integer max = (pie ? ODChart.MAX_SLICES : ODChart.MAX_POINTS) + 1;
+      for (Object row : rows) {
+        if (labels.size() == max) {
+          break;
+        }
+        Decimal value = toDecimal(
+          walkPath(row, valueSegs, valueRaw, valuePath, false)
+        );
+        if (pie && (value == null || value <= 0)) {
+          continue;
+        }
+        Object label = walkPath(row, labelSegs, labelRaw, labelPath, false);
+        if (
+          label instanceof String &&
+          lastContainer != null &&
+          lastContainer.get('@type') instanceof String
+        ) {
+          String typeName = (String) lastContainer.get('@type');
+          String kind = ODQueryPlanner.fieldKind(typeName, lastField);
+          if (kind == 'picklist' || kind == 'multipicklist') {
+            label = pickLabel(
+              kind,
+              ODQueryPlanner.picklistLabels(typeName, lastField),
+              (String) label
+            );
+          }
+        }
+        labels.add(toText(label));
+        values.add(value);
+      }
+      clearLast();
+      Object brand = globals.get('brand');
+      String color = brand instanceof Map<String, Object>
+        ? toText(((Map<String, Object>) brand).get('primarycolor'))
+        : null;
+      String html = ODChart.build(type, labels, values, color, loc, warnings);
+      return String.isEmpty(html) ? (Object) '' : new SafeHtml(html);
     }
 
     /** Code 128 barcode placeholder; the in-browser renderer draws it, the native renderer drops it. */
@@ -1121,6 +1721,51 @@ public with sharing class ODMergeEngine {
           escapeHtml(value) +
           '" alt="Barcode">'
       );
+    }
+
+    /** addDays and addMonths: a Date stays a Date, a Datetime keeps its time; blank in, blank out. */
+    Object shiftDate(String helper, Object value, Decimal n) {
+      Object d = dateArg(value, helper);
+      clearLast();
+      if (d == null || n == null) {
+        return null;
+      }
+      Integer k = n.intValue();
+      try {
+        // Date first: a Date value also passes "instanceof Datetime".
+        if (d instanceof Date) {
+          return helper == 'addDays'
+            ? ((Date) d).addDays(k)
+            : ((Date) d).addMonths(k);
+        }
+        Datetime dt = (Datetime) d;
+        return helper == 'addDays' ? dt.addDays(k) : dt.addMonths(k);
+      } catch (Exception ex) {
+        warnings.add(
+          '{{' + helper + '}} gave a date out of range, so it was left blank.'
+        );
+        return null;
+      }
+    }
+
+    /** A Date or Datetime argument (ISO text is parsed); blank gives null, anything else warns. */
+    Object dateArg(Object v, String helper) {
+      if (v == null || v instanceof Date || v instanceof Datetime) {
+        return v;
+      }
+      if (v instanceof String) {
+        if (String.isBlank((String) v)) {
+          return null;
+        }
+        Object parsed = parseDateString((String) v);
+        if (parsed != null) {
+          return parsed;
+        }
+      }
+      warnings.add(
+        '{{' + helper + '}} needs a date, so the result was left blank.'
+      );
+      return null;
     }
 
     Decimal arithmetic(String op, Decimal x, Decimal y) {
@@ -1272,6 +1917,67 @@ public with sharing class ODMergeEngine {
     }
   }
 
+  /** Picklist label, or the labels of a multi-select value joined with ", "; unknown values as stored. */
+  @TestVisible
+  private static String pickLabel(
+    String kind,
+    Map<String, String> labels,
+    String value
+  ) {
+    if (kind != 'multipicklist') {
+      String label = labels.get(value);
+      return label == null ? value : label;
+    }
+    List<String> out = new List<String>();
+    for (String part : value.split(';')) {
+      String label = labels.get(part);
+      out.add(label == null ? part : label);
+    }
+    return String.join(out, ', ');
+  }
+
+  /** The date of a Date or Datetime (in the running user's time zone); null otherwise. */
+  private static Date dayOf(Object v) {
+    // Date first: a Date value also passes "instanceof Datetime".
+    if (v instanceof Date) {
+      return (Date) v;
+    }
+    if (v instanceof Datetime) {
+      return ((Datetime) v).date();
+    }
+    return null;
+  }
+
+  /**
+   * At most n characters (code points, so a surrogate pair is never split); when cut, trailing
+   * white space is removed and the ellipsis added. A null n leaves the text unchanged.
+   */
+  @TestVisible
+  private static String truncateText(String s, Decimal n, String ellipsis) {
+    if (String.isEmpty(s) || n == null) {
+      return s;
+    }
+    Integer max = Math.max(0, n.intValue());
+    if (s.codePointCount(0, s.length()) <= max) {
+      return s;
+    }
+    String cut = s.substring(0, s.offsetByCodePoints(0, max))
+      .replaceAll('\\s+$', '');
+    return cut + (ellipsis == null ? '' : ellipsis);
+  }
+
+  /** Upper-cases the first letter of each word (after white space); the rest is unchanged. */
+  private static String capitalizeWords(String s) {
+    if (String.isBlank(s)) {
+      return s;
+    }
+    List<String> words = s.split('(?<=\\s)');
+    for (Integer i = 0; i < words.size(); i++) {
+      words[i] = words[i].capitalize();
+    }
+    return String.join(words, '');
+  }
+
   private static List<Object> asList(Object v) {
     return v instanceof List<Object> ? (List<Object>) v : new List<Object>();
   }
@@ -1414,7 +2120,10 @@ public with sharing class ODMergeEngine {
     return null;
   }
 
-  /** Compares two values: numbers numerically, dates by time, otherwise as text. */
+  /**
+   * Compares two values: numbers numerically; two Datetimes by instant; two Dates, or a Date and
+   * a Datetime, by day (the Datetime's date in the running user's time zone); otherwise as text.
+   */
   public static Integer compareValues(Object a, Object b) {
     if (a == null && b == null) {
       return 0;
@@ -1428,14 +2137,19 @@ public with sharing class ODMergeEngine {
     ) {
       return da == db ? 0 : (da < db ? -1 : 1);
     }
-    if (a instanceof Date && b instanceof Date) {
-      Date x = (Date) a;
-      Date y = (Date) b;
-      return x == y ? 0 : (x < y ? -1 : 1);
-    }
-    if (a instanceof Datetime && b instanceof Datetime) {
+    // Date first: a Date value also passes "instanceof Datetime".
+    Boolean aDay = a instanceof Date;
+    Boolean bDay = b instanceof Date;
+    Boolean aTime = !aDay && a instanceof Datetime;
+    Boolean bTime = !bDay && b instanceof Datetime;
+    if (aTime && bTime) {
       Long x = ((Datetime) a).getTime();
       Long y = ((Datetime) b).getTime();
+      return x == y ? 0 : (x < y ? -1 : 1);
+    }
+    if ((aDay || aTime) && (bDay || bTime)) {
+      Date x = dayOf(a);
+      Date y = dayOf(b);
       return x == y ? 0 : (x < y ? -1 : 1);
     }
     String sa = a == null ? '' : String.valueOf(a);

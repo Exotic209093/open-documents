@@ -18,6 +18,10 @@ export default class OdEmailComposer extends LightningElement {
   suggestions = [];
   subject = "";
   body = "";
+  /** Org-wide address the email comes from; blank means the user. */
+  fromAddress = "";
+  /** Why the configured org-wide address can't be used, so the email comes from the user. */
+  fromProblem = "";
   toDraft = "";
   ccDraft = "";
   showCc = false;
@@ -58,6 +62,8 @@ export default class OdEmailComposer extends LightningElement {
       }));
       this.subject = d.subject || "";
       this.body = d.body || "";
+      this.fromAddress = d.from || "";
+      this.fromProblem = d.fromProblem || "";
     } catch (error) {
       // The composer still works without defaults.
       this.loadError = reduceError(error);
@@ -167,6 +173,15 @@ export default class OdEmailComposer extends LightningElement {
 
   // ---------- send ----------
 
+  /**
+   * Keeps focus where it is when Cancel or Send is pressed. Otherwise the To or Cc
+   * input blurs on mousedown, its typed text becomes a pill, the form grows and the
+   * button moves before mouseup, so the click is lost. handleSend commits typed text.
+   */
+  handleActionMousedown(event) {
+    event.preventDefault();
+  }
+
   async handleSend() {
     this.commit("to");
     this.commit("cc");
@@ -197,6 +212,15 @@ export default class OdEmailComposer extends LightningElement {
       this.sendError = `The e-mail was not sent: ${reduceError(error)}`;
     } finally {
       this.sending = false;
+    }
+  }
+
+  /** Moves focus to the To field (the first field), for hosts that open the composer. */
+  @api
+  focus() {
+    const input = this.template.querySelector("input.od-to-input");
+    if (input) {
+      input.focus();
     }
   }
 
@@ -247,6 +271,14 @@ export default class OdEmailComposer extends LightningElement {
             alternativeText: `${r.address} is not a valid address`
           };
     });
+  }
+
+  /** "From:" line: the org-wide address, or the user when the configured one can't be used. */
+  get fromLine() {
+    if (this.fromAddress) {
+      return `From: ${this.fromAddress}`;
+    }
+    return this.fromProblem ? `From: you (${this.fromProblem})` : "";
   }
 
   get hasTo() {

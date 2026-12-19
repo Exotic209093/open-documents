@@ -37,9 +37,21 @@ public with sharing class ODGenerateDocumentAction {
 
     @InvocableVariable(
       label='Email To'
-      description='Optional email addresses to send the generated document to, as an attachment. Leave empty to only save the file. Example: ["jane@example.com"].'
+      description='Optional email addresses to send the generated document to, as an attachment, at most 100. Leave empty to only save the file. Example: ["jane@example.com"]. The email comes from the template\'s From address when one is set. Admins can limit recipient domains or switch off email from automation; the message then says why nothing was sent.'
     )
     public List<String> emailTo;
+
+    @InvocableVariable(
+      label='Email Cc'
+      description='Optional CC addresses for the email, at most 25. Example: ["accounts@example.com"]. Used only when Email To is set. Admins can limit which domains documents may be emailed to.'
+    )
+    public List<String> emailCc;
+
+    @InvocableVariable(
+      label='Email Bcc'
+      description='Optional BCC addresses for the email, at most 25. Recipients don\'t see them. Used only when Email To is set.'
+    )
+    public List<String> emailBcc;
 
     @InvocableVariable(
       label='Email Subject'
@@ -64,6 +76,12 @@ public with sharing class ODGenerateDocumentAction {
       description='Optional language code, for example "de" or "fr", for templates that choose their text by language with {{$Language}}. Leave blank to use the language of Locale, or the running user\'s language when Locale is blank too. It does not change date or number formats.'
     )
     public String language;
+
+    @InvocableVariable(
+      label='Watermark'
+      description='Optional text drawn diagonally across every page, for example "DRAFT" for a document that is not approved yet. At most 50 characters. Leave blank for no watermark.'
+    )
+    public String watermark;
   }
 
   public class Output {
@@ -72,6 +90,24 @@ public with sharing class ODGenerateDocumentAction {
       description='True when the document was generated or queued for generation.'
     )
     public Boolean success;
+
+    @InvocableVariable(
+      label='Status'
+      description='Outcome as a fixed value: "Succeeded" (the file is saved and its Ids are set), "Queued" (the document will be generated in the background; the file Ids are blank until then, and a Document Generation Event is published when it finishes) or "Failed" (see Error Code and Message).'
+    )
+    public String status;
+
+    @InvocableVariable(
+      label='Error Code'
+      description='Why generation failed, as a fixed code, blank unless Status is "Failed". Fix the request: INVALID_REQUEST, INVALID_LOCALE, TEMPLATE_NOT_FOUND, WRONG_OBJECT, RECORD_NOT_FOUND. Fix the setup or access: TEMPLATE_NO_ACCESS, TEMPLATE_INACTIVE, NO_PUBLISHED_VERSION, HOSTED_NOT_CONFIGURED, MERGE_FAILED (the template has errors). Try again later: RENDER_FAILED, SAVE_FAILED, QUEUE_FAILED.'
+    )
+    public String errorCode;
+
+    @InvocableVariable(
+      label='Warnings'
+      description='Problems that did not stop the document, one per item: for example a child list cut off at the row limit, a field the user cannot read (left blank), a Word request that produced a PDF, or an email that could not be sent. Empty when there are none.'
+    )
+    public List<String> warnings;
 
     @InvocableVariable(
       label='Content Document Id'
@@ -125,10 +161,13 @@ public with sharing class ODGenerateDocumentAction {
       r.fileName = i.fileName;
       r.attachToRecord = i.attachToRecord != false;
       r.emailTo = i.emailTo;
+      r.emailCc = i.emailCc;
+      r.emailBcc = i.emailBcc;
       r.emailSubject = i.emailSubject;
       r.emailBody = i.emailBody;
       r.locale = i.locale;
       r.language = i.language;
+      r.watermark = i.watermark;
       reqs.add(r);
     }
     List<Output> outs = new List<Output>();
@@ -137,6 +176,9 @@ public with sharing class ODGenerateDocumentAction {
     ) {
       Output o = new Output();
       o.success = res.success;
+      o.status = res.status;
+      o.errorCode = res.errorCode;
+      o.warnings = res.warnings;
       o.contentDocumentId = res.contentDocumentId;
       o.contentVersionId = res.contentVersionId;
       o.downloadUrl = res.downloadUrl;

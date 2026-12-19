@@ -183,6 +183,72 @@ public class ODTestFactory {
     return cachedBasic;
   }
 
+  /** A second Standard User holding Open_Documents_User (not cached), for sharing tests. */
+  public static User anotherBasicUser() {
+    return standardUser('Open_Documents_User', 'user');
+  }
+
+  /**
+   * A user with every object and field permission of Open_Documents_Admin, but not the
+   * Manage Locked Templates custom permission: a template author who can't change locked templates.
+   */
+  public static User authorWithoutLockPermission() {
+    System.runAs(new User(Id = UserInfo.getUserId())) {
+      Id src = [
+        SELECT Id
+        FROM PermissionSet
+        WHERE Name = 'Open_Documents_Admin'
+        LIMIT 1
+      ]
+      .Id;
+      PermissionSet ps = new PermissionSet(
+        Name = 'OD_Test_Author',
+        Label = 'OD Test Author'
+      );
+      insert ps;
+      List<ObjectPermissions> ops = new List<ObjectPermissions>();
+      for (ObjectPermissions op : [
+        SELECT
+          SobjectType,
+          PermissionsRead,
+          PermissionsCreate,
+          PermissionsEdit,
+          PermissionsDelete,
+          PermissionsViewAllRecords,
+          PermissionsModifyAllRecords
+        FROM ObjectPermissions
+        WHERE ParentId = :src
+      ]) {
+        ObjectPermissions c = op.clone(false, true);
+        c.ParentId = ps.Id;
+        ops.add(c);
+      }
+      insert ops;
+      List<FieldPermissions> fps = new List<FieldPermissions>();
+      for (FieldPermissions fp : [
+        SELECT SobjectType, Field, PermissionsRead, PermissionsEdit
+        FROM FieldPermissions
+        WHERE ParentId = :src
+      ]) {
+        FieldPermissions c = fp.clone(false, true);
+        c.ParentId = ps.Id;
+        fps.add(c);
+      }
+      insert fps;
+    }
+    return user(new List<String>{ 'OD_Test_Author' }, null, null);
+  }
+
+  private static User cachedNoAccess;
+
+  /** A Standard User with no Open Documents permission set, created once per test. */
+  public static User noAccessUser() {
+    if (cachedNoAccess == null) {
+      cachedNoAccess = standardUser(null, 'none');
+    }
+    return cachedNoAccess;
+  }
+
   private static User cachedSysAdmin;
 
   /**
@@ -228,16 +294,18 @@ public class ODTestFactory {
         Username = 'od-' + tag + '-' + uniq + '@example.com.opendocs'
       );
       insert u;
-      insert new PermissionSetAssignment(
-        AssigneeId = u.Id,
-        PermissionSetId = [
-          SELECT Id
-          FROM PermissionSet
-          WHERE Name = :permissionSetName
-          LIMIT 1
-        ]
-        .Id
-      );
+      if (permissionSetName != null) {
+        insert new PermissionSetAssignment(
+          AssigneeId = u.Id,
+          PermissionSetId = [
+            SELECT Id
+            FROM PermissionSet
+            WHERE Name = :permissionSetName
+            LIMIT 1
+          ]
+          .Id
+        );
+      }
     }
     return u;
   }
@@ -251,8 +319,11 @@ public class ODTestFactory {
   public class FakeRenderer implements ODRenderer {
     public Integer calls = 0;
     public Boolean fail = false;
+    /** MergeResult.watermark of each render, in order. */
+    public List<String> watermarks = new List<String>();
     public Blob render(ODMergeService.MergeResult merged) {
       calls++;
+      watermarks.add(merged.watermark);
       if (fail) {
         throw new ODException('Fake renderer failure');
       }
@@ -270,6 +341,8 @@ public class ODTestFactory {
     public HttpRequest lastRequest;
     /** Name the page count header is sent under (proxies may lower-case it). */
     public String pageCountHeader = 'X-Page-Count';
+    /** False acts as a service version that ignores the watermark. */
+    public Boolean drawsWatermark = true;
     public HTTPResponse respond(HttpRequest req) {
       lastRequest = req;
       HttpResponse res = new HttpResponse();
@@ -277,6 +350,9 @@ public class ODTestFactory {
       if (status == 200) {
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader(pageCountHeader, '3');
+        if (drawsWatermark && req.getBody().contains('"watermark"')) {
+          res.setHeader('X-Watermark', 'applied');
+        }
         res.setBodyAsBlob(Blob.valueOf('%PDF-1.7 hosted'));
       } else {
         res.setStatus('Error');
@@ -293,8 +369,74 @@ public class ODTestFactory {
       Hosted_Renderer_Enabled__c = true,
       Named_Credential__c = 'OD_Renderer',
       Warn_On_Native_Fallback__c = true,
-      Max_Child_Rows__c = 5000
+      Max_Child_Rows__c = 5000,
+      Publish_Events__c = true
     );
+  }
+
+  /** Settings for the email tests: defaults plus the given email values. */
+  public static Document_Settings__mdt emailSettings(
+    String fromAddress,
+    String allowedDomains,
+    Boolean fromAutomation,
+    Boolean logActivity
+  ) {
+    return new Document_Settings__mdt(
+      DeveloperName = 'Default',
+      Hosted_Renderer_Enabled__c = false,
+      Warn_On_Native_Fallback__c = true,
+      Max_Child_Rows__c = 5000,
+      Email_From_Address__c = fromAddress,
+      Email_Allowed_Domains__c = allowedDomains,
+      Email_From_Automation__c = fromAutomation,
+      Email_Log_Activity__c = logActivity
+    );
+  }
+
+  /** An OrgWideEmailAddress row for ODEmailService.orgWideOverride (tests can't insert them). */
+  public static OrgWideEmailAddress orgWide(String address, Boolean verified) {
+    return (OrgWideEmailAddress) JSON.deserialize(
+      JSON.serialize(
+        new Map<String, Object>{
+          'attributes' => new Map<String, Object>{
+            'type' => 'OrgWideEmailAddress'
+          },
+          'Id' => fakeId(OrgWideEmailAddress.SObjectType),
+          'Address' => address,
+          'IsVerified' => verified
+        }
+      ),
+      OrgWideEmailAddress.class
+    );
+  }
+
+  /**
+   * Email sender double for ODEmailService.sender: records what would be sent. With
+   * refuseOrgWide, emails that use an org-wide address fail as Salesforce fails them when the
+   * user's profile may not use it.
+   */
+  public class FakeEmailSender implements ODEmailService.Sender {
+    public Integer calls = 0;
+    public Boolean refuseOrgWide = false;
+    public List<Messaging.SingleEmailMessage> sent = new List<Messaging.SingleEmailMessage>();
+    public List<ODEmailService.Outcome> send(
+      List<Messaging.SingleEmailMessage> emails
+    ) {
+      calls++;
+      List<ODEmailService.Outcome> out = new List<ODEmailService.Outcome>();
+      for (Messaging.SingleEmailMessage e : emails) {
+        ODEmailService.Outcome o = new ODEmailService.Outcome();
+        if (refuseOrgWide && e.getOrgWideEmailAddressId() != null) {
+          o.error = 'Not allowed to use this org-wide email address.';
+          o.senderRefused = true;
+        } else {
+          o.success = true;
+          sent.add(e);
+        }
+        out.add(o);
+      }
+      return out;
+    }
   }
 
   /** True when this org can send single emails (deliverability on). Sandboxes often can't. */

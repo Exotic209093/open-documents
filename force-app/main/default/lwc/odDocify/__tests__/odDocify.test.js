@@ -1,4 +1,13 @@
 jest.mock(
+  "@salesforce/apex/ODFileImageController.getImage",
+  () => ({
+    default: jest.fn(() =>
+      Promise.resolve({ mimeType: "image/png", base64: "iVBORw==" })
+    )
+  }),
+  { virtual: true }
+);
+jest.mock(
   "../docifyGlue",
   () => {
     const laid = {
@@ -95,24 +104,37 @@ jest.mock(
 
 import {
   chromeBox,
+  drawCharts,
   extractChrome,
   loadEngine,
   engineInfo,
+  engineStarted,
   renderPdf,
   renderPngPages,
   renderSvgPages,
   renderDocx,
   importDocx,
+  importedImages,
   docxBodyToTemplate,
+  joinSplitTags,
   mergePdfs,
   needsCjkFonts,
   isOwnVisualforceOrigin,
   namespacePrefix,
-  toBase64
+  toBase64,
+  clearFileCache
 } from "c/odDocify";
-import init, { WasmDocument } from "../docifyGlue";
+import init, {
+  WasmDocument,
+  importDocx as importDocxJson
+} from "../docifyGlue";
+import getFileImage from "@salesforce/apex/ODFileImageController.getImage";
 
 const { __mocks } = jest.requireMock("../docifyGlue");
+
+const bridgeFrameEl = () =>
+  Array.from(document.body.children).find((el) => el.tagName === "IFRAME") ||
+  null;
 
 const MERGED = `<!DOCTYPE html><html><head><style data-od-native="true">@page { size: A4; } .od-header { position: running(odHeader); }</style><style>h1 { color: red; }</style></head><body>
 <div class="od-header">Quote</div>
@@ -124,6 +146,7 @@ const MERGED = `<!DOCTYPE html><html><head><style data-od-native="true">@page { 
 
 describe("c-od-docify", () => {
   beforeEach(() => {
+    clearFileCache();
     global.fetch = jest.fn(() =>
       Promise.resolve({
         ok: true,
@@ -161,11 +184,39 @@ describe("c-od-docify", () => {
     expect(parts.css).toBe("");
   });
 
-  it("loads the engine once and reports load time", async () => {
-    await Promise.all([loadEngine(), loadEngine()]);
+  it("loads the engine once, fetching fonts alongside it, and reports load time", async () => {
+    expect(engineStarted()).toBe(false);
+    let finishCompile;
+    init.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCompile = resolve;
+        })
+    );
+    const loading = Promise.all([loadEngine(), loadEngine()]);
+    expect(engineStarted()).toBe(true);
+    // Let the engine download finish; compiling is still running.
+    for (let i = 0; i < 5; i++) {
+      // eslint-disable-next-line no-await-in-loop
+      await Promise.resolve();
+    }
+    const urls = global.fetch.mock.calls.map(([url]) => String(url));
+    expect(urls.some((u) => u.endsWith("/docify_wasm_bg.wasm"))).toBe(true);
+    // The fonts are already downloading while the engine compiles.
+    expect(urls.filter((u) => u.endsWith(".ttf"))).toHaveLength(3);
+    expect(engineInfo().loaded).toBe(false);
+    finishCompile();
+    await loading;
     expect(init).toHaveBeenCalledTimes(1);
-    expect(engineInfo().loaded).toBe(true);
-    expect(typeof engineInfo().loadMs).toBe("number");
+    const info = engineInfo();
+    expect(info.loaded).toBe(true);
+    expect(typeof info.loadMs).toBe("number");
+    expect(typeof info.fetchMs).toBe("number");
+    expect(typeof info.compileMs).toBe("number");
+    expect(info.error).toBeNull();
+    // Later callers share the loaded engine.
+    await loadEngine();
+    expect(init).toHaveBeenCalledTimes(1);
   });
 
   it("renders a PDF with page options, CSS, chrome, images and QR assets", async () => {
@@ -223,7 +274,7 @@ describe("c-od-docify", () => {
 
   it("reports images it could not load as warnings and still renders", async () => {
     global.fetch = jest.fn((url) => {
-      if (String(url).includes("shepherd")) {
+      if (String(url).includes("missing")) {
         return Promise.resolve({ ok: false, status: 404 });
       }
       return Promise.resolve({
@@ -232,9 +283,49 @@ describe("c-od-docify", () => {
         arrayBuffer: () => Promise.resolve(new ArrayBuffer(4))
       });
     });
-    const result = await renderPdf(MERGED, {});
+    const result = await renderPdf(
+      MERGED.replace("<h1>", '<img src="/resource/missing"><h1>'),
+      {}
+    );
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toContain("HTTP 404");
+  });
+
+  it("reads each Salesforce File once per page", async () => {
+    getFileImage.mockClear();
+    await renderPdf(MERGED, {});
+    await renderPngPages(MERGED, {}, { maxPages: 1 });
+    expect(getFileImage).toHaveBeenCalledTimes(1);
+    const fileCalls = global.fetch.mock.calls.filter(([url]) =>
+      String(url).includes("shepherd")
+    );
+    expect(fileCalls).toHaveLength(0);
+  });
+
+  it("asks the upload bridge for a File over the Apex size limit", async () => {
+    jest.useFakeTimers();
+    try {
+      getFileImage.mockRejectedValueOnce({
+        body: { message: "The image is larger than 3 MB." }
+      });
+      const pending = renderPdf(MERGED, {});
+      let frame = null;
+      for (let i = 0; i < 50 && !frame; i++) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+        frame = bridgeFrameEl();
+      }
+      expect(frame.getAttribute("src")).toBe("/apex/ODUploadBridge");
+      // The bridge never answers here, so the picture is reported and the PDF still renders.
+      jest.advanceTimersByTime(120000);
+      const result = await pending;
+      expect(result.warnings).toEqual([
+        "Image not loaded (/sfc/servlet.shepherd/version/download/068000000000001): Reading the files timed out"
+      ]);
+      expect(bridgeFrameEl()).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("renders PNG preview pages as data URLs, limited by maxPages", async () => {
@@ -243,6 +334,18 @@ describe("c-od-docify", () => {
     expect(result.pages).toHaveLength(2);
     expect(result.pages[0]).toMatch(/^data:image\/png;base64,/);
     expect(__mocks.options.setDpi).toHaveBeenCalledWith(192);
+  });
+
+  it("draws PNG pages from startPage, still counting maxPages from the first page", async () => {
+    __mocks.laid.toPngPage.mockClear();
+    const result = await renderPngPages(
+      MERGED,
+      {},
+      { maxPages: 30, startPage: 1 }
+    );
+    expect(result.pageCount).toBe(3);
+    expect(result.pages).toHaveLength(2);
+    expect(__mocks.laid.toPngPage.mock.calls).toEqual([[1], [2]]);
   });
 
   it("renders SVG pages", async () => {
@@ -289,6 +392,109 @@ describe("c-od-docify", () => {
     );
   });
 
+  describe("charts", () => {
+    const chart = (mark = "") =>
+      `<div class="od-chart od-chart-bar"><svg class="od-chart-svg" xmlns="http://www.w3.org/2000/svg" width="480" height="240" viewBox="0 0 480 240"><rect x="1" y="1" width="10" height="10" fill="#0176d3"/>${mark}</svg><table class="od-chart-table" style="display:none"><tr><td>A</td><td>1</td></tr></table></div>`;
+    const page = (body) =>
+      `<!DOCTYPE html><html><head></head><body>${body}</body></html>`;
+    let RealImage;
+    let canvasSizes;
+
+    beforeEach(() => {
+      RealImage = global.Image;
+      // An image that loads unless its SVG holds "broken".
+      global.Image = class {
+        set src(value) {
+          this.value = value;
+          Promise.resolve().then(() => {
+            if (value.includes("broken")) {
+              this.onerror();
+            } else {
+              this.onload();
+            }
+          });
+        }
+        get src() {
+          return this.value;
+        }
+      };
+      canvasSizes = [];
+      jest
+        .spyOn(HTMLCanvasElement.prototype, "getContext")
+        .mockImplementation(function () {
+          canvasSizes.push([this.width, this.height]);
+          return { drawImage: jest.fn() };
+        });
+      jest
+        .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+        .mockImplementation(() => "data:image/png;base64,AAAA");
+    });
+
+    afterEach(() => {
+      global.Image = RealImage;
+      jest.restoreAllMocks();
+    });
+
+    it("draws each chart's SVG to a PNG image at twice its size", async () => {
+      const warnings = [];
+      const html = await drawCharts(page(chart() + chart()), warnings);
+      expect(html).not.toContain("<svg");
+      expect(
+        html.match(
+          /<img class="od-chart-img" src="data:image\/png;base64,AAAA" alt="Chart" style="width:480px;height:240px">/g
+        )
+      ).toHaveLength(2);
+      expect(canvasSizes).toEqual([
+        [960, 480],
+        [960, 480]
+      ]);
+      // The fallback table stays hidden.
+      expect(html).toContain(
+        '<table class="od-chart-table" style="display:none">'
+      );
+      expect(warnings).toEqual([]);
+    });
+
+    it("uses the chart's aria-label as the image's alt text", async () => {
+      const html = await drawCharts(
+        page(
+          chart().replace(
+            'viewBox="0 0 480 240"',
+            'viewBox="0 0 480 240" role="img" aria-label="Bar chart: A &amp; B 1; C 2"'
+          )
+        ),
+        []
+      );
+      expect(html).toContain('alt="Bar chart: A &amp; B 1; C 2"');
+    });
+
+    it("shows the table when a chart can't be drawn", async () => {
+      const warnings = [];
+      const html = await drawCharts(
+        page(chart("<desc>broken</desc>")),
+        warnings
+      );
+      expect(html).not.toContain("<svg");
+      expect(html).not.toContain("od-chart-img");
+      expect(html).toContain('<table class="od-chart-table"><tbody>');
+      expect(warnings).toEqual([
+        "A chart could not be drawn, so it is shown as a table."
+      ]);
+    });
+
+    it("leaves documents without charts as they are", async () => {
+      const html = page("<p>No charts</p>");
+      expect(await drawCharts(html, [])).toBe(html);
+    });
+
+    it("lays out the drawn image, not the SVG", async () => {
+      await renderPdf(page(chart()), {});
+      const laidOut = WasmDocument.mock.calls[0][0];
+      expect(laidOut).toContain("od-chart-img");
+      expect(laidOut).not.toContain("<svg");
+    });
+  });
+
   it("renders Word output with the same layout", async () => {
     const result = await renderDocx(MERGED, { pageSize: "A4" });
     expect(result.bytes).toEqual(new Uint8Array([80, 75, 3, 4]));
@@ -310,6 +516,80 @@ describe("c-od-docify", () => {
     expect(result.warnings[0].count).toBe(2);
     expect(result.tags).toHaveLength(1);
     expect(result.tags[0].original).toBe("[[!Contact.FirstName!]]");
+    expect(result.images).toEqual([
+      {
+        sha8: "0123abcd",
+        mime: "image/png",
+        base64: "AAAA",
+        src: "data:image/png;base64,AAAA",
+        sizeBytes: 3
+      }
+    ]);
+  });
+
+  it("lists each imported picture once, with its decoded size", () => {
+    const images = importedImages({
+      images: [
+        { sha8: "aaaaaaaa", mime: "image/png", base64: "AAA=" },
+        { sha8: "aaaaaaaa", mime: "image/png", base64: "AAA=" },
+        { sha8: "bbbbbbbb", mime: "image/jpeg", base64: "AA==" },
+        null
+      ]
+    });
+    expect(images.map((i) => [i.sha8, i.sizeBytes])).toEqual([
+      ["aaaaaaaa", 2],
+      ["bbbbbbbb", 1]
+    ]);
+    expect(importedImages({})).toEqual([]);
+  });
+
+  it("loads Salesforce Files images through Apex, not fetch", async () => {
+    global.fetch.mockClear();
+    getFileImage.mockClear();
+    const html =
+      '<html><body><img src="/sfc/servlet.shepherd/version/download/068000000000077AAA">' +
+      '<img src="/sfc/servlet.shepherd/version/download/068000000000077AAA" width="20">' +
+      '<img src="/sfc/servlet.shepherd/document/download/069000000000077AAA">' +
+      '<img src="/resource/logo"></body></html>';
+    const result = await renderPdf(html, {});
+    expect(result.warnings).toEqual([]);
+    expect(getFileImage.mock.calls.map((c) => c[0])).toEqual([
+      { fileId: "068000000000077AAA" },
+      { fileId: "069000000000077AAA" }
+    ]);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(global.fetch.mock.calls[0][0]).toBe("/resource/logo");
+    expect(__mocks.doc.withAsset).toHaveBeenCalledWith(
+      "/sfc/servlet.shepherd/version/download/068000000000077AAA",
+      new Uint8Array([137, 80, 78, 71])
+    );
+    // A version never changes, so it is loaded once per page; the latest document is not cached.
+    getFileImage.mockClear();
+    await renderPdf(html, {});
+    expect(getFileImage.mock.calls.map((c) => c[0])).toEqual([
+      { fileId: "069000000000077AAA" }
+    ]);
+  });
+
+  it("reports a Files image Apex could not load", async () => {
+    getFileImage.mockRejectedValueOnce({
+      body: { message: "File not found, or you don't have access to it." }
+    });
+    const result = await renderPdf(
+      '<html><body><img src="/sfc/servlet.shepherd/version/download/068000000000078AAA"></body></html>',
+      {}
+    );
+    expect(result.warnings).toEqual([
+      "Image not loaded (/sfc/servlet.shepherd/version/download/068000000000078AAA): File not found, or you don't have access to it."
+    ]);
+    // The failure is not cached.
+    getFileImage.mockClear();
+    const again = await renderPdf(
+      '<html><body><img src="/sfc/servlet.shepherd/version/download/068000000000078AAA"></body></html>',
+      {}
+    );
+    expect(getFileImage).toHaveBeenCalledTimes(1);
+    expect(again.warnings).toEqual([]);
   });
 
   it("leaves unknown image tokens empty when converting the Word body", () => {
@@ -319,6 +599,111 @@ describe("c-od-docify", () => {
         images: []
       })
     ).toBe('<img src="">');
+  });
+
+  describe("tags split by Word formatting", () => {
+    it("moves a half-bold tag into its first run", () => {
+      expect(joinSplitTags("<p>{{Quan<strong>tity}}</strong></p>")).toEqual({
+        html: "<p>{{Quantity}}</p>",
+        joined: ["Quantity"]
+      });
+    });
+
+    it("joins a helper tag across two coloured runs and keeps the first run's style", () => {
+      const { html, joined } = joinSplitTags(
+        '<p>worth <span style="color:#1F4E79">{{currency </span><strong><span style="color:#1F4E79">Amount}}</span></strong>.</p>'
+      );
+      expect(html).toBe(
+        '<p>worth <span style="color:#1F4E79">{{currency Amount}}</span>.</p>'
+      );
+      expect(joined).toEqual(["currency Amount"]);
+    });
+
+    it("joins a tag split across three runs and keeps the text around it", () => {
+      expect(
+        joinSplitTags(
+          "<p>To {{Acc<strong>ount.Na</strong><em>me}} Ltd</em>, and {{Name}}</p>"
+        ).html
+      ).toBe("<p>To {{Account.Name}}<em> Ltd</em>, and {{Name}}</p>");
+      expect(
+        joinSplitTags(
+          "<p>Dear <strong>{{Account.Owner.</strong><strong><em>FirstName}}</em></strong>, hi</p>"
+        ).html
+      ).toBe("<p>Dear <strong>{{Account.Owner.FirstName}}</strong>, hi</p>");
+    });
+
+    it("joins every split tag, in document order", () => {
+      expect(
+        joinSplitTags(
+          "<p>{{A<b>a}}</b> and <i>{{B</i>b}}</p><p>{{C<b>c}}</b></p>"
+        )
+      ).toEqual({
+        html: "<p>{{Aa}} and <i>{{Bb}}</i></p><p>{{Cc}}</p>",
+        joined: ["Aa", "Bb", "Cc"]
+      });
+    });
+
+    it("keeps inline elements that were empty before the join", () => {
+      expect(
+        joinSplitTags('<p>{{Na<a id="_Ref1"></a><b>me}}</b></p>').html
+      ).toBe('<p>{{Name}}<a id="_Ref1"></a></p>');
+    });
+
+    it("leaves whole tags, block markup and triple-stash tags alone", () => {
+      const cases = [
+        "<p>{{Name}} and <strong>{{Amount}}</strong></p>",
+        "<p>{{Na</p><p>me}}</p>",
+        "<td>{{Na</td><td>me}}</td>",
+        "<p>{{{Ri<strong>ch}}}</strong></p>",
+        "<p>{{Na<br>me}}</p>",
+        "<p>{{ unclosed <b>bold</b></p>"
+      ];
+      cases.forEach((html) => {
+        expect(joinSplitTags(html)).toEqual({ html, joined: [] });
+      });
+    });
+
+    it("joins tags in the Word body and lists the plain field tags the importer missed", async () => {
+      importDocxJson.mockImplementationOnce(() =>
+        JSON.stringify({
+          body:
+            "<p>{{Quan<strong>tity}}</strong> x {{Quan<em>tity}}</em></p>" +
+            '<p><span style="color:red">{{currency </span><strong>Amount}}</strong></p>' +
+            "<p>{{Na<b>me}}</b> {{#e<b>ach Items}}</b>{{/each}}</p>",
+          tags: [
+            {
+              path: "Name",
+              syntax: "idoc",
+              original: "{{Name}}",
+              occurrences: 1,
+              renamed: false
+            }
+          ]
+        })
+      );
+      const result = await importDocx(new Uint8Array([80, 75, 3, 4]));
+      expect(result.html).toBe(
+        "<p>{{Quantity}} x {{Quantity}}</p>" +
+          '<p><span style="color:red">{{currency Amount}}</span></p>' +
+          "<p>{{Name}} {{#each Items}}{{/each}}</p>"
+      );
+      expect(result.tags).toEqual([
+        {
+          path: "Name",
+          syntax: "idoc",
+          original: "{{Name}}",
+          occurrences: 1,
+          renamed: false
+        },
+        {
+          path: "Quantity",
+          syntax: "idoc",
+          original: "{{Quantity}}",
+          occurrences: 2,
+          renamed: false
+        }
+      ]);
+    });
   });
 
   it("returns a single PDF unchanged and rejects an empty pack", async () => {

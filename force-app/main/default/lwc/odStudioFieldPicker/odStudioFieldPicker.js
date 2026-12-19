@@ -1,107 +1,14 @@
 import { LightningElement, api } from "lwc";
-import describeFields from "@salesforce/apex/ODTemplateController.describeFields";
 import { reduceError } from "c/odUtils";
+import {
+  MAX_DEPTH,
+  childTableHtml,
+  loadFields,
+  pickColumns,
+  searchFields,
+  tagFor
+} from "c/odStudioFields";
 import { HELPER_GROUPS } from "./helpers";
-
-/** SOQL allows five levels of parent relationships. */
-export const MAX_DEPTH = 4;
-
-const SYSTEM_FIELDS = new Set([
-  "Id",
-  "IsDeleted",
-  "CreatedById",
-  "CreatedDate",
-  "LastModifiedById",
-  "LastModifiedDate",
-  "SystemModstamp",
-  "LastActivityDate",
-  "LastViewedDate",
-  "LastReferencedDate"
-]);
-const SCAFFOLD_TYPES = new Set([
-  "string",
-  "currency",
-  "double",
-  "integer",
-  "percent",
-  "date",
-  "datetime",
-  "picklist"
-]);
-
-/**
- * The tag to insert for a field, by type.
- * @param {string} path full merge path
- * @param {string} type field type from describeFields
- */
-export function tagFor(path, type) {
-  const t = String(type || "").toLowerCase();
-  if (t === "currency") {
-    return `{{currency ${path}}}`;
-  }
-  if (t === "date" || t === "datetime") {
-    return `{{date ${path}}}`;
-  }
-  if (t === "percent") {
-    return `{{percent ${path}}}`;
-  }
-  if (t === "richtext" || t === "html") {
-    return `{{{${path}}}}`;
-  }
-  return `{{${path}}}`;
-}
-
-function escapeText(value) {
-  return String(value || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
-/**
- * Table scaffold for a child relationship.
- * @param {string} relationshipName
- * @param {{label: string, apiName: string, type: string}[]} columns
- */
-export function childTableHtml(relationshipName, columns) {
-  const cols = columns.length
-    ? columns
-    : [{ label: "Name", apiName: "Name", type: "string" }];
-  const head = cols.map((c) => `<th>${escapeText(c.label)}</th>`).join("");
-  const cells = cols
-    .map((c) => `<td>${tagFor(c.apiName, c.type)}</td>`)
-    .join("");
-  return (
-    '<table class="od-table" style="width: 100%; border-collapse: collapse">\n' +
-    `  <thead><tr>${head}</tr></thead>\n` +
-    "  <tbody>\n" +
-    `    {{#each ${relationshipName}}}\n` +
-    `    <tr>${cells}</tr>\n` +
-    "    {{/each}}\n" +
-    "  </tbody>\n" +
-    "</table>\n"
-  );
-}
-
-/**
- * Picks up to four useful columns for a child table: Name first, then data fields.
- * @param {object[]} fields describeFields result for the child object
- */
-export function pickColumns(fields) {
-  const usable = (fields || []).filter(
-    (f) =>
-      !f.isChild &&
-      !SYSTEM_FIELDS.has(f.apiName) &&
-      SCAFFOLD_TYPES.has(String(f.type || "").toLowerCase())
-  );
-  const name = usable.find((f) => f.apiName === "Name");
-  const rest = usable.filter((f) => f !== name).slice(0, name ? 3 : 4);
-  return (name ? [name, ...rest] : rest).map((f) => ({
-    label: f.label,
-    apiName: f.path || f.apiName,
-    type: f.type
-  }));
-}
 
 /**
  * Field tree for the template's root object, lazy lookups, child relationship
@@ -147,9 +54,7 @@ export default class OdStudioFieldPicker extends LightningElement {
     const seq = ++this._seq;
     this.loading = true;
     try {
-      const fields = await describeFields({
-        objectApiName: this._rootObject
-      });
+      const fields = await loadFields(this._rootObject);
       if (seq !== this._seq) {
         return;
       }
@@ -223,7 +128,7 @@ export default class OdStudioFieldPicker extends LightningElement {
     }
     this.updateNode(key, { expanded: true, loading: true, error: null });
     try {
-      const fields = await describeFields({ objectApiName: node.referenceTo });
+      const fields = await loadFields(node.referenceTo);
       const childKeys = this.addNodes(
         fields,
         node.childPrefix,
@@ -241,7 +146,8 @@ export default class OdStudioFieldPicker extends LightningElement {
     if (node.referenceTo) {
       try {
         columns = pickColumns(
-          await describeFields({ objectApiName: node.referenceTo })
+          await loadFields(node.referenceTo),
+          node.referenceTo
         );
       } catch {
         columns = [];
@@ -317,11 +223,8 @@ export default class OdStudioFieldPicker extends LightningElement {
       };
     };
     if (term) {
-      Object.values(this.nodes).forEach((node) => {
-        const hay = `${node.label} ${node.apiName} ${node.path}`.toLowerCase();
-        if (hay.includes(term)) {
-          out.push(decorate({ ...node, depth: 0 }));
-        }
+      searchFields(Object.values(this.nodes), term).forEach((node) => {
+        out.push(decorate({ ...node, depth: 0 }));
       });
       return out;
     }

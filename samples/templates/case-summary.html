@@ -1,4 +1,4 @@
-{{!-- Case summary. Root object: Case. Shows the description, then public comments when the user can read them. --}}
+{{!-- Case summary. Root object: Case. Shows the description, then public comments when the user can read them. Status and Priority print their picklist labels; lines keeps the description's line breaks. --}}
 <div class="od-header">
   <table class="chrome">
     <tr>
@@ -60,7 +60,7 @@
 
   <h2 style="color: {{$Brand.PrimaryColor}}">Description</h2>
   {{#if Description}}
-  <div class="body-text">{{Description}}</div>
+  <div class="body-text">{{lines Description}}</div>
   {{else}}
   <div class="muted">No description was entered for this case.</div>
   {{/if}}

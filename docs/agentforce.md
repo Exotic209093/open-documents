@@ -1,16 +1,18 @@
 # Open Documents with Agentforce
 
-Open Documents ships three invocable Apex actions that an Agentforce agent (or a Flow) can call, and an optional agent, **Document Assistant**, that uses them. The kit is in [`agentforce/`](../agentforce/). It is separate from the main package: you deploy it only if you want the ready-made agent.
+Open Documents ships five invocable Apex actions that an Agentforce agent (or a Flow) can call, and an optional agent, **Document Assistant**, that uses the first three. The other two, **Describe Fields for Template** and **Validate Document Template**, help an agent draft or fix a template. The kit is in [`agentforce/`](../agentforce/). It is separate from the main package: you deploy it only if you want the ready-made agent.
 
 ## What the actions do
 
-| Action (label)              | Apex class                 | What it does                                                                                                                                                                                            |
-| --------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Find Records by Name**    | `ODFindRecordsAction`      | Finds records of an object whose name contains some text, and returns their Ids and names. The agent uses it when the user names a record ("the Acme opportunity") but gives no Id.                     |
-| **Find Document Templates** | `ODFindTemplatesAction`    | Lists the active templates (with a published version) for a record's object, with names, Ids and descriptions. The agent uses it to pick a template or to answer "which templates can I use".           |
-| **Generate Document**       | `ODGenerateDocumentAction` | Generates a PDF for a record from a template, saves it to the record's Files, logs a `Document_Generation__c` row, and returns the file Id and a download link. It can also email the file (see below). |
+| Action (label)                   | Apex class                 | What it does                                                                                                                                                                                                                                                     |
+| -------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Find Records by Name**         | `ODFindRecordsAction`      | Finds records of an object whose name contains some text, and returns their Ids and names. The agent uses it when the user names a record ("the Acme opportunity") but gives no Id.                                                                              |
+| **Find Document Templates**      | `ODFindTemplatesAction`    | Lists the active templates (with a published version) for a record's object, with names, Ids and descriptions. The agent uses it to pick a template or to answer "which templates can I use".                                                                    |
+| **Generate Document**            | `ODGenerateDocumentAction` | Generates a document (PDF, or Word when the template and renderer allow) for a record from a template, saves it to the record's Files, logs a `Document_Generation__c` row, and returns the file Id and a download link. It can also email the file (see below). |
+| **Describe Fields for Template** | `ODDescribeFieldsAction`   | Lists the fields, lookups and child relationships of an object or relationship path in a compact text form, so an agent can write merge tags with the right API names.                                                                                           |
+| **Validate Document Template**   | `ODValidateTemplateAction` | Checks a template body without saving it: tag errors, misspelt fields and styles the native renderer cannot draw, each with line and column.                                                                                                                     |
 
-All three run as the user the agent acts for, with CRUD and field-level security enforced (user mode). The user needs the `Open_Documents_User` permission set (or `Open_Documents_Admin`), which grants access to all three classes.
+All five run as the user the agent acts for, with CRUD and field-level security enforced (user mode). The user needs the `Open_Documents_User` permission set (or `Open_Documents_Admin`), which grants access to all five classes.
 
 ### Find Records by Name
 
@@ -53,22 +55,62 @@ The search uses SOQL in user mode: the user only finds records they can see. It 
 | `fileName`       | String       | No                         | Defaults to the template's file name pattern. `.pdf` is added if missing.               |
 | `attachToRecord` | Boolean      | No                         | Default true: save to the record's Files.                                               |
 | `emailTo`        | List<String> | No                         | Email the file as an attachment to these addresses.                                     |
+| `emailCc`        | List<String> | No                         | CC addresses, at most 25. Used only with `emailTo`.                                     |
+| `emailBcc`       | List<String> | No                         | BCC addresses, at most 25. Used only with `emailTo`.                                    |
 | `emailSubject`   | String       | No                         | Defaults to the template's Email Subject, then the file name. Used only with `emailTo`. |
 | `emailBody`      | String       | No                         | Defaults to the template's Email Body. Used only with `emailTo`.                        |
 | `locale`         | String       | No                         | Formats dates, numbers and currency, for example `de_DE`. Default: the user's locale.   |
 | `language`       | String       | No                         | Sets `{{$Language}}`, for example `de`. Default: the locale's language.                 |
 
-| Output (API name)   | Type    | Notes                                                         |
-| ------------------- | ------- | ------------------------------------------------------------- |
-| `success`           | Boolean | True when the document was generated or queued.               |
-| `contentDocumentId` | Id      | The generated file. Blank if generation failed or was queued. |
-| `contentVersionId`  | Id      | The file version.                                             |
-| `downloadUrl`       | String  | Download link for a signed-in user.                           |
-| `generationId`      | Id      | The `Document_Generation__c` log row (status, timings).       |
-| `message`           | String  | The file name, warnings, email result, or why it failed.      |
-| `emailed`           | Boolean | True when the file was also emailed.                          |
+| Output (API name)   | Type         | Notes                                                                                                                                                                                                                           |
+| ------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `success`           | Boolean      | True when the document was generated or queued.                                                                                                                                                                                 |
+| `status`            | String       | `Succeeded`, `Queued` (generated in the background; no file yet) or `Failed`.                                                                                                                                                   |
+| `errorCode`         | String       | Blank unless `Failed`. A fixed code the planner can branch on, for example `TEMPLATE_NOT_FOUND`, `RECORD_NOT_FOUND`, `WRONG_OBJECT`, `TEMPLATE_NO_ACCESS` or `RENDER_FAILED`. The full list is in [contracts.md](contracts.md). |
+| `warnings`          | List<String> | Problems that did not stop the document: a child list cut off, a field the user can't read, a Word request that produced a PDF, an email that failed.                                                                           |
+| `contentDocumentId` | Id           | The generated file. Blank if generation failed or was queued.                                                                                                                                                                   |
+| `contentVersionId`  | Id           | The file version.                                                                                                                                                                                                               |
+| `downloadUrl`       | String       | Download link for a signed-in user.                                                                                                                                                                                             |
+| `generationId`      | Id           | The `Document_Generation__c` log row (status, timings).                                                                                                                                                                         |
+| `message`           | String       | The file name, warnings, email result, or why it failed.                                                                                                                                                                        |
+| `emailed`           | Boolean      | True when the file was also emailed.                                                                                                                                                                                            |
+
+### Describe Fields for Template
+
+| Input (API name) | Type   | Required | Notes                                                                                                                    |
+| ---------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `objectPath`     | String | Yes      | An object, for example `Opportunity`, or a relationship path: `Opportunity.Account`, `Opportunity.OpportunityLineItems`. |
+| `searchText`     | String | No       | Keeps field and relationship names that contain the text (case-insensitive).                                             |
+
+| Output (API name) | Type    | Notes                                                                                                                                                                                                                                  |
+| ----------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `success`         | Boolean | False when the object does not exist, the user can't read it, or a path segment is not a relationship.                                                                                                                                 |
+| `fieldList`       | String  | `Object: …`, `Merge prefix: …` (for a path through lookups), then a `Fields:` line (`Amount:currency, …`), a `Lookups:` line (`Account -> Account`) and a `Child relationships:` line (`OpportunityLineItems -> OpportunityLineItem`). |
+| `message`         | String  | How many fields, lookups and child relationships were found, or why the path could not be described.                                                                                                                                   |
+
+Only fields and child objects the user can read are listed. A lookup appears once, by relationship name (`Account`, merged as `{{Account.Name}}`), not also as its Id field.
+
+### Validate Document Template
+
+| Input (API name) | Type   | Required | Notes                                                                                                               |
+| ---------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------- |
+| `html`           | String | Yes      | The template body.                                                                                                  |
+| `css`            | String | No       | The template CSS, checked for styles the native renderer cannot draw.                                               |
+| `rootObject`     | String | No       | For example `Opportunity`. Enables warnings for misspelt fields and relationships.                                  |
+| `templateId`     | Id     | No       | Its root object is used when `rootObject` is blank; its preferred renderer sets how renderer warnings are reported. |
+
+| Output (API name) | Type         | Notes                                                                                              |
+| ----------------- | ------------ | -------------------------------------------------------------------------------------------------- |
+| `valid`           | Boolean      | True when there are no errors. Warnings do not make a template invalid.                            |
+| `errors`          | List<String> | One per error: `line 2, column 1: …`.                                                              |
+| `warnings`        | List<String> | One per warning: `line 1, column 6 [field]: …`; no position for warnings about the whole template. |
+| `message`         | String       | `Error: …` lines, then `Warning: …` lines, or `No errors or warnings.`                             |
+
+Both actions are bulk-safe: Validate Document Template reads every requested template in one query, and Describe Fields for Template runs no queries.
 
 Every input and output carries an Agentforce-ready description, so the planner can fill them without extra prompting.
+
+An agent that reads text written by outsiders could be talked into emailing a document to the wrong address. Limit recipients to your own domains, or turn off email from automation, in the setup wizard's Email step (see [Safeguards](admin-guide.md#safeguards-allowed-domains-and-email-from-automation)).
 
 ## Deploy the Document Assistant agent
 
@@ -111,6 +153,8 @@ generate_document:
             is_required: True
     outputs:
         success: boolean
+        status: string
+        errorCode: string
         message: string
         downloadUrl: string
     target: "apex://ODGenerateDocumentAction"
@@ -182,7 +226,7 @@ Note for Agent Script authors: declare the `matches` output as `list[object]` wi
 ## Limits
 
 - **Native renderer only.** Agent sessions have no browser, so the in-browser (Docify WebAssembly) renderer is not available. Agent runs use the hosted renderer when the org has connected one, and otherwise the native Apex renderer (`Blob.toPdf`). The proven run above used the native renderer.
-- **CSS 2.1.** The native renderer draws CSS 2.1: no flexbox, grid, modern fonts or CJK text. A template written for the in-browser renderer can look different. Check the Generate Document `message` output for renderer warnings.
+- **CSS 2.1.** The native renderer draws CSS 2.1: no flexbox, grid, modern fonts or CJK text. A template written for the in-browser renderer can look different. Check the Generate Document `warnings` output (also included in `message`) for renderer warnings.
 - **Full fidelity: connect the hosted renderer.** The hosted renderer runs the same Docify engine as the browser, so agent output matches what users get from the Generate button. See [hosted.md](hosted.md).
 - **PDF from agents.** Word (DOCX) output needs the in-browser or hosted renderer; with the native renderer the agent gets a PDF and a message saying so.
 - **Name search is a name match.** Find Records by Name matches the object's name field (and, on Case, the subject) with "contains". It does not search other fields, and it returns at most 5 matches unless the agent asks for more (maximum 20). With a very common name the list the agent shows can be shorter than the real set of matches; the user should then give more of the name. In the multi-match check above, six opportunities matched "[OD Demo] Quote" and the agent listed five, without saying the list was cut.

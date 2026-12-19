@@ -7,6 +7,14 @@
  *
  * Renderer: the hosted renderer when Document_Settings__mdt enables it and names a Named
  * Credential, otherwise the native renderer (Blob.toPdf).
+ *
+ * Hosted items are also Queued, and no further hosted callouts are made in the transaction,
+ * when the transaction has uncommitted work (callouts aren't allowed after DML), has used half of
+ * its 120 seconds of callout time, or the service is busy (429, 503 or 504, or the first callout
+ * alone used up the callout time). Busy answers are retried after Retry-After, up to
+ * MAX_HOSTED_ATTEMPTS times, counted in Document_Generation__c.Attempts__c.
+ *
+ * Every item past the first is also Queued when the next render could pass the SOQL limit.
  */
 public with sharing class ODGenerationService {
   public static final String RENDERER_NATIVE = 'Native';
@@ -15,7 +23,34 @@ public with sharing class ODGenerationService {
   public static final String STATUS_FAILED = 'Failed';
   public static final String STATUS_QUEUED = 'Queued';
   public static final String STATUS_RUNNING = 'Running';
+  /**
+   * An in-browser generation whose record is merged but whose file is not saved yet (the Generate
+   * card prepares as soon as a template is chosen). Left out of metrics, history and bulk progress.
+   */
+  public static final String STATUS_PREPARED = 'Prepared';
   public static final String STATUS_CANCELLED = 'Cancelled';
+  /** Busy answers (429, 503, 504) from the hosted renderer before a generation fails. */
+  public static final Integer MAX_HOSTED_ATTEMPTS = 5;
+  /** Longest delay before a queued retry (AsyncOptions allows up to 10 minutes). */
+  public static final Integer MAX_RETRY_DELAY_MINUTES = 10;
+  public static final String QUEUED_MESSAGE = 'Queued. The document will be generated in the background.';
+  public static final String QUEUED_CALLOUT_TIME_MESSAGE = 'Queued: this transaction has used most of its callout time, so the document will be generated in the background.';
+  public static final String QUEUED_PENDING_WORK_MESSAGE = 'Queued: the hosted renderer can\'t be called after a record change in the same transaction, so the document will be generated in the background.';
+
+  // Result.errorCode values (docs/contracts.md lists when each is set).
+  public static final String ERR_INVALID_REQUEST = 'INVALID_REQUEST';
+  public static final String ERR_INVALID_LOCALE = 'INVALID_LOCALE';
+  public static final String ERR_TEMPLATE_NOT_FOUND = 'TEMPLATE_NOT_FOUND';
+  public static final String ERR_TEMPLATE_NO_ACCESS = 'TEMPLATE_NO_ACCESS';
+  public static final String ERR_TEMPLATE_INACTIVE = 'TEMPLATE_INACTIVE';
+  public static final String ERR_NO_PUBLISHED_VERSION = 'NO_PUBLISHED_VERSION';
+  public static final String ERR_WRONG_OBJECT = 'WRONG_OBJECT';
+  public static final String ERR_HOSTED_NOT_CONFIGURED = 'HOSTED_NOT_CONFIGURED';
+  public static final String ERR_MERGE_FAILED = 'MERGE_FAILED';
+  public static final String ERR_RECORD_NOT_FOUND = 'RECORD_NOT_FOUND';
+  public static final String ERR_RENDER_FAILED = 'RENDER_FAILED';
+  public static final String ERR_SAVE_FAILED = 'SAVE_FAILED';
+  public static final String ERR_QUEUE_FAILED = 'QUEUE_FAILED';
 
   @TestVisible
   private static ODRenderer rendererOverride;
@@ -23,6 +58,16 @@ public with sharing class ODGenerationService {
   private static Decimal cpuBudgetRatio = 0.7;
   @TestVisible
   private static Integer maxSyncDocuments;
+  /** Length of Document_Generation__c.Request_Json__c. */
+  public static final Integer REQUEST_JSON_MAX = 131072;
+  /** Longest Request.watermark, after trimming. */
+  public static final Integer MAX_WATERMARK_CHARS = 50;
+  /** Hosted callout time after which no more hosted callouts start (Salesforce allows 120 s). */
+  @TestVisible
+  private static Integer hostedCalloutBudgetMs = 60000;
+  /** SOQL queries kept after the renders for saving, emailing and the caller. */
+  @TestVisible
+  private static Integer reservedQueries = 10;
 
   public class Request {
     public Id templateId;
@@ -34,8 +79,14 @@ public with sharing class ODGenerationService {
     public String renderer;
     /** Set by ODGenerationJob: the Queued Document_Generation__c this request completes. */
     public Id generationId;
+    /** Internal: busy answers (429, 503, 504) the hosted renderer already gave this request. */
+    public Integer attempts;
     /** Optional: email the generated file to these addresses. */
     public List<String> emailTo;
+    /** Optional CC addresses for the email (at most 25). */
+    public List<String> emailCc;
+    /** Optional BCC addresses for the email (at most 25). */
+    public List<String> emailBcc;
     /** Optional email subject. Blank uses the template's Email Subject, merged with the record. */
     public String emailSubject;
     /** Optional email body (HTML or plain text). Blank uses the template's Email Body, merged with the record. */
@@ -46,11 +97,23 @@ public with sharing class ODGenerationService {
     public String locale;
     /** Optional language for {{$Language}} (de or de_DE). Blank = the locale's language. */
     public String language;
+    /** Optional text drawn diagonally on every page, for example DRAFT. Blank = none. */
+    public String watermark;
   }
 
   public class Result {
+    /** True for Succeeded and Queued. */
     @AuraEnabled
     public Boolean success;
+    /** Succeeded, Queued or Failed. */
+    @AuraEnabled
+    public String status;
+    /** One of the ERR_* codes when status is Failed, else null. */
+    @AuraEnabled
+    public String errorCode;
+    /** Merge and renderer warnings, and a failed email. Never null. */
+    @AuraEnabled
+    public List<String> warnings = new List<String>();
     @AuraEnabled
     public Id generationId;
     @AuraEnabled
@@ -82,7 +145,14 @@ public with sharing class ODGenerationService {
     Integer saveMs = 0;
     Integer pageCount;
     String error;
+    String errorCode;
     Boolean queued = false;
+    /** Result message for a queued item; null uses QUEUED_MESSAGE. */
+    String queuedMessage;
+    /** Minutes the background job should wait before this item is tried again. */
+    Integer delayMinutes = 0;
+    /** Busy answers from the hosted renderer, including earlier jobs. */
+    Integer attempts = 0;
     ContentVersion cv;
     Document_Generation__c gen;
     String format = ODMergeService.FORMAT_PDF;
@@ -91,6 +161,8 @@ public with sharing class ODGenerationService {
     String emailMessage;
     Boolean emailed = false;
     ODLocale locale;
+    /** True when the error is worth retrying with the same request (render, save or queue failures). */
+    Boolean retryable = false;
   }
 
   public static Result generate(Request req) {
@@ -102,10 +174,24 @@ public with sharing class ODGenerationService {
     if (reqs == null) {
       return new List<Result>();
     }
+    if (!ODTemplateAccess.canGenerate()) {
+      // Without the permission set nothing can be read or logged: refuse every request readably.
+      List<Result> refused = new List<Result>();
+      for (Integer i = 0; i < reqs.size(); i++) {
+        Result r = new Result();
+        r.success = false;
+        r.status = STATUS_FAILED;
+        r.errorCode = ERR_TEMPLATE_NO_ACCESS;
+        r.message = ODTemplateAccess.NO_APP_ACCESS_MESSAGE;
+        refused.add(r);
+      }
+      return refused;
+    }
     for (Integer i = 0; i < reqs.size(); i++) {
       Item it = new Item();
       it.idx = i;
       it.req = reqs[i] == null ? new Request() : reqs[i];
+      it.attempts = it.req.attempts == null ? 0 : Math.max(0, it.req.attempts);
       items.add(it);
     }
     resolveTemplates(items);
@@ -113,7 +199,9 @@ public with sharing class ODGenerationService {
     renderAll(items);
     saveAll(items);
     emailAll(items);
-    queueRemainder(items);
+    Id jobId = queueRemainder(items);
+    storeRequests(items, jobId);
+    publishEvents(items);
     List<Result> results = new List<Result>();
     for (Item it : items) {
       results.add(toResult(it));
@@ -147,6 +235,7 @@ public with sharing class ODGenerationService {
    * missing, inactive, empty or for another object than the record's.
    */
   public static Document_Pack__c loadPack(Id packId, Id recordId) {
+    ODTemplateAccess.checkCanGenerate();
     List<Document_Pack__c> packs = [
       SELECT
         Id,
@@ -249,42 +338,82 @@ public with sharing class ODGenerationService {
             ? null
             : byName.get(r.templateName.trim().toLowerCase()));
       if (it.tpl == null) {
-        it.error = r.templateId == null && String.isBlank(r.templateName)
-          ? 'Provide a template name or template Id.'
-          : 'Template "' +
-            (r.templateId != null
-              ? String.valueOf(r.templateId)
-              : r.templateName) +
-            '" was not found.';
+        if (r.templateId == null && String.isBlank(r.templateName)) {
+          fail(
+            it,
+            ERR_INVALID_REQUEST,
+            'Provide a template name or template Id.'
+          );
+        } else {
+          fail(
+            it,
+            ERR_TEMPLATE_NOT_FOUND,
+            'Template "' +
+              (r.templateId != null
+                ? String.valueOf(r.templateId)
+                : r.templateName) +
+              '" was not found.'
+          );
+        }
       } else if (!ODTemplateAccess.canUse(it.tpl)) {
-        it.error = ODTemplateAccess.noAccessMessage(it.tpl.Name);
+        fail(
+          it,
+          ERR_TEMPLATE_NO_ACCESS,
+          ODTemplateAccess.noAccessMessage(it.tpl.Name)
+        );
       } else if (it.tpl.Active__c != true) {
-        it.error = 'Template "' + it.tpl.Name + '" is not active.';
+        fail(
+          it,
+          ERR_TEMPLATE_INACTIVE,
+          'Template "' + it.tpl.Name + '" is not active.'
+        );
       } else if (it.tpl.Active_Version__c == null) {
-        it.error = 'Template "' + it.tpl.Name + '" has no published version.';
+        fail(
+          it,
+          ERR_NO_PUBLISHED_VERSION,
+          'Template "' + it.tpl.Name + '" has no published version.'
+        );
       } else if (r.recordId == null) {
-        it.error = 'Provide the Id of the record to generate the document for.';
+        fail(
+          it,
+          ERR_INVALID_REQUEST,
+          'Provide the Id of the record to generate the document for.'
+        );
       } else if (
         !String.valueOf(r.recordId.getSObjectType())
           .equalsIgnoreCase(it.tpl.Root_Object__c)
       ) {
-        it.error =
+        fail(
+          it,
+          ERR_WRONG_OBJECT,
           'Template "' +
-          it.tpl.Name +
-          '" is for ' +
-          it.tpl.Root_Object__c +
-          ' records, not ' +
-          String.valueOf(r.recordId.getSObjectType()) +
-          '.';
+            it.tpl.Name +
+            '" is for ' +
+            it.tpl.Root_Object__c +
+            ' records, not ' +
+            String.valueOf(r.recordId.getSObjectType()) +
+            '.'
+        );
       }
       if (it.tpl != null) {
         it.versionId = it.tpl.Active_Version__c;
+      }
+      if (
+        it.error == null &&
+        r.watermark != null &&
+        r.watermark.trim().length() > MAX_WATERMARK_CHARS
+      ) {
+        fail(
+          it,
+          ERR_INVALID_REQUEST,
+          'The watermark can be at most ' + MAX_WATERMARK_CHARS + ' characters.'
+        );
       }
       if (it.error == null) {
         try {
           it.locale = ODLocale.resolve(r.locale, r.language);
         } catch (ODException e) {
-          it.error = e.getMessage();
+          fail(it, ERR_INVALID_LOCALE, e.getMessage());
         }
       }
       if (it.error == null) {
@@ -294,10 +423,20 @@ public with sharing class ODGenerationService {
           !ODSettings.hostedRendererConfigured() &&
           rendererOverride == null
         ) {
-          it.error = 'The hosted renderer is not set up. Turn it on in Document Settings and set its Named Credential.';
+          fail(
+            it,
+            ERR_HOSTED_NOT_CONFIGURED,
+            'The hosted renderer is not set up. Turn it on in Document Settings and set its Named Credential.'
+          );
         }
       }
     }
+  }
+
+  /** Marks the item Failed with a Result.errorCode and a readable message. */
+  private static void fail(Item it, String code, String message) {
+    it.error = message;
+    it.errorCode = code;
   }
 
   private static String chooseRenderer(String requested, String preferred) {
@@ -343,7 +482,7 @@ public with sharing class ODGenerationService {
     } catch (Exception e) {
       for (List<Item> grp : groups.values()) {
         for (Item it : grp) {
-          it.error = e.getMessage();
+          fail(it, ERR_MERGE_FAILED, e.getMessage());
         }
       }
       return;
@@ -358,7 +497,7 @@ public with sharing class ODGenerationService {
         }
       } catch (Exception e) {
         for (Item it : grp) {
-          it.error = e.getMessage();
+          fail(it, ERR_MERGE_FAILED, e.getMessage());
           it.merged = null;
         }
       }
@@ -399,7 +538,7 @@ public with sharing class ODGenerationService {
         it.req.recordId
       );
       if (parts == null) {
-        it.error = recordMissing(it.req.recordId);
+        fail(it, ERR_RECORD_NOT_FOUND, recordMissing(it.req.recordId));
         continue;
       }
       applyMerge(it, parts[0]);
@@ -442,7 +581,7 @@ public with sharing class ODGenerationService {
     List<ODMergeService.MergeResult> parts = shared.parts.get(recordId);
     for (Integer i = 0; i < grp.size(); i++) {
       if (parts == null) {
-        grp[i].error = recordMissing(recordId);
+        fail(grp[i], ERR_RECORD_NOT_FOUND, recordMissing(recordId));
       } else {
         applyMerge(grp[i], parts[i]);
       }
@@ -505,21 +644,61 @@ public with sharing class ODGenerationService {
     ODRenderer hostedRenderer = rendererOverride != null
       ? rendererOverride
       : new ODHostedRenderer();
+    // Set once the hosted renderer can't be called again in this transaction.
+    ODHostedRenderer.RetryableException hostedPause;
+    Integer hostedCalls = 0;
+    Integer hostedMs = 0;
+    // Most SOQL queries one render has used (Files images cost up to 3).
+    Integer renderQueries = 0;
     for (Item it : items) {
       if (it.error != null) {
         continue;
       }
       Boolean hosted = it.renderer == RENDERER_HOSTED;
+      // Test knob only (null in production): 0 queues every document.
+      Boolean overCount =
+        maxSyncDocuments != null &&
+        rendered >= maxSyncDocuments;
+      if (overCount) {
+        it.queued = true;
+        continue;
+      }
+      if (hosted && hostedPause == null && hasPendingWork()) {
+        hostedPause = new ODHostedRenderer.RetryableException(
+          QUEUED_PENDING_WORK_MESSAGE
+        );
+        hostedPause.pendingWork = true;
+      }
+      // Salesforce may hold a busy callout until Retry-After; leave time for the rest.
+      if (
+        hosted &&
+        hostedPause == null &&
+        hostedCalls > 0 &&
+        hostedMs >= hostedCalloutBudgetMs
+      ) {
+        hostedPause = new ODHostedRenderer.RetryableException(
+          QUEUED_CALLOUT_TIME_MESSAGE
+        );
+        hostedPause.calloutTimeUsed = true;
+      }
+      if (hosted && hostedPause != null) {
+        queueForRetry(it, hostedPause, false);
+        continue;
+      }
       if (rendered > 0) {
         Boolean overCpu =
           Limits.getCpuTime() + 2 * lastCpu > cpuLimit * cpuBudgetRatio;
         Boolean overHeap = Limits.getHeapSize() > heapLimit * 0.6;
         Boolean overCallouts =
           hosted && Limits.getCallouts() >= Limits.getLimitCallouts();
-        Boolean overCount =
-          maxSyncDocuments != null &&
-          rendered >= maxSyncDocuments;
-        if (overCpu || overHeap || overCallouts || overCount) {
+        Integer nextQueries = Math.max(
+          renderQueries,
+          ODFileImages.queriesFor(it.merged.html)
+        );
+        Boolean overQueries =
+          Limits.getQueries() + nextQueries + reservedQueries >
+          Limits.getLimitQueries();
+        if (overCpu || overHeap || overCallouts || overQueries) {
           it.queued = true;
           continue;
         }
@@ -537,7 +716,11 @@ public with sharing class ODGenerationService {
       }
       it.merged.outputFormat = it.format;
       it.merged.fileName = it.fileName;
+      it.merged.watermark = String.isBlank(it.req.watermark)
+        ? null
+        : it.req.watermark.trim();
       Integer c0 = Limits.getCpuTime();
+      Integer q0 = Limits.getQueries();
       Long t0 = System.currentTimeMillis();
       try {
         it.pdf = r.render(it.merged);
@@ -545,13 +728,97 @@ public with sharing class ODGenerationService {
         if (r instanceof ODHostedRenderer) {
           it.pageCount = ((ODHostedRenderer) r).lastPageCount;
         }
+      } catch (ODHostedRenderer.RetryableException e) {
+        if (hosted) {
+          if (e.calloutTimeUsed && hostedCalls == 0) {
+            // This item's own callout used up the transaction's callout time: the service
+            // didn't answer in time. Count it as a busy answer so the delay and cap apply.
+            e.calloutTimeUsed = false;
+          }
+          hostedPause = e;
+          queueForRetry(it, e, true);
+        } else {
+          fail(it, ERR_RENDER_FAILED, e.getMessage());
+          it.retryable = true;
+        }
       } catch (Exception e) {
-        it.error = e.getMessage();
+        fail(it, ERR_RENDER_FAILED, e.getMessage());
+        it.retryable = true;
+      }
+      if (it.error == null && !it.queued && it.pdf == null) {
+        fail(it, ERR_RENDER_FAILED, 'The renderer returned no file.');
+        it.retryable = true;
       }
       it.renderMs = (Integer) (System.currentTimeMillis() - t0);
+      if (hosted) {
+        hostedCalls++;
+        hostedMs += it.renderMs;
+      }
       lastCpu = Math.max(Limits.getCpuTime() - c0, 10);
+      renderQueries = Math.max(renderQueries, Limits.getQueries() - q0);
       rendered++;
     }
+  }
+
+  /** True when a callout now would fail: pending DML in this transaction, or a trigger. */
+  private static Boolean hasPendingWork() {
+    return Limits.getDmlStatements() > 0 || Trigger.isExecuting;
+  }
+
+  /**
+   * Queues a hosted item that could not be rendered now. A busy answer counts as an attempt
+   * when this item made the call (`counts`); the last allowed attempt fails the item instead.
+   */
+  private static void queueForRetry(
+    Item it,
+    ODHostedRenderer.RetryableException e,
+    Boolean counts
+  ) {
+    if (e.pendingWork || e.calloutTimeUsed) {
+      it.queued = true;
+      it.queuedMessage = e.pendingWork
+        ? QUEUED_PENDING_WORK_MESSAGE
+        : QUEUED_CALLOUT_TIME_MESSAGE;
+      return;
+    }
+    String status = e.statusCode == null
+      ? 'timed out'
+      : String.valueOf(e.statusCode);
+    if (counts) {
+      it.attempts++;
+    }
+    if (it.attempts >= MAX_HOSTED_ATTEMPTS) {
+      fail(
+        it,
+        ERR_RENDER_FAILED,
+        'The hosted renderer was busy (' +
+          status +
+          ') on ' +
+          it.attempts +
+          ' attempts, so the document was not generated. Try again later, or raise the service\'s OD_RATE_PER_MINUTE or OD_MAX_QUEUE. Last answer: ' +
+          e.getMessage()
+      );
+      it.retryable = true;
+      return;
+    }
+    it.queued = true;
+    it.delayMinutes = retryDelayMinutes(e.retryAfterSeconds);
+    it.queuedMessage =
+      'Queued: the hosted renderer is busy (' +
+      status +
+      '), so the document will be generated in the background in about ' +
+      it.delayMinutes +
+      (it.delayMinutes == 1 ? ' minute.' : ' minutes.');
+  }
+
+  /** Retry-After rounded up to whole minutes: at least 1, at most MAX_RETRY_DELAY_MINUTES. */
+  @TestVisible
+  private static Integer retryDelayMinutes(Integer retryAfterSeconds) {
+    if (retryAfterSeconds == null || retryAfterSeconds <= 0) {
+      return 1;
+    }
+    Integer minutes = (Integer) Math.ceil(retryAfterSeconds / 60.0);
+    return Math.max(1, Math.min(MAX_RETRY_DELAY_MINUTES, minutes));
   }
 
   private static void saveAll(List<Item> items) {
@@ -586,9 +853,12 @@ public with sharing class ODGenerationService {
         if (srs[i].isSuccess()) {
           cvIds.add(srs[i].getId());
         } else {
-          it.error =
-            'The file could not be saved: ' +
-            srs[i].getErrors()[0].getMessage();
+          fail(
+            it,
+            ERR_SAVE_FAILED,
+            'The file could not be saved: ' + srs[i].getErrors()[0].getMessage()
+          );
+          it.retryable = true;
         }
       }
       Map<Id, ContentVersion> saved = new Map<Id, ContentVersion>(
@@ -625,6 +895,9 @@ public with sharing class ODGenerationService {
         Output_Format__c = it.format,
         Pack__c = it.req.packId
       );
+      if (it.attempts > 0) {
+        g.Attempts__c = it.attempts;
+      }
       if (it.error != null) {
         g.Status__c = STATUS_FAILED;
         g.Error__c = it.error.left(32000);
@@ -636,6 +909,10 @@ public with sharing class ODGenerationService {
         g.Output_File_Id__c = it.cv == null ? null : it.cv.ContentDocumentId;
       }
       if (it.req.generationId != null) {
+        if (it.error == null) {
+          // A retried row loses the error of its earlier attempt.
+          g.Error__c = null;
+        }
         g.Id = it.req.generationId;
         updates.add(g);
       } else {
@@ -667,6 +944,11 @@ public with sharing class ODGenerationService {
       ODEmailService.Message m = new ODEmailService.Message();
       m.contentVersionId = it.cv.Id;
       m.toAddresses = it.req.emailTo;
+      m.ccAddresses = it.req.emailCc;
+      m.bccAddresses = it.req.emailBcc;
+      // Every caller of this service is automation; the Generate card emails through
+      // ODGenerateController.emailDocument instead.
+      m.fromAutomation = true;
       m.subject = String.isBlank(it.emailSubject)
         ? fileTitle(it.fileName)
         : it.emailSubject;
@@ -686,74 +968,342 @@ public with sharing class ODGenerationService {
     }
   }
 
-  private static void queueRemainder(List<Item> items) {
+  /** Enqueues ODGenerationJob for the queued items; returns its job Id, or null. */
+  private static Id queueRemainder(List<Item> items) {
     List<Request> queued = new List<Request>();
     List<Item> queuedItems = new List<Item>();
+    Integer delay = 0;
     for (Item it : items) {
       if (it.queued && it.error == null) {
-        Request r = new Request();
-        r.templateId = it.tpl.Id;
-        r.recordId = it.req.recordId;
-        r.fileName = it.req.fileName;
-        r.attachToRecord = it.req.attachToRecord;
-        r.renderer = it.req.renderer;
+        Request r = storedRequest(it);
         r.generationId = it.gen.Id;
-        r.emailTo = it.req.emailTo;
-        r.emailSubject = it.req.emailSubject;
-        r.emailBody = it.req.emailBody;
-        r.packId = it.req.packId;
-        r.locale = it.req.locale;
-        r.language = it.req.language;
+        r.attempts = it.attempts;
         queued.add(r);
         queuedItems.add(it);
+        delay = Math.max(delay, it.delayMinutes);
       }
     }
     if (queued.isEmpty()) {
+      return null;
+    }
+    String reason;
+    // Hitting the queueable limit throws an uncatchable LimitException, so check it first.
+    if (Limits.getQueueableJobs() >= Limits.getLimitQueueableJobs()) {
+      reason = 'this transaction cannot start another background job.';
+    } else {
+      try {
+        // One job per generateAll call; it waits for the longest delay.
+        if (delay > 0) {
+          AsyncOptions opts = new AsyncOptions();
+          opts.MinimumQueueableDelayInMinutes = delay;
+          return System.enqueueJob(new ODGenerationJob(queued), opts);
+        }
+        return System.enqueueJob(new ODGenerationJob(queued));
+      } catch (Exception e) {
+        reason = e.getMessage();
+      }
+    }
+    List<Document_Generation__c> failed = new List<Document_Generation__c>();
+    for (Item it : queuedItems) {
+      it.queued = false;
+      fail(
+        it,
+        ERR_QUEUE_FAILED,
+        'Too many documents for one transaction, and background generation could not start: ' +
+        reason
+      );
+      it.retryable = true;
+      it.gen.Status__c = STATUS_FAILED;
+      it.gen.Error__c = it.error.left(32000);
+      failed.add(
+        new Document_Generation__c(
+          Id = it.gen.Id,
+          Status__c = it.gen.Status__c,
+          Error__c = it.gen.Error__c
+        )
+      );
+    }
+    Database.update(failed, AccessLevel.USER_MODE);
+    return null;
+  }
+
+  /** The request to store for a later retry: the resolved template, without the generation Id. */
+  private static Request storedRequest(Item it) {
+    Request r = new Request();
+    r.templateId = it.tpl.Id;
+    r.recordId = it.req.recordId;
+    r.fileName = it.req.fileName;
+    r.attachToRecord = it.req.attachToRecord;
+    r.renderer = it.req.renderer;
+    r.emailTo = it.req.emailTo;
+    r.emailCc = it.req.emailCc;
+    r.emailBcc = it.req.emailBcc;
+    r.emailSubject = it.req.emailSubject;
+    r.emailBody = it.req.emailBody;
+    r.packId = it.req.packId;
+    r.locale = it.req.locale;
+    r.language = it.req.language;
+    r.watermark = it.req.watermark;
+    return r;
+  }
+
+  /**
+   * Writes Request_Json__c and Job_Id__c: the request of Queued rows and of Failed rows whose
+   * error is retryable, and nothing for the rest. Rows inserted by this call only need a write
+   * when they keep a request; rows this call updated (Request.generationId) are always written,
+   * so a completed row loses its request.
+   */
+  private static void storeRequests(List<Item> items, Id jobId) {
+    List<Document_Generation__c> rows = new List<Document_Generation__c>();
+    for (Item it : items) {
+      if (it.gen == null || it.gen.Id == null) {
+        continue;
+      }
+      String payload;
+      if (it.tpl != null && (it.queued || (it.error != null && it.retryable))) {
+        payload = System.JSON.serialize(storedRequest(it), true);
+        if (payload.length() > REQUEST_JSON_MAX) {
+          payload = null;
+        }
+      }
+      if (payload == null && it.req.generationId == null) {
+        continue;
+      }
+      rows.add(
+        new Document_Generation__c(
+          Id = it.gen.Id,
+          Request_Json__c = payload,
+          Job_Id__c = it.queued ? jobId : null
+        )
+      );
+    }
+    saveSystemFields(rows);
+  }
+
+  /**
+   * Request_Json__c and Job_Id__c are system-managed (read-only for Open Documents User), so a
+   * user can't change a request that an admin or a scheduled job later runs with its own access.
+   * They are written in system mode, only on rows this transaction has just written or read in
+   * user mode; the class is with sharing, so the user must still be able to edit each row.
+   */
+  private static void saveSystemFields(List<Document_Generation__c> rows) {
+    if (rows.isEmpty()) {
       return;
     }
+    if (!Schema.SObjectType.Document_Generation__c.isUpdateable()) {
+      throw new ODException(
+        'You don\'t have permission to update Document Generation records.'
+      );
+    }
+    Database.update(rows, AccessLevel.SYSTEM_MODE);
+  }
+
+  // ------------------------------------------------------------------ retry
+
+  /**
+   * Runs the stored requests of Failed generations, and of Queued ones whose job is no longer
+   * pending, again: same file name, email, renderer, pack and locale. A Queued row is finished in
+   * place. A Failed row is a finished record (Finished_Generation_Read_Only), so its retry inserts
+   * a new row and the Failed row's stored request is cleared, so it is retried only once. One
+   * Result per Id, in order; for a Failed row its generationId is the new row. Rows the user
+   * can't see (user mode) are skipped with success false.
+   */
+  public static List<Result> retry(List<Id> generationIds) {
+    List<Result> results = new List<Result>();
+    if (generationIds == null || generationIds.isEmpty()) {
+      return results;
+    }
+    Map<Id, Document_Generation__c> rows = loadForRetry(generationIds);
+    Set<Id> pending = ODGenerationJob.pendingJobIds(jobIds(rows.values()));
+    List<Request> reqs = new List<Request>();
+    List<Integer> slots = new List<Integer>();
+    List<Document_Generation__c> spent = new List<Document_Generation__c>();
+    Set<Id> seen = new Set<Id>();
+    for (Integer i = 0; i < generationIds.size(); i++) {
+      Id gid = generationIds[i];
+      Result r = new Result();
+      r.success = false;
+      r.status = STATUS_FAILED;
+      r.errorCode = ERR_INVALID_REQUEST;
+      r.generationId = gid;
+      results.add(r);
+      Document_Generation__c g = gid == null ? null : rows.get(gid);
+      Request req;
+      if (g == null) {
+        r.message = 'Generation not found, or you don\'t have access to it.';
+      } else if (!seen.add(g.Id)) {
+        r.message = 'Generation ' + g.Name + ' is already being retried.';
+      } else if (
+        g.Status__c != STATUS_FAILED &&
+        !(g.Status__c == STATUS_QUEUED && !pending.contains(jobId(g)))
+      ) {
+        r.message =
+          'Generation ' +
+          g.Name +
+          ' is ' +
+          g.Status__c +
+          '. Only Failed generations, or Queued ones with no background job, can be retried.';
+      } else {
+        req = parseRequest(g.Request_Json__c);
+        if (req == null) {
+          r.message =
+            'Generation ' +
+            g.Name +
+            ' can\'t be retried: its request was not stored, or it was already retried. Generate the document again.';
+        }
+      }
+      if (req != null) {
+        if (g.Status__c == STATUS_QUEUED) {
+          req.generationId = g.Id;
+        } else {
+          req.generationId = null;
+          spent.add(
+            new Document_Generation__c(Id = g.Id, Request_Json__c = null)
+          );
+        }
+        reqs.add(req);
+        slots.add(i);
+      }
+    }
+    if (!reqs.isEmpty()) {
+      List<Result> done = generateAll(reqs);
+      for (Integer j = 0; j < done.size(); j++) {
+        results.set(slots[j], done[j]);
+      }
+      // The new rows keep their own request when they fail again; the retried ones don't.
+      saveSystemFields(spent);
+    }
+    return results;
+  }
+
+  /**
+   * Enqueues one ODGenerationJob for the Queued generations among `generationIds` that have a
+   * stored request and no pending job, and records the job on them. Returns how many it queued.
+   */
+  public static Integer requeue(List<Id> generationIds) {
+    if (generationIds == null || generationIds.isEmpty()) {
+      return 0;
+    }
+    Map<Id, Document_Generation__c> rows = loadForRetry(generationIds);
+    Set<Id> pending = ODGenerationJob.pendingJobIds(jobIds(rows.values()));
+    List<Request> reqs = new List<Request>();
+    List<Document_Generation__c> marks = new List<Document_Generation__c>();
+    for (Document_Generation__c g : rows.values()) {
+      if (g.Status__c != STATUS_QUEUED || pending.contains(jobId(g))) {
+        continue;
+      }
+      Request req = parseRequest(g.Request_Json__c);
+      if (req == null) {
+        continue;
+      }
+      req.generationId = g.Id;
+      reqs.add(req);
+      marks.add(new Document_Generation__c(Id = g.Id));
+    }
+    if (reqs.isEmpty()) {
+      return 0;
+    }
+    Id job = System.enqueueJob(new ODGenerationJob(reqs));
+    for (Document_Generation__c g : marks) {
+      g.Job_Id__c = job;
+    }
+    saveSystemFields(marks);
+    return reqs.size();
+  }
+
+  private static Map<Id, Document_Generation__c> loadForRetry(
+    List<Id> generationIds
+  ) {
+    return new Map<Id, Document_Generation__c>(
+      [
+        SELECT Id, Name, Status__c, Request_Json__c, Job_Id__c
+        FROM Document_Generation__c
+        WHERE Id IN :generationIds
+        WITH USER_MODE
+      ]
+    );
+  }
+
+  /** The Job_Id__c values of the rows, as Ids. */
+  public static Set<Id> jobIds(List<Document_Generation__c> rows) {
+    Set<Id> out = new Set<Id>();
+    for (Document_Generation__c g : rows) {
+      Id j = jobId(g);
+      if (j != null) {
+        out.add(j);
+      }
+    }
+    return out;
+  }
+
+  /** Job_Id__c as an Id, or null when blank or not an Id. */
+  public static Id jobId(Document_Generation__c g) {
+    if (g == null || String.isBlank(g.Job_Id__c)) {
+      return null;
+    }
     try {
-      System.enqueueJob(new ODGenerationJob(queued));
+      return Id.valueOf(g.Job_Id__c.trim());
     } catch (Exception e) {
-      List<Document_Generation__c> failed = new List<Document_Generation__c>();
-      for (Item it : queuedItems) {
-        it.queued = false;
-        it.error =
-          'Too many documents for one transaction, and background generation could not start: ' +
-          e.getMessage();
-        failed.add(
-          new Document_Generation__c(
-            Id = it.gen.Id,
-            Status__c = STATUS_FAILED,
-            Error__c = it.error.left(32000)
-          )
+      return null;
+    }
+  }
+
+  /** A stored request, or null when blank or not a request. */
+  @TestVisible
+  private static Request parseRequest(String payload) {
+    if (String.isBlank(payload)) {
+      return null;
+    }
+    try {
+      Request r = (Request) System.JSON.deserialize(payload, Request.class);
+      return r.templateId == null && String.isBlank(r.templateName) ? null : r;
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  /** One Document_Generation_Event__e per generation that ended Succeeded or Failed. */
+  private static void publishEvents(List<Item> items) {
+    List<Document_Generation_Event__e> events = new List<Document_Generation_Event__e>();
+    for (Item it : items) {
+      if (!it.queued) {
+        events.add(
+          ODGenerationEvents.forRow(it.gen, it.tpl == null ? null : it.tpl.Id)
         );
       }
-      Database.update(failed, AccessLevel.USER_MODE);
     }
+    ODGenerationEvents.publish(events);
   }
 
   private static Result toResult(Item it) {
     Result r = new Result();
     r.generationId = it.gen == null ? null : it.gen.Id;
+    if (it.merged != null && it.merged.warnings != null) {
+      r.warnings.addAll(it.merged.warnings);
+    }
     if (it.error != null) {
       r.success = false;
+      r.status = STATUS_FAILED;
+      r.errorCode = it.errorCode;
       r.message = it.error;
       return r;
     }
     if (it.queued) {
       r.success = true;
-      r.message = 'Queued. The document will be generated in the background.';
+      r.status = STATUS_QUEUED;
+      r.message = it.queuedMessage == null ? QUEUED_MESSAGE : it.queuedMessage;
       return r;
     }
     r.success = true;
+    r.status = STATUS_SUCCEEDED;
     r.contentVersionId = it.cv == null ? null : it.cv.Id;
     r.contentDocumentId = it.cv == null ? null : it.cv.ContentDocumentId;
     r.downloadUrl = downloadUrl(r.contentDocumentId);
     r.durationMs = (Integer) it.gen.Duration_ms__c;
-    List<String> warnings = it.merged == null ||
-      it.merged.warnings == null
-      ? new List<String>()
-      : it.merged.warnings;
+    List<String> warnings = r.warnings.clone();
+    if (it.emailMessage != null && !it.emailed) {
+      r.warnings.add(it.emailMessage);
+    }
     r.message = warnings.isEmpty()
       ? 'Generated ' + it.fileName + '.'
       : 'Generated ' +

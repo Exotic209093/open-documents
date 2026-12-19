@@ -111,19 +111,11 @@ private class ODGenerationServiceTest {
         'Account',
         '{{Name}}'
       );
+      // Inserted already broken: a published version's HTML can't be edited afterwards.
       Document_Template__c broken = ODTestFactory.template(
         'Broken',
         'Account',
-        '{{Name}}'
-      );
-      update new Document_Template_Version__c(
-        Id = [
-          SELECT Active_Version__c
-          FROM Document_Template__c
-          WHERE Id = :broken.Id
-        ]
-        .Active_Version__c,
-        Body_Html__c = '{{#if Name}}'
+        '{{#if Name}}'
       );
       Account gone = new Account(Name = 'Gone');
       insert gone;
@@ -155,8 +147,22 @@ private class ODGenerationServiceTest {
         'was not found, or you don\'t have access',
         'Provide a template name'
       };
+      List<String> codes = new List<String>{
+        'INVALID_REQUEST',
+        'TEMPLATE_NOT_FOUND',
+        'TEMPLATE_INACTIVE',
+        'NO_PUBLISHED_VERSION',
+        'INVALID_REQUEST',
+        'WRONG_OBJECT',
+        'MERGE_FAILED',
+        'RECORD_NOT_FOUND',
+        'INVALID_REQUEST'
+      };
       for (Integer i = 0; i < expected.size(); i++) {
         Assert.isFalse(rs[i].success, 'request ' + i);
+        Assert.areEqual('Failed', rs[i].status, 'request ' + i);
+        Assert.areEqual(codes[i], rs[i].errorCode, i + ': ' + rs[i].message);
+        Assert.isNotNull(rs[i].warnings, 'warnings are never null');
         Assert.isTrue(
           rs[i].message.contains(expected[i]),
           i + ': ' + rs[i].message
@@ -189,6 +195,8 @@ private class ODGenerationServiceTest {
       );
       Assert.isFalse(res.success);
       Assert.areEqual('Fake renderer failure', res.message);
+      Assert.areEqual('Failed', res.status);
+      Assert.areEqual('RENDER_FAILED', res.errorCode);
       Assert.areEqual(
         'Failed',
         [
@@ -261,6 +269,7 @@ private class ODGenerationServiceTest {
       r.renderer = 'Hosted';
       ODGenerationService.Result res = ODGenerationService.generate(r);
       Assert.isFalse(res.success);
+      Assert.areEqual('HOSTED_NOT_CONFIGURED', res.errorCode);
       Assert.isTrue(
         res.message.contains('hosted renderer is not set up'),
         res.message
@@ -288,8 +297,12 @@ private class ODGenerationServiceTest {
         reqs
       );
       Assert.isNotNull(rs[0].contentDocumentId);
+      Assert.areEqual('Succeeded', rs[0].status);
+      Assert.isNull(rs[0].errorCode);
       Assert.isNull(rs[4].contentDocumentId);
       Assert.isTrue(rs[4].success);
+      Assert.areEqual('Queued', rs[4].status);
+      Assert.isNull(rs[4].errorCode);
       Assert.isTrue(rs[4].message.startsWith('Queued'), rs[4].message);
       Assert.areEqual(
         3,
@@ -634,5 +647,588 @@ private class ODGenerationServiceTest {
         'the background job emails too'
       );
     }
+  }
+  /** Renderer double that returns an empty file, which ContentVersion refuses. */
+  private class EmptyRenderer implements ODRenderer {
+    public Blob render(ODMergeService.MergeResult merged) {
+      return Blob.valueOf('');
+    }
+    public String name() {
+      return 'Native';
+    }
+  }
+
+  @IsTest
+  static void watermarkIsTrimmedCheckedAndStoredForRetry() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Watermark Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Watermark',
+        'Account',
+        '{{Name}}'
+      );
+      ODTestFactory.FakeRenderer fake = new ODTestFactory.FakeRenderer();
+      ODGenerationService.rendererOverride = fake;
+      ODGenerationService.Request draft = req(t.Id, null, a.Id);
+      draft.watermark = '  DRAFT ';
+      ODGenerationService.Request blank = req(t.Id, null, a.Id);
+      blank.watermark = '   ';
+      ODGenerationService.Request longest = req(t.Id, null, a.Id);
+      longest.watermark = 'x'.repeat(ODGenerationService.MAX_WATERMARK_CHARS);
+      ODGenerationService.Request tooLong = req(t.Id, null, a.Id);
+      tooLong.watermark = longest.watermark + 'x';
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{ draft, blank, longest, tooLong }
+      );
+      Assert.isTrue(rs[0].success, rs[0].message);
+      Assert.isTrue(rs[1].success, rs[1].message);
+      Assert.isTrue(rs[2].success, rs[2].message);
+      Assert.areEqual('INVALID_REQUEST', rs[3].errorCode, rs[3].message);
+      Assert.areEqual(
+        'The watermark can be at most 50 characters.',
+        rs[3].message
+      );
+      Assert.areEqual(
+        new List<String>{ 'DRAFT', null, longest.watermark },
+        fake.watermarks
+      );
+
+      fake.fail = true;
+      ODGenerationService.Result failed = ODGenerationService.generate(draft);
+      Assert.areEqual('RENDER_FAILED', failed.errorCode, failed.message);
+      String stored = [
+        SELECT Request_Json__c
+        FROM Document_Generation__c
+        WHERE Id = :failed.generationId
+      ]
+      .Request_Json__c;
+      Assert.isTrue(stored.contains('"watermark":"  DRAFT "'), stored);
+    }
+  }
+
+  @IsTest
+  static void errorCodesForAccessLocaleAndSave() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Codes');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Codes',
+        'Account',
+        '{{Name}}'
+      );
+      Document_Template__c restricted = ODTestFactory.template(
+        'Codes restricted',
+        'Account',
+        '{{Name}}'
+      );
+      update new Document_Template__c(
+        Id = restricted.Id,
+        Required_Permission__c = 'No_Such_Permission'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerationService.Request badLocale = req(t.Id, null, a.Id);
+      badLocale.locale = 'not a locale';
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(restricted.Id, null, a.Id),
+          badLocale
+        }
+      );
+      Assert.areEqual('TEMPLATE_NO_ACCESS', rs[0].errorCode, rs[0].message);
+      Assert.areEqual('INVALID_LOCALE', rs[1].errorCode, rs[1].message);
+
+      ODGenerationService.rendererOverride = new EmptyRenderer();
+      ODGenerationService.Result unsaved = ODGenerationService.generate(
+        req(t.Id, null, a.Id)
+      );
+      Assert.isFalse(unsaved.success);
+      Assert.areEqual('Failed', unsaved.status);
+      Assert.areEqual('SAVE_FAILED', unsaved.errorCode, unsaved.message);
+      Assert.isTrue(
+        unsaved.message.startsWith('The file could not be saved'),
+        unsaved.message
+      );
+      Assert.areEqual(
+        'Failed',
+        [
+          SELECT Status__c
+          FROM Document_Generation__c
+          WHERE Id = :unsaved.generationId
+        ]
+        .Status__c
+      );
+    }
+  }
+
+  @IsTest
+  static void queueFailureIsReportedWhenNoJobCanStart() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'No queue',
+        'Account',
+        '{{Name}}'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerationService.maxSyncDocuments = 1;
+      Test.startTest();
+      // Use up this transaction's queueable jobs.
+      while (Limits.getQueueableJobs() < Limits.getLimitQueueableJobs()) {
+        System.enqueueJob(
+          new ODGenerationJob(new List<ODGenerationService.Request>())
+        );
+      }
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, accs[0].Id),
+          req(t.Id, null, accs[1].Id)
+        }
+      );
+      ODGenerationService.maxSyncDocuments = null;
+      Assert.areEqual('Succeeded', rs[0].status, rs[0].message);
+      Assert.isFalse(rs[1].success);
+      Assert.areEqual('Failed', rs[1].status);
+      Assert.areEqual('QUEUE_FAILED', rs[1].errorCode, rs[1].message);
+      Document_Generation__c g = [
+        SELECT Status__c, Error__c
+        FROM Document_Generation__c
+        WHERE Id = :rs[1].generationId
+      ];
+      Assert.areEqual('Failed', g.Status__c);
+      Assert.isTrue(g.Error__c.contains('could not start'), g.Error__c);
+      Assert.areEqual(
+        2,
+        ODGenerationEvents.published.size(),
+        'the queue failure is announced too'
+      );
+      Test.stopTest();
+    }
+  }
+
+  @IsTest
+  static void warningsAreListedSeparately() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Warned');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Warned',
+        'Account',
+        '{{Name}}'
+      );
+      update new Document_Template__c(Id = t.Id, Output_Format__c = 'DOCX');
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerationService.Request r = req(t.Id, null, a.Id);
+      r.renderer = 'Native';
+      ODGenerationService.Result res = ODGenerationService.generate(r);
+      Assert.areEqual('Succeeded', res.status, res.message);
+      String all = String.join(res.warnings, ' | ');
+      Assert.isTrue(all.contains('Word (DOCX)'), all);
+      for (String w : res.warnings) {
+        Assert.isTrue(res.message.contains(w), 'message unchanged: ' + w);
+      }
+    }
+  }
+
+  private static Document_Generation__c generation(Id generationId) {
+    return [
+      SELECT Status__c, Error__c, Attempts__c, Renderer__c, Output_File_Id__c
+      FROM Document_Generation__c
+      WHERE Id = :generationId
+    ];
+  }
+
+  @IsTest
+  static void hostedAfterDmlIsQueuedThenSucceedsInBackground() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.template(
+        'After DML',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODHostedSequenceMock mock = new ODHostedSequenceMock().add(200, null);
+      Test.setMock(HttpCalloutMock.class, mock);
+      Test.startTest();
+      // A record change in the same transaction, as in an after-save Flow or a trigger.
+      Account a = new Account(Name = 'Changed first');
+      insert a;
+      ODGenerationService.Result res = ODGenerationService.generate(
+        req(t.Id, null, a.Id)
+      );
+      Assert.isTrue(res.success, res.message);
+      Assert.areEqual(
+        ODGenerationService.QUEUED_PENDING_WORK_MESSAGE,
+        res.message
+      );
+      Assert.isNull(res.contentDocumentId);
+      Assert.areEqual(0, mock.requests.size(), 'no callout after DML');
+      Assert.areEqual('Queued', generation(res.generationId).Status__c);
+      Test.stopTest();
+      Document_Generation__c g = generation(res.generationId);
+      Assert.areEqual('Succeeded', g.Status__c, 'error: ' + g.Error__c);
+      Assert.areEqual('Hosted', g.Renderer__c);
+      Assert.isNotNull(g.Output_File_Id__c);
+      Assert.isNull(g.Attempts__c, 'pending work is not a busy answer');
+      Assert.areEqual(1, mock.requests.size());
+    }
+  }
+
+  @IsTest
+  static void calloutRefusedForUncommittedWorkIsQueued() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'Refused',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODHostedSequenceMock mock = new ODHostedSequenceMock()
+        .fail(
+          'You have uncommitted work pending. Please commit or rollback before calling out'
+        )
+        .add(200, null);
+      Test.setMock(HttpCalloutMock.class, mock);
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, accs[0].Id),
+          req(t.Id, null, accs[1].Id)
+        }
+      );
+      Assert.areEqual(1, mock.requests.size(), 'no second hosted callout');
+      for (ODGenerationService.Result r : rs) {
+        Assert.isTrue(r.success, r.message);
+        Assert.areEqual(
+          ODGenerationService.QUEUED_PENDING_WORK_MESSAGE,
+          r.message
+        );
+      }
+      Test.stopTest();
+      for (ODGenerationService.Result r : rs) {
+        Document_Generation__c g = generation(r.generationId);
+        Assert.areEqual('Succeeded', g.Status__c, 'error: ' + g.Error__c);
+        Assert.isNull(g.Error__c, 'never "could not be reached"');
+      }
+    }
+  }
+
+  @IsTest
+  static void busyHostedRendererIsRetriedInBackground() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(3);
+      Document_Template__c t = ODTestFactory.template(
+        'Busy',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODHostedSequenceMock mock = new ODHostedSequenceMock()
+        .add(429, '30')
+        .add(200, null);
+      Test.setMock(HttpCalloutMock.class, mock);
+      ODGenerationService.Request nativeReq = req(t.Id, null, accs[2].Id);
+      nativeReq.renderer = 'Native';
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, accs[0].Id),
+          req(t.Id, null, accs[1].Id),
+          nativeReq
+        }
+      );
+      Assert.areEqual(1, mock.requests.size(), 'hosted callouts stop at 429');
+      Assert.areEqual(
+        'Queued: the hosted renderer is busy (429), so the document will be generated in the background in about 1 minute.',
+        rs[0].message
+      );
+      Assert.isTrue(rs[1].message.contains('busy (429)'), rs[1].message);
+      Assert.isNotNull(rs[2].contentDocumentId, 'native still renders');
+      Assert.areEqual(1, generation(rs[0].generationId).Attempts__c);
+      Assert.isNull(
+        generation(rs[1].generationId).Attempts__c,
+        'only the request that was turned away counts'
+      );
+      Assert.areEqual('Queued', generation(rs[1].generationId).Status__c);
+      Test.stopTest();
+      for (Integer i = 0; i < 2; i++) {
+        Document_Generation__c g = generation(rs[i].generationId);
+        Assert.areEqual('Succeeded', g.Status__c, 'error: ' + g.Error__c);
+        Assert.isNotNull(g.Output_File_Id__c);
+      }
+      Assert.areEqual(1, generation(rs[0].generationId).Attempts__c);
+      Assert.areEqual(3, mock.requests.size());
+    }
+  }
+
+  @IsTest
+  static void usedUpCalloutTimeQueuesTheRest() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(3);
+      Document_Template__c t = ODTestFactory.template(
+        'Callout time',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      // The second callout finds the transaction's callout time used up.
+      ODHostedSequenceMock mock = new ODHostedSequenceMock()
+        .add(200, null)
+        .fail('Exceeded maximum time allotted for callout (120000 ms)')
+        .add(200, null);
+      Test.setMock(HttpCalloutMock.class, mock);
+      List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
+      for (Account a : accs) {
+        reqs.add(req(t.Id, null, a.Id));
+      }
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        reqs
+      );
+      Assert.isNotNull(rs[0].contentDocumentId, rs[0].message);
+      for (Integer i = 1; i < 3; i++) {
+        Assert.areEqual(
+          ODGenerationService.QUEUED_CALLOUT_TIME_MESSAGE,
+          rs[i].message
+        );
+      }
+      Assert.areEqual(2, mock.requests.size(), 'no third callout');
+      Test.stopTest();
+      for (ODGenerationService.Result r : rs) {
+        Document_Generation__c g = generation(r.generationId);
+        Assert.areEqual('Succeeded', g.Status__c, 'error: ' + g.Error__c);
+        Assert.isNull(g.Attempts__c);
+      }
+    }
+  }
+
+  @IsTest
+  static void hostedCalloutBudgetQueuesTheRest() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'Budget',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODHostedSequenceMock mock = new ODHostedSequenceMock().add(200, null);
+      Test.setMock(HttpCalloutMock.class, mock);
+      ODGenerationService.hostedCalloutBudgetMs = 0;
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, accs[0].Id),
+          req(t.Id, null, accs[1].Id)
+        }
+      );
+      Assert.isNotNull(rs[0].contentDocumentId, 'the first always renders');
+      Assert.areEqual(
+        ODGenerationService.QUEUED_CALLOUT_TIME_MESSAGE,
+        rs[1].message
+      );
+      Assert.areEqual(1, mock.requests.size());
+      Test.stopTest();
+      Assert.areEqual(
+        'Succeeded',
+        generation(rs[1].generationId).Status__c,
+        'the background job renders the rest'
+      );
+    }
+  }
+
+  @IsTest
+  static void clientAndServerErrorsFailAtOnce() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'Errors',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      Test.setMock(
+        HttpCalloutMock.class,
+        new ODHostedSequenceMock().add(400, null).add(500, null)
+      );
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, accs[0].Id),
+          req(t.Id, null, accs[1].Id)
+        }
+      );
+      Test.stopTest();
+      Assert.isTrue(rs[0].message.contains('returned 400'), rs[0].message);
+      Assert.isTrue(rs[1].message.contains('returned 500'), rs[1].message);
+      for (ODGenerationService.Result r : rs) {
+        Assert.isFalse(r.success);
+        Document_Generation__c g = generation(r.generationId);
+        Assert.areEqual('Failed', g.Status__c);
+        Assert.isNull(g.Attempts__c);
+      }
+      Assert.areEqual(
+        0,
+        [
+          SELECT COUNT()
+          FROM AsyncApexJob
+          WHERE ApexClass.Name = 'ODGenerationJob'
+        ]
+      );
+    }
+  }
+
+  @IsTest
+  static void lastBusyAttemptFailsTheGeneration() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Always busy');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Cap',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      Test.setMock(
+        HttpCalloutMock.class,
+        new ODHostedSequenceMock().add(503, null)
+      );
+      ODGenerationService.Request r = req(t.Id, null, a.Id);
+      r.attempts = ODGenerationService.MAX_HOSTED_ATTEMPTS - 1;
+      Test.startTest();
+      ODGenerationService.Result res = ODGenerationService.generate(r);
+      Test.stopTest();
+      Assert.isFalse(res.success);
+      Assert.isTrue(
+        res.message.startsWith(
+          'The hosted renderer was busy (503) on 5 attempts'
+        ),
+        res.message
+      );
+      Document_Generation__c g = generation(res.generationId);
+      Assert.areEqual('Failed', g.Status__c);
+      Assert.areEqual(5, g.Attempts__c);
+    }
+  }
+
+  /** Runs `queries` SOQL queries per render, like a renderer that inlines Files images. */
+  private class QueryingRenderer implements ODRenderer {
+    Integer queries = 0;
+    Integer calls = 0;
+    public Blob render(ODMergeService.MergeResult merged) {
+      calls++;
+      for (Integer i = 0; i < queries; i++) {
+        Integer n = [SELECT COUNT() FROM Organization];
+      }
+      return Blob.valueOf('%PDF-1.4 fake ' + merged.fileName);
+    }
+    public String name() {
+      return 'Native';
+    }
+  }
+
+  @IsTest
+  static void soqlHeadroomQueuesTheRest() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(5);
+      Document_Template__c t = ODTestFactory.template(
+        'Queries',
+        'Account',
+        '{{Name}}'
+      );
+      QueryingRenderer renderer = new QueryingRenderer();
+      renderer.queries = 30;
+      ODGenerationService.rendererOverride = renderer;
+      List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
+      for (Account a : accs) {
+        reqs.add(req(t.Id, null, a.Id));
+      }
+      Test.startTest();
+      // Five renders at 30 queries each would pass the 100-query limit.
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        reqs
+      );
+      Integer done = 0;
+      Integer queued = 0;
+      for (ODGenerationService.Result r : rs) {
+        Assert.isTrue(r.success, r.message);
+        if (r.contentDocumentId != null) {
+          done++;
+        } else {
+          Assert.areEqual(ODGenerationService.QUEUED_MESSAGE, r.message);
+          queued++;
+        }
+      }
+      Assert.isTrue(done >= 1, 'the first always renders');
+      Assert.isTrue(queued >= 1, 'the rest wait for the background job');
+      Assert.areEqual(done, renderer.calls);
+      Assert.isTrue(
+        Limits.getQueries() <= Limits.getLimitQueries() - 5,
+        'queries: ' + Limits.getQueries()
+      );
+      Assert.areEqual(
+        0,
+        [SELECT COUNT() FROM Document_Generation__c WHERE Status__c = 'Failed']
+      );
+      renderer.queries = 0;
+      Test.stopTest();
+      Assert.areEqual(
+        5,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Status__c = 'Succeeded'
+        ]
+      );
+    }
+  }
+
+  @IsTest
+  static void firstCalloutUsingAllCalloutTimeCountsAsBusy() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      Document_Template__c t = ODTestFactory.template(
+        'Slow',
+        'Account',
+        '{{Name}}'
+      );
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      // The first callout alone runs out the transaction's callout time.
+      ODHostedSequenceMock mock = new ODHostedSequenceMock()
+        .fail('Exceeded maximum time allotted for callout (120000 ms)')
+        .add(200, null);
+      Test.setMock(HttpCalloutMock.class, mock);
+      Test.startTest();
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, accs[0].Id),
+          req(t.Id, null, accs[1].Id)
+        }
+      );
+      Assert.areEqual(1, mock.requests.size());
+      Assert.areEqual(
+        'Queued: the hosted renderer is busy (timed out), so the document will be generated in the background in about 1 minute.',
+        rs[0].message
+      );
+      Assert.isTrue(rs[1].message.contains('busy (timed out)'), rs[1].message);
+      Assert.areEqual(1, generation(rs[0].generationId).Attempts__c);
+      Assert.isNull(generation(rs[1].generationId).Attempts__c);
+      Test.stopTest();
+      for (ODGenerationService.Result r : rs) {
+        Document_Generation__c g = generation(r.generationId);
+        Assert.areEqual('Succeeded', g.Status__c, 'error: ' + g.Error__c);
+      }
+    }
+  }
+
+  @IsTest
+  static void retryDelayFollowsRetryAfterWithinLimits() {
+    Assert.areEqual(1, ODGenerationService.retryDelayMinutes(null));
+    Assert.areEqual(1, ODGenerationService.retryDelayMinutes(0));
+    Assert.areEqual(1, ODGenerationService.retryDelayMinutes(30));
+    Assert.areEqual(1, ODGenerationService.retryDelayMinutes(60));
+    Assert.areEqual(2, ODGenerationService.retryDelayMinutes(61));
+    Assert.areEqual(10, ODGenerationService.retryDelayMinutes(3600));
   }
 }

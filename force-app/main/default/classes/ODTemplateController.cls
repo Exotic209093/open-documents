@@ -4,6 +4,10 @@
  */
 public with sharing class ODTemplateController {
   public static final String STARTER_BODY = '<h1>{{Name}}</h1>\n<p>Generated on {{date $Today}}.</p>';
+  /** Start of the error message when a draft changed since the stamp the caller sent (docs/contracts.md, Concurrent edits). */
+  public static final String DRAFT_CONFLICT = 'DRAFT_CONFLICT';
+  /** How publishVersion's error starts when the template has errors (ODTemplatesRest answers 422). */
+  public static final String PUBLISH_ERRORS = 'Fix the template errors before publishing.';
   private static final Integer MAX_BODY = 131072;
   /** Word files above this size can't be sent through a Lightning request. */
   @TestVisible
@@ -57,8 +61,33 @@ public with sharing class ODTemplateController {
     public Datetime lastModified;
     @AuraEnabled
     public Boolean locked;
+    /** False when the template is locked and the user lacks Manage Locked Templates. */
+    @AuraEnabled
+    public Boolean canEdit;
     @AuraEnabled
     public String requiredPermission;
+    /** The latest version (highest Version_Number__c) is a Draft. */
+    @AuraEnabled
+    public Boolean hasDraft;
+    @AuraEnabled
+    public Integer draftVersionNumber;
+    /** The later of the template's and its latest version's LastModifiedDate; saveThumbnail changes neither. */
+    @AuraEnabled
+    public Datetime lastEdited;
+    @AuraEnabled
+    public String lastEditedByName;
+    /** The user who made the lastEdited change. */
+    @AuraEnabled
+    public Id lastEditedById;
+    @AuraEnabled
+    public String outputFormat;
+    @AuraEnabled
+    public String pageSize;
+    @AuraEnabled
+    public String orientation;
+    /** ContentVersion Id of the image of the first page (saveThumbnail), or null. */
+    @AuraEnabled
+    public String thumbnailVersionId;
   }
 
   public class TemplateInfo {
@@ -86,10 +115,16 @@ public with sharing class ODTemplateController {
     public Id activeVersionId;
     @AuraEnabled
     public String outputFormat;
+    /** HTML or Word; set when the template is created. */
+    @AuraEnabled
+    public String templateType;
     @AuraEnabled
     public String emailSubject;
     @AuraEnabled
     public String emailBody;
+    /** Org-wide address the template's emails come from; blank uses the default. */
+    @AuraEnabled
+    public String emailFromAddress;
     @AuraEnabled
     public Boolean locked;
     /** Custom permission API names (comma-separated) a user needs to generate from the template. */
@@ -101,6 +136,9 @@ public with sharing class ODTemplateController {
     /** True when the user can lock and unlock templates and edit locked ones. */
     @AuraEnabled
     public Boolean canManageLocked;
+    /** ContentVersion Id of the gallery thumbnail (saveThumbnail), or null. */
+    @AuraEnabled
+    public String thumbnailVersionId;
   }
 
   public class DraftInfo {
@@ -112,6 +150,39 @@ public with sharing class ODTemplateController {
     public String bodyHtml;
     @AuraEnabled
     public String css;
+    /** SystemModstamp of this version: send it back as saveDraft's and publish's expectedStamp. */
+    @AuraEnabled
+    public Datetime stamp;
+    @AuraEnabled
+    public String lastModifiedByName;
+  }
+
+  /** What saveDraft saved: the Draft version and its new stamp. */
+  public class DraftSaveResult {
+    @AuraEnabled
+    public Id id;
+    @AuraEnabled
+    public Integer versionNumber;
+    @AuraEnabled
+    public Datetime stamp;
+  }
+
+  /** One version's content, for viewing, comparing and restoring. */
+  public class VersionDetail {
+    @AuraEnabled
+    public Id id;
+    @AuraEnabled
+    public Integer versionNumber;
+    @AuraEnabled
+    public String status;
+    @AuraEnabled
+    public String bodyHtml;
+    @AuraEnabled
+    public String css;
+    @AuraEnabled
+    public Datetime publishedDate;
+    @AuraEnabled
+    public String lastModifiedByName;
   }
 
   public class VersionRow {
@@ -140,6 +211,14 @@ public with sharing class ODTemplateController {
     @AuraEnabled
     public List<ODTemplateCompiler.TemplateError> errors = new List<ODTemplateCompiler.TemplateError>();
     /** Constructs the native renderer cannot draw, with line and column (ODNativeCompat). */
+    @AuraEnabled
+    public List<ODNativeCompat.Warning> warnings = new List<ODNativeCompat.Warning>();
+  }
+
+  /** publishVersion's result: the published version and its field warnings (ODTemplateLint). */
+  public class PublishResult {
+    @AuraEnabled
+    public Id versionId;
     @AuraEnabled
     public List<ODNativeCompat.Warning> warnings = new List<ODNativeCompat.Warning>();
   }
@@ -177,38 +256,143 @@ public with sharing class ODTemplateController {
 
   // ------------------------------------------------------------------ templates
 
+  /** Document_Template__c fields of a TemplateRow that can be left out when the user can't read them. */
+  private static final List<Schema.SObjectField> TEMPLATE_ROW_FIELDS = new List<Schema.SObjectField>{
+    Document_Template__c.Root_Object__c,
+    Document_Template__c.Description__c,
+    Document_Template__c.Active__c,
+    Document_Template__c.Active_Version__c,
+    Document_Template__c.Locked__c,
+    Document_Template__c.Required_Permission__c,
+    Document_Template__c.Output_Format__c,
+    Document_Template__c.Page_Size__c,
+    Document_Template__c.Orientation__c,
+    Document_Template__c.Thumbnail_Version_Id__c
+  };
+
+  /**
+   * Every template the user can read, by name, in one query in user mode: the latest version
+   * (highest Version_Number__c, as saveDraft picks it) comes from a subquery. Fields the user
+   * can't read are left out of the query and their properties stay null.
+   */
   @AuraEnabled
   public static List<TemplateRow> listTemplates() {
     try {
+      Set<Schema.SObjectField> readable = new Set<Schema.SObjectField>();
+      List<String> fields = new List<String>{
+        'Id',
+        'Name',
+        'LastModifiedDate',
+        'LastModifiedById',
+        'LastModifiedBy.Name'
+      };
+      for (Schema.SObjectField f : TEMPLATE_ROW_FIELDS) {
+        Schema.DescribeFieldResult d = f.getDescribe();
+        if (d.isAccessible()) {
+          readable.add(f);
+          fields.add(d.getName());
+        }
+      }
+      Boolean versions =
+        Schema.SObjectType.Document_Template_Version__c.isAccessible() &&
+        Schema.SObjectType.Document_Template_Version__c.fields.Version_Number__c.isAccessible() &&
+        Schema.SObjectType.Document_Template_Version__c.fields.Status__c.isAccessible();
+      Boolean activeNumber =
+        versions && readable.contains(Document_Template__c.Active_Version__c);
+      if (activeNumber) {
+        fields.add('Active_Version__r.Version_Number__c');
+      }
+      if (versions) {
+        fields.add(
+          '(SELECT Version_Number__c, Status__c, LastModifiedDate, LastModifiedById, LastModifiedBy.Name' +
+          ' FROM Versions__r ORDER BY Version_Number__c DESC LIMIT 1)'
+        );
+      }
+      // The thumbnail File comes from the same query, so listing stays one query round.
+      fields.add(
+        '(SELECT ContentDocument.LatestPublishedVersionId FROM ContentDocumentLinks' +
+          ' WHERE ContentDocument.Title = \'' +
+          THUMBNAIL_TITLE +
+          '\' AND ContentDocument.FileExtension IN (\'' +
+          String.join(THUMBNAIL_EXTENSIONS, '\', \'') +
+          '\')' +
+          ' ORDER BY ContentDocument.ContentModifiedDate DESC, ContentDocumentId DESC LIMIT 1)'
+      );
+      String soql =
+        'SELECT ' +
+        String.join(fields, ', ') +
+        ' FROM Document_Template__c ORDER BY Name LIMIT 2000';
       List<TemplateRow> out = new List<TemplateRow>();
-      for (Document_Template__c t : [
-        SELECT
-          Id,
-          Name,
-          Root_Object__c,
-          Description__c,
-          Active__c,
-          Active_Version__r.Version_Number__c,
-          LastModifiedDate,
-          Locked__c,
-          Required_Permission__c
-        FROM Document_Template__c
-        WITH USER_MODE
-        ORDER BY Name
-        LIMIT 2000
-      ]) {
+      for (
+        Document_Template__c t : (List<Document_Template__c>) Database.query(
+          soql,
+          AccessLevel.USER_MODE
+        )
+      ) {
         TemplateRow r = new TemplateRow();
         r.id = t.Id;
         r.name = t.Name;
-        r.rootObject = t.Root_Object__c;
-        r.description = t.Description__c;
-        r.active = t.Active__c;
-        r.activeVersionNumber = t.Active_Version__r
-          ?.Version_Number__c
-          ?.intValue();
         r.lastModified = t.LastModifiedDate;
-        r.locked = t.Locked__c == true;
-        r.requiredPermission = t.Required_Permission__c;
+        r.lastEdited = t.LastModifiedDate;
+        r.lastEditedByName = t.LastModifiedBy?.Name;
+        r.lastEditedById = t.LastModifiedById;
+        r.rootObject = readable.contains(Document_Template__c.Root_Object__c)
+          ? t.Root_Object__c
+          : null;
+        r.description = readable.contains(Document_Template__c.Description__c)
+          ? t.Description__c
+          : null;
+        r.active = readable.contains(Document_Template__c.Active__c)
+          ? t.Active__c
+          : null;
+        r.locked =
+          readable.contains(Document_Template__c.Locked__c) &&
+          t.Locked__c == true;
+        r.canEdit = !r.locked || ODTemplateAccess.canManageLocked();
+        r.requiredPermission = readable.contains(
+            Document_Template__c.Required_Permission__c
+          )
+          ? t.Required_Permission__c
+          : null;
+        r.outputFormat = readable.contains(
+            Document_Template__c.Output_Format__c
+          )
+          ? ODMergeService.normaliseFormat(t.Output_Format__c)
+          : null;
+        r.pageSize = readable.contains(Document_Template__c.Page_Size__c)
+          ? t.Page_Size__c
+          : null;
+        r.orientation = readable.contains(Document_Template__c.Orientation__c)
+          ? t.Orientation__c
+          : null;
+        r.thumbnailVersionId = readable.contains(
+            Document_Template__c.Thumbnail_Version_Id__c
+          )
+          ? t.Thumbnail_Version_Id__c
+          : null;
+        for (ContentDocumentLink l : t.ContentDocumentLinks) {
+          r.thumbnailVersionId = l.ContentDocument.LatestPublishedVersionId;
+        }
+        r.hasDraft = false;
+        if (activeNumber) {
+          r.activeVersionNumber = t.Active_Version__r
+            ?.Version_Number__c
+            ?.intValue();
+        }
+        if (versions) {
+          for (Document_Template_Version__c v : t.Versions__r) {
+            r.hasDraft = v.Status__c == 'Draft';
+            r.draftVersionNumber = r.hasDraft
+              ? v.Version_Number__c?.intValue()
+              : null;
+            // Publishing updates the version and the template together; the version wins a tie.
+            if (v.LastModifiedDate >= r.lastEdited) {
+              r.lastEdited = v.LastModifiedDate;
+              r.lastEditedByName = v.LastModifiedBy?.Name;
+              r.lastEditedById = v.LastModifiedById;
+            }
+          }
+        }
         out.add(r);
       }
       return out;
@@ -234,10 +418,13 @@ public with sharing class ODTemplateController {
           Active__c,
           Active_Version__c,
           Output_Format__c,
+          Template_Type__c,
           Email_Subject__c,
           Email_Body__c,
+          Email_From_Address__c,
           Locked__c,
-          Required_Permission__c
+          Required_Permission__c,
+          Thumbnail_Version_Id__c
         FROM Document_Template__c
         WHERE Id = :templateId
         WITH USER_MODE
@@ -263,12 +450,22 @@ public with sharing class ODTemplateController {
       i.active = t.Active__c;
       i.activeVersionId = t.Active_Version__c;
       i.outputFormat = ODMergeService.normaliseFormat(t.Output_Format__c);
+      i.templateType = ODMergeService.normaliseTemplateType(t.Template_Type__c);
       i.emailSubject = t.Email_Subject__c;
       i.emailBody = t.Email_Body__c;
+      i.emailFromAddress = t.Email_From_Address__c;
       i.locked = t.Locked__c == true;
       i.requiredPermission = t.Required_Permission__c;
       i.canEdit = ODTemplateAccess.canEdit(t);
       i.canManageLocked = ODTemplateAccess.canManageLocked();
+      ContentDocument thumb = thumbnailDocuments(new Set<Id>{ t.Id }).get(t.Id);
+      // The field is only a fallback for older thumbnails, and only while its File still exists, so
+      // the Studio captures a new thumbnail when that File was deleted.
+      i.thumbnailVersionId = thumb != null
+        ? thumb.LatestPublishedVersionId
+        : thumbnailDocument(t.Thumbnail_Version_Id__c) != null
+            ? t.Thumbnail_Version_Id__c
+            : null;
       d.template = i;
       // List versions without their bodies (up to 128 KB each), then load one body.
       Id draftId;
@@ -341,8 +538,132 @@ public with sharing class ODTemplateController {
     }
   }
 
+  /**
+   * Copies a template: its settings (the copy is inactive and unlocked) and one Draft version
+   * from the source's draft, otherwise its live version, otherwise its latest version. A source
+   * with no versions gives a copy with none. Runs in user mode. Returns the new template Id.
+   */
   @AuraEnabled
+  public static Id duplicateTemplate(Id templateId, String name) {
+    Savepoint sp = Database.setSavepoint();
+    try {
+      List<Document_Template__c> ts = [
+        SELECT
+          Name,
+          Root_Object__c,
+          Description__c,
+          Page_Size__c,
+          Orientation__c,
+          Margin_mm__c,
+          File_Name_Pattern__c,
+          Preferred_Renderer__c,
+          Output_Format__c,
+          Email_Subject__c,
+          Email_Body__c,
+          Email_From_Address__c,
+          Required_Permission__c,
+          Template_Type__c,
+          Active_Version__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (ts.isEmpty()) {
+        throw new ODException(
+          'Template not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template__c s = ts[0];
+      String copyName = String.isBlank(name)
+        ? 'Copy of ' + s.Name
+        : name.trim();
+      Document_Template__c t = new Document_Template__c(
+        Name = copyName.left(80),
+        Root_Object__c = s.Root_Object__c,
+        Description__c = s.Description__c,
+        Page_Size__c = s.Page_Size__c,
+        Orientation__c = s.Orientation__c,
+        Margin_mm__c = s.Margin_mm__c,
+        File_Name_Pattern__c = s.File_Name_Pattern__c,
+        Preferred_Renderer__c = s.Preferred_Renderer__c,
+        Output_Format__c = s.Output_Format__c,
+        Email_Subject__c = s.Email_Subject__c,
+        Email_Body__c = s.Email_Body__c,
+        Email_From_Address__c = s.Email_From_Address__c,
+        Required_Permission__c = s.Required_Permission__c,
+        Active__c = false,
+        Locked__c = false
+      );
+      // The type can't change after insert, so a copy of a content block is a block too.
+      if (ODContentBlocks.isBlock(s.Template_Type__c)) {
+        t.Template_Type__c = s.Template_Type__c;
+      }
+      Database.insert(t, AccessLevel.USER_MODE);
+      // Pick the version without loading every body (up to 128 KB each), then load one.
+      Id draftId;
+      Id liveId;
+      Id latestId;
+      for (Document_Template_Version__c v : [
+        SELECT Id, Status__c
+        FROM Document_Template_Version__c
+        WHERE Template__c = :templateId
+        WITH USER_MODE
+        ORDER BY Version_Number__c DESC
+        LIMIT 500
+      ]) {
+        latestId = latestId == null ? v.Id : latestId;
+        if (v.Status__c == 'Draft' && draftId == null) {
+          draftId = v.Id;
+        }
+        if (v.Id == s.Active_Version__c) {
+          liveId = v.Id;
+        }
+      }
+      Id sourceVersionId = draftId != null
+        ? draftId
+        : (liveId != null ? liveId : latestId);
+      if (sourceVersionId != null) {
+        Document_Template_Version__c sv = [
+          SELECT Body_Html__c, Css__c
+          FROM Document_Template_Version__c
+          WHERE Id = :sourceVersionId
+          WITH USER_MODE
+        ];
+        Database.insert(
+          new Document_Template_Version__c(
+            Template__c = t.Id,
+            Version_Number__c = 1,
+            Status__c = 'Draft',
+            Body_Html__c = sv.Body_Html__c,
+            Css__c = sv.Css__c
+          ),
+          AccessLevel.USER_MODE
+        );
+      }
+      return t.Id;
+    } catch (Exception e) {
+      Database.rollback(sp);
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** Saves the draft without a concurrency check. For Apex callers; returns the Draft version Id. */
   public static Id saveDraft(Id templateId, String bodyHtml, String css) {
+    return saveDraft(templateId, bodyHtml, css, null).id;
+  }
+
+  /**
+   * Creates or updates the Draft version. When expectedStamp is not null and the template's latest
+   * version changed since that stamp, saves nothing and throws a DRAFT_CONFLICT error.
+   */
+  @AuraEnabled
+  public static DraftSaveResult saveDraft(
+    Id templateId,
+    String bodyHtml,
+    String css,
+    Datetime expectedStamp
+  ) {
     try {
       if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
         throw new ODException(
@@ -354,13 +675,25 @@ public with sharing class ODTemplateController {
       }
       ODTemplateAccess.checkEditable(editableTemplate(templateId));
       List<Document_Template_Version__c> versions = [
-        SELECT Id, Version_Number__c, Status__c
+        SELECT
+          Id,
+          Version_Number__c,
+          Status__c,
+          SystemModstamp,
+          LastModifiedBy.Name
         FROM Document_Template_Version__c
         WHERE Template__c = :templateId
         WITH USER_MODE
         ORDER BY Version_Number__c DESC
         LIMIT 1
       ];
+      if (
+        expectedStamp != null &&
+        !versions.isEmpty() &&
+        versions[0].SystemModstamp != expectedStamp
+      ) {
+        throw conflict(versions[0]);
+      }
       Document_Template_Version__c v;
       if (!versions.isEmpty() && versions[0].Status__c == 'Draft') {
         v = new Document_Template_Version__c(
@@ -383,15 +716,50 @@ public with sharing class ODTemplateController {
         );
         Database.insert(v, AccessLevel.USER_MODE);
       }
-      return v.Id;
+      Document_Template_Version__c saved = [
+        SELECT Id, Version_Number__c, SystemModstamp
+        FROM Document_Template_Version__c
+        WHERE Id = :v.Id
+        WITH USER_MODE
+      ];
+      DraftSaveResult r = new DraftSaveResult();
+      r.id = saved.Id;
+      r.versionNumber = saved.Version_Number__c?.intValue();
+      r.stamp = saved.SystemModstamp;
+      return r;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
   }
 
-  /** Validates, publishes, archives the previous published version, activates and caches the query plan. */
-  @AuraEnabled
+  /** Publishes without a concurrency check. For Apex callers. */
   public static Id publish(Id versionId) {
+    return publishVersion(versionId, null).versionId;
+  }
+
+  /**
+   * Validates, publishes, archives the previous published version, activates and caches the query plan.
+   * When expectedStamp is not null and the version changed since that stamp, throws a DRAFT_CONFLICT error.
+   */
+  @AuraEnabled
+  public static Id publish(Id versionId, Datetime expectedStamp) {
+    return publishVersion(versionId, expectedStamp).versionId;
+  }
+
+  /** As publish without a concurrency check, returning the field warnings too. For Apex callers. */
+  public static PublishResult publishVersion(Id versionId) {
+    return publishVersion(versionId, null);
+  }
+
+  /**
+   * As publish(versionId, expectedStamp), and also returns the field warnings of the published
+   * version (they never block). Template Studio uses this one.
+   */
+  @AuraEnabled
+  public static PublishResult publishVersion(
+    Id versionId,
+    Datetime expectedStamp
+  ) {
     try {
       List<Document_Template_Version__c> vs = [
         SELECT
@@ -399,9 +767,12 @@ public with sharing class ODTemplateController {
           Template__c,
           Body_Html__c,
           Status__c,
+          SystemModstamp,
+          LastModifiedBy.Name,
           Template__r.Name,
           Template__r.Locked__c,
           Template__r.Root_Object__c,
+          Template__r.Template_Type__c,
           Template__r.File_Name_Pattern__c
         FROM Document_Template_Version__c
         WHERE Id = :versionId
@@ -415,17 +786,29 @@ public with sharing class ODTemplateController {
       }
       Document_Template_Version__c v = vs[0];
       ODTemplateAccess.checkEditable(v.Template__r);
+      if (expectedStamp != null && v.SystemModstamp != expectedStamp) {
+        throw conflict(v);
+      }
       ODTemplateCompiler.Template body = ODTemplateCompiler.compile(
         v.Body_Html__c
       );
-      if (!body.isValid()) {
+      // Helper arguments of the wrong kind block publishing too, but not merging.
+      List<ODTemplateCompiler.TemplateError> problems = new List<ODTemplateCompiler.TemplateError>(
+        body.errors
+      );
+      problems.addAll(body.lint);
+      ODContentBlocks.Expansion ex = ODContentBlocks.expand(
+        v.Body_Html__c,
+        body,
+        blockName(v.Template__r)
+      );
+      problems.addAll(ex.errors);
+      if (!problems.isEmpty()) {
         List<String> msgs = new List<String>();
-        for (Integer i = 0; i < Math.min(5, body.errors.size()); i++) {
-          msgs.add(body.errors[i].toString());
+        for (Integer i = 0; i < Math.min(5, problems.size()); i++) {
+          msgs.add(problems[i].toString());
         }
-        throw new ODException(
-          'Fix the template errors before publishing. ' + String.join(msgs, ' ')
-        );
+        throw new ODException(PUBLISH_ERRORS + ' ' + String.join(msgs, ' '));
       }
       Map<String, Set<String>> paths = body.collectFieldPaths();
       String pattern = v.Template__r.File_Name_Pattern__c;
@@ -437,10 +820,10 @@ public with sharing class ODTemplateController {
       if (fileTpl.isValid()) {
         paths.get('').addAll(fileTpl.collectFieldPaths().get(''));
       }
-      ODQueryPlanner.Plan plan = ODQueryPlanner.plan(
-        v.Template__r.Root_Object__c,
-        paths
-      );
+      // A content block has no root object and no query plan of its own.
+      ODQueryPlanner.Plan plan = String.isBlank(v.Template__r.Root_Object__c)
+        ? null
+        : ODQueryPlanner.plan(v.Template__r.Root_Object__c, paths);
 
       List<Document_Template_Version__c> changes = new List<Document_Template_Version__c>();
       for (Document_Template_Version__c old : [
@@ -461,15 +844,99 @@ public with sharing class ODTemplateController {
           Id = v.Id,
           Status__c = 'Published',
           Published_Date__c = Datetime.now(),
-          Query_Tree__c = JSON.serialize(plan)
+          Query_Tree__c = plan == null ? null : JSON.serialize(plan)
         )
       );
       Database.update(changes, AccessLevel.USER_MODE);
+      recordPublisher(new Set<Id>{ v.Id });
       Database.update(
         new Document_Template__c(Id = v.Template__c, Active_Version__c = v.Id),
         AccessLevel.USER_MODE
       );
-      return v.Id;
+      PublishResult result = new PublishResult();
+      result.versionId = v.Id;
+      result.warnings = ODTemplateLint.fieldWarnings(
+        v.Body_Html__c,
+        body,
+        plan
+      );
+      if (!ex.versions.isEmpty()) {
+        result.warnings.addAll(
+          onlyInBlocks(
+            ODTemplateLint.fieldWarnings(ex.body, v.Template__r.Root_Object__c),
+            result.warnings
+          )
+        );
+      }
+      return result;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /**
+   * Sets Published_By__c to the running user on versions that user has just published. The field is
+   * read-only in both permission sets, so nobody can name someone else as the publisher; this one field
+   * is written in system mode, only on Published versions the user can see that have no publisher yet,
+   * and after the user-mode DML that published them. The Published_Version_Read_Only rule still applies.
+   */
+  public static void recordPublisher(Set<Id> versionIds) {
+    List<Document_Template_Version__c> rows = [
+      SELECT Id
+      FROM Document_Template_Version__c
+      WHERE
+        Id IN :versionIds
+        AND Status__c = 'Published'
+        AND Published_By__c = NULL
+      WITH USER_MODE
+    ];
+    for (Document_Template_Version__c row : rows) {
+      row.Published_By__c = UserInfo.getUserId();
+    }
+    if (!rows.isEmpty()) {
+      Database.update(rows, AccessLevel.SYSTEM_MODE);
+    }
+  }
+
+  /** One version's HTML and CSS (user mode), for viewing, comparing and restoring in Template Studio. */
+  @AuraEnabled
+  public static VersionDetail getVersion(Id versionId) {
+    try {
+      List<Document_Template_Version__c> vs;
+      try {
+        vs = [
+          SELECT
+            Id,
+            Version_Number__c,
+            Status__c,
+            Body_Html__c,
+            Css__c,
+            Published_Date__c,
+            LastModifiedBy.Name
+          FROM Document_Template_Version__c
+          WHERE Id = :versionId
+          WITH USER_MODE
+          LIMIT 1
+        ];
+      } catch (QueryException e) {
+        // No access to the object or one of its fields.
+        vs = new List<Document_Template_Version__c>();
+      }
+      if (vs.isEmpty()) {
+        throw new ODException(
+          'Version not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template_Version__c v = vs[0];
+      VersionDetail d = new VersionDetail();
+      d.id = v.Id;
+      d.versionNumber = v.Version_Number__c?.intValue();
+      d.status = v.Status__c;
+      d.bodyHtml = v.Body_Html__c;
+      d.css = v.Css__c;
+      d.publishedDate = v.Published_Date__c;
+      d.lastModifiedByName = v.LastModifiedBy?.Name;
+      return d;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
@@ -542,6 +1009,14 @@ public with sharing class ODTemplateController {
             }
             t.Email_Body__c = String.isBlank(s) ? null : s;
           }
+          when 'Email_From_Address__c' {
+            if (String.isNotBlank(s) && !ODEmailService.isAddress(s)) {
+              throw new ODException(
+                '"' + s + '" is not a valid email address for Email from.'
+              );
+            }
+            t.Email_From_Address__c = String.isBlank(s) ? null : s;
+          }
           when 'Active__c' {
             t.Active__c = v instanceof Boolean
               ? (Boolean) v
@@ -580,6 +1055,51 @@ public with sharing class ODTemplateController {
   }
 
   /**
+   * Sends a short test email, with no attachment, to the running user from `fromAddress` (blank:
+   * the template's saved Email From Address, then the Document Settings default), to check the
+   * From address works. Returns what happened; throws a readable error when nothing was sent.
+   */
+  @AuraEnabled
+  public static String sendTestEmail(Id templateId, String fromAddress) {
+    try {
+      List<Document_Template__c> ts = [
+        SELECT Id, Name, Email_From_Address__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (ts.isEmpty()) {
+        throw new ODException(
+          'Template not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template__c t = ts[0];
+      String sender = String.isNotBlank(fromAddress)
+        ? fromAddress.trim()
+        : t.Email_From_Address__c;
+      if (String.isNotBlank(sender) && !ODEmailService.isAddress(sender)) {
+        throw new ODException(
+          '"' + sender + '" is not a valid email address for Email from.'
+        );
+      }
+      ODEmailService.Result r = ODEmailService.sendTest(
+        sender,
+        'Open Documents test email: ' + t.Name,
+        '<p>This is a test email from the Open Documents template ' +
+          ODMergeEngine.escapeHtml(t.Name) +
+          '. Emails with its documents come from the same address as this one.</p>'
+      );
+      if (r.success != true) {
+        throw new ODException(r.message);
+      }
+      return r.message;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /**
    * Stores the Word file a version was imported from (as a File linked to the version) and sets
    * Source_Docx_Id__c to its ContentDocument Id. Returns the ContentVersion Id.
    */
@@ -591,7 +1111,12 @@ public with sharing class ODTemplateController {
   ) {
     try {
       List<Document_Template_Version__c> vs = [
-        SELECT Id, Source_Docx_Id__c, Template__r.Name, Template__r.Locked__c
+        SELECT
+          Id,
+          Status__c,
+          Source_Docx_Id__c,
+          Template__r.Name,
+          Template__r.Locked__c
         FROM Document_Template_Version__c
         WHERE Id = :versionId
         WITH USER_MODE
@@ -603,6 +1128,12 @@ public with sharing class ODTemplateController {
         );
       }
       ODTemplateAccess.checkEditable(vs[0].Template__r);
+      // A published or archived version keeps the source it was published with.
+      if (vs[0].Status__c != 'Draft') {
+        throw new ODException(
+          'The Word file can only be saved on a draft version.'
+        );
+      }
       if (String.isBlank(base64Docx)) {
         throw new ODException('The Word file is empty.');
       }
@@ -650,6 +1181,269 @@ public with sharing class ODTemplateController {
     }
   }
 
+  /**
+   * Saves one image from a Word import as a File linked to the template (FirstPublishLocationId),
+   * so users who can read the template can read the image. Returns the ContentVersion Id; the
+   * template HTML refers to it as /sfc/servlet.shepherd/version/download/<Id>. The type comes
+   * from the bytes (PNG, JPEG, GIF, BMP, WebP). Images over 3 MB are refused.
+   */
+  @AuraEnabled
+  public static Id saveTemplateImage(
+    Id templateId,
+    String fileName,
+    String base64
+  ) {
+    try {
+      List<Document_Template__c> ts = [
+        SELECT Id, Name, Locked__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (ts.isEmpty()) {
+        throw new ODException(
+          'Template not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template__c t = ts[0];
+      checkCanChange(t);
+      Blob bytes = decodeImage(base64, maxImageBytes, '3 MB');
+      String ext = imageExtension(base64.deleteWhitespace());
+      String name = String.isBlank(fileName) ? 'image' : fileName.trim();
+      name = name.replaceAll('[\\\\/:*?"<>|\\u0000-\\u001F]', '-')
+        .replaceAll('(?i)\\.(png|jpe?g|gif|bmp|webp|emf|wmf|tiff?|svg)$', '')
+        .left(200);
+      if (String.isBlank(name)) {
+        name = 'image';
+      }
+      ContentVersion cv = new ContentVersion(
+        Title = name,
+        PathOnClient = name + '.' + ext,
+        VersionData = bytes,
+        FirstPublishLocationId = t.Id
+      );
+      Database.insert(cv, AccessLevel.USER_MODE);
+      return cv.Id;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** Images above this size are refused by saveTemplateImage (the native renderer's limit). */
+  @TestVisible
+  private static Integer maxImageBytes = 3 * 1024 * 1024;
+
+  /**
+   * Stores the image of the template's first page for the template gallery and returns its
+   * ContentVersion Id. The first save creates a File named Thumbnail linked to the template; later
+   * saves add a version to that File while the user can see it. The template record is not
+   * updated, so saving a thumbnail doesn't change its last-edited date. Thumbnail_Version_Id__c is
+   * only read, for thumbnails saved before this. The type and access checks of saveTemplateImage
+   * apply; images over 500 KB are refused.
+   */
+  @AuraEnabled
+  public static Id saveThumbnail(Id templateId, String base64Png) {
+    try {
+      List<Document_Template__c> ts = [
+        SELECT Id, Name, Locked__c, Thumbnail_Version_Id__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (ts.isEmpty()) {
+        throw new ODException(
+          'Template not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template__c t = ts[0];
+      checkCanChange(t);
+      Blob bytes = decodeImage(base64Png, maxThumbnailBytes, '500 KB');
+      ContentVersion cv = new ContentVersion(
+        Title = THUMBNAIL_TITLE,
+        PathOnClient = 'Thumbnail.' +
+          imageExtension(base64Png.deleteWhitespace()),
+        VersionData = bytes
+      );
+      ContentDocument linked = thumbnailDocuments(new Set<Id>{ t.Id })
+        .get(t.Id);
+      Id existing = linked != null
+        ? linked.Id
+        : thumbnailDocument(t.Thumbnail_Version_Id__c);
+      if (existing != null) {
+        cv.ContentDocumentId = existing;
+      } else {
+        cv.FirstPublishLocationId = t.Id;
+      }
+      // The template record is not updated, so its last-edited date and user stay as they were.
+      Database.insert(cv, AccessLevel.USER_MODE);
+      return cv.Id;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** Thumbnails above this size are refused by saveThumbnail. */
+  @TestVisible
+  private static Integer maxThumbnailBytes = 500 * 1024;
+
+  /**
+   * The thumbnail File (an image File titled THUMBNAIL_TITLE) linked to each template the user
+   * can see, by template Id, in one query in user mode. Where a template has more than one, the
+   * most recently changed wins, as in listTemplates.
+   */
+  private static Map<Id, ContentDocument> thumbnailDocuments(
+    Set<Id> templateIds
+  ) {
+    Map<Id, ContentDocument> out = new Map<Id, ContentDocument>();
+    if (templateIds.isEmpty()) {
+      return out;
+    }
+    for (ContentDocumentLink l : [
+      SELECT
+        LinkedEntityId,
+        ContentDocument.Id,
+        ContentDocument.LatestPublishedVersionId
+      FROM ContentDocumentLink
+      WHERE
+        LinkedEntityId IN :templateIds
+        AND ContentDocument.Title = :THUMBNAIL_TITLE
+        AND ContentDocument.FileExtension IN :THUMBNAIL_EXTENSIONS
+      WITH USER_MODE
+      ORDER BY ContentDocument.ContentModifiedDate ASC, ContentDocumentId ASC
+    ]) {
+      out.put(l.LinkedEntityId, l.ContentDocument);
+    }
+    return out;
+  }
+
+  private static final String THUMBNAIL_TITLE = 'Thumbnail';
+  /** The extensions saveThumbnail writes (imageExtension), so other Files named Thumbnail are ignored. */
+  private static final List<String> THUMBNAIL_EXTENSIONS = new List<String>{
+    'png',
+    'jpg',
+    'gif',
+    'bmp',
+    'webp'
+  };
+
+  /** The ContentDocument Id of a ContentVersion Id that is valid and visible to the user, else null. */
+  private static Id thumbnailDocument(String versionId) {
+    Id vid;
+    try {
+      vid = Id.valueOf(versionId);
+    } catch (Exception e) {
+      return null;
+    }
+    if (vid.getSObjectType() != ContentVersion.SObjectType) {
+      return null;
+    }
+    List<ContentVersion> versions = [
+      SELECT ContentDocumentId
+      FROM ContentVersion
+      WHERE Id = :vid
+      WITH USER_MODE
+      LIMIT 1
+    ];
+    return versions.isEmpty() ? null : versions[0].ContentDocumentId;
+  }
+
+  /** Throws when the user can't edit the template record, or it is locked and they can't change it. */
+  private static void checkCanChange(Document_Template__c t) {
+    if (!canEditRecord(t.Id)) {
+      throw new ODException(
+        'You don\'t have permission to change template "' + t.Name + '".'
+      );
+    }
+    ODTemplateAccess.checkEditable(t);
+  }
+
+  /**
+   * Decodes base64 image data. Refuses empty data, types other than PNG, JPEG, GIF, BMP and
+   * WebP, and images over maxBytes (sizeText, such as "3 MB", names the limit in the error).
+   */
+  private static Blob decodeImage(
+    String base64,
+    Integer maxBytes,
+    String sizeText
+  ) {
+    if (String.isBlank(base64)) {
+      throw new ODException('The image is empty.');
+    }
+    // Refuse oversized images before decoding them, to keep heap use down.
+    String data = base64.deleteWhitespace();
+    Integer padding = data.endsWith('==') ? 2 : (data.endsWith('=') ? 1 : 0);
+    Long approxBytes = ((Long) data.length() * 3) / 4 - padding;
+    if (approxBytes > maxBytes) {
+      throw new ODException('The image is larger than ' + sizeText + '.');
+    }
+    if (imageExtension(data) == null) {
+      throw new ODException(
+        'The image type is not supported. Use PNG, JPEG, GIF, BMP or WebP.'
+      );
+    }
+    Blob bytes = EncodingUtil.base64Decode(data);
+    if (bytes.size() == 0) {
+      throw new ODException('The image is empty.');
+    }
+    if (bytes.size() > maxBytes) {
+      throw new ODException('The image is larger than ' + sizeText + '.');
+    }
+    return bytes;
+  }
+
+  /** True when the running user can edit the record (object permission and sharing). */
+  private static Boolean canEditRecord(Id recordId) {
+    if (!Schema.SObjectType.Document_Template__c.isUpdateable()) {
+      return false;
+    }
+    List<UserRecordAccess> access = [
+      SELECT RecordId, HasEditAccess
+      FROM UserRecordAccess
+      WHERE UserId = :UserInfo.getUserId() AND RecordId = :recordId
+      WITH USER_MODE
+      LIMIT 1
+    ];
+    return !access.isEmpty() && access[0].HasEditAccess;
+  }
+
+  /**
+   * The file extension for base64 image data, from its first bytes, or null when the data is
+   * not a PNG, JPEG, GIF, BMP or WebP image.
+   */
+  @TestVisible
+  private static String imageExtension(String base64) {
+    if (String.isBlank(base64) || base64.length() < 16) {
+      return null;
+    }
+    String hex;
+    try {
+      hex = EncodingUtil.convertToHex(
+          EncodingUtil.base64Decode(base64.left(16))
+        )
+        .toLowerCase();
+    } catch (Exception e) {
+      return null;
+    }
+    if (hex.startsWith('89504e470d0a1a0a')) {
+      return 'png';
+    }
+    if (hex.startsWith('ffd8ff')) {
+      return 'jpg';
+    }
+    if (hex.startsWith('474946383761') || hex.startsWith('474946383961')) {
+      return 'gif';
+    }
+    if (hex.startsWith('424d')) {
+      return 'bmp';
+    }
+    if (hex.startsWith('52494646') && hex.substring(16, 24) == '57454250') {
+      return 'webp';
+    }
+    return null;
+  }
+
   /** The ContentDocument Id when it is valid and visible to the user, else null. */
   private static Id existingDocument(String docId) {
     Id did;
@@ -674,9 +1468,11 @@ public with sharing class ODTemplateController {
   // ------------------------------------------------------------------ validation and preview
 
   /**
-   * Template errors, plus warnings for CSS and helpers the native renderer cannot draw.
-   * `css` and `templateId` are optional; the template's Preferred_Renderer__c sets the
-   * warnings' severity (ODNativeCompat.severityFor).
+   * Template errors and helper arguments of the wrong kind (ODTemplateCompiler lint), plus
+   * warnings: fields and relationships that don't exist on the template's root object
+   * (ODTemplateLint, with a templateId only), then CSS and helpers the native renderer cannot
+   * draw. `css` and `templateId` are optional; the template's Preferred_Renderer__c sets the
+   * native warnings' severity (ODNativeCompat.severityFor).
    */
   @AuraEnabled
   public static ValidationResult validate(
@@ -685,55 +1481,150 @@ public with sharing class ODTemplateController {
     Id templateId
   ) {
     try {
-      ODTemplateCompiler.Template t = ODTemplateCompiler.compile(bodyHtml);
-      ValidationResult r = new ValidationResult();
-      r.errors = t.errors;
-      r.valid = t.errors.isEmpty();
-      r.warnings = ODNativeCompat.check(
-        bodyHtml,
-        css,
-        ODNativeCompat.severityFor(preferredRenderer(templateId))
-      );
-      if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
-        r.valid = false;
-        r.warnings.add(
-          new ODNativeCompat.Warning(
-            'size',
-            'The template HTML is longer than 131,072 characters and cannot be saved.',
-            ODNativeCompat.SOURCE_HTML,
-            ODNativeCompat.SEVERITY_WARNING
-          )
-        );
-      }
-      return r;
+      return lint(bodyHtml, css, templateFor(templateId), null);
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
   }
 
-  private static String preferredRenderer(Id templateId) {
+  /**
+   * validate for a template row read with templateFor (or null), used by ODTemplateLintRest.
+   * `rootObject`, when not blank, replaces the template's Root_Object__c for the field warnings.
+   */
+  public static ValidationResult lint(
+    String bodyHtml,
+    String css,
+    Document_Template__c tpl,
+    String rootObject
+  ) {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(bodyHtml);
+    ValidationResult r = new ValidationResult();
+    r.errors = new List<ODTemplateCompiler.TemplateError>(t.errors);
+    r.errors.addAll(t.lint);
+    ODContentBlocks.Expansion ex = ODContentBlocks.expand(
+      bodyHtml,
+      t,
+      blockName(tpl)
+    );
+    r.errors.addAll(ex.errors);
+    r.valid = r.errors.isEmpty();
+    if (String.isBlank(rootObject) && tpl != null) {
+      rootObject = tpl.Root_Object__c;
+    }
+    String severity = ODNativeCompat.severityFor(
+      tpl == null ? null : tpl.Preferred_Renderer__c
+    );
+    r.warnings = withoutErrorPositions(
+      ODTemplateLint.fieldWarnings(bodyHtml, t, rootObject),
+      r.errors
+    );
+    r.warnings.addAll(ODNativeCompat.check(bodyHtml, css, severity));
+    if (ex.errors.isEmpty() && !ex.versions.isEmpty()) {
+      List<ODNativeCompat.Warning> expanded = ODTemplateLint.fieldWarnings(
+        ex.body,
+        rootObject
+      );
+      expanded.addAll(ODNativeCompat.check(ex.body, null, severity));
+      r.warnings.addAll(onlyInBlocks(expanded, r.warnings));
+    }
+    if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
+      r.valid = false;
+      r.warnings.add(
+        new ODNativeCompat.Warning(
+          'size',
+          'The template HTML is longer than 131,072 characters and cannot be saved.',
+          ODNativeCompat.SOURCE_HTML,
+          ODNativeCompat.SEVERITY_WARNING
+        )
+      );
+    }
+    return r;
+  }
+
+  /**
+   * The warnings of a body with its content blocks in place that the template's own warnings
+   * don't have. They have no line or column (the cause is inside a block) and say so.
+   */
+  private static List<ODNativeCompat.Warning> onlyInBlocks(
+    List<ODNativeCompat.Warning> expanded,
+    List<ODNativeCompat.Warning> own
+  ) {
+    Set<String> seen = new Set<String>();
+    for (ODNativeCompat.Warning w : own) {
+      seen.add(w.feature + '\n' + w.message);
+    }
+    List<ODNativeCompat.Warning> out = new List<ODNativeCompat.Warning>();
+    for (ODNativeCompat.Warning w : expanded) {
+      if (seen.add(w.feature + '\n' + w.message)) {
+        w.message = 'In a content block: ' + w.message;
+        w.line = null;
+        w.column = null;
+        out.add(w);
+      }
+    }
+    return out;
+  }
+
+  /** The template's name when it is a content block, else null (ODContentBlocks.expand). */
+  private static String blockName(Document_Template__c tpl) {
+    return tpl != null && ODContentBlocks.isBlock(tpl.Template_Type__c)
+      ? tpl.Name
+      : null;
+  }
+
+  /** Drops warnings at the position of an error: the error already explains that tag. */
+  private static List<ODNativeCompat.Warning> withoutErrorPositions(
+    List<ODNativeCompat.Warning> warnings,
+    List<ODTemplateCompiler.TemplateError> errors
+  ) {
+    Set<String> taken = new Set<String>();
+    for (ODTemplateCompiler.TemplateError e : errors) {
+      taken.add(e.line + ':' + e.column);
+    }
+    List<ODNativeCompat.Warning> out = new List<ODNativeCompat.Warning>();
+    for (ODNativeCompat.Warning w : warnings) {
+      if (w.line == null || !taken.contains(w.line + ':' + w.column)) {
+        out.add(w);
+      }
+    }
+    return out;
+  }
+
+  /** The template's Name, type, Preferred_Renderer__c and Root_Object__c in user mode; null when not found. */
+  public static Document_Template__c templateFor(Id templateId) {
     if (templateId == null) {
       return null;
     }
     List<Document_Template__c> ts = [
-      SELECT Preferred_Renderer__c
+      SELECT Name, Template_Type__c, Preferred_Renderer__c, Root_Object__c
       FROM Document_Template__c
       WHERE Id = :templateId
       WITH USER_MODE
       LIMIT 1
     ];
-    return ts.isEmpty() ? null : ts[0].Preferred_Renderer__c;
+    return ts.isEmpty() ? null : ts[0];
   }
 
+  /**
+   * Merges an unsaved draft for the preview. `plan` is MergeResult.plan from the previous preview
+   * (or null): it is reused while it covers the draft's field paths, which skips planning.
+   */
   @AuraEnabled
   public static ODMergeService.MergeResult previewDraft(
     String bodyHtml,
     String css,
     String rootObject,
-    Id recordId
+    Id recordId,
+    String plan
   ) {
     try {
-      return ODMergeService.mergeDraft(bodyHtml, css, rootObject, recordId);
+      return ODMergeService.mergeDraft(
+        bodyHtml,
+        css,
+        rootObject,
+        recordId,
+        plan
+      );
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
@@ -751,46 +1642,65 @@ public with sharing class ODTemplateController {
   @AuraEnabled(cacheable=true)
   public static List<FieldNode> describeFields(String objectApiName) {
     try {
-      if (String.isBlank(objectApiName)) {
-        throw new ODException('Choose an object.');
-      }
-      List<String> segs = objectApiName.trim().split('\\.');
-      ODQueryPlanner.ObjectInfo cur = ODQueryPlanner.info(segs[0]);
-      if (cur == null || !cur.describe.isAccessible()) {
-        throw new ODException(
-          'Object "' + segs[0] + '" does not exist or you can\'t read it.'
-        );
-      }
-      String prefix = '';
-      for (Integer i = 1; i < segs.size(); i++) {
-        String s = segs[i];
-        Schema.DescribeFieldResult rel = cur.parentRel(s);
-        if (rel != null) {
-          prefix += rel.getRelationshipName() + '.';
-          List<Schema.SObjectType> refs = rel.getReferenceTo();
-          cur = ODQueryPlanner.info(
-            refs.size() == 1 && !rel.isNamePointing()
-              ? String.valueOf(refs[0])
-              : 'Name'
-          );
-        } else {
-          Schema.ChildRelationship cr = cur.childRel(s);
-          if (cr == null) {
-            throw new ODException(
-              '"' + s + '" is not a relationship on ' + cur.name + '.'
-            );
-          }
-          prefix = '';
-          cur = ODQueryPlanner.info(String.valueOf(cr.getChildSObject()));
-        }
-        if (cur == null) {
-          throw new ODException('The related object is not available.');
-        }
-      }
-      return describeNodes(cur, prefix);
+      DescribeTarget t = describeTarget(objectApiName);
+      return describeNodes(t.info, t.prefix);
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
+  }
+
+  /** Where a describeFields path ends: the object, and the merge-path prefix its lookups add. */
+  public class DescribeTarget {
+    public ODQueryPlanner.ObjectInfo info;
+    public String prefix;
+  }
+
+  /**
+   * Walks a describeFields path (Opportunity, Opportunity.Account,
+   * Opportunity.OpportunityLineItems). Throws ODException when the path is blank, the root object
+   * does not exist or can't be read, or a segment is not a relationship. Shared with ODDescribeRest.
+   */
+  public static DescribeTarget describeTarget(String objectApiName) {
+    if (String.isBlank(objectApiName)) {
+      throw new ODException('Choose an object.');
+    }
+    List<String> segs = objectApiName.trim().split('\\.');
+    ODQueryPlanner.ObjectInfo cur = ODQueryPlanner.info(segs[0]);
+    if (cur == null || !cur.describe.isAccessible()) {
+      throw new ODException(
+        'Object "' + segs[0] + '" does not exist or you can\'t read it.'
+      );
+    }
+    String prefix = '';
+    for (Integer i = 1; i < segs.size(); i++) {
+      String s = segs[i];
+      Schema.DescribeFieldResult rel = cur.parentRel(s);
+      if (rel != null) {
+        prefix += rel.getRelationshipName() + '.';
+        List<Schema.SObjectType> refs = rel.getReferenceTo();
+        cur = ODQueryPlanner.info(
+          refs.size() == 1 && !rel.isNamePointing()
+            ? String.valueOf(refs[0])
+            : 'Name'
+        );
+      } else {
+        Schema.ChildRelationship cr = cur.childRel(s);
+        if (cr == null) {
+          throw new ODException(
+            '"' + s + '" is not a relationship on ' + cur.name + '.'
+          );
+        }
+        prefix = '';
+        cur = ODQueryPlanner.info(String.valueOf(cr.getChildSObject()));
+      }
+      if (cur == null) {
+        throw new ODException('The related object is not available.');
+      }
+    }
+    DescribeTarget t = new DescribeTarget();
+    t.info = cur;
+    t.prefix = prefix;
+    return t;
   }
 
   private static List<FieldNode> describeNodes(
@@ -860,7 +1770,14 @@ public with sharing class ODTemplateController {
     return out;
   }
 
-  /** Up to 20 records of the object whose name matches `term` (most recently changed first). */
+  /**
+   * Up to 20 records of the object whose name matches `term` (most recently changed first).
+   * A blank `term` lists the records the user most recently viewed first (RecentlyViewed, for
+   * objects with LastViewedDate), then the most recently changed, so the preview defaults to a
+   * record the author has just looked at.
+   * An encrypted name field (Shield Platform Encryption) is searched with SOSL and sorted in Apex.
+   * A `term` that is a record Id of the object returns that record, if the user can read it.
+   */
   @AuraEnabled(cacheable=true)
   public static List<RecordOption> searchRecords(
     String objectApiName,
@@ -870,20 +1787,61 @@ public with sharing class ODTemplateController {
       String objectName = readableObject(objectApiName);
       ODQueryPlanner.ObjectInfo info = ODQueryPlanner.info(objectName);
       String nameField = nameFieldOf(info);
-      String soql = 'SELECT Id, ' + nameField + ' FROM ' + info.name;
-      Map<String, Object> binds = new Map<String, Object>();
-      if (String.isNotBlank(term)) {
-        soql += ' WHERE ' + nameField + ' LIKE :term';
-        binds.put('term', '%' + term.trim() + '%');
-      }
-      if (info.field('LastModifiedDate') != null) {
-        soql += ' ORDER BY LastModifiedDate DESC';
-      }
-      soql += ' LIMIT 20';
-      List<RecordOption> out = new List<RecordOption>();
-      for (
-        SObject s : Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE)
+      Boolean sorted = info.field('LastModifiedDate') != null;
+      Id recordId = recordIdOf(term, info);
+      List<SObject> rows;
+      if (
+        String.isNotBlank(term) &&
+        recordId == null &&
+        ODRecordSearch.isEncrypted(info.field(nameField))
       ) {
+        List<String> fields = new List<String>{ 'Id', nameField };
+        if (sorted) {
+          fields.add('LastModifiedDate');
+        }
+        rows = ODRecordSearch.search(
+          info.name,
+          fields,
+          new List<String>{ term.trim() },
+          ODRecordSearch.SCOPE_NAME,
+          20
+        );
+        if (sorted) {
+          ODRecordSearch.sortBy(rows, 'LastModifiedDate', true);
+        }
+      } else {
+        String soql = 'SELECT Id, ' + nameField + ' FROM ' + info.name;
+        Map<String, Object> binds = new Map<String, Object>();
+        // A blank term starts with the user's recently viewed records (from RecentlyViewed, a
+        // short per-user list, so large objects are not sorted by LastViewedDate).
+        List<SObject> recent = String.isBlank(term) &&
+          info.field('LastViewedDate') != null
+          ? recentlyViewed(info.name, nameField)
+          : new List<SObject>();
+        if (!recent.isEmpty()) {
+          soql += ' WHERE Id NOT IN :recent';
+          binds.put('recent', recent);
+        }
+        if (recordId != null) {
+          soql += ' WHERE Id = :recordId';
+          binds.put('recordId', recordId);
+        } else if (String.isNotBlank(term)) {
+          soql += ' WHERE ' + nameField + ' LIKE :term';
+          binds.put('term', '%' + term.trim() + '%');
+        }
+        if (sorted) {
+          soql += ' ORDER BY LastModifiedDate DESC';
+        }
+        rows = recent;
+        if (recent.size() < 20) {
+          soql += ' LIMIT ' + (20 - recent.size());
+          rows.addAll(
+            Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE)
+          );
+        }
+      }
+      List<RecordOption> out = new List<RecordOption>();
+      for (SObject s : rows) {
         RecordOption o = new RecordOption();
         o.id = s.Id;
         Object n = s.get(nameField);
@@ -894,6 +1852,44 @@ public with sharing class ODTemplateController {
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
+  }
+
+  /**
+   * Up to 20 records of the object the user viewed most recently, latest first, read in user mode
+   * (records the user can no longer read are left out).
+   */
+  private static List<SObject> recentlyViewed(
+    String objectName,
+    String nameField
+  ) {
+    List<Id> ids = new List<Id>();
+    for (RecentlyViewed r : [
+      SELECT Id
+      FROM RecentlyViewed
+      WHERE Type = :objectName
+      WITH USER_MODE
+      ORDER BY LastViewedDate DESC
+      LIMIT 20
+    ]) {
+      ids.add(r.Id);
+    }
+    if (ids.isEmpty()) {
+      return new List<SObject>();
+    }
+    Map<Id, SObject> byId = new Map<Id, SObject>(
+      Database.queryWithBinds(
+        'SELECT Id, ' + nameField + ' FROM ' + objectName + ' WHERE Id IN :ids',
+        new Map<String, Object>{ 'ids' => ids },
+        AccessLevel.USER_MODE
+      )
+    );
+    List<SObject> out = new List<SObject>();
+    for (Id i : ids) {
+      if (byId.containsKey(i)) {
+        out.add(byId.get(i));
+      }
+    }
+    return out;
   }
 
   /** Queryable, non-setup objects the user can read, sorted by label. */
@@ -961,7 +1957,13 @@ public with sharing class ODTemplateController {
       return null;
     }
     Document_Template_Version__c v = [
-      SELECT Id, Version_Number__c, Body_Html__c, Css__c
+      SELECT
+        Id,
+        Version_Number__c,
+        Body_Html__c,
+        Css__c,
+        SystemModstamp,
+        LastModifiedBy.Name
       FROM Document_Template_Version__c
       WHERE Id = :versionId
       WITH USER_MODE
@@ -971,7 +1973,26 @@ public with sharing class ODTemplateController {
     di.versionNumber = isDraft ? v.Version_Number__c?.intValue() : null;
     di.bodyHtml = v.Body_Html__c;
     di.css = v.Css__c;
+    di.stamp = v.SystemModstamp;
+    di.lastModifiedByName = v.LastModifiedBy?.Name;
     return di;
+  }
+
+  /** The DRAFT_CONFLICT error for a version that changed since the caller's stamp. */
+  private static AuraHandledException conflict(Document_Template_Version__c v) {
+    String who = String.isBlank(v.LastModifiedBy?.Name)
+      ? 'Someone'
+      : v.LastModifiedBy.Name;
+    String msg =
+      DRAFT_CONFLICT +
+      ': ' +
+      who +
+      ' changed this draft at ' +
+      v.SystemModstamp.format() +
+      '.';
+    AuraHandledException e = new AuraHandledException(msg);
+    e.setMessage(msg);
+    return e;
   }
 
   private static Boolean hiddenName(String name) {
@@ -995,6 +2016,23 @@ public with sharing class ODTemplateController {
       );
     }
     return info.name;
+  }
+
+  /** `term` as an Id when it is a record Id of the object, otherwise null. */
+  private static Id recordIdOf(String term, ODQueryPlanner.ObjectInfo info) {
+    String t = term == null ? '' : term.trim();
+    if (t.length() != 15 && t.length() != 18) {
+      return null;
+    }
+    try {
+      Id candidate = Id.valueOf(t);
+      return candidate.getSObjectType() == info.describe.getSObjectType()
+        ? candidate
+        : null;
+    } catch (Exception e) {
+      // Not an Id, or a key prefix no object uses: search it as a name.
+      return null;
+    }
   }
 
   private static String nameFieldOf(ODQueryPlanner.ObjectInfo info) {

@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <compactLayoutAssignment>OD_Generation_Compact</compactLayoutAssignment>
     <deploymentStatus>Deployed</deploymentStatus>
     <description
   >Audit record and job state for one generated document.</description>
     <enableActivities>false</enableActivities>
     <enableBulkApi>true</enableBulkApi>
     <enableFeeds>false</enableFeeds>
-    <enableHistory>false</enableHistory>
+    <enableHistory>true</enableHistory>
     <enableReports>true</enableReports>
     <enableSearch>true</enableSearch>
     <enableSharing>true</enableSharing>
@@ -18,6 +19,57 @@
         <type>AutoNumber</type>
     </nameField>
     <pluralLabel>Document Generations</pluralLabel>
+    <searchLayouts>
+        <customTabListAdditionalFields>Status__c</customTabListAdditionalFields>
+        <customTabListAdditionalFields
+    >Template_Name__c</customTabListAdditionalFields>
+        <customTabListAdditionalFields
+    >Template_Version__c</customTabListAdditionalFields>
+        <customTabListAdditionalFields
+    >Record_Link__c</customTabListAdditionalFields>
+        <customTabListAdditionalFields
+    >Record_Id__c</customTabListAdditionalFields>
+        <customTabListAdditionalFields
+    >Output_Format__c</customTabListAdditionalFields>
+        <customTabListAdditionalFields
+    >Renderer__c</customTabListAdditionalFields>
+        <customTabListAdditionalFields
+    >CREATED_DATE</customTabListAdditionalFields>
+        <lookupDialogsAdditionalFields>Status__c</lookupDialogsAdditionalFields>
+        <lookupDialogsAdditionalFields
+    >Template_Name__c</lookupDialogsAdditionalFields>
+        <lookupDialogsAdditionalFields
+    >Template_Version__c</lookupDialogsAdditionalFields>
+        <lookupDialogsAdditionalFields
+    >Record_Id__c</lookupDialogsAdditionalFields>
+        <lookupDialogsAdditionalFields
+    >CREATED_DATE</lookupDialogsAdditionalFields>
+        <lookupPhoneDialogsAdditionalFields
+    >Status__c</lookupPhoneDialogsAdditionalFields>
+        <lookupPhoneDialogsAdditionalFields
+    >Template_Name__c</lookupPhoneDialogsAdditionalFields>
+        <lookupPhoneDialogsAdditionalFields
+    >Template_Version__c</lookupPhoneDialogsAdditionalFields>
+        <lookupPhoneDialogsAdditionalFields
+    >Record_Id__c</lookupPhoneDialogsAdditionalFields>
+        <lookupPhoneDialogsAdditionalFields
+    >CREATED_DATE</lookupPhoneDialogsAdditionalFields>
+        <searchResultsAdditionalFields>Status__c</searchResultsAdditionalFields>
+        <searchResultsAdditionalFields
+    >Template_Name__c</searchResultsAdditionalFields>
+        <searchResultsAdditionalFields
+    >Template_Version__c</searchResultsAdditionalFields>
+        <searchResultsAdditionalFields
+    >Record_Link__c</searchResultsAdditionalFields>
+        <searchResultsAdditionalFields
+    >Record_Id__c</searchResultsAdditionalFields>
+        <searchResultsAdditionalFields
+    >Output_Format__c</searchResultsAdditionalFields>
+        <searchResultsAdditionalFields
+    >Renderer__c</searchResultsAdditionalFields>
+        <searchResultsAdditionalFields
+    >CREATED_DATE</searchResultsAdditionalFields>
+    </searchLayouts>
     <sharingModel>Private</sharingModel>
     <visibility>Public</visibility>
 </CustomObject>

@@ -8,9 +8,12 @@ const mediaTypes = {
   pdf: "application/pdf",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 };
+/** Same limit as ODGenerationService.MAX_WATERMARK_CHARS. */
+const MAX_WATERMARK_CHARS = 50;
 const routes = new Map([
   ["/v1/health", "GET"],
-  ["/v1/render", "POST"]
+  ["/v1/render", "POST"],
+  ["/v1/convert", "POST"]
 ]);
 const authorization = new RegExp(`^Bearer +(${bearerToken})$`, "i");
 const digest = (key) => createHash("sha256").update(key).digest();
@@ -66,15 +69,39 @@ async function readRequest(req, limit) {
   } catch {
     throw new HttpError(400, "Request body must be UTF-8 JSON");
   }
+  return body;
+}
+
+function convertRequest(body) {
+  const { docxBase64, fileName } = body ?? {};
+  if (fileName != null && typeof fileName !== "string") {
+    throw new HttpError(400, "fileName must be a string");
+  }
+  const docx =
+    typeof docxBase64 === "string" &&
+    docxBase64.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]*={0,2}$/.test(docxBase64)
+      ? Buffer.from(docxBase64, "base64")
+      : null;
+  // Every Word package is a zip file, which starts with a local file header.
+  if (!docx || docx.length < 4 || docx.readUInt32LE(0) !== 0x04034b50) {
+    throw new HttpError(400, "docxBase64 must be a Base64 Word file (.docx)");
+  }
+  return { docx: new Uint8Array(docx), format: "pdf" };
+}
+
+function renderRequest(body) {
   if (!body || typeof body.html !== "string" || !body.html.trim()) {
     throw new HttpError(400, "html must be a non-empty string");
   }
-  const { html, pageSize, orientation, marginMm, fileName, format } = body;
+  const { html, pageSize, orientation, marginMm, fileName, format, watermark } =
+    body;
   for (const [name, value] of Object.entries({
     pageSize,
     orientation,
     fileName,
-    format
+    format,
+    watermark
   })) {
     if (value != null && typeof value !== "string") {
       throw new HttpError(400, `${name} must be a string`);
@@ -90,7 +117,20 @@ async function readRequest(req, limit) {
   const output = format?.toLowerCase() ?? "pdf";
   if (!Object.hasOwn(mediaTypes, output))
     throw new HttpError(400, "format must be pdf or docx");
-  return { html, pageSize, orientation, marginMm, format: output };
+  if (watermark?.length > MAX_WATERMARK_CHARS) {
+    throw new HttpError(
+      400,
+      `watermark must be at most ${MAX_WATERMARK_CHARS} characters`
+    );
+  }
+  return {
+    html,
+    pageSize,
+    orientation,
+    marginMm,
+    format: output,
+    watermark: watermark?.trim() || undefined
+  };
 }
 
 export function createService(
@@ -177,12 +217,15 @@ export function createService(
       inFlight++;
       try {
         if (expectContinue) res.writeContinue();
-        const request = await readRequest(req, config.maxBodyBytes);
+        const body = await readRequest(req, config.maxBodyBytes);
+        const request =
+          path === "/v1/convert" ? convertRequest(body) : renderRequest(body);
         const result = await pool.submit(request, controller.signal);
         if (result.error) return json(result.status, { error: result.error });
         send(200, result.bytes, mediaTypes[request.format], {
           "X-Page-Count": result.pageCount,
           "X-Render-Ms": result.ms,
+          ...(result.watermark ? { "X-Watermark": "applied" } : {}),
           ...(result.warnings.length
             ? { "X-Warnings": result.warnings.join("; ") }
             : {})

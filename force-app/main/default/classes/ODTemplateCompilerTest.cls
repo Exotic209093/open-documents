@@ -36,6 +36,110 @@ private class ODTemplateCompilerTest {
   }
 
   @IsTest
+  static void recordsTheHtmlContextOfEachTag() {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '<p>{{A}}</p><a href="x{{B}}{{C}}" title=\'{{D}}\' data-x={{E}}>' +
+        '<!-- <a href="{{F}}"> --><style>.a{color:{{G}}}</style>' +
+        '<script>var a = {{H}};</script><td {{I}} on{{J}}="{{K}}">' +
+        '<a href="/1" \n onclick = "{{L}}">x</a> a < {{M}}'
+    );
+    System.assert(t.isValid(), String.valueOf(t.errors));
+    Map<String, ODTemplateCompiler.Node> byPath = new Map<String, ODTemplateCompiler.Node>();
+    for (ODTemplateCompiler.Node n : t.nodes) {
+      if (n.kind == ODTemplateCompiler.NODE_VAR) {
+        byPath.put(n.expr.rawPath, n);
+      }
+    }
+    Assert.isNull(byPath.get('A').attr, 'text');
+    ODTemplateCompiler.Node b = byPath.get('B');
+    Assert.areEqual('href', b.attr);
+    Assert.areEqual('"', b.attrQuote);
+    Assert.areEqual('href', byPath.get('C').attr);
+    Assert.areEqual('title', byPath.get('D').attr);
+    Assert.areEqual('\'', byPath.get('D').attrQuote);
+    Assert.areEqual('data-x', byPath.get('E').attr);
+    Assert.areEqual('', byPath.get('E').attrQuote);
+    Assert.areEqual('#comment', byPath.get('F').attr);
+    Assert.areEqual('style', byPath.get('G').attr);
+    Assert.areEqual('#script', byPath.get('H').attr);
+    Assert.areEqual('#name', byPath.get('I').attr);
+    Assert.areEqual('#name', byPath.get('J').attr);
+    Assert.areEqual('on', byPath.get('J').attrPrefix);
+    Assert.areEqual('on*', byPath.get('K').attr);
+    Assert.areEqual('onclick', byPath.get('L').attr);
+    Assert.isNull(byPath.get('M').attr, 'a "<" before a space is text');
+
+    // Text nodes record the value they end in, for checks across tags.
+    Map<String, ODTemplateCompiler.Node> byText = new Map<String, ODTemplateCompiler.Node>();
+    for (ODTemplateCompiler.Node n : t.nodes) {
+      if (n.kind == ODTemplateCompiler.NODE_TEXT) {
+        byText.put(n.text, n);
+      }
+    }
+    Assert.isNull(byText.get('<p>').attr);
+    ODTemplateCompiler.Node href = byText.get('</p><a href="x');
+    Assert.areEqual('href', href.attr);
+    Assert.areEqual('x', href.attrText);
+    Assert.isTrue(href.attrReset);
+    Assert.areEqual('title', byText.get('" title=\'').attr);
+    ODTemplateCompiler.Node unquoted = byText.get('\' data-x=');
+    Assert.areEqual('data-x', unquoted.attr);
+    Assert.areEqual('', unquoted.attrText);
+    Assert.isTrue(unquoted.attrReset);
+    ODTemplateCompiler.Node style = byText.get('"> --><style>.a{color:');
+    Assert.areEqual('style', style.attr);
+    Assert.areEqual('.a{color:', style.attrText);
+    Assert.isNull(byText.get('}</style><script>var a = ').attr, 'script');
+    Assert.isNull(byText.get(';</script><td ').attr);
+  }
+
+  @IsTest
+  static void textInsideABlockContinuesTheValue() {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '<a href="x{{#if A}}java{{/if}}{{B}}">'
+    );
+    System.assert(t.isValid(), String.valueOf(t.errors));
+    Assert.areEqual('href', t.nodes[0].attr);
+    Assert.isTrue(t.nodes[0].attrReset);
+    ODTemplateCompiler.Node nested = t.nodes[1].body[0];
+    Assert.areEqual('href', nested.attr);
+    Assert.areEqual('java', nested.attrText);
+    Assert.isFalse(nested.attrReset, 'the value started before the block');
+    Assert.areEqual('href', t.nodes[2].attr);
+    Assert.isNull(t.nodes[3].attr);
+  }
+
+  @IsTest
+  static void verticalTabsInTagsAreNameAndValueCharacters() {
+    // U+000B isn't HTML whitespace (Word uses it for line breaks); it must not stall the reader.
+    String vt = String.fromCharArray(new List<Integer>{ 11 });
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '<p' +
+        vt +
+        '{{X}}>a</p><a href=' +
+        vt +
+        '{{V}}>b</a><p' +
+        vt +
+        'class="a"x>{{Y}}</p><a title="t"' +
+        vt +
+        'x={{W}}>'
+    );
+    System.assert(t.isValid(), String.valueOf(t.errors));
+    Map<String, ODTemplateCompiler.Node> byPath = new Map<String, ODTemplateCompiler.Node>();
+    for (ODTemplateCompiler.Node n : t.nodes) {
+      if (n.kind == ODTemplateCompiler.NODE_VAR) {
+        byPath.put(n.expr.rawPath, n);
+      }
+    }
+    Assert.areEqual('#tag', byPath.get('X').attr);
+    Assert.areEqual('p' + vt, byPath.get('X').attrPrefix);
+    Assert.areEqual('href', byPath.get('V').attr);
+    Assert.areEqual('', byPath.get('V').attrQuote);
+    Assert.isNull(byPath.get('Y').attr);
+    Assert.areEqual(vt + 'x', byPath.get('W').attr);
+  }
+
+  @IsTest
   static void parsesLiteralsPathsAndHelpers() {
     ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
       '{{currency (sum OpportunityLineItems "TotalPrice") \'EUR\'}}{{number -1.5 2}}{{eq true null}}{{this}}{{.}}' +
@@ -96,6 +200,84 @@ private class ODTemplateCompilerTest {
     assertError('{{date A B C}}', '1 to 2', 1, 1);
     assertError('{{(or)}}', 'at least 1', 1, 1);
     Assert.areEqual(29, checks, 'every check ran');
+  }
+
+  @IsTest
+  static void dateTextAndPicklistHelpersCheckArgumentCounts() {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '{{date (addDays CloseDate 30) "d MMMM yyyy"}}{{addMonths CloseDate -1}}{{daysBetween CreatedDate $Today}}' +
+        '{{truncate Name 80}}{{truncate Name 80 "..."}}{{replace Name "a" "b"}}{{trim Name}}{{capitalize Name}}' +
+        '{{lines Description}}{{value StageName}}{{yesno IsPrivate}}{{yesno IsPrivate "Y"}}{{yesno IsPrivate "Y" "N"}}' +
+        '{{#if (lt (ADDDAYS CloseDate 30) $Today)}}x{{/if}}'
+    );
+    System.assert(t.isValid(), String.valueOf(t.errors));
+    Assert.areEqual('daysbetween', t.nodes[2].expr.helper);
+    Assert.areEqual(
+      ODTemplateCompiler.HELPER_CODES.get('adddays'),
+      t.nodes[0].expr.args[0].helperCode
+    );
+    Assert.areEqual(
+      'adddays',
+      t.nodes[13].expr.args[0].helper,
+      'helper names ignore case'
+    );
+    assertError(
+      'line1\n {{addDays CloseDate}}',
+      'Helper "addDays" takes 2 arguments, not 1',
+      2,
+      2
+    );
+    assertError(
+      '{{date (addMonths CloseDate) "d"}}',
+      'Helper "addMonths" takes 2 arguments',
+      1,
+      1
+    );
+    assertError(
+      'a\nb\n  {{daysBetween A B C}}',
+      'Helper "daysBetween" takes 2 arguments, not 3',
+      3,
+      3
+    );
+    assertError(
+      '{{truncate Name}}',
+      'Helper "truncate" takes 2 to 3 arguments',
+      1,
+      1
+    );
+    assertError(
+      'x {{truncate Name 1 "." 2}}',
+      'takes 2 to 3 arguments, not 4',
+      1,
+      3
+    );
+    assertError(
+      '{{replace Name "a"}}',
+      'Helper "replace" takes 3 arguments',
+      1,
+      1
+    );
+    assertError('{{trim A B}}', 'Helper "trim" takes 1 argument', 1, 1);
+    assertError(
+      '{{capitalize A B}}',
+      'Helper "capitalize" takes 1 argument',
+      1,
+      1
+    );
+    assertError(
+      '{{#if (lines A B)}}{{/if}}',
+      'Helper "lines" takes 1 argument',
+      1,
+      1
+    );
+    assertError('{{value A B}}', 'Helper "value" takes 1 argument', 1, 1);
+    assertError(
+      '{{yesno A "y" "n" "x"}}',
+      'Helper "yesno" takes 1 to 3 arguments',
+      1,
+      1
+    );
+    Assert.areEqual(11, checks, 'every check ran');
   }
 
   private static void assertError(
@@ -294,6 +476,24 @@ private class ODTemplateCompilerTest {
   }
 
   @IsTest
+  static void skipsPlatformCacheOnceUnavailable() {
+    // Either the org has a default partition (flag stays false) or the first failure sets it.
+    ODTemplateCompiler.compileCached('probe1', '{{Name}}');
+    ODTemplateCompiler.orgCacheUnavailable = true;
+    ODTemplateCompiler.Template a = ODTemplateCompiler.compileCached(
+      'probe2',
+      '{{Name}}'
+    );
+    Assert.isTrue(a.isValid(), 'compiles without Platform Cache');
+    Assert.areEqual(
+      a,
+      ODTemplateCompiler.compileCached('probe2', '{{Other}}'),
+      'the static cache still applies'
+    );
+    Assert.isTrue(ODTemplateCompiler.orgCacheUnavailable);
+  }
+
+  @IsTest
   static void tildeWhitespaceMarkersAreAccepted() {
     ODTemplateCompiler.Template t = ODTemplateCompiler.compile('{{~Name~}}');
     Assert.isTrue(t.isValid());
@@ -311,5 +511,175 @@ private class ODTemplateCompilerTest {
     Assert.isTrue(ODTemplateCompiler.compile('{{barcode Id}}').usesBarcode);
     Assert.isFalse(ODTemplateCompiler.compile('{{qr Id}}').usesBarcode);
     Assert.isFalse(ODTemplateCompiler.compile('{{barcode Id Name}}').isValid());
+  }
+
+  @IsTest
+  static void recordsSourceOffsetsOnNodesAndExpressions() {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '<p>\n  {{#each Contacts}}{{ LastName }}{{/each}}{{eq (lower A) "x"}}'
+    );
+    Assert.isTrue(t.isValid(), String.valueOf(t.errors));
+    Assert.isNull(t.nodes[0].offset, 'text has no tag');
+    ODTemplateCompiler.Node each = t.nodes[1];
+    Assert.areEqual(6, each.offset);
+    Assert.areEqual(14, each.expr.offset);
+    Assert.areEqual(22, each.expr.endOffset);
+    ODTemplateCompiler.Node lastName = each.body[0];
+    Assert.areEqual(24, lastName.offset);
+    Assert.areEqual(27, lastName.expr.offset);
+    Assert.areEqual(35, lastName.expr.endOffset);
+    // {{eq (lower A) "x"}} starts at 47.
+    ODTemplateCompiler.Node eqNode = t.nodes[2];
+    Assert.areEqual(47, eqNode.offset);
+    ODTemplateCompiler.Expr eq = eqNode.expr;
+    Assert.areEqual(
+      49,
+      eq.offset,
+      'a call without parentheses starts at its name'
+    );
+    Assert.areEqual(65, eq.endOffset);
+    Assert.areEqual(52, eq.args[0].offset, 'a subexpression starts at (');
+    Assert.areEqual(61, eq.args[0].endOffset);
+    Assert.areEqual(59, eq.args[0].args[0].offset);
+    Assert.areEqual(62, eq.args[1].offset);
+    Assert.areEqual(65, eq.args[1].endOffset);
+  }
+
+  @IsTest
+  static void collectsFieldUsesWithOffsets() {
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(
+      '{{Name}}{{#each Contacts}}{{Email}}{{../Phone}}{{sum Cases "Amount__c"}}{{/each}}'
+    );
+    List<ODTemplateCompiler.FieldUse> uses = t.collectFieldUses();
+    List<String> seen = new List<String>();
+    for (ODTemplateCompiler.FieldUse u : uses) {
+      seen.add(u.context + '|' + u.path + '|' + u.isLoop + '|' + u.offset);
+    }
+    Assert.areEqual(
+      new List<String>{
+        '|name|false|2',
+        'contacts|null|true|16',
+        'contacts|email|false|28',
+        '|phone|false|37',
+        'contacts.cases|null|true|53',
+        'contacts.cases|amount__c|false|59'
+      },
+      seen
+    );
+    // The field paths are the same as before.
+    Assert.isTrue(t.collectFieldPaths().get('').contains('Phone'));
+    Assert.isTrue(
+      t.collectFieldPaths().get('Contacts.Cases').contains('Amount__c')
+    );
+  }
+
+  @IsTest
+  static void reportsHelperArgumentsOfTheWrongKind() {
+    assertLint(
+      '{{sum OpportunityLineItems TotalPrice}}',
+      'Put the field name in quotes: {{sum OpportunityLineItems "TotalPrice"}}',
+      1,
+      28
+    );
+    assertLint(
+      'x\n{{count "Lines"}}',
+      'Leave the quotes off the child list: {{count Lines}}',
+      2,
+      9
+    );
+    assertLint(
+      '{{count 5}}',
+      'Helper "count" needs a child list first, for example {{count OpportunityLineItems}}',
+      1,
+      9
+    );
+    assertLint(
+      '{{currency (sum Lines Amount)}}',
+      'Put the field name in quotes: (sum Lines "Amount")',
+      1,
+      23
+    );
+    assertLint(
+      '{{sum Lines 5}}',
+      'Helper "sum" needs a field name in quotes, for example {{sum OpportunityLineItems "TotalPrice"}}',
+      1,
+      13
+    );
+    assertLint(
+      '{{number Quantity "2"}}',
+      'Write the number of decimal places without quotes: {{number Quantity 2}}',
+      1,
+      19
+    );
+    assertLint(
+      '{{round Amount "two"}}',
+      'Helper "round" takes the number of decimal places as a number, for example {{round Amount 2}}',
+      1,
+      16
+    );
+    assertLint(
+      '{{percent Discount null}}',
+      'Helper "percent" takes the number of decimal places as a number, for example {{percent Discount 1}}',
+      1,
+      20
+    );
+    assertLint(
+      '{{date CloseDate dd.MM.yyyy}}',
+      'Put the date pattern in quotes: {{date CloseDate "dd.MM.yyyy"}}',
+      1,
+      18
+    );
+    assertLint(
+      '{{date CloseDate 5}}',
+      'Helper "date" takes the pattern in quotes, for example {{date CloseDate "d MMMM yyyy"}}',
+      1,
+      18
+    );
+    assertLint(
+      '{{#if (gt (count "Contacts") 0)}}x{{/if}}',
+      'Leave the quotes off the child list: (count Contacts)',
+      1,
+      18
+    );
+    assertLint(
+      '{{~  sum Lines Amount }}',
+      'Put the field name in quotes: {{sum Lines "Amount"}}',
+      1,
+      16
+    );
+    assertLint(
+      '<p>\n {{{ sum Lines Amount }}}',
+      'Put the field name in quotes: {{sum Lines "Amount"}}',
+      2,
+      16
+    );
+    Assert.areEqual(13, checks, 'every check ran');
+
+    ODTemplateCompiler.Template ok = ODTemplateCompiler.compile(
+      '{{sum Lines "Amount"}} {{count Lines}} {{count (where Lines "A")}} ' +
+        '{{sum ../Lines "X"}} {{number Quantity 2}} {{number Quantity Places__c}} ' +
+        '{{round (mul A 1.5) (add 1 1)}} {{date CloseDate "yyyy"}} ' +
+        '{{date CloseDate (default Pattern__c "yyyy")}} {{date CloseDate}} ' +
+        '{{percent Discount}} {{#each Lines}}{{count Rows}}{{/each}}'
+    );
+    Assert.isTrue(ok.isValid(), String.valueOf(ok.errors));
+    Assert.isTrue(ok.lint.isEmpty(), String.valueOf(ok.lint));
+  }
+
+  private static void assertLint(
+    String source,
+    String message,
+    Integer line,
+    Integer col
+  ) {
+    checks++;
+    ODTemplateCompiler.Template t = ODTemplateCompiler.compile(source);
+    // The merge path compiles exactly as before: argument kinds are not errors there.
+    Assert.isTrue(t.isValid(), source + ' => ' + String.valueOf(t.errors));
+    Assert.isTrue(ODTemplateCompiler.validate(source).isEmpty(), source);
+    Assert.areEqual(1, t.lint.size(), source + ' => ' + String.valueOf(t.lint));
+    Assert.areEqual(message, t.lint[0].message, source);
+    Assert.areEqual(line, t.lint[0].line, source);
+    Assert.areEqual(col, t.lint[0].column, source);
   }
 }

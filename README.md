@@ -23,8 +23,8 @@ _Generate Document on an `[OD Demo]` opportunity: pick a template, see the first
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/images/home-setup-and-metrics.png"><img src="docs/images/home-setup-and-metrics.png" width="100%" alt="The Open Documents home page: a getting-started checklist with all four steps done, usage for the last 30 days (11 documents, median 553 ms, p95 1.5 seconds) split by renderer and status, the five slowest generations, and the setup wizard open at the branding step."></a>
-      <br><sub><b>Home:</b> getting-started checks, generation metrics and the setup wizard.</sub>
+      <a href="docs/images/home-setup-and-metrics.png"><img src="docs/images/home-setup-and-metrics.png" width="100%" alt="The Open Documents home page: the Set up Open Documents card open at the branding step, with the render engine load time and setup progress in its header, then usage for the last 30 days (11 documents, median 553 ms, p95 1.5 seconds) split by renderer and status, and the five slowest generations."></a>
+      <br><sub><b>Home:</b> the setup card and generation metrics.</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/images/word-import-mapping.png"><img src="docs/images/word-import-mapping.png" width="100%" alt="The Import Word dialog for order-confirmation.docx: 8 merge fields found, written as Word MERGEFIELDs, chevrons, PDF Butler [[!Amount!]] and Salesforce {!Opportunity.Name} styles, each mapped to a Salesforce field. One field with no match is kept as typed."></a>
@@ -77,8 +77,11 @@ _Open Documents: median of 5 runs, in-browser renderer. Conga Composer: a commun
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | Native batch, 1,000 Contact letters                | **200 a minute**: 1,000 in 300 s, 0 errors, one `ODBatchGenerate` job                               | Salesforce Document Generation: about 42 a minute (5 a minute in sandboxes), its published limit |
 | Hosted render service, 44-page (1,000-line) quotes | **2,358 a minute** at 4 concurrent requests. Render service only, on a local machine with 4 workers | n/p                                                                                              |
+| Consolidated output, 200 Contact letters (native)  | **One 200-page PDF in 0.9 s**, or a ZIP of 200 PDFs; whole run about 90 s, 0 errors                 | Conga Batch: 200 records consolidated                                                            |
 
-**Engine:** 4.77 MB on first use (engine 4.32 MB, fonts 0.46 MB), then cached by the browser. It starts in 300–750 ms cold and 180–260 ms warm.
+**Large documents** (in the browser, through the upload bridge): a 61.6 MB PDF saves and opens; a 40 MB PDF takes 22.2 s median click to saved PDF (p95 26.1 s) and peaks at 1.1 GB of tab memory.
+
+**Engine:** 4.97 MB on first use (engine 4.52 MB, fonts 0.46 MB; on-disk size, 15 December 2026), then cached by the browser. That is just under the 5 MB target. It starts in 300–750 ms cold and 180–260 ms warm.
 
 [Open performance work](https://github.com/Exotic209093/open-documents/issues?q=is%3Aopen+label%3Aperformance)
 
@@ -86,26 +89,27 @@ _Open Documents: median of 5 runs, in-browser renderer. Conga Composer: a commun
 
 Open Documents' measured results against the best competitor figure we could find, from the vendor or, where marked, a reviewer. Most vendors publish no performance figures at all.
 
-| Metric                   | Open Documents (measured)                                                                                                      | Best published competitor figure                                                                 | Where we stand                                                |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| Click-to-PDF latency     | 0.98 s for 1 page (p95 1.40 s); 1.41 s for 12 pages (p95 1.50 s)                                                               | Conga Composer: 10 to 20 s for a proposal (**reviewer report**, not a vendor figure)             | Ahead                                                         |
-| Bulk throughput          | 200 a minute (native batch)                                                                                                    | Salesforce Document Generation: about 42 a minute, 5 in sandboxes (vendor limit)                 | Ahead                                                         |
-| Max line items           | 5,000 tested (359 pages)                                                                                                       | Conga Composer 8: 5,000 rows per report (vendor, read from a search excerpt)                     | Level                                                         |
-| Max document size        | 4.47 MB tested (695-page pack)                                                                                                 | Conga Composer 8: 40 MB aggregate output (vendor, read from a search excerpt)                    | **Behind**                                                    |
-| Engine download          | 4.77 MB on first use, cached after that                                                                                        | Only Salesforce's Omnistudio client-side generation also renders in the browser; its size is n/p | n/a                                                           |
-| Data that leaves the org | 0 bytes by design, in-browser and native (not yet confirmed with a network capture). Hosted renderer, opt-in: merged HTML only | S-Docs and Salesforce: none. PDF Butler: merged data, in memory. Conga, SmartCOMM: vendor cloud  | Ahead of the cloud services; level with S-Docs and Salesforce |
+| Metric                   | Open Documents (measured)                                                                                                | Best published competitor figure                                                                         | Where we stand                                                |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Click-to-PDF latency     | 0.98 s for 1 page (p95 1.40 s); 1.41 s for 12 pages (p95 1.50 s)                                                         | Conga Composer: 10 to 20 s for a proposal (**reviewer report**, not a vendor figure)                     | Ahead                                                         |
+| Bulk throughput          | 200 a minute (native batch)                                                                                              | Salesforce Document Generation: about 42 a minute, 5 in sandboxes (vendor limit)                         | Ahead                                                         |
+| Max line items           | 5,000 tested (359 pages)                                                                                                 | Conga Composer 8: 5,000 rows per report (vendor, read from a search excerpt)                             | Level                                                         |
+| Max document size        | 61.6 MB saved and opened in the browser; 40 MB in 22 s median, with 1.1 GB peak tab memory                               | Conga Composer 8: 40 MB aggregate output (vendor, read from a search excerpt)                            | Ahead                                                         |
+| Consolidated bulk output | 200 of 200 records in one combined PDF (0.9 s) or ZIP; 500 tested                                                        | Conga Batch: 200 records consolidated; PDF Butler: 1,000 per merged PDF or ZIP (vendor, search excerpts) | Level with Conga; behind PDF Butler's 1,000                   |
+| Engine download          | 4.97 MB on first use, cached after that                                                                                  | Only Salesforce's Omnistudio client-side generation also renders in the browser; its size is n/p         | n/a                                                           |
+| Data that leaves the org | 0 bytes, measured with a network capture (in-browser) and 0 callouts (native). Hosted renderer, opt-in: merged HTML only | S-Docs and Salesforce: none. PDF Butler: merged data, in memory. Conga, SmartCOMM: vendor cloud          | Ahead of the cloud services; level with S-Docs and Salesforce |
 
-| Feature            | Open Documents                         | Conga Composer                               | PDF Butler                      | S-Docs                                  | Salesforce Document Generation                                    | SmartCOMM                                                                 |
-| ------------------ | -------------------------------------- | -------------------------------------------- | ------------------------------- | --------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Renders in the org | ✓ browser or Salesforce; hosted opt-in | ✗ Conga's cloud (our reading)                | ✗ PDF Butler service, in memory | ✓ in the org                            | ✓ Salesforce's servers                                            | ✗ Smart Communications' cloud                                             |
-| Output formats     | PDF, Word                              | PDF, Word, Excel, PowerPoint, email          | PDF, Word, Excel                | PDF, Word, Excel, PowerPoint, email     | PDF, Word, PowerPoint                                             | PDF, HTML email, SMS (more in the core engine)                            |
-| Template format    | HTML and CSS; Word import              | Word, Excel, PowerPoint, PDF                 | Word                            | HTML editor, or Word, PowerPoint, Excel | Word, PowerPoint                                                  | Browser designer                                                          |
-| Flow               | ✓                                      | ✓ (Conga Trigger, an add-on)                 | ✓                               | n/p                                     | ✓                                                                 | partial (Process Flows, 2019 brief)                                       |
-| Agentforce         | ✓ actions and an agent kit             | n/p                                          | partial (an AI agent is listed) | n/p                                     | n/p                                                               | n/p                                                                       |
-| Batch              | ✓                                      | ✓ (Conga Batch, an add-on)                   | ✓ BULK Butler                   | ✓ S-Docs Jobs                           | ✓                                                                 | ✓                                                                         |
-| API                | ✓ REST                                 | ✓ REST                                       | n/p                             | n/p                                     | ✓ Apex                                                            | ✓                                                                         |
-| E-signature        | ✗ (Flow recipe planned)                | ✓ Conga Sign, separate                       | ✓ SIGN Butler, separate         | ✓ separate edition                      | n/p                                                               | ✓ DocuSign and Adobe Sign                                                 |
-| Price              | Free, Apache-2.0                       | Not published; $6–35 a user a month reported | $14 a user a month (reported)   | From $25 a user a month                 | $0 with Revenue Cloud, Contracts or Industries; metered otherwise | Not published; $25–50 a user a month listed, platform from $35,000 a year |
+| Feature            | Open Documents                                                | Conga Composer                               | PDF Butler                      | S-Docs                                  | Salesforce Document Generation                                    | SmartCOMM                                                                 |
+| ------------------ | ------------------------------------------------------------- | -------------------------------------------- | ------------------------------- | --------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Renders in the org | ✓ browser or Salesforce; hosted opt-in                        | ✗ Conga's cloud (our reading)                | ✗ PDF Butler service, in memory | ✓ in the org                            | ✓ Salesforce's servers                                            | ✗ Smart Communications' cloud                                             |
+| Output formats     | PDF, Word                                                     | PDF, Word, Excel, PowerPoint, email          | PDF, Word, Excel                | PDF, Word, Excel, PowerPoint, email     | PDF, Word, PowerPoint                                             | PDF, HTML email, SMS (more in the core engine)                            |
+| Template format    | HTML and CSS; Word import                                     | Word, Excel, PowerPoint, PDF                 | Word                            | HTML editor, or Word, PowerPoint, Excel | Word, PowerPoint                                                  | Browser designer                                                          |
+| Flow               | ✓                                                             | ✓ (Conga Trigger, an add-on)                 | ✓                               | n/p                                     | ✓                                                                 | partial (Process Flows, 2019 brief)                                       |
+| Agentforce         | ✓ actions and an agent kit                                    | n/p                                          | partial (an AI agent is listed) | n/p                                     | n/p                                                               | n/p                                                                       |
+| Batch              | ✓                                                             | ✓ (Conga Batch, an add-on)                   | ✓ BULK Butler                   | ✓ S-Docs Jobs                           | ✓                                                                 | ✓                                                                         |
+| API                | ✓ REST                                                        | ✓ REST                                       | n/p                             | n/p                                     | ✓ Apex                                                            | ✓                                                                         |
+| E-signature        | partial: Flow recipe hands the file to DocuSign or Adobe Sign | ✓ Conga Sign, separate                       | ✓ SIGN Butler, separate         | ✓ separate edition                      | n/p                                                               | ✓ DocuSign and Adobe Sign                                                 |
+| Price              | Free, Apache-2.0                                              | Not published; $6–35 a user a month reported | $14 a user a month (reported)   | From $25 a user a month                 | $0 with Revenue Cloud, Contracts or Industries; metered otherwise | Not published; $25–50 a user a month listed, platform from $35,000 a year |
 
 n/p: not published, or not found in the sources read. It does not mean the feature is missing.
 
@@ -134,7 +138,7 @@ Templates are HTML with merge tags, edited in Template Studio inside Salesforce.
   <span class="od-pages"></span></div>
 ```
 
-The full tag language is in [docs/contracts.md](docs/contracts.md).
+The full tag language is in [docs/contracts.md](docs/contracts.md). Agents that write templates can start with the one-page [agent guide](docs/agent-guide.md): tags, helpers, rules and the authoring workflow.
 
 ## What's in the package
 
@@ -142,9 +146,9 @@ The full tag language is in [docs/contracts.md](docs/contracts.md).
 - **Generate Document:** a record page component and quick action (Account, Contact, Opportunity and Case out of the box; works on any object). PDF or Word output, a first-page preview, step-by-step timings, the saved File, and an email composer.
 - **Document packs:** several templates generated as one PDF.
 - **Output:** PDF and Word (.docx); QR codes and Code 128 barcodes; running headers and footers with page numbers; Chinese, Japanese and Korean text.
-- **Automation:** Flow and Agentforce actions (Generate Document, with optional email; Email Generated Document; Find Document Templates; Find Records by Name), [Flow recipes](docs/recipes.md) for record-triggered generation, e-signature hand-off and approval before sending, a batch class, and a REST endpoint (`POST /services/apexrest/opendocs/v1/generate`). An optional [Agentforce agent kit](docs/agentforce.md) is proven with live agent tests.
+- **Automation:** Flow and Agentforce actions (Generate Document, with optional email; Email Generated Document; Find Document Templates; Find Records by Name; Describe Fields for Template and Validate Document Template for drafting templates), [Flow recipes](docs/recipes.md) for record-triggered generation, e-signature hand-off, approval before sending and scheduled monthly statements, a batch class, and a REST endpoint (`POST /services/apexrest/opendocs/v1/generate`). An optional [Agentforce agent kit](docs/agentforce.md) is proven with live agent tests.
 - **Setup wizard and metrics:** permissions, branding overrides, renderer settings and samples from the home page; every generation is logged with renderer, timings and outcome.
-- **Five sample templates**, installed with one click: quote, proposal, account statement, letter, case summary.
+- **Seven sample templates**, installed with one click: quote, proposal, order confirmation, invoice, account statement, letter, case summary.
 - **[Hosted renderer](docs/hosted.md):** a small Node service on the same engine for full-fidelity automation (2,358 forty-four-page documents a minute on 4 workers).
 - **[Open Documents Companion](docs/extension.md):** an optional browser extension that makes images for templates (screenshots, signatures, banners, QR codes, or AI images with your own provider key) and saves them to Salesforce Files.
 
@@ -154,6 +158,7 @@ The full tag language is in [docs/contracts.md](docs/contracts.md).
 | ---------------- | ---------------------------------------------------------------------- |
 | `force-app/`     | The Salesforce package: Apex, Lightning web components, objects, pages |
 | `extension/`     | The Open Documents Companion browser extension                         |
+| `cli/`           | The `od` command-line tool for agents and developers                   |
 | `hosted/`        | The hosted render service                                              |
 | `agentforce/`    | Optional Agentforce agent kit                                          |
 | `samples/`       | Sample templates, `samples.json`, example flows (`docs/recipes.md`)    |
@@ -182,7 +187,7 @@ The in-browser renderer uses Docify, a Rust HTML and CSS layout engine. It ships
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md). AI tools: [llms.txt](llms.txt) lists the docs worth reading first.
 
 ## Licence
 

@@ -58,7 +58,18 @@ public with sharing class ODTemplateCompiler {
     'sortby' => new List<Integer>{ 2, 3 },
     'limit' => new List<Integer>{ 2, 2 },
     'groupby' => new List<Integer>{ 2, 2 },
-    'concat' => new List<Integer>{ 1, -1 }
+    'concat' => new List<Integer>{ 1, -1 },
+    'adddays' => new List<Integer>{ 2, 2 },
+    'addmonths' => new List<Integer>{ 2, 2 },
+    'daysbetween' => new List<Integer>{ 2, 2 },
+    'truncate' => new List<Integer>{ 2, 3 },
+    'replace' => new List<Integer>{ 3, 3 },
+    'trim' => new List<Integer>{ 1, 1 },
+    'capitalize' => new List<Integer>{ 1, 1 },
+    'lines' => new List<Integer>{ 1, 1 },
+    'value' => new List<Integer>{ 1, 1 },
+    'yesno' => new List<Integer>{ 1, 3 },
+    'chart' => new List<Integer>{ 4, 4 }
   };
 
   /** Helper name => integer code used by ODMergeEngine's dispatch (cheaper than string switches). */
@@ -93,7 +104,27 @@ public with sharing class ODTemplateCompiler {
     'sortby' => 28,
     'limit' => 29,
     'groupby' => 30,
-    'concat' => 31
+    'concat' => 31,
+    'adddays' => 32,
+    'addmonths' => 33,
+    'daysbetween' => 34,
+    'truncate' => 35,
+    'replace' => 36,
+    'trim' => 37,
+    'capitalize' => 38,
+    'lines' => 39,
+    'value' => 40,
+    'yesno' => 41,
+    'chart' => 42
+  };
+
+  // Correctly cased names of the camel-case helpers, for argument count errors.
+  private static final Map<String, String> CASED_NAMES = new Map<String, String>{
+    'sortby' => 'sortBy',
+    'groupby' => 'groupBy',
+    'adddays' => 'addDays',
+    'addmonths' => 'addMonths',
+    'daysbetween' => 'daysBetween'
   };
 
   /** Helpers that take a child list and return a list (docs/contracts.md, Child list helpers). */
@@ -128,16 +159,20 @@ public with sharing class ODTemplateCompiler {
     'groupby' => '(groupBy OpportunityLineItems "Product2.Family")'
   };
 
-  private static final Set<String> GLOBAL_ROOTS = new Set<String>{
-    'org',
-    'user',
-    'brand',
-    'today',
-    'now',
-    'record',
-    'locale',
-    'language'
+  // Global variables ($Org, ...) as documented; GLOBAL_ROOTS holds them in lower case.
+  private static final List<String> GLOBAL_NAMES = new List<String>{
+    'Org',
+    'User',
+    'Brand',
+    'Today',
+    'Now',
+    'Record',
+    'Locale',
+    'Language'
   };
+  private static final Set<String> GLOBAL_ROOTS = new Set<String>(
+    String.join(GLOBAL_NAMES, ',').toLowerCase().split(',')
+  );
   private static final Set<String> LOOP_VARS = new Set<String>{
     'index',
     'number',
@@ -150,7 +185,72 @@ public with sharing class ODTemplateCompiler {
     'unless'
   };
   private static final Pattern PATH_CHARS = Pattern.compile('[A-Za-z0-9_.]+');
+  // HtmlContext states. The four value states stay consecutive (see HtmlContext.note).
+  private static final Integer H_DATA = 0;
+  private static final Integer H_TAG_OPEN = 1;
+  private static final Integer H_END_TAG_OPEN = 2;
+  private static final Integer H_TAG_NAME = 3;
+  private static final Integer H_BEFORE_ATTR = 4;
+  private static final Integer H_ATTR_NAME = 5;
+  private static final Integer H_AFTER_ATTR_NAME = 6;
+  private static final Integer H_BEFORE_VALUE = 7;
+  private static final Integer H_VALUE_DQ = 8;
+  private static final Integer H_VALUE_SQ = 9;
+  private static final Integer H_VALUE_UNQ = 10;
+  private static final Integer H_COMMENT = 11;
+  private static final Integer H_BOGUS = 12;
+  private static final Integer H_RAWTEXT = 13;
+  // HTML whitespace (tab, LF, FF, CR, space). Not \s, which also matches U+000B.
+  private static final String WS = '\\t\\n\\f\\r ';
+  private static final Pattern TAG_NAME_RUN = Pattern.compile(
+    '[^' + WS + '/>]+'
+  );
+  private static final Pattern ATTR_NAME_RUN = Pattern.compile(
+    '[^' + WS + '/>=]+'
+  );
+  /**
+   * A whole start or end tag as the HTML tokenizer reads it (possessive, so it can't backtrack).
+   * The compiler reads a tag it doesn't match step by step; the sanitiser escapes it.
+   */
+  public static final Pattern WHOLE_TAG = Pattern.compile(
+    '<(/?)([a-zA-Z][^' +
+      WS +
+      '/>]*+)(?:[' +
+      WS +
+      '/]++[^' +
+      WS +
+      '/>][^' +
+      WS +
+      '/>=]*+(?:[' +
+      WS +
+      ']*+=[' +
+      WS +
+      ']*+(?:"[^"]*+"|\'[^\']*+\'|[^' +
+      WS +
+      '>"\'][^' +
+      WS +
+      '>]*+))?)*+[' +
+      WS +
+      '/]*+>'
+  );
+  private static final Pattern UNQUOTED_RUN = Pattern.compile(
+    '[^' + WS + '>]+'
+  );
+  // Raw-text elements. Others (title, textarea) are read as markup, which is only stricter.
+  private static final Set<String> RAW_ELEMENTS = new Set<String>{
+    'script',
+    'style'
+  };
+  private static final Pattern BLOCK_NAME = Pattern.compile(
+    '[A-Za-z][A-Za-z0-9_]*'
+  );
   private static final Map<String, Template> STATIC_CACHE = new Map<String, Template>();
+  // Starts the static cache key of a template compiled without HTML tracking.
+  private static final String PLAIN_STATIC_PREFIX = '|plain|';
+  // Set after the first Cache.Org failure (no default partition or no capacity): later compiles in
+  // the transaction skip Platform Cache instead of throwing and catching again.
+  @TestVisible
+  private static Boolean orgCacheUnavailable = false;
 
   /** One compiled node. */
   public class Node {
@@ -159,6 +259,29 @@ public with sharing class ODTemplateCompiler {
     public Expr expr;
     public List<Node> body;
     public List<Node> elseBody;
+    /** Source offset of the tag's opening braces (null for text). */
+    public Integer offset;
+    /**
+     * For a {{ }} or {{{ }}} tag inside an HTML tag (docs/contracts.md, Rules): the attribute
+     * name in lower case, '*' or 'on*' (partly merged name), 'style' (also a style element),
+     * '#tag' (element name), '#name' (attribute name), '#script' (script element) or '#comment'
+     * (comment). For a text node: the attribute (or 'style' for a style element) whose value the
+     * text ends in. Null in text.
+     */
+    public String attr;
+    /** The value's quote: '"', "'" or '' (unquoted, or no value). */
+    public String attrQuote;
+    /**
+     * True for a {{{ }}} tag compiled without HTML tracking, which is a NODE_VAR (escaped); lets
+     * ODMergeEngine's XML text mode warn that it was printed as text.
+     */
+    public Boolean tripleStash;
+    /** For '#tag' and '#name': the element or attribute name's template text before the tag. */
+    public String attrPrefix;
+    /** For a text node that ends in a value: the value's text in this node. */
+    public String attrText;
+    /** For a text node that ends in a value: true when the value starts in this node. */
+    public Boolean attrReset;
   }
 
   /** One expression: a path, a literal or a helper call. */
@@ -174,6 +297,9 @@ public with sharing class ODTemplateCompiler {
     public String helper;
     public Integer helperCode;
     public List<Expr> args;
+    /** Source offsets: first character (path, literal, helper name or opening parenthesis) and end (exclusive). */
+    public Integer offset;
+    public Integer endOffset;
     // Engine-side cache of the field kind for the last container type seen.
     public String cachedType;
     public String cachedKind;
@@ -183,9 +309,16 @@ public with sharing class ODTemplateCompiler {
   public class Template {
     public List<Node> nodes = new List<Node>();
     public List<TemplateError> errors = new List<TemplateError>();
+    /**
+     * Helper arguments of the wrong kind (docs/contracts.md, Helper arguments). Reported by
+     * ODTemplateController.validate and publish only; isValid() and the merge path ignore them.
+     */
+    public List<TemplateError> lint = new List<TemplateError>();
     public Set<String> globals = new Set<String>();
     public Boolean usesQr = false;
     public Boolean usesBarcode = false;
+    /** The {{> Name}} content block tags, in source order (docs/contracts.md, Content blocks). */
+    public List<Include> includes = new List<Include>();
 
     public Boolean isValid() {
       return errors.isEmpty();
@@ -200,8 +333,41 @@ public with sharing class ODTemplateCompiler {
       Map<String, Set<String>> out = new Map<String, Set<String>>{
         '' => new Set<String>()
       };
-      walk(nodes, new List<Ctx>{ new Ctx('', false) }, out);
+      walk(nodes, new List<Ctx>{ new Ctx('', false) }, out, null);
       return out;
+    }
+
+    /**
+     * Every use of a field path or child list, with its source offset, in the same contexts as
+     * collectFieldPaths. ODTemplateLint maps query planner warnings back to tags with it.
+     */
+    public List<FieldUse> collectFieldUses() {
+      List<FieldUse> uses = new List<FieldUse>();
+      walk(
+        nodes,
+        new List<Ctx>{ new Ctx('', false) },
+        new Map<String, Set<String>>{ '' => new Set<String>() },
+        uses
+      );
+      return uses;
+    }
+  }
+
+  /**
+   * One use of a path: a field (`path` relative to `context`) or a child list (`isLoop`, the list's
+   * own context key). Context and path are lowercase; '' is the root record.
+   */
+  public class FieldUse {
+    public String context;
+    public String path;
+    public Boolean isLoop;
+    public Integer offset;
+
+    FieldUse(String context, String path, Boolean isLoop, Integer offset) {
+      this.context = context.toLowerCase();
+      this.path = path == null ? null : path.toLowerCase();
+      this.isLoop = isLoop;
+      this.offset = offset;
     }
   }
 
@@ -217,6 +383,13 @@ public with sharing class ODTemplateCompiler {
       this.key = key;
       this.isGroup = isGroup;
     }
+  }
+
+  /** A {{> Name}} tag: the block name and the tag's start and end offsets in the source. */
+  public class Include {
+    public String name;
+    public Integer offset;
+    public Integer endOffset;
   }
 
   /** A template error with a 1-based line and column. */
@@ -245,7 +418,17 @@ public with sharing class ODTemplateCompiler {
   // ------------------------------------------------------------------ public API
 
   public static Template compile(String source) {
-    return new Parser(source == null ? '' : source).parse();
+    return compile(source, true);
+  }
+
+  /**
+   * `trackHtml` false compiles without following the source's HTML: nodes carry no attribute
+   * context, and every {{ }} and {{{ }}} is escaped as if in element text ({{{ }}} compiles as
+   * NODE_VAR, never sanitised as markup). For sources whose tags all sit in element text or quoted
+   * attributes, such as normalised Word parts (ODDocxMerge). Null tracks.
+   */
+  public static Template compile(String source, Boolean trackHtml) {
+    return new Parser(source == null ? '' : source, trackHtml != false).parse();
   }
 
   /** Errors only (empty list = valid). */
@@ -254,41 +437,105 @@ public with sharing class ODTemplateCompiler {
   }
 
   /**
+   * The tag grammar as data, for clients that check or write templates (docs/contracts.md,
+   * Tag grammar): helpers as { name: [min args, max args (-1 = unlimited), example?] } with the
+   * documented casing, then blocks, loop variables, globals and the operators of `where`.
+   */
+  public static Map<String, Object> grammar() {
+    Map<String, Object> byName = new Map<String, Object>();
+    for (String name : HELPERS.keySet()) {
+      List<Integer> arity = HELPERS.get(name);
+      List<Object> entry = new List<Object>{ arity[0], arity[1] };
+      if (LIST_HELPER_EXAMPLES.containsKey(name)) {
+        entry.add(LIST_HELPER_EXAMPLES.get(name));
+      }
+      byName.put(
+        CASED_NAMES.containsKey(name) ? CASED_NAMES.get(name) : name,
+        entry
+      );
+    }
+    return new Map<String, Object>{
+      'helpers' => byName,
+      'blocks' => prefixed('#', new List<String>(BLOCKS)),
+      'loopVars' => prefixed('@', new List<String>(LOOP_VARS)),
+      'globals' => prefixed('$', GLOBAL_NAMES),
+      'whereOps' => new List<String>(WHERE_OPS)
+    };
+  }
+
+  private static List<String> prefixed(String prefix, List<String> names) {
+    List<String> out = new List<String>();
+    for (String n : names) {
+      out.add(prefix + n);
+    }
+    return out;
+  }
+
+  /**
    * Compile with caching. `key` identifies an immutable source (for example version Id plus
    * SystemModstamp); null skips the cache.
    */
   public static Template compileCached(String key, String source) {
+    return compileCached(key, source, true);
+  }
+
+  /** compileCached with `trackHtml` as in compile; each mode has its own cache entry. */
+  public static Template compileCached(
+    String key,
+    String source,
+    Boolean trackHtml
+  ) {
+    Boolean track = trackHtml != false;
     if (String.isBlank(key)) {
-      return compile(source);
+      return compile(source, track);
     }
-    Template t = STATIC_CACHE.get(key);
+    String staticKey = track ? key : PLAIN_STATIC_PREFIX + key;
+    Template t = STATIC_CACHE.get(staticKey);
     if (t != null) {
       return t;
     }
-    String cacheKey = 'odtpl' + key.replaceAll('[^A-Za-z0-9]', '');
-    cacheKey = cacheKey.left(250);
-    try {
-      Object cached = Cache.Org.get(cacheKey);
-      if (cached instanceof Template) {
-        t = (Template) cached;
+    String cacheKey = orgCacheKey(key, track);
+    if (!orgCacheUnavailable) {
+      try {
+        Object cached = Cache.Org.get(cacheKey);
+        if (cached instanceof Template) {
+          t = (Template) cached;
+        }
+      } catch (Exception e) {
+        // No default org partition or no capacity: static cache only.
+        orgCacheUnavailable = true;
       }
-    } catch (Exception e) {
-      // No default org partition or no capacity: static cache only.
-      t = null;
     }
     if (t == null) {
-      t = compile(source);
-      if (t.isValid()) {
+      t = compile(source, track);
+      if (t.isValid() && !orgCacheUnavailable) {
         try {
           Cache.Org.put(cacheKey, t);
         } catch (Exception e) {
           // Platform Cache is optional.
-          t.usesQr = t.usesQr;
+          orgCacheUnavailable = true;
         }
       }
     }
-    STATIC_CACHE.put(key, t);
+    STATIC_CACHE.put(staticKey, t);
     return t;
+  }
+
+  /**
+   * Platform Cache key for a compile cache key: alphanumeric, and at most 50 characters for keys up
+   * to 44. odtpl4: nodes (text too) carry their HTML attribute context; templates list includes.
+   * odtxt4: compiled without HTML tracking.
+   */
+  @TestVisible
+  private static String orgCacheKey(String key) {
+    return orgCacheKey(key, true);
+  }
+
+  @TestVisible
+  private static String orgCacheKey(String key, Boolean trackHtml) {
+    return ((trackHtml ? 'odtpl4' : 'odtxt4') +
+      key.replaceAll('[^A-Za-z0-9]', ''))
+      .left(250);
   }
 
   @TestVisible
@@ -301,7 +548,8 @@ public with sharing class ODTemplateCompiler {
   private static void walk(
     List<Node> nodes,
     List<Ctx> ctx,
-    Map<String, Set<String>> out
+    Map<String, Set<String>> out,
+    List<FieldUse> uses
   ) {
     if (nodes == null) {
       return;
@@ -311,23 +559,24 @@ public with sharing class ODTemplateCompiler {
         continue;
       }
       if (n.kind == NODE_EACH) {
-        Ctx loopCtx = listCtx(n.expr, ctx, out);
+        Ctx loopCtx = listCtx(n.expr, ctx, out, uses);
         List<Ctx> innerStack = new List<Ctx>(ctx);
         innerStack.add(loopCtx == null ? new Ctx(null, false) : loopCtx);
-        walk(n.body, innerStack, out);
-        walk(n.elseBody, ctx, out);
+        walk(n.body, innerStack, out, uses);
+        walk(n.elseBody, ctx, out, uses);
         continue;
       }
-      collectExpr(n.expr, ctx, out);
-      walk(n.body, ctx, out);
-      walk(n.elseBody, ctx, out);
+      collectExpr(n.expr, ctx, out, uses);
+      walk(n.body, ctx, out, uses);
+      walk(n.elseBody, ctx, out, uses);
     }
   }
 
   private static void collectExpr(
     Expr e,
     List<Ctx> ctx,
-    Map<String, Set<String>> out
+    Map<String, Set<String>> out,
+    List<FieldUse> uses
   ) {
     if (e == null) {
       return;
@@ -337,6 +586,7 @@ public with sharing class ODTemplateCompiler {
       // groupBy entries (Key, Count, Rows) are built by the merge engine, not queried.
       if (target.key != null && !target.isGroup) {
         ensure(out, target.key).add(e.rawPath);
+        addUse(uses, target.key, e.rawPath, e.offset);
       }
       return;
     }
@@ -344,15 +594,27 @@ public with sharing class ODTemplateCompiler {
       return;
     }
     if (LIST_HELPERS.contains(e.helper)) {
-      listCtx(e, ctx, out);
+      listCtx(e, ctx, out, uses);
       return;
     }
-    if (e.helper == 'sum' || e.helper == 'count') {
-      collectListArgs(e, listCtx(e.args[0], ctx, out), ctx, out);
+    if (e.helper == 'sum' || e.helper == 'count' || e.helper == 'chart') {
+      collectListArgs(e, listCtx(e.args[0], ctx, out, uses), ctx, out, uses);
       return;
     }
     for (Expr a : e.args) {
-      collectExpr(a, ctx, out);
+      collectExpr(a, ctx, out, uses);
+    }
+  }
+
+  /** Records a field use (`path`) or, with a null path, a child list use of `key`. */
+  private static void addUse(
+    List<FieldUse> uses,
+    String key,
+    String path,
+    Integer offset
+  ) {
+    if (uses != null) {
+      uses.add(new FieldUse(key, path, path == null, offset));
     }
   }
 
@@ -364,7 +626,8 @@ public with sharing class ODTemplateCompiler {
   private static Ctx listCtx(
     Expr e,
     List<Ctx> ctx,
-    Map<String, Set<String>> out
+    Map<String, Set<String>> out,
+    List<FieldUse> uses
   ) {
     if (e.kind == EXPR_PATH && e.pathType == PATH_DATA) {
       Ctx base = targetCtx(ctx, e.up);
@@ -379,14 +642,15 @@ public with sharing class ODTemplateCompiler {
       }
       String key = joinCtx(base.key, e.rawPath);
       ensure(out, key);
+      addUse(uses, key, null, e.offset);
       return new Ctx(key, false);
     }
     if (e.kind != EXPR_CALL || !LIST_HELPERS.contains(e.helper)) {
-      collectExpr(e, ctx, out);
+      collectExpr(e, ctx, out, uses);
       return null;
     }
-    Ctx src = listCtx(e.args[0], ctx, out);
-    collectListArgs(e, src, ctx, out);
+    Ctx src = listCtx(e.args[0], ctx, out, uses);
+    collectListArgs(e, src, ctx, out, uses);
     if (src == null) {
       return null;
     }
@@ -395,26 +659,28 @@ public with sharing class ODTemplateCompiler {
 
   /**
    * Arguments after the list: a quoted field name in second place belongs to the list's rows
-   * (sum, where, sortBy, groupBy); other arguments resolve where the helper is used.
+   * (sum, where, sortBy, groupBy), as do the third and fourth of chart; other arguments resolve
+   * where the helper is used.
    */
   private static void collectListArgs(
     Expr e,
     Ctx src,
     List<Ctx> ctx,
-    Map<String, Set<String>> out
+    Map<String, Set<String>> out,
+    List<FieldUse> uses
   ) {
     for (Integer i = 1; i < e.args.size(); i++) {
       Expr a = e.args[i];
       if (a.kind != EXPR_STRING) {
-        collectExpr(a, ctx, out);
+        collectExpr(a, ctx, out, uses);
       } else if (
-        i == 1 &&
-        e.helper != 'limit' &&
+        (e.helper == 'chart' ? i >= 2 : i == 1 && e.helper != 'limit') &&
         src != null &&
         !src.isGroup &&
         String.isNotBlank((String) a.literal)
       ) {
         ensure(out, src.key).add((String) a.literal);
+        addUse(uses, src.key, (String) a.literal, a.offset);
       }
     }
   }
@@ -450,9 +716,287 @@ public with sharing class ODTemplateCompiler {
   private class Tok {
     String kind; // '(' ')' 's' (string) 'w' (word)
     String value;
-    Tok(String kind, String value) {
+    Integer pos; // index in the expression text
+    Integer endPos; // exclusive
+    Tok(String kind, String value, Integer pos, Integer endPos) {
       this.kind = kind;
       this.value = value;
+      this.pos = pos;
+      this.endPos = endPos;
+    }
+  }
+
+  /**
+   * Follows the template's HTML (a small subset of the HTML tokenizer) so each {{ }} and {{{ }}}
+   * tag knows whether it sits in text, an element or attribute name, an attribute value or a
+   * script or style element. Block tags don't change the state; text is read in source order.
+   */
+  private class HtmlContext {
+    private Integer state = H_DATA;
+    private String tagName = '';
+    private Boolean endTag = false;
+    private String attrName = '';
+    private Boolean nameHasTag = false;
+    // script, style or another raw-text element while inside one.
+    private String rawElement;
+    private String quote = '';
+    // The current value's text in the text being read, and whether the value started there.
+    private String valueText = '';
+    private Boolean valueStarted = false;
+
+    void scan(String t) {
+      valueText = '';
+      valueStarted = false;
+      Integer n = t.length();
+      Integer i = 0;
+      Matcher whole;
+      while (i < n) {
+        Integer st = state;
+        if (st == H_DATA) {
+          Integer lt = t.indexOf('<', i);
+          if (lt < 0) {
+            return;
+          }
+          // Fast path: a whole start or end tag in this text holds no tag of ours.
+          if (whole == null) {
+            whole = WHOLE_TAG.matcher(t);
+          }
+          whole.region(lt, n);
+          if (whole.lookingAt()) {
+            endTag = whole.group(1) == '/';
+            tagName = whole.group(2).toLowerCase();
+            endOfTag();
+            i = whole.end();
+            continue;
+          }
+          state = H_TAG_OPEN;
+          i = lt + 1;
+        } else if (st == H_VALUE_DQ || st == H_VALUE_SQ) {
+          Integer q = t.indexOf(st == H_VALUE_DQ ? '"' : '\'', i);
+          addValueText(t.substring(i, q < 0 ? n : q));
+          if (q < 0) {
+            return;
+          }
+          state = H_BEFORE_ATTR;
+          i = q + 1;
+        } else if (st == H_COMMENT || st == H_BOGUS) {
+          String close = st == H_COMMENT ? '-->' : '>';
+          Integer e = t.indexOf(close, i);
+          if (e < 0) {
+            return;
+          }
+          state = H_DATA;
+          i = e + close.length();
+        } else if (st == H_RAWTEXT) {
+          String close = '</' + rawElement;
+          Integer e = t.toLowerCase().indexOf(close, i);
+          addValueText(t.substring(i, e < 0 ? n : e));
+          if (e < 0) {
+            return;
+          }
+          rawElement = null;
+          tagName = close.substring(2);
+          endTag = true;
+          state = H_TAG_NAME;
+          i = e + close.length();
+        } else {
+          i = step(t, i);
+        }
+      }
+    }
+
+    // One step inside a tag: a character, or a run of name or unquoted value characters.
+    private Integer step(String t, Integer i) {
+      Integer c = t.charAt(i);
+      Integer st = state;
+      Boolean ws = c == 32 || c == 9 || c == 10 || c == 13 || c == 12;
+      if (st == H_TAG_OPEN || st == H_END_TAG_OPEN) {
+        if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+          Integer e = runEnd(TAG_NAME_RUN, t, i);
+          tagName = t.substring(i, e).toLowerCase();
+          endTag = st == H_END_TAG_OPEN;
+          state = H_TAG_NAME;
+          return e;
+        }
+        if (st == H_TAG_OPEN && c == 47) {
+          state = H_END_TAG_OPEN;
+        } else if (st == H_TAG_OPEN && c == 33) {
+          Boolean comment = t.mid(i + 1, 2) == '--';
+          state = comment ? H_COMMENT : H_BOGUS;
+          return i + (comment ? 3 : 1);
+        } else if (st == H_TAG_OPEN && c == 63) {
+          state = H_BOGUS;
+        } else if (st == H_END_TAG_OPEN) {
+          state = c == 62 ? H_DATA : H_BOGUS;
+        } else {
+          // "<" not followed by a letter is text; read this character again as text.
+          state = H_DATA;
+          return i;
+        }
+        return i + 1;
+      }
+      if (c == 62) {
+        endOfTag();
+        return i + 1;
+      }
+      if (st == H_TAG_NAME) {
+        if (ws || c == 47) {
+          state = H_BEFORE_ATTR;
+          return i + 1;
+        }
+        Integer e = runEnd(TAG_NAME_RUN, t, i);
+        tagName += t.substring(i, e).toLowerCase();
+        return e;
+      }
+      if (st == H_ATTR_NAME || st == H_AFTER_ATTR_NAME || st == H_BEFORE_ATTR) {
+        if (ws) {
+          if (st == H_ATTR_NAME) {
+            state = H_AFTER_ATTR_NAME;
+          }
+        } else if (c == 47) {
+          state = H_BEFORE_ATTR;
+        } else if (c == 61 && st != H_BEFORE_ATTR) {
+          state = H_BEFORE_VALUE;
+        } else {
+          Integer e = runEnd(ATTR_NAME_RUN, t, i);
+          String part = t.substring(i, e).toLowerCase();
+          if (st == H_ATTR_NAME) {
+            attrName += part;
+          } else {
+            attrName = part;
+            nameHasTag = false;
+            state = H_ATTR_NAME;
+          }
+          return e;
+        }
+        return i + 1;
+      }
+      if (st == H_BEFORE_VALUE) {
+        if (c == 34 || c == 39) {
+          startValue(c == 34 ? '"' : '\'');
+          state = c == 34 ? H_VALUE_DQ : H_VALUE_SQ;
+          return i + 1;
+        }
+        if (ws) {
+          return i + 1;
+        }
+        startValue('');
+        state = H_VALUE_UNQ;
+      }
+      // An unquoted value.
+      if (ws) {
+        state = H_BEFORE_ATTR;
+        return i + 1;
+      }
+      Integer e = runEnd(UNQUOTED_RUN, t, i);
+      addValueText(t.substring(i, e));
+      return e;
+    }
+
+    // The end of the run of `run` characters starting at i; always past i, so a step moves on.
+    private Integer runEnd(Pattern run, String t, Integer i) {
+      Matcher m = run.matcher(t);
+      m.region(i, t.length());
+      return m.lookingAt() ? Math.max(m.end(), i + 1) : i + 1;
+    }
+
+    private void startValue(String q) {
+      quote = q;
+      valueText = '';
+      valueStarted = true;
+    }
+
+    private void addValueText(String s) {
+      if (String.isNotEmpty(s)) {
+        valueText += s;
+      }
+    }
+
+    // The attribute whose value is being read.
+    private String valueName() {
+      if (nameHasTag) {
+        // Part of the name is merged: only its template text is known.
+        return attrName.startsWith('on') ? 'on*' : '*';
+      }
+      return attrName;
+    }
+
+    private void endOfTag() {
+      if (!endTag && RAW_ELEMENTS.contains(tagName)) {
+        rawElement = tagName;
+        startValue('"');
+        state = H_RAWTEXT;
+      } else {
+        state = H_DATA;
+      }
+    }
+
+    /**
+     * Records on a text node the attribute value (or style element) it ends in, so the engine
+     * can check a merged value together with everything rendered before it in that value.
+     */
+    void noteText(Node n) {
+      Integer st = state;
+      if (st == H_RAWTEXT) {
+        if (rawElement != 'style') {
+          return;
+        }
+        n.attr = 'style';
+      } else if (st >= H_BEFORE_VALUE && st <= H_VALUE_UNQ) {
+        n.attr = valueName();
+      } else {
+        return;
+      }
+      n.attrText = valueText;
+      n.attrReset = valueStarted || st == H_BEFORE_VALUE;
+    }
+
+    /** Records where a {{ }} or {{{ }}} tag sits; a value merged there doesn't change the state. */
+    void note(Node n) {
+      Integer st = state;
+      if (st == H_COMMENT || st == H_BOGUS) {
+        // Escaped like {{ }}, so a {{{ }}} value can't end the comment.
+        n.attr = '#comment';
+      } else if (st == H_RAWTEXT) {
+        if (rawElement == 'script') {
+          n.attr = '#script';
+        } else if (rawElement == 'style') {
+          noteValue(n, 'style');
+        }
+      } else if (st == H_TAG_OPEN || st == H_END_TAG_OPEN || st == H_TAG_NAME) {
+        n.attr = '#tag';
+        n.attrQuote = '';
+        n.attrPrefix = st == H_TAG_NAME ? tagName : '';
+        if (st != H_TAG_NAME) {
+          tagName = '';
+          endTag = st == H_END_TAG_OPEN;
+          state = H_TAG_NAME;
+        }
+      } else if (
+        st == H_BEFORE_ATTR ||
+        st == H_ATTR_NAME ||
+        st == H_AFTER_ATTR_NAME
+      ) {
+        n.attr = '#name';
+        n.attrQuote = '';
+        n.attrPrefix = st == H_ATTR_NAME ? attrName : '';
+        if (st != H_ATTR_NAME) {
+          attrName = '';
+        }
+        nameHasTag = true;
+        state = H_ATTR_NAME;
+      } else if (st >= H_BEFORE_VALUE && st <= H_VALUE_UNQ) {
+        if (st == H_BEFORE_VALUE) {
+          startValue('');
+          state = H_VALUE_UNQ;
+        }
+        noteValue(n, valueName());
+      }
+    }
+
+    private void noteValue(Node n, String name) {
+      n.attr = name;
+      n.attrQuote = quote;
     }
   }
 
@@ -464,10 +1008,17 @@ public with sharing class ODTemplateCompiler {
     private List<Node> current;
     private List<Tok> toks;
     private Integer ti;
+    // Source offset of the expression text being parsed.
+    private Integer exprBase = 0;
+    // Null when compiling without HTML tracking.
+    private HtmlContext html;
 
-    Parser(String src) {
+    Parser(String src, Boolean trackHtml) {
       this.src = src;
       this.len = src.length();
+      if (trackHtml) {
+        html = new HtmlContext();
+      }
     }
 
     Template parse() {
@@ -507,7 +1058,13 @@ public with sharing class ODTemplateCompiler {
             error('Tag is not closed with }}}', open);
             break;
           }
-          handleVar(src.substring(open + 3, endR).trim(), false, open);
+          String rawTriple = src.substring(open + 3, endR);
+          handleVar(
+            rawTriple.trim(),
+            false,
+            open,
+            open + 3 + leadingSpace(rawTriple)
+          );
           pos = endR + 3;
           continue;
         }
@@ -516,14 +1073,22 @@ public with sharing class ODTemplateCompiler {
           error('Tag is not closed with }}', open);
           break;
         }
-        String innerText = src.substring(open + 2, endT).trim();
+        String raw = src.substring(open + 2, endT);
+        Integer innerStart = open + 2 + leadingSpace(raw);
+        String innerText = raw.trim();
         if (innerText.startsWith('~')) {
-          innerText = innerText.substring(1).trim();
+          innerText = innerText.substring(1);
+          innerStart += 1 + leadingSpace(innerText);
+          innerText = innerText.trim();
         }
         if (innerText.endsWith('~')) {
           innerText = innerText.left(innerText.length() - 1).trim();
         }
-        handleTag(innerText, open);
+        if (innerText.startsWith('>')) {
+          handleInclude(innerText.substring(1).trim(), open, endT + 2);
+        } else {
+          handleTag(innerText, open, innerStart);
+        }
         pos = endT + 2;
       }
       for (Integer i = stack.size() - 1; i >= 0; i--) {
@@ -546,46 +1111,95 @@ public with sharing class ODTemplateCompiler {
       n.kind = NODE_TEXT;
       n.text = text;
       current.add(n);
+      if (html != null) {
+        html.scan(text);
+        html.noteText(n);
+      }
     }
 
-    private void handleTag(String innerText, Integer offset) {
+    /**
+     * A content block tag {{> Name}} from `offset` to `endOffset`. Renders nothing here;
+     * ODContentBlocks replaces it with the block's markup before the merge.
+     */
+    private void handleInclude(String name, Integer offset, Integer endOffset) {
+      if (!BLOCK_NAME.matcher(name).matches()) {
+        error(
+          'Write a block name after {{>, for example {{> Standard_Terms}}',
+          offset
+        );
+        return;
+      }
+      Include inc = new Include();
+      inc.name = name;
+      inc.offset = offset;
+      inc.endOffset = endOffset;
+      tpl.includes.add(inc);
+    }
+
+    /** `offset` is the tag's opening braces; `start` is where `innerText` begins in the source. */
+    private void handleTag(String innerText, Integer offset, Integer start) {
       try {
         if (String.isEmpty(innerText)) {
           throw new ParseException('Empty tag {{}}');
         }
         String first = innerText.left(1);
         if (first == '#') {
-          openBlock(innerText.substring(1).trim(), offset);
+          String rest = innerText.substring(1);
+          openBlock(rest.trim(), offset, start + 1 + leadingSpace(rest));
         } else if (first == '/') {
           closeBlock(innerText.substring(1).trim().toLowerCase());
         } else if (innerText == 'else' || innerText.startsWith('else ')) {
-          elseTag(innerText.substring(4).trim(), offset);
+          String rest = innerText.substring(4);
+          elseTag(rest.trim(), offset, start + 4 + leadingSpace(rest));
         } else {
-          handleVar(innerText, true, offset);
+          handleVar(innerText, true, offset, start);
         }
       } catch (ParseException e) {
         error(e.getMessage(), offset);
       }
     }
 
-    private void handleVar(String innerText, Boolean escape, Integer offset) {
+    private void handleVar(
+      String innerText,
+      Boolean escape,
+      Integer offset,
+      Integer start
+    ) {
       try {
         if (String.isEmpty(innerText)) {
           throw new ParseException('Empty tag');
         }
         Node n = new Node();
-        n.kind = escape ? NODE_VAR : NODE_RAW;
-        n.expr = parseExpr(innerText);
+        // Without HTML tracking a {{{ }}} could sit in an attribute, so it is escaped like {{ }}.
+        n.kind = escape || html == null ? NODE_VAR : NODE_RAW;
+        if (!escape && html == null) {
+          n.tripleStash = true;
+        }
+        n.offset = offset;
+        n.expr = parseExpr(innerText, start);
+        if (html != null) {
+          html.note(n);
+        }
         current.add(n);
       } catch (ParseException e) {
         error(e.getMessage(), offset);
       }
     }
 
-    private void openBlock(String rest, Integer offset) {
+    /** Characters a trim() removes from the start of `s`. */
+    private Integer leadingSpace(String s) {
+      Integer i = 0;
+      while (i < s.length() && s.charAt(i) <= 32) {
+        i++;
+      }
+      return i;
+    }
+
+    private void openBlock(String rest, Integer offset, Integer start) {
       Integer sp = indexOfSpace(rest);
       String name = (sp < 0 ? rest : rest.left(sp)).toLowerCase();
-      String args = sp < 0 ? '' : rest.substring(sp).trim();
+      String rawArgs = sp < 0 ? '' : rest.substring(sp);
+      String args = rawArgs.trim();
       if (!BLOCKS.contains(name)) {
         throw new ParseException(
           'Unknown block helper {{#' + name + '}}. Use #each, #if or #unless.'
@@ -600,7 +1214,8 @@ public with sharing class ODTemplateCompiler {
       n.kind = name == 'each'
         ? NODE_EACH
         : (name == 'if' ? NODE_IF : NODE_UNLESS);
-      n.expr = parseExpr(args);
+      n.offset = offset;
+      n.expr = parseExpr(args, start + sp + leadingSpace(rawArgs));
       if (n.kind == NODE_EACH && !isListExpr(n.expr)) {
         throw new ParseException(
           '{{#each}} needs a child relationship name or a list helper, for example {{#each Contacts}} or {{#each (sortBy Contacts "LastName")}}'
@@ -634,7 +1249,7 @@ public with sharing class ODTemplateCompiler {
       }
     }
 
-    private void elseTag(String rest, Integer offset) {
+    private void elseTag(String rest, Integer offset, Integer start) {
       if (stack.isEmpty()) {
         throw new ParseException(
           '{{else}} must be inside {{#if}}, {{#unless}} or {{#each}}'
@@ -659,7 +1274,9 @@ public with sharing class ODTemplateCompiler {
       }
       Node n = new Node();
       n.kind = NODE_IF;
-      n.expr = parseExpr(rest.substring(sp).trim());
+      n.offset = offset;
+      String rawCond = rest.substring(sp);
+      n.expr = parseExpr(rawCond.trim(), start + sp + leadingSpace(rawCond));
       n.body = new List<Node>();
       top.node.elseBody.add(n);
       Frame f = new Frame();
@@ -692,16 +1309,180 @@ public with sharing class ODTemplateCompiler {
 
     // ---- expressions
 
-    private Expr parseExpr(String text) {
+    /** Parses the expression `text`, which starts at source offset `start`. */
+    private Expr parseExpr(String text, Integer start) {
+      exprBase = start;
       toks = tokenize(text);
       ti = 0;
       List<Expr> items = parseList(false);
       if (items.isEmpty()) {
         throw new ParseException('Empty expression');
       }
-      Expr result = items.size() == 1 ? items[0] : makeCall(items);
+      Expr result;
+      if (items.size() == 1) {
+        result = items[0];
+      } else {
+        result = makeCall(items);
+        result.offset = items[0].offset;
+        result.endOffset = items[items.size() - 1].endOffset;
+      }
       noteGlobals(result);
+      // A call written without parentheses is the whole tag; suggest fixes in the same form.
+      lintArgs(result, items.size() > 1);
       return result;
+    }
+
+    // ---- helper argument kinds (docs/contracts.md, Helper arguments)
+
+    private void lintArgs(Expr e, Boolean top) {
+      if (e.kind != EXPR_CALL) {
+        return;
+      }
+      for (Expr a : e.args) {
+        lintArgs(a, false);
+      }
+      String h = e.helper;
+      if (h == 'sum' || h == 'count') {
+        lintList(e, top);
+      }
+      if (h == 'sum') {
+        lintSumField(e, top);
+      }
+      if (
+        (h == 'number' || h == 'round' || h == 'percent') && e.args.size() > 1
+      ) {
+        lintPlaces(e, top);
+      }
+      if (h == 'date' && e.args.size() > 1) {
+        lintPattern(e, top);
+      }
+    }
+
+    private void lintList(Expr e, Boolean top) {
+      Expr listArg = e.args[0];
+      if (isListExpr(listArg)) {
+        return;
+      }
+      String example = e.helper == 'sum'
+        ? '{{sum OpportunityLineItems "TotalPrice"}}'
+        : '{{count OpportunityLineItems}}';
+      if (listArg.kind == EXPR_STRING && isPathText((String) listArg.literal)) {
+        lint(
+          'Leave the quotes off the child list: ' +
+          suggest(e, listArg, (String) listArg.literal, top),
+          listArg.offset
+        );
+      } else {
+        lint(
+          'Helper "' +
+            e.helper +
+            '" needs a child list first, for example ' +
+            example,
+          listArg.offset
+        );
+      }
+    }
+
+    private void lintSumField(Expr e, Boolean top) {
+      Expr field = e.args[1];
+      if (field.kind == EXPR_STRING) {
+        return;
+      }
+      if (
+        field.kind == EXPR_PATH &&
+        field.pathType == PATH_DATA &&
+        field.up == 0
+      ) {
+        lint(
+          'Put the field name in quotes: ' +
+          suggest(e, field, '"' + field.rawPath + '"', top),
+          field.offset
+        );
+      } else {
+        lint(
+          'Helper "sum" needs a field name in quotes, for example {{sum OpportunityLineItems "TotalPrice"}}',
+          field.offset
+        );
+      }
+    }
+
+    private void lintPlaces(Expr e, Boolean top) {
+      Expr places = e.args[1];
+      if (
+        places.kind != EXPR_STRING &&
+        places.kind != EXPR_BOOL &&
+        places.kind != EXPR_NULL
+      ) {
+        return;
+      }
+      String text = places.kind == EXPR_STRING
+        ? ((String) places.literal).trim()
+        : null;
+      if (text != null && text.isNumeric()) {
+        lint(
+          'Write the number of decimal places without quotes: ' +
+          suggest(e, places, text, top),
+          places.offset
+        );
+        return;
+      }
+      String example = e.helper == 'number'
+        ? '{{number Quantity 2}}'
+        : (e.helper == 'round'
+            ? '{{round Amount 2}}'
+            : '{{percent Discount 1}}');
+      lint(
+        'Helper "' +
+          e.helper +
+          '" takes the number of decimal places as a number, for example ' +
+          example,
+        places.offset
+      );
+    }
+
+    private void lintPattern(Expr e, Boolean top) {
+      Expr pattern = e.args[1];
+      if (pattern.kind == EXPR_STRING || pattern.kind == EXPR_CALL) {
+        return;
+      }
+      if (pattern.kind == EXPR_PATH && pattern.pathType == PATH_DATA) {
+        lint(
+          'Put the date pattern in quotes: ' +
+          suggest(e, pattern, '"' + text(pattern) + '"', top),
+          pattern.offset
+        );
+      } else {
+        lint(
+          'Helper "date" takes the pattern in quotes, for example {{date CloseDate "d MMMM yyyy"}}',
+          pattern.offset
+        );
+      }
+    }
+
+    private Boolean isPathText(String s) {
+      return String.isNotBlank(s) &&
+        !s.contains('..') &&
+        !s.startsWith('.') &&
+        !s.endsWith('.') &&
+        PATH_CHARS.matcher(s).matches();
+    }
+
+    private String text(Expr e) {
+      return src.substring(e.offset, e.endOffset);
+    }
+
+    /** The call as written with `arg` replaced, as a tag when it is the whole expression. */
+    private String suggest(
+      Expr call,
+      Expr arg,
+      String replacement,
+      Boolean top
+    ) {
+      String fixed =
+        src.substring(call.offset, arg.offset) +
+        replacement +
+        src.substring(arg.endOffset, call.endOffset);
+      return top ? '{{' + fixed + '}}' : fixed;
     }
 
     private void noteGlobals(Expr e) {
@@ -712,6 +1493,9 @@ public with sharing class ODTemplateCompiler {
           tpl.usesQr = true;
         } else if (e.helper == 'barcode') {
           tpl.usesBarcode = true;
+        } else if (e.helper == 'chart') {
+          // Charts use the brand colour.
+          tpl.globals.add('brand');
         }
         for (Expr a : e.args) {
           noteGlobals(a);
@@ -728,7 +1512,7 @@ public with sharing class ODTemplateCompiler {
         if (c == 32 || c == 9 || c == 10 || c == 13) {
           i++;
         } else if (c == 40 || c == 41) {
-          out.add(new Tok(c == 40 ? '(' : ')', null));
+          out.add(new Tok(c == 40 ? '(' : ')', null, i, i + 1));
           i++;
         } else if (c == 34 || c == 39) {
           List<String> buf = new List<String>();
@@ -751,7 +1535,7 @@ public with sharing class ODTemplateCompiler {
           if (!closed) {
             throw new ParseException('Text in quotes is not closed');
           }
-          out.add(new Tok('s', String.join(buf, '')));
+          out.add(new Tok('s', String.join(buf, ''), i, j + 1));
           i = j + 1;
         } else {
           Integer j = i;
@@ -771,7 +1555,7 @@ public with sharing class ODTemplateCompiler {
             }
             j++;
           }
-          out.add(new Tok('w', s.substring(i, j)));
+          out.add(new Tok('w', s.substring(i, j), i, j));
           i = j;
         }
       }
@@ -795,9 +1579,15 @@ public with sharing class ODTemplateCompiler {
           if (sub.isEmpty()) {
             throw new ParseException('Empty ( )');
           }
-          items.add(makeCall(sub));
+          Expr call = makeCall(sub);
+          call.offset = exprBase + t.pos;
+          call.endOffset = exprBase + toks[ti - 1].endPos;
+          items.add(call);
         } else {
-          items.add(atom(t));
+          Expr a = atom(t);
+          a.offset = exprBase + t.pos;
+          a.endOffset = exprBase + t.endPos;
+          items.add(a);
         }
       }
       if (inParen) {
@@ -832,7 +1622,7 @@ public with sharing class ODTemplateCompiler {
               : arity[0] + ' to ' + arity[1]);
         throw new ParseException(
           'Helper "' +
-            name +
+            (CASED_NAMES.containsKey(name) ? CASED_NAMES.get(name) : name) +
             '" takes ' +
             expected +
             ' argument' +
@@ -851,6 +1641,8 @@ public with sharing class ODTemplateCompiler {
       }
       if (LIST_HELPERS.contains(name)) {
         checkListHelper(call);
+      } else if (name == 'chart') {
+        checkChart(call);
       }
       return call;
     }
@@ -927,6 +1719,39 @@ public with sharing class ODTemplateCompiler {
           );
         }
         dir.literal = d;
+      }
+    }
+
+    /** {{chart List "type" "LabelField" "ValueField"}} (docs/contracts.md, Charts). */
+    private void checkChart(Expr call) {
+      String example = '{{chart OpportunityLineItems "bar" "Product2.Name" "TotalPrice"}}';
+      if (!isListExpr(call.args[0])) {
+        throw new ParseException(
+          'Helper "chart" needs a child list first, for example ' + example
+        );
+      }
+      Expr type = call.args[1];
+      String t = type.kind == EXPR_STRING
+        ? ((String) type.literal).toLowerCase()
+        : null;
+      if (!ODChart.TYPES.contains(t)) {
+        throw new ParseException(
+          'Helper "chart" draws "bar", "line" or "pie" in quotes, for example ' +
+          example
+        );
+      }
+      type.literal = t;
+      for (Integer i = 2; i < 4; i++) {
+        Expr field = call.args[i];
+        String fieldName = field.kind == EXPR_STRING
+          ? (String) field.literal
+          : null;
+        if (!isPathText(fieldName)) {
+          throw new ParseException(
+            'Helper "chart" needs the label and value field names in quotes, for example ' +
+            example
+          );
+        }
       }
     }
 
@@ -1029,12 +1854,20 @@ public with sharing class ODTemplateCompiler {
     }
 
     private void error(String message, Integer offset) {
+      tpl.errors.add(at(message, offset));
+    }
+
+    private void lint(String message, Integer offset) {
+      tpl.lint.add(at(message, offset));
+    }
+
+    private TemplateError at(String message, Integer offset) {
       Integer off = Math.min(Math.max(offset, 0), len);
       String before = src.left(off);
       Integer line = before.countMatches('\n') + 1;
       Integer lastNl = before.lastIndexOf('\n');
       Integer col = off - lastNl;
-      tpl.errors.add(new TemplateError(message, line, col));
+      return new TemplateError(message, line, col);
     }
   }
 }

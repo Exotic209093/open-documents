@@ -235,10 +235,75 @@ private class ODQueryPlannerTest {
       );
       Assert.areEqual('other', ODQueryPlanner.fieldKind(null, 'Name'));
       Assert.areEqual(
+        'picklist',
+        ODQueryPlanner.fieldKind('Opportunity', 'StageName')
+      );
+      Assert.areEqual(
+        'boolean',
+        ODQueryPlanner.fieldKind('Opportunity', 'IsPrivate')
+      );
+      Assert.areEqual(
         'currency',
         ODQueryPlanner.fieldKind('Opportunity', 'amount'),
         'cached'
       );
+    }
+  }
+
+  @IsTest
+  static void picklistLabelsComeFromDescribe() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, String> labels = ODQueryPlanner.picklistLabels(
+        'Opportunity',
+        'stagename'
+      );
+      List<Schema.PicklistEntry> entries = Opportunity.StageName.getDescribe()
+        .getPicklistValues();
+      Assert.areEqual(entries.size(), labels.size());
+      for (Schema.PicklistEntry pe : entries) {
+        Assert.areEqual(pe.getLabel(), labels.get(pe.getValue()));
+      }
+      Assert.isTrue(
+        labels === ODQueryPlanner.picklistLabels('opportunity', 'StageName'),
+        'cached per field'
+      );
+      Assert.isTrue(
+        ODQueryPlanner.picklistLabels('Opportunity', 'Name').isEmpty()
+      );
+      Assert.isTrue(
+        ODQueryPlanner.picklistLabels('Opportunity', 'Nope__c').isEmpty()
+      );
+      Assert.isTrue(ODQueryPlanner.picklistLabels(null, 'Name').isEmpty());
+      // Multi-select picklists, where the org has one on a standard object.
+      for (
+        String objectName : new List<String>{
+          'QuickText',
+          'Idea',
+          'Contact',
+          'Account',
+          'Product2'
+        }
+      ) {
+        ODQueryPlanner.ObjectInfo oi = ODQueryPlanner.info(objectName);
+        if (oi == null) {
+          continue;
+        }
+        for (String fieldName : oi.fieldMap.keySet()) {
+          if (
+            oi.field(fieldName).getType() == Schema.DisplayType.MULTIPICKLIST
+          ) {
+            Assert.areEqual(
+              'multipicklist',
+              ODQueryPlanner.fieldKind(objectName, fieldName)
+            );
+            Assert.areEqual(
+              oi.field(fieldName).getPicklistValues().size(),
+              ODQueryPlanner.picklistLabels(objectName, fieldName).size()
+            );
+            return;
+          }
+        }
+      }
     }
   }
 

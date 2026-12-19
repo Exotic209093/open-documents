@@ -1,0 +1,111 @@
+{
+  "runDir": "C:\\work\\open-documents\\",
+  "violationCounts": {
+    "total": 7,
+    "sev1": 0,
+    "sev2": 3,
+    "sev3": 3,
+    "sev4": 1,
+    "sev5": 0
+  },
+  "violations": [
+    {
+      "rule": "ApexFlsViolation",
+      "engine": "sfge",
+      "severity": 2,
+      "tags": ["DevPreview", "Security", "Apex"],
+      "primaryLocationIndex": 0,
+      "locations": [
+        {
+          "file": "force-app\\main\\default\\classes\\ODGenerateController.cls",
+          "startLine": 188
+        }
+      ],
+      "message": "FLS validation is missing for [INSERT] operation on [Document_Generation__c]."
+    },
+    {
+      "rule": "ApexFlsViolation",
+      "engine": "sfge",
+      "severity": 2,
+      "tags": ["DevPreview", "Security", "Apex"],
+      "primaryLocationIndex": 0,
+      "locations": [
+        {
+          "file": "force-app\\main\\default\\classes\\ODGenerateController.cls",
+          "startLine": 305
+        }
+      ],
+      "message": "FLS validation is missing for [UPDATE] operation on [Document_Generation__c]."
+    },
+    {
+      "rule": "AvoidUnauthorizedApiSessionIdInVisualforce",
+      "engine": "pmd",
+      "severity": 3,
+      "tags": ["AppExchange", "Security", "Visualforce"],
+      "primaryLocationIndex": 0,
+      "locations": [
+        {
+          "file": "force-app\\main\\default\\pages\\ODUploadBridge.page",
+          "startLine": 15
+        }
+      ],
+      "message": "Retrieval of session ID using API.Session_ID is not authorized."
+    },
+    {
+      "rule": "ApexCRUDViolation",
+      "engine": "pmd",
+      "severity": 3,
+      "tags": ["Recommended", "Security", "Apex"],
+      "primaryLocationIndex": 0,
+      "locations": [
+        {
+          "file": "force-app\\main\\default\\classes\\ODProbe.cls",
+          "startLine": 3
+        }
+      ],
+      "message": "Validate CRUD permission before SOQL/DML operation or enforce user mode"
+    },
+    {
+      "rule": "ApexFlsViolation",
+      "engine": "sfge",
+      "severity": 2,
+      "tags": ["DevPreview", "Security", "Apex"],
+      "primaryLocationIndex": 0,
+      "locations": [
+        {
+          "file": "force-app\\main\\default\\classes\\ODProbe.cls",
+          "startLine": 9
+        }
+      ],
+      "message": "FLS validation is missing for [READ] operation on [Document_Template__c]."
+    },
+    {
+      "rule": "ApexDoc",
+      "engine": "pmd",
+      "severity": 4,
+      "tags": ["Recommended", "Documentation", "Apex"],
+      "primaryLocationIndex": 0,
+      "locations": [
+        {
+          "file": "force-app\\main\\default\\classes\\ODProbe.cls",
+          "startLine": 2
+        }
+      ],
+      "message": "Missing ApexDoc comment"
+    },
+    {
+      "rule": "CyclomaticComplexity",
+      "engine": "pmd",
+      "severity": 3,
+      "tags": ["Recommended", "Design", "Apex"],
+      "primaryLocationIndex": 0,
+      "locations": [
+        {
+          "file": "force-app\\main\\default\\classes\\ODMergeEngine.cls",
+          "startLine": 40
+        }
+      ],
+      "message": "The method has a cyclomatic complexity of 30."
+    }
+  ]
+}

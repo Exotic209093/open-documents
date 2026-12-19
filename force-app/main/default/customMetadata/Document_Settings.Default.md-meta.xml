@@ -7,6 +7,10 @@
     <label>Default</label>
     <protected>false</protected>
     <values>
+        <field>Abandoned_After_Minutes__c</field>
+        <value xsi:type="xsd:double">60</value>
+    </values>
+    <values>
         <field>Brand_Company_Name__c</field>
         <value xsi:nil="true" />
     </values>
@@ -16,6 +20,30 @@
     </values>
     <values>
         <field>Brand_Primary_Color__c</field>
+        <value xsi:nil="true" />
+    </values>
+    <values>
+        <field>Bulk_Parallel_Jobs__c</field>
+        <value xsi:type="xsd:double">1</value>
+    </values>
+    <values>
+        <field>Email_Allowed_Domains__c</field>
+        <value xsi:nil="true" />
+    </values>
+    <values>
+        <field>Email_From_Address__c</field>
+        <value xsi:nil="true" />
+    </values>
+    <values>
+        <field>Email_From_Automation__c</field>
+        <value xsi:type="xsd:boolean">true</value>
+    </values>
+    <values>
+        <field>Email_Log_Activity__c</field>
+        <value xsi:type="xsd:boolean">false</value>
+    </values>
+    <values>
+        <field>Generation_Retention_Days__c</field>
         <value xsi:nil="true" />
     </values>
     <values>
@@ -29,6 +57,10 @@
     <values>
         <field>Named_Credential__c</field>
         <value xsi:nil="true" />
+    </values>
+    <values>
+        <field>Publish_Events__c</field>
+        <value xsi:type="xsd:boolean">true</value>
     </values>
     <values>
         <field>Warn_On_Native_Fallback__c</field>

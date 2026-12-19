@@ -97,6 +97,84 @@ private class ODMergeServiceTest {
     }
   }
 
+  /**
+   * Template Studio redraws a CSS edit from the last merge (odStudioPreview/mergedDocument.js):
+   * html must be pageHead + the template CSS ("</style" in any case written "<\/style") +
+   * '</style></head><body>' + the merged body + '</body></html>', and pageHead and the merged
+   * body must not depend on the CSS. Checked on every shipped sample template.
+   */
+  @IsTest
+  static void pageHeadRebuildsSampleDocumentsWithOtherCss() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Sample Co');
+      insert a;
+      Contact c = new Contact(LastName = 'Reader', AccountId = a.Id);
+      insert c;
+      Opportunity o = new Opportunity(
+        Name = 'Sample deal',
+        AccountId = a.Id,
+        StageName = 'Prospecting',
+        CloseDate = Date.today().addDays(30)
+      );
+      insert o;
+      // Standard User can't set Case.AccountId; the Contact supplies the Account.
+      Case k = new Case(Subject = 'Sample case', ContactId = c.Id);
+      insert k;
+      Map<String, Id> recordByObject = new Map<String, Id>{
+        'Opportunity' => o.Id,
+        'Account' => a.Id,
+        'Contact' => c.Id,
+        'Case' => k.Id
+      };
+      StaticResource res = [
+        SELECT Body
+        FROM StaticResource
+        WHERE Name = :ODSampleInstaller.RESOURCE_NAME
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      List<Object> samples = (List<Object>) JSON.deserializeUntyped(
+        res.Body.toString()
+      );
+      Assert.isTrue(samples.size() >= 5, 'every sample is checked');
+      String otherCss = 'h1 { color: red; } a::after { content: "</STYLE>"; }';
+      String otherInDoc = 'h1 { color: red; } a::after { content: "<\\/style>"; }';
+      String tail = '</body></html>';
+      for (Object item : samples) {
+        Map<String, Object> s = (Map<String, Object>) item;
+        String name = (String) s.get('name');
+        String css = (String) s.get('css');
+        Assert.isFalse(String.isBlank(css), name + ' has CSS');
+        Assert.isFalse(css.containsIgnoreCase('</style'), name);
+        ODMergeService.MergeResult withOwn = ODMergeService.mergeDraft(
+          (String) s.get('bodyHtml'),
+          css,
+          (String) s.get('rootObject'),
+          recordByObject.get((String) s.get('rootObject'))
+        );
+        ODMergeService.MergeResult withOther = ODMergeService.mergeDraft(
+          (String) s.get('bodyHtml'),
+          otherCss,
+          (String) s.get('rootObject'),
+          recordByObject.get((String) s.get('rootObject'))
+        );
+        Assert.areEqual(withOwn.pageHead, withOther.pageHead, name);
+        String start = withOwn.pageHead + css + '</style></head><body>';
+        Assert.isTrue(withOwn.html.startsWith(start), name);
+        Assert.isTrue(withOwn.html.endsWith(tail), name);
+        String body = withOwn.html.substring(
+          start.length(),
+          withOwn.html.length() - tail.length()
+        );
+        Assert.areEqual(
+          withOwn.pageHead + otherInDoc + '</style></head><body>' + body + tail,
+          withOther.html,
+          name
+        );
+      }
+    }
+  }
+
   @IsTest
   static void listHelpersRunOnQueriedChildRecords() {
     System.runAs(ODTestFactory.adminUser()) {
@@ -129,6 +207,45 @@ private class ODMergeServiceTest {
       Assert.isTrue(r.html.contains('<p>1</p>'), r.html);
       Assert.isTrue(
         r.html.contains('<p>https://example.com/a/A-9?n=4</p>'),
+        r.html
+      );
+      Assert.isTrue(r.warnings.isEmpty(), String.valueOf(r.warnings));
+    }
+  }
+
+  @IsTest
+  static void queriedPicklistsPrintLabelsAndCheckboxesWords() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.template(
+        'Picklist labels',
+        'Account',
+        '{{Name}}'
+      );
+      t.Preferred_Renderer__c = 'In_Browser';
+      update t;
+      String label;
+      for (
+        Schema.PicklistEntry pe : Document_Template__c.Preferred_Renderer__c.getDescribe()
+          .getPicklistValues()
+      ) {
+        if (pe.getValue() == 'In_Browser') {
+          label = pe.getLabel();
+        }
+      }
+      ODMergeService.MergeResult r = ODMergeService.mergeDraft(
+        '<p>{{Preferred_Renderer__c}}|{{value Preferred_Renderer__c}}|' +
+          '{{#if (eq Preferred_Renderer__c "In_Browser")}}api{{/if}}|{{yesno Active__c "on" "off"}}|' +
+          '{{yesno Locked__c "on" "off"}}|{{daysBetween CreatedDate $Today}}</p>',
+        null,
+        'Document_Template__c',
+        t.Id
+      );
+      Assert.isTrue(
+        r.html.contains(
+          '<p>' +
+            ODMergeEngine.escapeHtml(label) +
+            '|In_Browser|api|on|off|0</p>'
+        ),
         r.html
       );
       Assert.isTrue(r.warnings.isEmpty(), String.valueOf(r.warnings));
@@ -204,16 +321,167 @@ private class ODMergeServiceTest {
   }
 
   @IsTest
+  static void fileNamePatternChangedAfterPublishIsQueried() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Renamed Co', AccountNumber = 'AC-42');
+      insert a;
+      Document_Template__c t = ODTestFactory.draftTemplate(
+        'Pattern after publish',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      Id versionId = [
+        SELECT Id
+        FROM Document_Template_Version__c
+        WHERE Template__c = :t.Id
+      ]
+      .Id;
+      ODTemplateController.publish(versionId);
+      Assert.isFalse(
+        [
+            SELECT Query_Tree__c
+            FROM Document_Template_Version__c
+            WHERE Id = :versionId
+          ]
+          .Query_Tree__c.containsIgnoreCase('AccountNumber'),
+        'the stored plan was built from the default {{Name}} pattern'
+      );
+      ODTemplateController.saveSettings(
+        t.Id,
+        new Map<String, Object>{
+          'File_Name_Pattern__c' => 'Account {{AccountNumber}}'
+        }
+      );
+
+      // Button path: the Generate card's prepare step.
+      ODMergeService.MergeResult m = (ODMergeService.MergeResult) ODGenerateController.prepare(
+          t.Id,
+          a.Id
+        )
+        .get('merge');
+      Assert.areEqual('Account AC-42.pdf', m.fileName);
+
+      // Automation path: ODGenerationService (Flow, Apex, REST, batch).
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      ODGenerationService.Request r = new ODGenerationService.Request();
+      r.templateId = t.Id;
+      r.recordId = a.Id;
+      ODGenerationService.Result res = ODGenerationService.generate(r);
+      Assert.isTrue(res.success, res.message);
+      Assert.areEqual(
+        'Account AC-42.pdf',
+        [
+          SELECT PathOnClient
+          FROM ContentVersion
+          WHERE Id = :res.contentVersionId
+        ]
+        .PathOnClient
+      );
+    }
+  }
+
+  @IsTest
+  static void fileNameCacheKeyChangesWithThePattern() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String key = '001000000000001AAA1700000000000';
+      String a = ODMergeService.fileNameCacheKey(key, 'Quote {{Name}}');
+      String b = ODMergeService.fileNameCacheKey(key, 'Invoice {{Name}}');
+      Assert.areNotEqual(a, b, 'different patterns, same version');
+      Assert.areEqual(
+        a,
+        ODMergeService.fileNameCacheKey(key, 'Quote {{Name}}'),
+        'stable for the same pattern'
+      );
+      Assert.areNotEqual(
+        a,
+        ODMergeService.fileNameCacheKey(key + '1', 'Quote {{Name}}'),
+        'different versions, same pattern'
+      );
+      Assert.isTrue(a.startsWith('fn'), a);
+      // Platform Cache keys are at most 50 alphanumeric characters.
+      String orgKey = ODTemplateCompiler.orgCacheKey(a);
+      Assert.isTrue(orgKey.length() <= 50, orgKey);
+      Assert.isTrue(orgKey.isAlphanumeric(), orgKey);
+      Assert.isNull(ODMergeService.fileNameCacheKey(null, 'Quote {{Name}}'));
+
+      // Same version, pattern changed in the same transaction: the new pattern is used.
+      Account acc = new Account(Name = 'Cache Co', AccountNumber = 'N-7');
+      insert acc;
+      Document_Template__c t = ODTestFactory.template(
+        'Cache key',
+        'Account',
+        '{{Name}}'
+      );
+      t = [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :t.Id];
+      Assert.areEqual(
+        'Cache Co.pdf',
+        ODMergeService.mergeVersion(t.Active_Version__c, acc.Id).fileName
+      );
+      update new Document_Template__c(
+        Id = t.Id,
+        File_Name_Pattern__c = 'No {{AccountNumber}}'
+      );
+      Assert.areEqual(
+        'No N-7.pdf',
+        ODMergeService.mergeVersion(t.Active_Version__c, acc.Id).fileName
+      );
+    }
+  }
+
+  @IsTest
+  static void storedPlanCoversUnchangedFileNamePatterns() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODQueryPlanner.Plan stored = ODQueryPlanner.plan(
+        'Contact',
+        ODTemplateCompiler.compile(
+            '{{Name}} {{Account.Name}} {{No_Such_Field__c}} {{#each Cases}}{{CaseNumber}}{{/each}}'
+          )
+          .collectFieldPaths()
+      );
+      Map<String, Boolean> expected = new Map<String, Boolean>{
+        '{{Name}}' => true,
+        '{{name}} {{ACCOUNT.NAME}}' => true,
+        '{{Account}}' => true, // resolves to Account.Name
+        '{{No_Such_Field__c}}' => true, // already reported at publish
+        '{{#each Cases}}{{CaseNumber}}{{/each}}' => true,
+        '{{Title}}' => false,
+        '{{Account.Phone}}' => false,
+        '{{Owner}}' => false,
+        '{{Other_Missing__c}}' => false,
+        '{{#each Cases}}{{Subject}}{{/each}}' => false,
+        '{{#each Opportunities}}{{Name}}{{/each}}' => false
+      };
+      for (String pattern : expected.keySet()) {
+        Assert.areEqual(
+          expected.get(pattern),
+          ODMergeService.planCovers(
+            stored,
+            'Contact',
+            ODTemplateCompiler.compile(pattern)
+          ),
+          pattern
+        );
+      }
+    }
+  }
+
+  @IsTest
   static void storedPlanIsUsedAndStalePlanIsReplanned() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'Plan Co', Phone = '123');
       insert a;
-      Document_Template__c t = ODTestFactory.template(
+      // A draft, so the stored plan can be swapped: a published version's plan is read-only.
+      Document_Template__c t = ODTestFactory.draftTemplate(
         'Plan',
         'Account',
         '{{Name}} {{Phone}}'
       );
-      t = [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :t.Id];
+      t.Active_Version__c = [
+        SELECT Id
+        FROM Document_Template_Version__c
+        WHERE Template__c = :t.Id
+      ]
+      .Id;
       ODQueryPlanner.Plan good = ODQueryPlanner.plan(
         'Account',
         ODTemplateCompiler.compile('{{Name}} {{Phone}}').collectFieldPaths()
@@ -249,6 +517,260 @@ private class ODMergeServiceTest {
           .html.contains('Plan Co 123')
       );
     }
+  }
+
+  @IsTest
+  static void draftPlanCoversOnlyTheSameObjectAndPaths() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String source = '{{Name}} {{Account.Name}} {{#each Cases}}{{CaseNumber}}{{/each}}';
+      Map<String, Boolean> expected = new Map<String, Boolean>{
+        source => true,
+        '{{name}} {{ACCOUNT.NAME}}' => true,
+        '{{#each Cases}}{{CaseNumber}}{{/each}}' => true,
+        '{{Title}}' => false,
+        '{{Account}}' => false, // the planner rewrites it, so plan again
+        '{{#each Cases}}{{Subject}}{{/each}}' => false,
+        '{{#each Opportunities}}{{Name}}{{/each}}' => false
+      };
+      for (String draft : expected.keySet()) {
+        Assert.areEqual(
+          expected.get(draft),
+          ODMergeService.draftPlanCovers(
+            draftPlan('Contact', source),
+            'Contact',
+            paths(draft)
+          ),
+          draft
+        );
+      }
+      // A plan that reported a field or loop is planned again: it may exist, or be readable, by now.
+      for (
+        String reported : new List<String>{
+          '{{Name}} {{No_Such_Field__c}}',
+          '{{Name}} {{#each Nope}}{{X}}{{/each}}',
+          '{{Name}} {{#each Cases}}{{Contacts}}{{/each}}'
+        }
+      ) {
+        ODQueryPlanner.Plan p = draftPlan('Contact', reported);
+        Assert.isFalse(p.pathWarnings.isEmpty(), reported);
+        Assert.isFalse(
+          ODMergeService.draftPlanCovers(p, 'Contact', paths(reported)),
+          reported
+        );
+        Assert.isFalse(
+          ODMergeService.draftPlanCovers(
+            draftPlan('Contact', reported),
+            'Contact',
+            paths('{{Name}}')
+          ),
+          reported + ', path removed'
+        );
+      }
+      Map<String, Set<String>> nameOnly = paths('{{Name}}');
+      Assert.isFalse(
+        ODMergeService.draftPlanCovers(
+          draftPlan('Account', '{{Name}}'),
+          'Contact',
+          nameOnly
+        ),
+        'plan for another object'
+      );
+      ODQueryPlanner.Plan forged = draftPlan('Contact', '{{Name}}');
+      forged.fields.add('Name FROM Contact');
+      Assert.isFalse(
+        ODMergeService.draftPlanCovers(forged, 'Contact', nameOnly),
+        'names must be plain API names'
+      );
+
+      // Two loop levels are reused; names in a child plan must be plain; a third level, null
+      // lists and null entries plan again.
+      String nested = '{{Name}} {{#each Contacts}}{{LastName}}{{#each Cases}}{{Subject}}{{/each}}{{/each}}';
+      Assert.isTrue(
+        ODMergeService.draftPlanCovers(
+          draftPlan('Account', nested),
+          'Account',
+          paths(nested)
+        ),
+        'two loop levels'
+      );
+      for (
+        String bad : new List<String>{
+          'relationshipName',
+          'objectName',
+          'parentField',
+          'childFields',
+          'nullFields',
+          'nullChildren',
+          'nullChild',
+          'thirdLevel',
+          'nullWarning',
+          'nullPlanChildren'
+        }
+      ) {
+        ODQueryPlanner.Plan p = draftPlan('Account', nested);
+        ODQueryPlanner.ChildPlan contacts = p.children[0];
+        ODQueryPlanner.ChildPlan cases = contacts.children[0];
+        if (bad == 'relationshipName') {
+          contacts.relationshipName = 'Contacts WHERE Id != null';
+        } else if (bad == 'objectName') {
+          cases.objectName = 'Case WHERE Id != null';
+        } else if (bad == 'parentField') {
+          cases.parentField = 'ContactId) OR (Id';
+        } else if (bad == 'childFields') {
+          cases.fields.add('(SELECT Id FROM CaseComments)');
+        } else if (bad == 'nullFields') {
+          contacts.fields = null;
+        } else if (bad == 'nullChildren') {
+          cases.children = null;
+        } else if (bad == 'nullChild') {
+          contacts.children.add(null);
+        } else if (bad == 'thirdLevel') {
+          ODQueryPlanner.ChildPlan comments = new ODQueryPlanner.ChildPlan();
+          comments.relationshipName = 'CaseComments';
+          comments.key = 'casecomments';
+          comments.objectName = 'CaseComment';
+          comments.parentField = 'ParentId';
+          comments.fields.add('Id');
+          cases.children.add(comments);
+        } else if (bad == 'nullWarning') {
+          p.pathWarnings.add(null);
+        } else {
+          p.children = null;
+        }
+        Assert.isFalse(
+          ODMergeService.draftPlanCovers(p, 'Account', paths(nested)),
+          bad
+        );
+      }
+    }
+  }
+
+  @IsTest
+  static void draftPreviewReusesItsPlanWhileItCoversTheDraft() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Reuse Co', Phone = '555');
+      insert a;
+      ODMergeService.MergeResult first = ODMergeService.mergeDraft(
+        '{{Name}}',
+        null,
+        'Account',
+        a.Id,
+        null
+      );
+      ODQueryPlanner.Plan returned = readPlan(first.plan);
+      Assert.areEqual('Account', returned.objectName);
+      // Mark the plan with a field the draft doesn't use, so a result that has it used the plan.
+      returned.fields.add('Website');
+      String marked = JSON.serialize(returned);
+
+      ODMergeService.MergeResult reused = ODMergeService.mergeDraft(
+        '<p>{{Name}}</p>',
+        null,
+        'Account',
+        a.Id,
+        marked
+      );
+      Assert.isTrue(reused.html.contains('<p>Reuse Co</p>'));
+      Assert.isTrue(readPlan(reused.plan).fields.contains('Website'), 'reused');
+
+      ODMergeService.MergeResult replanned = ODMergeService.mergeDraft(
+        '{{Name}} {{Phone}}',
+        null,
+        'Account',
+        a.Id,
+        marked
+      );
+      Assert.isTrue(replanned.html.contains('Reuse Co 555'));
+      Assert.isFalse(
+        readPlan(replanned.plan).fields.contains('Website'),
+        'a plan that no longer covers the draft is planned again'
+      );
+
+      // A plan that reported a path is planned again, so the warning is current. (A field added,
+      // or made readable, after the first preview then merges.)
+      ODMergeService.MergeResult warned = ODMergeService.mergeDraft(
+        '{{Name}} {{Nope__c}}',
+        null,
+        'Account',
+        a.Id,
+        null
+      );
+      ODQueryPlanner.Plan warnedPlan = readPlan(warned.plan);
+      Assert.areEqual(1, warnedPlan.pathWarnings.size());
+      warnedPlan.pathWarnings[0].message = 'Old warning';
+      warnedPlan.warnings[0] = 'Old warning';
+      ODMergeService.MergeResult again = ODMergeService.mergeDraft(
+        '{{Name}} {{Nope__c}}',
+        null,
+        'Account',
+        a.Id,
+        JSON.serialize(warnedPlan)
+      );
+      Assert.isFalse(again.warnings.contains('Old warning'), 'planned again');
+      Assert.isFalse(again.warnings.isEmpty(), String.valueOf(again.warnings));
+
+      // A plan that passes the name check but no longer queries is planned again.
+      ODQueryPlanner.Plan stale = readPlan(first.plan);
+      stale.fields.add('No_Longer_There__c');
+      ODMergeService.MergeResult restored = ODMergeService.mergeDraft(
+        '{{Name}} {{No_Longer_There__c}}',
+        null,
+        'Account',
+        a.Id,
+        JSON.serialize(stale)
+      );
+      Assert.isTrue(restored.html.contains('Reuse Co'));
+      Assert.isFalse(restored.warnings.isEmpty(), 'the planner reports it');
+      Assert.isFalse(
+        readPlan(restored.plan).fields.contains('No_Longer_There__c'),
+        'stale plan replaced'
+      );
+
+      ODMergeService.MergeResult otherObject = ODMergeService.mergeDraft(
+        '{{Name}}',
+        null,
+        'Account',
+        a.Id,
+        JSON.serialize(draftPlan('Contact', '{{Name}}'))
+      );
+      Assert.isTrue(otherObject.html.contains('Reuse Co'));
+      Assert.areEqual(
+        'Account',
+        readPlan(otherObject.plan).objectName,
+        'a plan for another object is replaced'
+      );
+
+      Assert.isTrue(
+        ODMergeService.mergeDraft('{{Name}}', null, 'Account', a.Id, 'not json')
+          .html.contains('Reuse Co')
+      );
+      Assert.isTrue(
+        ODMergeService.mergeDraft(
+            '{{Name}}',
+            null,
+            'Account',
+            a.Id,
+            '{"objectName":"Account","fields":["Id","Name"],"children":null,"pathWarnings":[null]}'
+          )
+          .html.contains('Reuse Co'),
+        'a malformed plan is planned again'
+      );
+    }
+  }
+
+  private static ODQueryPlanner.Plan draftPlan(String rootObject, String body) {
+    return ODQueryPlanner.plan(rootObject, paths(body));
+  }
+
+  private static Map<String, Set<String>> paths(String body) {
+    return ODTemplateCompiler.compile(body).collectFieldPaths();
+  }
+
+  private static ODQueryPlanner.Plan readPlan(String planJson) {
+    return (ODQueryPlanner.Plan) System.JSON.deserialize(
+      planJson,
+      ODQueryPlanner.Plan.class
+    );
   }
 
   @IsTest
@@ -347,6 +869,38 @@ private class ODMergeServiceTest {
       Assert.areEqual('Word Co.docx', r.fileName);
       Assert.areEqual('DOCX', r.outputFormat);
       Assert.areEqual('Word', r.templateName);
+    }
+  }
+
+  @IsTest
+  static void twentyMergesQueryUserAndOrgOnce() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accounts = new List<Account>();
+      for (Integer i = 0; i < 20; i++) {
+        accounts.add(new Account(Name = 'Globals Co ' + i));
+      }
+      insert accounts;
+      ODMergeService.Source src = new ODMergeService.Source();
+      src.rootObject = 'Account';
+      src.templateName = 'Globals';
+      src.cacheKey = 'globals20';
+      src.bodyHtml = '<p>{{Name}} from {{$User.Name}} at {{$Org.Name}}</p>';
+
+      Integer q0 = Limits.getQueries();
+      for (Account a : accounts) {
+        ODMergeService.MergeResult r = ODMergeService.mergeMany(
+            src,
+            new List<Id>{ a.Id }
+          )
+          .get(a.Id);
+        Assert.isTrue(r.html.contains(a.Name + ' from ' + UserInfo.getName()));
+      }
+      Integer queries = Limits.getQueries() - q0;
+      Assert.isTrue(
+        queries <= 22,
+        '20 record queries plus one User and one Organization query, not ' +
+        queries
+      );
     }
   }
 

@@ -78,6 +78,30 @@ describe("c-od-email-composer", () => {
       DEFAULTS.body
     );
     expect($(el, ".od-attachment").textContent).toContain("Quote-Acme.pdf");
+    expect($(el, ".od-from")).toBeNull();
+  });
+
+  it("shows the org-wide From address", async () => {
+    getEmailDefaults.mockResolvedValue({
+      ...DEFAULTS,
+      from: "sales@example.com"
+    });
+    const el = mount();
+    await settle();
+    expect($(el, ".od-from").textContent).toContain("sales@example.com");
+  });
+
+  it("says the email comes from the user when the org-wide address can't be used", async () => {
+    getEmailDefaults.mockResolvedValue({
+      ...DEFAULTS,
+      from: null,
+      fromProblem: '"billing@example.com" is not verified yet'
+    });
+    const el = mount();
+    await settle();
+    expect($(el, ".od-from").textContent).toBe(
+      'From: you ("billing@example.com" is not verified yet)'
+    );
   });
 
   it("adds a suggestion with one click", async () => {
@@ -154,6 +178,41 @@ describe("c-od-email-composer", () => {
     expect($(el, ".od-sent-summary").textContent).toBe(
       "Sent to ada@example.com (cc boss@example.com)."
     );
+  });
+
+  it("sends with one click when the address was typed without Enter", async () => {
+    getEmailDefaults.mockResolvedValue({ ...DEFAULTS, to: [] });
+    const el = mount();
+    await settle();
+    const input = $(el, ".od-to-input");
+    input.value = "typed@example.com";
+    input.dispatchEvent(new CustomEvent("input"));
+    await settle(1);
+
+    // Pressing Send must not move focus out of the input (that blur would add a
+    // pill, grow the form and move Send before the click lands).
+    const send = $(el, "lightning-button.od-send");
+    const mousedown = new MouseEvent("mousedown", {
+      bubbles: true,
+      composed: true,
+      cancelable: true
+    });
+    send.dispatchEvent(mousedown);
+    expect(mousedown.defaultPrevented).toBe(true);
+
+    // Blur still commits the typed text, and Send still sends afterwards.
+    input.dispatchEvent(new CustomEvent("blur"));
+    await settle(1);
+    expect(
+      $(el, "lightning-pill-container.od-to-pills").items.map((i) => i.name)
+    ).toEqual(["typed@example.com"]);
+    send.dispatchEvent(new CustomEvent("click"));
+    await settle();
+    expect(emailDocument).toHaveBeenCalledTimes(1);
+    expect(emailDocument.mock.calls[0][0].toAddresses).toEqual([
+      "typed@example.com"
+    ]);
+    expect($(el, "[data-email-state='sent']")).not.toBeNull();
   });
 
   it("blocks sending to an invalid address", async () => {

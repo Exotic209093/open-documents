@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Abandoned_After_Minutes__c</fullName>
+    <description
+  >Minutes after which the maintenance job marks a generation that is still Running, or Queued with no background job, as Failed (abandoned). Default 60.</description>
+    <inlineHelpText
+  >Generations still Running, or Queued with no background job, this many minutes after they started are marked Failed. Default 60.</inlineHelpText>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <label>Abandoned After Minutes</label>
+    <precision>5</precision>
+    <required>false</required>
+    <scale>0</scale>
+    <type>Number</type>
+    <unique>false</unique>
+    <externalId>false</externalId>
+</CustomField>
