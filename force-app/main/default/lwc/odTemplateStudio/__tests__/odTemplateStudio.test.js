@@ -20,6 +20,7 @@ import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
 import saveTemplateImage from "@salesforce/apex/ODTemplateController.saveTemplateImage";
 import saveThumbnail from "@salesforce/apex/ODTemplateController.saveThumbnail";
+import checkWord from "@salesforce/apex/ODTemplateController.checkWord";
 import { loadEngine, renderPngPages, engineInfo } from "c/odDocify";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import OdStudioWordImportReview from "c/odStudioWordImportReview";
@@ -144,6 +145,11 @@ jest.mock(
   { virtual: true }
 );
 jest.mock("../thumbnail", () => ({ pageThumbnail: jest.fn() }));
+jest.mock(
+  "@salesforce/apex/ODTemplateController.checkWord",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
 jest.mock(
   "@salesforce/apex/ODTemplateController.listObjects",
   () => ({ default: jest.fn() }),
@@ -508,6 +514,21 @@ describe("c-od-template-studio", () => {
         "utility:warning"
       );
       expect($(el, ".od-native-info")).toBeNull();
+    });
+
+    it("gives each code editor the problems of its own source to mark", async () => {
+      validate.mockResolvedValue({
+        valid: true,
+        errors: [],
+        warnings: [FLEX, VARS]
+      });
+      const el = await mountOpen();
+      const html = $(el, "c-od-studio-code-editor:not(.od-css-editor)");
+      const css = $(el, ".od-css-editor");
+      expect(html.problems.map((p) => [p.source, p.line])).toEqual([
+        ["html", 1]
+      ]);
+      expect(css.problems.map((p) => [p.source, p.line])).toEqual([["css", 2]]);
     });
 
     it("jumps to a CSS warning from Problems", async () => {
@@ -3109,6 +3130,7 @@ describe("c-od-template-studio", () => {
         "html",
         "css",
         "test",
+        "find",
         "undo",
         "redo",
         "save",
@@ -3182,6 +3204,45 @@ describe("c-od-template-studio", () => {
       expect($(el, "c-od-studio-right-panel").panel).toBe("history");
     });
 
+    it("opens find and replace, and undoes a Replace all in one step", async () => {
+      const el = await mountOpen();
+      OdStudioCommands.open.mockResolvedValue("find");
+      ctrlK($(el, ".od-studio"));
+      await drain();
+      expect(view(el)).toBe("code");
+      const code = $(el, "c-od-studio-code-editor:not(.od-css-editor)");
+      const bar = code.shadowRoot.querySelector(".od-find");
+      expect(bar).not.toBeNull();
+      const before = code.value;
+      const word = before.match(/[A-Za-z]{3,}/)[0];
+      const query = bar.querySelector(".od-find-query");
+      query.value = word;
+      query.dispatchEvent(
+        new CustomEvent("change", { detail: { value: word } })
+      );
+      const replace = bar.querySelector(".od-find-replace");
+      replace.dispatchEvent(
+        new CustomEvent("change", { detail: { value: "Zz" } })
+      );
+      await drain();
+      bar.querySelector(".od-find-replace-all").click();
+      await drain();
+      expect(code.value).not.toBe(before);
+      expect(code.value).not.toContain(word);
+
+      code.shadowRoot.querySelector("textarea").dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "z",
+          ctrlKey: true,
+          bubbles: true,
+          composed: true,
+          cancelable: true
+        })
+      );
+      await drain();
+      expect(code.value).toBe(before);
+    });
+
     it("never runs a disabled command", async () => {
       const el = await mountOpen();
       OdStudioCommands.open.mockResolvedValue("undo");
@@ -3237,6 +3298,233 @@ describe("c-od-template-studio", () => {
       expect(OdStudioNewTemplate.open).toHaveBeenCalledWith(
         expect.objectContaining({ label: "New template" })
       );
+    });
+  });
+
+  describe("Word templates (#163)", () => {
+    const WORD_DETAIL = {
+      ...DETAIL,
+      template: { ...DETAIL.template, Template_Type__c: "Word" },
+      draft: { ...DETAIL.draft, bodyHtml: null, css: null }
+    };
+    const CLEAN = {
+      hasFile: true,
+      contentDocumentId: "069000000000001AAA",
+      fileName: "Quote.docx",
+      fileSize: 2048,
+      findings: [
+        {
+          severity: "warning",
+          code: "UNKNOWN_FIELD",
+          tag: "{{Nope__c}}",
+          part: "Body",
+          message: "Opportunity has no field Nope__c."
+        }
+      ],
+      fields: [{ tag: "{{Name}}", context: null }]
+    };
+    const BROKEN = {
+      ...CLEAN,
+      fields: [],
+      findings: [
+        {
+          severity: "error",
+          code: "BLOCK_NOT_CLOSED",
+          tag: "{{#if Amount}}",
+          part: "Body",
+          message: "Not closed. Add {{/if}}."
+        }
+      ]
+    };
+    /** Finds inside the Word template view. */
+    const $word = (el, sel) => {
+      const wordView = el.shadowRoot.querySelector("c-od-studio-word-template");
+      return wordView && wordView.shadowRoot.querySelector(sel);
+    };
+
+    beforeEach(() => {
+      getTemplate.mockResolvedValue(WORD_DETAIL);
+      checkWord.mockResolvedValue(CLEAN);
+    });
+
+    it("shows the Word template view instead of the editors, rail and view switch", async () => {
+      const el = await mountOpen();
+      expect($(el, "c-od-studio-word-template")).not.toBeNull();
+      expect(checkWord).toHaveBeenCalledWith({ versionId: DETAIL.draft.id });
+      expect($(el, "c-od-studio-visual-editor")).toBeNull();
+      expect($(el, "c-od-studio-code-editor")).toBeNull();
+      expect($(el, "c-od-studio-rail")).toBeNull();
+      expect($(el, ".od-modes")).toBeNull();
+      expect($(el, ".od-preview-toggle")).toBeNull();
+      expect($(el, ".od-refresh-preview")).toBeNull();
+      expect($(el, ".od-history")).not.toBeNull();
+      expect($word(el, ".od-word-file-name").textContent.trim()).toBe(
+        "Quote.docx"
+      );
+      expect($(el, ".od-publish").disabled).toBe(false);
+    });
+
+    it("shows the Word view when the URL names Test or Code", async () => {
+      const el = createElement("c-od-template-studio", {
+        is: OdTemplateStudio
+      });
+      document.body.appendChild(el);
+      CurrentPageReference.emit({
+        type: "standard__navItemPage",
+        attributes: { apiName: "OD_Template_Studio" },
+        state: { c__templateId: TEMPLATE_ID, c__mode: "test" }
+      });
+      await drain(20);
+      expect($(el, "c-od-studio-word-template")).not.toBeNull();
+      expect($(el, "c-od-studio-test")).toBeNull();
+      expect($(el, ".od-canvas-body").className).not.toContain(
+        "od-view_hidden"
+      );
+    });
+
+    it("says there is no preview, and keeps Details and History", async () => {
+      const el = await mountOpen();
+      await showPanel(el, "preview");
+      expect($(el, ".od-word-preview-note")).not.toBeNull();
+      expect($(el, "c-od-studio-preview")).toBeNull();
+      await showPanel(el, "details");
+      expect(settingsOnScreen(el)).toBe(true);
+      await showPanel(el, "history");
+      expect($(el, "c-od-studio-versions")).not.toBeNull();
+    });
+
+    it("disables Publish while the file has an error", async () => {
+      checkWord.mockResolvedValue(BROKEN);
+      const el = await mountOpen();
+      const publish = $(el, ".od-publish");
+      expect(publish.disabled).toBe(true);
+      expect(publish.title).toBe("Fix the errors in the Word file first.");
+      expect($word(el, ".od-word-publish").disabled).toBe(true);
+      // The status bar counts the file's findings.
+      await openProblems(el);
+      expect($status(el, ".od-problem-text").map((t) => t.textContent)).toEqual(
+        ["{{#if Amount}}: Not closed. Add {{/if}}. (Body)"]
+      );
+      // The keyboard shortcut is refused too.
+      $(el, ".od-studio").dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          composed: true,
+          cancelable: true
+        })
+      );
+      await drain(30);
+      expect(OdStudioPublish.open).not.toHaveBeenCalled();
+      expect(publishReviewed).not.toHaveBeenCalled();
+    });
+
+    it("publishes from the view through the review, listing the file's warnings", async () => {
+      const el = await mountOpen();
+      $word(el, ".od-word-publish").click();
+      await drain(30);
+      expect(validate).not.toHaveBeenCalled();
+      expect(OdStudioPublish.open.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          label: "Publish version 2?",
+          changes: [],
+          errors: [],
+          warnings: ["{{Nope__c}}: Opportunity has no field Nope__c. (Body)"],
+          nothingToPublish: false
+        })
+      );
+      expect(publishReviewed).toHaveBeenCalledWith(
+        expect.objectContaining({ versionId: DETAIL.draft.id })
+      );
+    });
+
+    it("replaces the file on the draft and checks it again", async () => {
+      const toast = jest.fn();
+      const el = await mountOpen();
+      el.addEventListener("lightning__showtoast", toast);
+      checkWord.mockClear();
+      checkWord.mockResolvedValue(BROKEN);
+      $(el, "c-od-studio-word-template").dispatchEvent(
+        new CustomEvent("replace", {
+          detail: { fileName: "New.docx", base64Docx: "UEs=" }
+        })
+      );
+      await drain(30);
+      expect(saveSourceDocx).toHaveBeenCalledWith({
+        versionId: DETAIL.draft.id,
+        fileName: "New.docx",
+        base64Docx: "UEs="
+      });
+      expect(saveDraft).not.toHaveBeenCalled();
+      expect(checkWord).toHaveBeenCalled();
+      expect(toast.mock.calls[0][0].detail.title).toBe("Word file replaced");
+      expect($(el, ".od-publish").disabled).toBe(true);
+    });
+
+    it("makes a draft first when the template has none", async () => {
+      getTemplate.mockResolvedValueOnce({ ...WORD_DETAIL, draft: null });
+      // After the save, the server lists the new draft.
+      getTemplate.mockResolvedValue({
+        ...WORD_DETAIL,
+        draft: {
+          ...WORD_DETAIL.draft,
+          id: "a01000000000003AAA",
+          versionNumber: 3
+        }
+      });
+      saveDraft.mockResolvedValue({
+        id: "a01000000000003AAA",
+        versionNumber: 3,
+        stamp: STAMP
+      });
+      const el = await mountOpen();
+      expect(checkWord).toHaveBeenCalledWith({
+        versionId: "a01000000000001AAA"
+      });
+      $(el, "c-od-studio-word-template").dispatchEvent(
+        new CustomEvent("replace", {
+          detail: { fileName: "New.docx", base64Docx: "UEs=" }
+        })
+      );
+      await drain(30);
+      expect(saveDraft).toHaveBeenCalledTimes(1);
+      expect(saveSourceDocx).toHaveBeenCalledWith(
+        expect.objectContaining({ versionId: "a01000000000003AAA" })
+      );
+    });
+
+    it("keeps the old file and says why when the new one is refused", async () => {
+      const toast = jest.fn();
+      saveSourceDocx.mockRejectedValueOnce({
+        body: { message: "The Word file can't be used as a template." }
+      });
+      const el = await mountOpen();
+      el.addEventListener("lightning__showtoast", toast);
+      $(el, "c-od-studio-word-template").dispatchEvent(
+        new CustomEvent("replace", {
+          detail: { fileName: "Bad.docx", base64Docx: "UEs=" }
+        })
+      );
+      await drain(30);
+      expect(toast.mock.calls[0][0].detail).toEqual(
+        expect.objectContaining({
+          title: "Word file not replaced",
+          message: "The Word file can't be used as a template.",
+          variant: "error"
+        })
+      );
+      expect($word(el, ".od-word-replace").disabled).toBe(false);
+    });
+
+    it("still opens HTML templates in the editors", async () => {
+      getTemplate.mockResolvedValue(DETAIL);
+      const el = await mountOpen();
+      expect($(el, "c-od-studio-word-template")).toBeNull();
+      expect($(el, "c-od-studio-code-editor")).not.toBeNull();
+      expect($(el, ".od-modes")).not.toBeNull();
+      expect(checkWord).not.toHaveBeenCalled();
     });
   });
 });

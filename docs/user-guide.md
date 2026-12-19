@@ -47,7 +47,7 @@ Template authors work in **Template Studio** (the Open Documents app, **Template
 
 ### Create a template
 
-1. In the gallery, press **New template**. Give it a **Name**, choose the **Object** it is built from (the "root object": Opportunity, Account, a custom object), a **Page size** (A4, Letter, Legal) and an **Orientation**.
+1. In the gallery, press **New template** and keep **HTML template** chosen (for a Word file you keep editing in Word, choose [Word template](#getting-a-word-template)). Give it a **Name**, choose the **Object** it is built from (the "root object": Opportunity, Account, a custom object), a **Page size** (A4, Letter, Legal) and an **Orientation**.
 2. Edit the content (below). The preview refreshes as you type; the pages stay on screen with a thin bar above them while it updates. Press **Refresh preview** or Ctrl+Enter to force it. If the template has an error, the preview keeps the last pages that worked, says **Showing the last good preview** with the error, and **Go to line** takes you to it.
 3. Pick a **Preview record** above the preview so you see real data: type to search by name, or open the list with the Down arrow. Studio remembers your choice for each object and uses it for that object's other templates.
 4. Press **Publish** (or Ctrl+Shift+Enter, Cmd+Shift+Enter on a Mac). The publish review shows how many lines of HTML and CSS change against the live version and any problems; write a short note on what changed (History shows it), then press **Publish version N**. If the template is inactive, **Make available for generation** activates it as it publishes. Publishing checks the template, makes it the active version and archives the previous one. Until you publish, users keep generating with the last published version. Edits are saved as a **Draft**.
@@ -69,6 +69,10 @@ The **Code** tab is the template's HTML with merge tags. The **CSS** tab is its 
 ### Problems
 
 **Problems**, at the left of the status bar, counts the template's errors, warnings and notes; a preview that fails to merge adds its error too. Click it to open the list above the status bar, errors first. **Go to line** takes you to the place in the HTML or CSS. Press Escape to close the list.
+
+The **Code** tab's HTML and CSS editors number the lines and colour the markup. Merge tags stand out from the HTML around them, with `{{#if}}`, `{{#each}}`, `{{else}}` and their closing tags in a colour of their own. Problems with a place are underlined in the text, with a mark beside the line number; point at the underline to read the problem. The editor only inserts what you type: it does not add closing tags.
+
+**Find and replace.** Press Ctrl+F (Cmd+F on a Mac) in the HTML or CSS editor, or choose **Find and replace** in the command palette. Selected text becomes the search. The bar shows how many matches there are ("3 of 12") and highlights them; press Enter for the next match and Shift+Enter for the previous one, and tick **Match case** to match capitals exactly. Type the new text in **Replace with**, then press Enter or **Replace** to change the current match, or **Replace all** to change every match, for example to rename a field throughout a template after a Word import. Ctrl+Z undoes a **Replace all** in one step. Press Esc to close the bar.
 
 To insert a field while you type in the **Code** tab, type `{{`. A list of the object's fields opens at the cursor. Keep typing to narrow it (by label or API name), use the Up and Down arrows to pick one, then press Enter or Tab to insert its tag, formatted for the field type as in the field picker: `{{am` then Enter gives `{{currency Amount}}` on an Opportunity template. Esc closes the list and keeps what you typed. Ctrl+Z undoes the insert. Tab indents when the list is closed; press Esc, then Tab, to leave the editor.
 
@@ -338,7 +342,7 @@ Both are drawn by the in-browser and hosted renderers. The native renderer leave
 - Choose and order the rows first: `{{chart (limit (sortBy OpportunityLineItems "TotalPrice" "desc") 8) "bar" "Product2.Name" "TotalPrice"}}`. A bar or line chart shows at most 50 rows and a pie 12 slices; a pie leaves out values of 0 or less.
 - Count per value with `groupBy`: `{{chart (groupBy OpportunityLineItems "Product2.Family") "pie" "Key" "Count"}}`.
 - An empty list prints nothing, so wrap a heading in `{{#if OpportunityLineItems}}…{{/if}}`.
-- The in-browser renderer draws the chart. The native and hosted renderers show a table of the labels and values instead, and warn.
+- The in-browser renderer and the hosted renderer (service 1.2.0 or later) draw the chart. The native renderer, and older hosted services, show a table of the labels and values instead, and warn.
 
 ![A bar chart of revenue by product, a line chart of monthly bookings and a pie chart of order lines per product family, each in the brand colour, as the in-browser renderer draws them.](images/charts-in-browser.png)
 
@@ -387,7 +391,17 @@ A Word template is a `.docx` file written in Microsoft Word, with the tags typed
 
 The **Opportunity Proposal (Word)** sample is installed with the other sample templates (install them from the Home page). Generate it on an opportunity with products to see a Word template at work, then open the file in Word.
 
-Creating and editing your own Word templates in Template Studio arrives in a later release.
+To make your own, open Template Studio and press **New template**. Choose **Word template**, pick the **Object** the tags read from and your `.docx` file (up to 3 MB), and press **Create**. Name is filled from the file name until you type one. The file becomes the draft of the new template. A file that can't be used, such as one with macros or one that is not a Word document, is refused with the reason, and no template is created. In the gallery a Word template shows **Word** under its name.
+
+### A Word template in Template Studio
+
+A Word template opens on its file instead of the editors. The top card shows the file with three buttons:
+
+- **Replace file** uploads a new `.docx` (up to 3 MB) as the draft's file and checks it again. If the template has no draft yet, one is made. A file that can't be used is refused with the reason and the old file stays.
+- **Download file** opens the file, so you can edit it in Word and replace it.
+- **Publish** makes the draft live. It is off while the file has an error, with the reason in its tooltip; the **Publish** button at the top works the same way.
+
+**Tags in this document** lists what the check found, errors first: each tag with an icon, the part it is in (Body, Header, Footer) and the text just before it, so you can find it in Word. Then come the fields and lists the tags read, each marked OK. Warnings, such as a field the object doesn't have, don't stop you publishing; that tag prints blank. The same findings appear under **Problems** in the status bar. **Details** and **History** work as for an HTML template. There is no preview of a Word template in Template Studio yet; generate one on a record to see the filled file.
 
 ### Typing tags
 

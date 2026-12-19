@@ -1,0 +1,102 @@
+/*
+ * Data Models colour roles (docs/design/prototype/tokens.css). Each role maps an
+ * SLDS 2 global styling hook to an SLDS 1 fallback, so the Data Models tab follows
+ * the org's theme and dark mode. Import with: @import "c/odDataModelStyles";
+ * Colours always come with an icon and a word (lookups blue, lists violet,
+ * filters green).
+ */
+:host {
+  /* The dotted desk behind the graph and the gallery */
+  --od-desk: var(
+    --slds-g-color-surface-container-2,
+    var(--lwc-colorBackground)
+  );
+  --od-paper: var(--slds-g-color-surface-1, var(--lwc-colorBackgroundAlt));
+  --od-ink: var(--slds-g-color-on-surface-2, var(--lwc-colorTextDefault));
+  --od-ink-weak: var(--slds-g-color-on-surface-1, var(--lwc-colorTextWeak));
+  --od-line: var(--slds-g-color-border-1, var(--lwc-colorBorder));
+  --od-border: var(--slds-g-color-border-2, var(--lwc-colorBorder));
+  --od-soft: var(
+    --slds-g-color-surface-container-1,
+    var(--lwc-colorBackground)
+  );
+  --od-action: var(--slds-g-color-accent-1, var(--lwc-brandAccessible));
+  --od-hover: color-mix(in srgb, var(--od-action) 9%, var(--od-paper));
+  --od-tint: color-mix(in srgb, var(--od-action) 12%, var(--od-paper));
+  /* Lookups and records */
+  --od-lookup: var(--od-action);
+  /* Lists (the prototype's repeat colour) */
+  --od-list: var(--slds-g-color-palette-violet-50, #7045ca);
+  /* Filters and the live state */
+  --od-condition: var(--slds-g-color-success-1, #08765c);
+  --od-warning-text: var(--slds-g-color-warning-1, #985000);
+  --od-error-text: var(--slds-g-color-error-1, var(--lwc-colorTextError));
+  --od-radius: var(--slds-g-radius-border-2, 0.375rem);
+  --od-target-size: 1.5rem;
+  /* Object tiles */
+  --od-tile-gold: #a86403;
+  --od-tile-blue: #0961db;
+  --od-tile-purple: #7045ca;
+  --od-tile-green: #08765c;
+}
+
+/* Object tiles: white icon on the object's colour. */
+.od-tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  --slds-c-icon-color-foreground-default: #fff;
+  --slds-c-icon-color-foreground: #fff;
+}
+
+.od-tile_gold {
+  background: var(--od-tile-gold);
+}
+
+.od-tile_blue {
+  background: var(--od-tile-blue);
+}
+
+.od-tile_purple {
+  background: var(--od-tile-purple);
+}
+
+.od-tile_green {
+  background: var(--od-tile-green);
+}
+
+/* State chip: Live v3 (green), Not published. */
+.od-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.1875rem 0.5rem;
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--od-ink-weak);
+  background: var(--od-soft);
+}
+
+.od-state::before {
+  content: "";
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.od-state_live {
+  color: var(--od-condition);
+  background: color-mix(in srgb, var(--od-condition) 9%, var(--od-paper));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
+}

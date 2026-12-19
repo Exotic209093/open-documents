@@ -1,0 +1,9 @@
+:host {
+  display: block;
+}
+
+/* Fills the app page below the Lightning header; the builder needs 1024 px. */
+.od-app {
+  min-height: calc(100vh - 7.5rem);
+  min-width: 0;
+}

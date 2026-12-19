@@ -276,6 +276,32 @@ export function templateStudioPageRef(templateId, options = {}) {
 }
 
 /**
+ * Page reference for the Data Models tab. With a model Id it opens that model; without one the
+ * gallery shows, and `options.newModel` opens the New model dialog, with `options.templateId`
+ * (start from that template's fields) or `options.objectApiName` preselected.
+ * @param {string} [modelId]
+ * @param {{newModel?: boolean, templateId?: string, objectApiName?: string}} [options]
+ */
+export function dataModelsPageRef(modelId, options = {}) {
+  const ref = {
+    type: "standard__navItemPage",
+    attributes: { apiName: "OD_Data_Models" }
+  };
+  if (modelId) {
+    ref.state = { c__modelId: modelId };
+  } else if (options && options.newModel) {
+    ref.state = { c__new: "1" };
+    if (options.templateId) {
+      ref.state.c__template = options.templateId;
+    }
+    if (options.objectApiName) {
+      ref.state.c__object = options.objectApiName;
+    }
+  }
+  return ref;
+}
+
+/**
  * Success toast for `ODSampleInstaller.installSamples`, so Home and the Studio
  * say the same thing.
  * @param {{created?: number, createdBlocks?: number}} result

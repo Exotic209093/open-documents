@@ -83,10 +83,13 @@ export default class OdStudioTemplateCard extends LightningElement {
     return this.item.objectLabel || this.item.rootObject || "";
   }
 
-  /** Publish state, then Inactive and Locked, each a word with an icon. */
+  /** Word for a Word template, the publish state, then Inactive and Locked, each a word with an icon. */
   get states() {
     const row = this.item;
     const states = [];
+    if (row.templateType === "Word") {
+      states.push({ key: "word", icon: "utility:file", label: "Word" });
+    }
     if (row.activeVersionNumber) {
       const live = `Live v${row.activeVersionNumber}`;
       states.push(

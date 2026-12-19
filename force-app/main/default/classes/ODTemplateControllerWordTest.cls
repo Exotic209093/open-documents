@@ -291,4 +291,202 @@ private class ODTemplateControllerWordTest {
       Assert.isNull(v.Css__c);
     }
   }
+
+  @IsTest
+  static void createWordTemplateSavesTheFileOnTheDraft() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createWordTemplate(
+        ' Letter ',
+        'account',
+        'letter.docx',
+        base64(ODDocxTestData.accountLetter())
+      );
+      Document_Template__c t = [
+        SELECT
+          Name,
+          Root_Object__c,
+          Template_Type__c,
+          Output_Format__c,
+          Active__c
+        FROM Document_Template__c
+        WHERE Id = :tid
+      ];
+      Assert.areEqual('Letter', t.Name);
+      Assert.areEqual('Account', t.Root_Object__c);
+      Assert.areEqual('Word', t.Template_Type__c);
+      Assert.areEqual('DOCX', t.Output_Format__c);
+      Assert.isTrue(t.Active__c);
+      Document_Template_Version__c v = [
+        SELECT Status__c, Version_Number__c, Source_Docx_Id__c
+        FROM Document_Template_Version__c
+        WHERE Template__c = :tid
+      ];
+      Assert.areEqual('Draft', v.Status__c);
+      Assert.areEqual(1, v.Version_Number__c);
+      Assert.isNotNull(v.Source_Docx_Id__c, 'the file is saved on the draft');
+      Assert.areEqual(
+        'letter',
+        [
+          SELECT Title
+          FROM ContentDocument
+          WHERE Id = :v.Source_Docx_Id__c
+        ]
+        .Title
+      );
+
+      ODTemplateController.TemplateRow row;
+      for (
+        ODTemplateController.TemplateRow r : ODTemplateController.listTemplates()
+      ) {
+        if (r.id == tid) {
+          row = r;
+        }
+      }
+      Assert.areEqual('Word', row.templateType, 'the list shows the type');
+      Assert.areEqual('DOCX', row.outputFormat);
+      Assert.areEqual(
+        'Word',
+        ODTemplateController.getTemplate(tid).template.templateType
+      );
+    }
+  }
+
+  @IsTest
+  static void createWordTemplateKeepsNothingWhenTheFileIsRefused() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Map<String, String> macro = new Map<String, String>{
+        ODDocxPackage.DOCUMENT_PART => ODDocxTestData.document(
+          ODDocxTestData.para('{{Name}}')
+        ),
+        'word/vbaProject.bin' => 'macro'
+      };
+      Integer refused = 0;
+      for (
+        String scenario : new List<String>{
+          'macros',
+          'notDocx',
+          'noFile',
+          'noName',
+          'badObject'
+        }
+      ) {
+        try {
+          ODTemplateController.createWordTemplate(
+            scenario == 'noName' ? ' ' : 'Letter',
+            scenario == 'badObject' ? 'Nope__c' : 'Account',
+            'x.docx',
+            scenario == 'macros'
+              ? base64(ODDocxTestData.docx(macro))
+              : scenario == 'notDocx'
+                  ? base64(Blob.valueOf('not a zip'))
+                  : scenario == 'noFile'
+                      ? ''
+                      : base64(ODDocxTestData.accountLetter())
+          );
+          Assert.fail(scenario + ' is refused');
+        } catch (AuraHandledException e) {
+          refused++;
+          String expected = scenario == 'macros'
+            ? 'can\'t be used as a template'
+            : scenario == 'notDocx'
+                ? 'not a Word document'
+                : scenario == 'noFile'
+                    ? 'Choose a Word document'
+                    : scenario == 'noName' ? 'Give the template a name' : '';
+          Assert.isTrue(
+            errorOf(e).contains(expected),
+            scenario + ': ' + errorOf(e)
+          );
+        }
+      }
+      Assert.areEqual(5, refused);
+      Assert.areEqual(
+        0,
+        [SELECT COUNT() FROM Document_Template__c],
+        'a refused template is not kept'
+      );
+      Assert.areEqual(0, [SELECT COUNT() FROM Document_Template_Version__c]);
+    }
+  }
+
+  @IsTest
+  static void checkWordListsTheFileTheFindingsAndTheFields() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c good = ODDocxTestData.wordTemplate(
+        'Good',
+        'Account',
+        ODDocxTestData.accountLetter(),
+        'Draft'
+      );
+      ODTemplateController.WordCheck c = ODTemplateController.checkWord(
+        ODDocxTestData.versionId(good.Id)
+      );
+      Assert.isTrue(c.hasFile);
+      Assert.isNotNull(c.contentDocumentId);
+      Assert.areEqual('Good.docx', c.fileName);
+      Assert.isTrue(c.fileSize > 0);
+      Assert.areEqual(0, c.findings.size());
+      List<String> tags = new List<String>();
+      for (ODTemplateController.WordField f : c.fields) {
+        tags.add(f.tag + '@' + f.context);
+      }
+      Assert.areEqual(
+        new List<String>{
+          '{{Name}}@null',
+          '{{Phone}}@null',
+          '{{#each Contacts}}@null',
+          '{{LastName}}@Contacts',
+          '{{Title}}@Contacts'
+        },
+        tags
+      );
+
+      Document_Template__c bad = ODDocxTestData.wordTemplate(
+        'Broken',
+        'Account',
+        ODDocxTestData.docx(
+          ODDocxTestData.para('Hello {{Nope__c}}') +
+          ODDocxTestData.para('{{#if Phone}}')
+        ),
+        'Draft'
+      );
+      c = ODTemplateController.checkWord(ODDocxTestData.versionId(bad.Id));
+      Assert.isTrue(ODDocxLint.hasErrors(c.findings));
+      Assert.areEqual(0, c.fields.size(), 'no fields while a tag has an error');
+
+      Document_Template__c empty = ODDocxTestData.wordTemplate(
+        'No file',
+        'Account',
+        null,
+        'Draft'
+      );
+      c = ODTemplateController.checkWord(ODDocxTestData.versionId(empty.Id));
+      Assert.isFalse(c.hasFile);
+      Assert.isNull(c.contentDocumentId);
+      Assert.areEqual(0, c.findings.size());
+
+      Document_Template__c html = ODTestFactory.draftTemplate(
+        'Html',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      try {
+        ODTemplateController.checkWord(ODDocxTestData.versionId(html.Id));
+        Assert.fail('not a Word template');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          errorOf(e).contains(ODTemplateController.NOT_WORD_TEMPLATE),
+          errorOf(e)
+        );
+      }
+      try {
+        ODTemplateController.checkWord(
+          ODTestFactory.fakeId(Document_Template_Version__c.SObjectType)
+        );
+        Assert.fail('missing version');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(errorOf(e).contains('Version not found'), errorOf(e));
+      }
+    }
+  }
 }

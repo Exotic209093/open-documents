@@ -30,6 +30,8 @@
 }
 
 .od-actions {
+  /* Stays in the right column when a Word template has no view switch. */
+  grid-column: 3;
   justify-content: flex-end;
   gap: 0.25rem;
 }

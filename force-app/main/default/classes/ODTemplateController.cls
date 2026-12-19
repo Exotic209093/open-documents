@@ -92,6 +92,9 @@ public with sharing class ODTemplateController {
     public Id lastEditedById;
     @AuraEnabled
     public String outputFormat;
+    /** HTML or Word (ODMergeService.normaliseTemplateType); null when the user can't read the type. */
+    @AuraEnabled
+    public String templateType;
     @AuraEnabled
     public String pageSize;
     @AuraEnabled
@@ -166,6 +169,36 @@ public with sharing class ODTemplateController {
     public Datetime stamp;
     @AuraEnabled
     public String lastModifiedByName;
+  }
+
+  /** A field a Word template's tags read: its tag and the list it is read in. */
+  public class WordField {
+    /** {{Path}} for a field, {{#each Name}} for a list. */
+    @AuraEnabled
+    public String tag;
+    /** The list the tag is in (ODTemplateCompiler context, such as OpportunityLineItems); null at the top. */
+    @AuraEnabled
+    public String context;
+  }
+
+  /** A Word template version's file and the check of its tags, for Template Studio (checkWord). */
+  public class WordCheck {
+    /** False when the version has no Word file, or its File can't be read. */
+    @AuraEnabled
+    public Boolean hasFile;
+    /** ContentDocument Id of the file. */
+    @AuraEnabled
+    public Id contentDocumentId;
+    @AuraEnabled
+    public String fileName;
+    @AuraEnabled
+    public Integer fileSize;
+    /** ODDocxLint.validateFile of the file; empty when it is valid. */
+    @AuraEnabled
+    public List<ODDocxLint.Finding> findings;
+    /** The fields and lists the tags read, in context then path order; empty when a finding is an error. */
+    @AuraEnabled
+    public List<WordField> fields;
   }
 
   /** What saveDraft saved: the Draft version and its new stamp. */
@@ -282,6 +315,7 @@ public with sharing class ODTemplateController {
     Document_Template__c.Locked__c,
     Document_Template__c.Required_Permission__c,
     Document_Template__c.Output_Format__c,
+    Document_Template__c.Template_Type__c,
     Document_Template__c.Page_Size__c,
     Document_Template__c.Orientation__c,
     Document_Template__c.Thumbnail_Version_Id__c
@@ -328,11 +362,8 @@ public with sharing class ODTemplateController {
       // The thumbnail File comes from the same query, so listing stays one query round.
       fields.add(
         '(SELECT ContentDocument.LatestPublishedVersionId FROM ContentDocumentLinks' +
-          ' WHERE ContentDocument.Title = \'' +
-          THUMBNAIL_TITLE +
-          '\' AND ContentDocument.FileExtension IN (\'' +
-          String.join(THUMBNAIL_EXTENSIONS, '\', \'') +
-          '\')' +
+          ' WHERE ContentDocument.Title = :thumbnailTitle' +
+          ' AND ContentDocument.FileExtension IN :thumbnailExtensions' +
           ' ORDER BY ContentDocument.ContentModifiedDate DESC, ContentDocumentId DESC LIMIT 1)'
       );
       String soql =
@@ -341,8 +372,12 @@ public with sharing class ODTemplateController {
         ' FROM Document_Template__c ORDER BY Name LIMIT 2000';
       List<TemplateRow> out = new List<TemplateRow>();
       for (
-        Document_Template__c t : (List<Document_Template__c>) Database.query(
+        Document_Template__c t : (List<Document_Template__c>) Database.queryWithBinds(
           soql,
+          new Map<String, Object>{
+            'thumbnailTitle' => THUMBNAIL_TITLE,
+            'thumbnailExtensions' => THUMBNAIL_EXTENSIONS
+          },
           AccessLevel.USER_MODE
         )
       ) {
@@ -375,6 +410,11 @@ public with sharing class ODTemplateController {
             Document_Template__c.Output_Format__c
           )
           ? ODMergeService.normaliseFormat(t.Output_Format__c)
+          : null;
+        r.templateType = readable.contains(
+            Document_Template__c.Template_Type__c
+          )
+          ? ODMergeService.normaliseTemplateType(t.Template_Type__c)
           : null;
         r.pageSize = readable.contains(Document_Template__c.Page_Size__c)
           ? t.Page_Size__c
@@ -581,6 +621,54 @@ public with sharing class ODTemplateController {
       Database.insert(v, AccessLevel.USER_MODE);
       return t.Id;
     } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /**
+   * Creates a Word template (Template_Type__c Word, Output_Format__c DOCX) for `rootObject` with a
+   * Draft version 1 whose Word file is `base64Docx` (saveSourceDocx, which refuses a file that is
+   * unsafe to open). When the file is refused nothing is kept and the server's reason is thrown.
+   * Runs in user mode. Returns the new template Id.
+   */
+  @AuraEnabled
+  public static Id createWordTemplate(
+    String name,
+    String rootObject,
+    String fileName,
+    String base64Docx
+  ) {
+    Savepoint sp = Database.setSavepoint();
+    try {
+      if (String.isBlank(name)) {
+        throw new ODException('Give the template a name.');
+      }
+      if (String.isBlank(base64Docx)) {
+        throw new ODException('Choose a Word document (.docx).');
+      }
+      String objectName = readableObject(rootObject);
+      Document_Template__c t = new Document_Template__c(
+        Name = name.trim().left(80),
+        Root_Object__c = objectName,
+        Template_Type__c = ODMergeService.TEMPLATE_TYPE_WORD,
+        Output_Format__c = ODMergeService.FORMAT_DOCX,
+        Page_Size__c = 'A4',
+        Orientation__c = 'Portrait',
+        Margin_mm__c = 20,
+        Preferred_Renderer__c = 'Auto',
+        Active__c = true
+      );
+      Database.insert(t, AccessLevel.USER_MODE);
+      Document_Template_Version__c v = new Document_Template_Version__c(
+        Template__c = t.Id,
+        Version_Number__c = 1,
+        Status__c = 'Draft'
+      );
+      Database.insert(v, AccessLevel.USER_MODE);
+      saveSourceDocx(v.Id, fileName, base64Docx);
+      return t.Id;
+    } catch (Exception e) {
+      Database.rollback(sp);
       throw ODGenerateController.auraError(e);
     }
   }
@@ -1122,6 +1210,97 @@ public with sharing class ODTemplateController {
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
+  }
+
+  /**
+   * The Word file of a Word template version and the check of its tags (user mode): the file's
+   * ContentDocument Id, name and size, validateWord's findings and, when no finding is an error,
+   * the fields and lists the tags read (ODDocxMerge.fieldPaths). A version without a readable file
+   * gives hasFile false and no findings. Errors: version not found or not visible, and
+   * NOT_WORD_TEMPLATE.
+   */
+  @AuraEnabled
+  public static WordCheck checkWord(Id versionId) {
+    try {
+      List<Document_Template_Version__c> vs = [
+        SELECT
+          Id,
+          Source_Docx_Id__c,
+          Template__r.Root_Object__c,
+          Template__r.Template_Type__c
+        FROM Document_Template_Version__c
+        WHERE Id = :versionId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (vs.isEmpty()) {
+        throw new ODException(
+          'Version not found, or you don\'t have access to it.'
+        );
+      }
+      if (!isWord(vs[0].Template__r)) {
+        throw new ODException(NOT_WORD_TEMPLATE);
+      }
+      WordCheck c = new WordCheck();
+      c.hasFile = false;
+      c.findings = new List<ODDocxLint.Finding>();
+      c.fields = new List<WordField>();
+      Id docId = ODDocxMerge.toDocumentId(vs[0].Source_Docx_Id__c);
+      Blob docx = docId == null
+        ? null
+        : ODDocxMerge.loadFiles(new Set<String>{ docId }).get(docId);
+      if (docx == null) {
+        return c;
+      }
+      c.hasFile = true;
+      c.contentDocumentId = docId;
+      for (ContentDocument d : [
+        SELECT Title, FileExtension, ContentSize
+        FROM ContentDocument
+        WHERE Id = :docId
+        WITH USER_MODE
+      ]) {
+        c.fileName =
+          d.Title +
+          (String.isBlank(d.FileExtension) ? '' : '.' + d.FileExtension);
+        c.fileSize = d.ContentSize;
+      }
+      c.findings = ODDocxLint.validateFile(
+        docx,
+        vs[0].Template__r.Root_Object__c
+      );
+      if (!ODDocxLint.hasErrors(c.findings)) {
+        c.fields = wordFields(ODDocxMerge.fieldPaths(docx));
+      }
+      return c;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** Field paths by context as tags: each list as {{#each Name}} before the fields read in it. */
+  private static List<WordField> wordFields(Map<String, Set<String>> paths) {
+    List<String> contexts = new List<String>(paths.keySet());
+    contexts.sort();
+    List<WordField> out = new List<WordField>();
+    for (String ctx : contexts) {
+      if (String.isNotBlank(ctx)) {
+        Integer dot = ctx.lastIndexOf('.');
+        WordField eachTag = new WordField();
+        eachTag.tag = '{{#each ' + ctx.substring(dot + 1) + '}}';
+        eachTag.context = dot < 0 ? null : ctx.left(dot);
+        out.add(eachTag);
+      }
+      List<String> sorted = new List<String>(paths.get(ctx));
+      sorted.sort();
+      for (String path : sorted) {
+        WordField f = new WordField();
+        f.tag = '{{' + path + '}}';
+        f.context = String.isBlank(ctx) ? null : ctx;
+        out.add(f);
+      }
+    }
+    return out;
   }
 
   /**
