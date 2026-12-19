@@ -48,6 +48,27 @@ private class ODTemplatesRestTest {
     );
   }
 
+  private static Map<String, Object> publish(String tail, Object body) {
+    RestRequest req = new RestRequest();
+    req.requestURI = '/opendocs/v1/templates/' + tail;
+    req.httpMethod = 'POST';
+    req.requestBody = Blob.valueOf(
+      body == null
+        ? ''
+        : body instanceof String ? (String) body : JSON.serialize(body)
+    );
+    RestContext.request = req;
+    RestContext.response = new RestResponse();
+    ODTemplatesRest.publishTemplate();
+    return (Map<String, Object>) JSON.deserializeUntyped(
+      RestContext.response.responseBody.toString()
+    );
+  }
+
+  private static String stampOf(Datetime stamp) {
+    return JSON.serialize(stamp).remove('"');
+  }
+
   private static Document_Template_Version__c latestVersion(Id templateId) {
     return [
       SELECT Id, Version_Number__c, Status__c, Body_Html__c, Css__c
@@ -577,5 +598,154 @@ private class ODTemplatesRestTest {
         WHERE Template__c = :byName('Quote').Id
       ]
     );
+  }
+
+  @IsTest
+  static void publishPublishesTheDraft() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = byName('Quote');
+      ODTemplateController.DraftSaveResult saved = ODTemplateController.saveDraft(
+        t.Id,
+        '<h1>{{Nmae}}</h1>',
+        null,
+        null
+      );
+      Map<String, Object> out = publish(
+        'quote/publish',
+        new Map<String, Object>{ 'expectedStamp' => stampOf(saved.stamp) }
+      );
+      Assert.areEqual(
+        200,
+        RestContext.response.statusCode,
+        String.valueOf(out)
+      );
+      Assert.areEqual(
+        new Set<String>{ 'versionId', 'version', 'w' },
+        out.keySet()
+      );
+      Assert.areEqual(String.valueOf(saved.id), out.get('versionId'));
+      Assert.areEqual(2, out.get('version'));
+      List<Object> w = (List<Object>) out.get('w');
+      Assert.areEqual(1, w.size(), String.valueOf(w));
+      List<Object> row = (List<Object>) w[0];
+      Assert.areEqual(1, row[0], 'line');
+      Assert.areEqual('field', row[2]);
+      Assert.isTrue(((String) row[3]).contains('Nmae'), String.valueOf(row));
+
+      Document_Template_Version__c v = [
+        SELECT Status__c, Query_Tree__c, Published_Date__c
+        FROM Document_Template_Version__c
+        WHERE Id = :saved.id
+      ];
+      Assert.areEqual('Published', v.Status__c);
+      Assert.isNotNull(v.Published_Date__c);
+      Assert.isTrue(String.isNotBlank(v.Query_Tree__c), 'the plan is cached');
+      Assert.areEqual(
+        'Archived',
+        [
+          SELECT Status__c
+          FROM Document_Template_Version__c
+          WHERE Id = :t.Active_Version__c
+        ]
+        .Status__c,
+        'the previous version is archived'
+      );
+      Assert.areEqual(
+        saved.id,
+        [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :t.Id]
+        .Active_Version__c
+      );
+
+      Map<String, Object> none = publish(t.Id + '/publish', null);
+      Assert.areEqual(422, RestContext.response.statusCode);
+      Assert.areEqual('NO_DRAFT', none.get('errorCode'));
+    }
+  }
+
+  @IsTest
+  static void publishRefusesTemplateErrorsAndAStaleStamp() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = byName('Quote');
+      ODTemplateController.DraftSaveResult saved = ODTemplateController.saveDraft(
+        t.Id,
+        '<p>{{Name}}</p>\n{{#if IsWon}}',
+        null,
+        null
+      );
+      Map<String, Object> bad = publish(t.Id + '/publish', null);
+      Assert.areEqual(
+        422,
+        RestContext.response.statusCode,
+        String.valueOf(bad)
+      );
+      Assert.areEqual('TEMPLATE_ERRORS', bad.get('errorCode'));
+      List<Object> e = (List<Object>) bad.get('e');
+      Assert.isFalse(e.isEmpty(), String.valueOf(bad));
+      List<Object> first = (List<Object>) e[0];
+      Assert.areEqual(3, first.size(), String.valueOf(first));
+      Assert.isTrue(((String) first[2]).contains('#if'), String.valueOf(first));
+
+      ODTemplateController.saveDraft(t.Id, '<p>{{Name}}</p>', null, null);
+      Map<String, Object> stale = publish(
+        'Quote/publish',
+        new Map<String, Object>{
+          'expectedStamp' => stampOf(Datetime.newInstanceGmt(2000, 1, 1))
+        }
+      );
+      Assert.areEqual(
+        409,
+        RestContext.response.statusCode,
+        String.valueOf(stale)
+      );
+      Assert.areEqual('DRAFT_CONFLICT', stale.get('errorCode'));
+      Assert.isTrue(
+        ((String) stale.get('message')).startsWith('DRAFT_CONFLICT: ')
+      );
+      Assert.areEqual('Draft', latestVersion(t.Id).Status__c);
+      Assert.areEqual(
+        t.Active_Version__c,
+        [SELECT Active_Version__c FROM Document_Template__c WHERE Id = :t.Id]
+        .Active_Version__c,
+        'nothing is published'
+      );
+
+      publish('Quote', null);
+      Assert.areEqual(400, RestContext.response.statusCode, 'no /publish');
+      publish('No%20Such/publish', null);
+      Assert.areEqual(404, RestContext.response.statusCode, 'unknown name');
+      publish(byName('Hidden Quote').Id + '/publish', null);
+      Assert.areEqual(
+        404,
+        RestContext.response.statusCode,
+        'restricted by Required_Permission__c'
+      );
+      publish('Quote/publish', '{"expectedStamp": "yesterday"}');
+      Assert.areEqual(400, RestContext.response.statusCode, 'bad stamp');
+    }
+  }
+
+  @IsTest
+  static void publishNeedsEditAccessAndTheLockPermission() {
+    User author = ODTestFactory.authorWithoutLockPermission();
+    Document_Template__c t = byName('Quote');
+    System.runAs(ODTestFactory.adminUser()) {
+      ODTemplateController.saveDraft(t.Id, '<p>{{Name}}</p>', null);
+      update new Document_Template__c(Id = t.Id, Locked__c = true);
+    }
+    System.runAs(ODTestFactory.basicUser()) {
+      Map<String, Object> out = publish('Quote/publish', null);
+      Assert.areEqual(403, RestContext.response.statusCode);
+      Assert.areEqual('NO_ACCESS', out.get('errorCode'));
+    }
+    System.runAs(author) {
+      Map<String, Object> out = publish('Quote/publish', null);
+      Assert.areEqual(
+        403,
+        RestContext.response.statusCode,
+        String.valueOf(out)
+      );
+      Assert.areEqual('TEMPLATE_LOCKED', out.get('errorCode'));
+    }
+    Assert.areEqual('Draft', latestVersion(t.Id).Status__c);
   }
 }

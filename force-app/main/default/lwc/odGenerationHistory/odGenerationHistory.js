@@ -25,6 +25,16 @@ const COLUMNS = [
     type: "url",
     typeAttributes: { label: { fieldName: "fileLabel" }, target: "_self" }
   },
+  {
+    label: "Emailed",
+    fieldName: "emailedDate",
+    type: "date",
+    typeAttributes: { month: "short", day: "numeric", year: "numeric" },
+    cellAttributes: {
+      iconName: { fieldName: "emailedIcon" },
+      iconAlternativeText: { fieldName: "emailedLabel" }
+    }
+  },
   { label: "Renderer", fieldName: "rendererLabel", type: "text" },
   {
     label: "Status",
@@ -93,7 +103,11 @@ export default class OdGenerationHistory extends LightningElement {
         fileUrl: row.contentDocumentId
           ? `/lightning/r/ContentDocument/${row.contentDocumentId}/view`
           : null,
-        fileLabel: row.contentDocumentId ? row.name || "Open file" : null,
+        fileLabel: row.contentDocumentId ? row.fileTitle || "Open file" : null,
+        emailed: Boolean(row.emailedTo),
+        emailedDate: row.emailedTo ? row.emailedAt || null : null,
+        emailedIcon: row.emailedTo ? "utility:email" : null,
+        emailedLabel: row.emailedTo ? "Emailed" : null,
         statusVariant:
           row.status === "Failed"
             ? "error"

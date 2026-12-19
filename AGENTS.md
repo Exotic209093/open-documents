@@ -39,6 +39,13 @@ sf apex run test --target-org od-<task> --code-coverage --result-format human --
 sf org delete scratch --target-org od-<task> --no-prompt
 ```
 
+Project snapshot (tracked files and lines by area, Apex test methods, Jest test files, static resource sizes, accepted Code Analyzer baseline entries; `git ls-files` only, no org or network):
+
+```sh
+npm run stats              # Markdown tables
+npm run stats -- --json    # the same figures as JSON
+```
+
 ## Rules
 
 - This repository is public. Never commit credentials, auth URLs, customer data, or names of client orgs.
@@ -53,7 +60,7 @@ Cheapest first:
 
 ```sh
 npm ci                 # also installs the husky pre-commit hook (lint-staged: Prettier + ESLint on staged files)
-npm run verify         # prettier:verify, lint, check:permissions (permission set coverage), test:scripts, test
+npm run verify         # prettier:verify, lint, check:permissions (permission set coverage), check:resources (static resources under 5 MB), test:scripts, test
 npm run scan           # Code Analyzer vs docs/code-analyzer-baseline.json; needs the code-analyzer plugin, required before a package version
 sf project deploy start --source-dir force-app --target-org od-<task>
 sf apex run test --target-org od-<task> --code-coverage --result-format human --wait 10

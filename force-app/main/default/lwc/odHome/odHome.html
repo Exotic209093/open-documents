@@ -21,16 +21,70 @@
       </template>
       <lightning-button
         class="od-open-studio"
-        label="Template Studio"
-        icon-name="utility:edit_form"
+        label="Open Template Studio"
         onclick={handleOpenStudio}
       ></lightning-button>
+      <template lwc:if={canCreateTemplates}>
+        <lightning-button
+          class="od-new-template slds-m-left_x-small"
+          variant="brand"
+          label="New template"
+          icon-name="utility:add"
+          onclick={handleNewTemplate}
+        ></lightning-button>
+      </template>
     </div>
 
     <!-- The only setup checklist on Home; it folds to one line once setup is complete. -->
     <div class="od-setup slds-m-bottom_medium">
-      <c-od-setup-wizard onrefresh={handleSetupRefresh}></c-od-setup-wizard>
+      <c-od-setup-wizard
+        can-generate={canGenerate}
+        onrefresh={handleSetupRefresh}
+      ></c-od-setup-wizard>
     </div>
+
+    <template lwc:if={showRecent}>
+      <lightning-card
+        class="od-recent slds-m-bottom_medium"
+        title="Continue editing"
+        icon-name="utility:edit_form"
+      >
+        <ul class="od-recent-list slds-has-dividers_top-space">
+          <template for:each={recentRows} for:item="row">
+            <li key={row.id} class="slds-item slds-p-horizontal_medium">
+              <div
+                class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center slds-wrap"
+              >
+                <div class="slds-grid slds-grid_vertical-align-center">
+                  <button
+                    class="od-open-template slds-button slds-text-heading_small"
+                    data-id={row.id}
+                    aria-label={row.ariaLabel}
+                    onclick={handleOpenTemplate}
+                  >
+                    {row.name}
+                  </button>
+                  <template lwc:if={row.hasDraft}>
+                    <lightning-badge
+                      class="od-recent-draft slds-m-left_x-small"
+                      label="Draft"
+                    ></lightning-badge>
+                  </template>
+                </div>
+                <!-- An expression keeps its spaces; static text next to elements is trimmed. -->
+                <p
+                  class="od-recent-meta slds-text-body_small slds-text-color_weak"
+                >
+                  {row.metaPrefix}<lightning-relative-date-time
+                    value={row.lastEdited}
+                  ></lightning-relative-date-time>
+                </p>
+              </div>
+            </li>
+          </template>
+        </ul>
+      </lightning-card>
+    </template>
 
     <div class="slds-grid slds-wrap slds-gutters">
       <div class="slds-col slds-size_1-of-1">

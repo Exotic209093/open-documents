@@ -7,6 +7,10 @@
  * paragraphs and table rows they stand for, so a block shows, hides or repeats whole paragraphs
  * and rows and the filled XML stays well nested. normalise runs both.
  *
+ * Text boxes, tracked deletions, footnotes, endnotes and comments are not filled. Tags in text
+ * boxes and deleted text are escaped, so the filled file shows them as typed, and reported as
+ * findings; noteFindings reports tags in the notes and comments parts, which are never merged.
+ *
  * Parts can be millions of characters long, and String.split or a matcher over a whole part
  * throws "Regex too complicated". Paragraphs and rows are therefore found with indexOf, and
  * regular expressions only ever run on one paragraph at a time.
@@ -18,7 +22,31 @@ public with sharing class ODDocxNormalizer {
   private static final Pattern P_TAG = Pattern.compile(
     '\\{\\{\\{[^{}]*\\}\\}\\}|\\{\\{[^{}]*\\}\\}'
   );
+  private static final Pattern P_DEL_TEXT = Pattern.compile(
+    '<w:delText(?: [^>]*)?>([^<]*)</w:delText>'
+  );
   private static final String P_CLOSE = '</w:p>';
+  private static final String TXBX_OPEN = '<w:txbxContent';
+  private static final String TXBX_CLOSE = '</w:txbxContent>';
+  // "{" as a character reference: the compiler sees no tag, Word shows the brace.
+  private static final String BRACE_REF = '&#123;';
+  // Stands in for a text box while its paragraph is joined; XML can't contain U+0001.
+  private static final String BOX_MARK = String.fromCharArray(
+    new List<Integer>{ 1 }
+  );
+
+  /** Places where tags are not filled; Finding.place. */
+  public static final String PLACE_TEXT_BOX = 'textBox';
+  public static final String PLACE_DELETED_TEXT = 'deletedText';
+  public static final String PLACE_FOOTNOTE = 'footnote';
+  public static final String PLACE_ENDNOTE = 'endnote';
+  public static final String PLACE_COMMENT = 'comment';
+  // Parts read only to report tags in them, with the place each one is.
+  private static final List<List<String>> NOTE_PARTS = new List<List<String>>{
+    new List<String>{ 'word/footnotes.xml', PLACE_FOOTNOTE },
+    new List<String>{ 'word/endnotes.xml', PLACE_ENDNOTE },
+    new List<String>{ 'word/comments.xml', PLACE_COMMENT }
+  };
   private static final String T_OPEN = '<w:t xml:space="preserve">';
   private static final String T_CLOSE = '</w:t>';
   private static final String TC_CLOSE = '</w:tc>';
@@ -61,8 +89,63 @@ public with sharing class ODDocxNormalizer {
     '<w:proofErr'
   };
 
+  /** Tags in one place of one part that are not filled: each place of a part is named once. */
+  public class Finding {
+    /** PLACE_TEXT_BOX, PLACE_DELETED_TEXT, PLACE_FOOTNOTE, PLACE_ENDNOTE or PLACE_COMMENT. */
+    @AuraEnabled
+    public String place;
+    /** The part, such as word/document.xml or word/footnotes.xml; null when not given. */
+    @AuraEnabled
+    public String part;
+    /** The distinct tags found there, in document order, as typed (Word quotes made plain). */
+    @AuraEnabled
+    public List<String> tags = new List<String>();
+  }
+
+  /** A normalised part and the tags in it that are not filled. */
+  public class Result {
+    public String xml;
+    public List<Finding> findings;
+  }
+
+  // Collects findings for one part, one Finding per place.
+  private class Findings {
+    private final String part;
+    private final Map<String, Finding> byPlace = new Map<String, Finding>();
+    private final Set<String> seen = new Set<String>();
+    private final List<Finding> found = new List<Finding>();
+
+    Findings(String part) {
+      this.part = part;
+    }
+
+    // Adds each tag in text, once per place.
+    void addTags(String place, String text) {
+      if (text.indexOf('{{') < 0) {
+        return;
+      }
+      Matcher m = P_TAG.matcher(text);
+      while (m.find()) {
+        String tag = cleanTag(m.group());
+        if (!seen.add(place + '\n' + tag)) {
+          continue;
+        }
+        Finding f = byPlace.get(place);
+        if (f == null) {
+          f = new Finding();
+          f.place = place;
+          f.part = part;
+          byPlace.put(place, f);
+          found.add(f);
+        }
+        f.tags.add(tag);
+      }
+    }
+  }
+
   private final String xml;
   private final StartFinder paragraphs;
+  private Findings findings = new Findings(null);
 
   private ODDocxNormalizer(String xml) {
     this.xml = xml;
@@ -105,7 +188,39 @@ public with sharing class ODDocxNormalizer {
 
   /** joinTags, then hoistBlocks: the form of a part that ODTemplateCompiler compiles. */
   public static String normalise(String partXml) {
-    return hoistBlocks(joinTags(partXml));
+    return normalise(null, partXml).xml;
+  }
+
+  /**
+   * normalise(partXml), with the tags found in text boxes and deleted text of the part, which
+   * stay as typed. partName (for example word/document.xml) is copied to each finding.
+   */
+  public static Result normalise(String partName, String partXml) {
+    Findings findings = new Findings(partName);
+    Result r = new Result();
+    r.xml = hoistBlocks(joinTags(partXml, findings));
+    r.findings = findings.found;
+    return r;
+  }
+
+  /**
+   * Tags in word/footnotes.xml, word/endnotes.xml and word/comments.xml. These parts are read
+   * only for this check: they are never merged, so their tags stay as typed. Tags split across
+   * runs are found too. One finding per part that holds tags.
+   */
+  public static List<Finding> noteFindings(ODDocxPackage pkg) {
+    List<Finding> result = new List<Finding>();
+    for (List<String> note : NOTE_PARTS) {
+      String xml = pkg.readText(note[0]);
+      if (xml == null || !xml.contains('{{')) {
+        continue;
+      }
+      ODDocxNormalizer n = new ODDocxNormalizer(xml);
+      n.findings = new Findings(note[0]);
+      n.collectTags(note[1]);
+      result.addAll(n.findings.found);
+    }
+    return result;
   }
 
   /**
@@ -113,10 +228,17 @@ public with sharing class ODDocxNormalizer {
    * Inside a tag, curly quotes and non-breaking spaces become plain ones and &amp; &lt; &gt;
    * &quot; are decoded. Runs whose text changed are written as <w:t xml:space="preserve">;
    * everything else, including paragraphs without tags, is copied unchanged. The line break
-   * after the XML declaration is removed so the part holds no line feeds. A paragraph that
-   * contains another paragraph (a text box) is left untouched.
+   * after the XML declaration is removed so the part holds no line feeds. In a paragraph that
+   * holds a text box, every "{" inside the <w:txbxContent> elements becomes &#123;, so the text
+   * box keeps its tags as typed, and only the paragraph's own runs are joined. Deleted
+   * text (<w:delText>) is left out of the joined text and its "{" become &#123; too; inserted
+   * text (<w:ins>) is joined as normal text.
    */
   public static String joinTags(String partXml) {
+    return joinTags(partXml, new Findings(null));
+  }
+
+  private static String joinTags(String partXml, Findings findings) {
     if (String.isEmpty(partXml)) {
       return partXml;
     }
@@ -124,7 +246,9 @@ public with sharing class ODDocxNormalizer {
     if (!xml.contains('{')) {
       return xml;
     }
-    return new ODDocxNormalizer(xml).scan(false);
+    ODDocxNormalizer n = new ODDocxNormalizer(xml);
+    n.findings = findings;
+    return n.scan(false);
   }
 
   /**
@@ -184,17 +308,148 @@ public with sharing class ODDocxNormalizer {
       e += P_CLOSE.length();
       out.add(xml.substring(pos, s));
       String para = xml.substring(s, e);
-      if (nested || para.indexOf('{') < 0) {
+      if (para.indexOf('{') < 0) {
         out.add(para);
+      } else if (nested) {
+        out.add(hoist ? para : joinAroundTextBoxes(para));
       } else if (hoist) {
         out.add(hoistParagraph(para, s, e));
       } else {
-        out.add(joinParagraph(para));
+        out.add(joinParagraph(escapeDeletedText(para)));
       }
       pos = e;
     }
     out.add(xml.substring(pos));
     return String.join(out, '');
+  }
+
+  // Reports the tags in each paragraph's <w:t> text as found in place.
+  private void collectTags(String place) {
+    Integer pos = 0;
+    while (true) {
+      Integer s = paragraphs.at(pos);
+      if (s < 0) {
+        break;
+      }
+      Integer e = selfClosing(s) ? s + 1 : xml.indexOf(P_CLOSE, s);
+      if (e < 0) {
+        break;
+      }
+      String para = xml.substring(s, e);
+      if (para.indexOf('{') >= 0) {
+        findings.addTags(place, joinedText(para, P_TEXT));
+      }
+      pos = e + 1;
+    }
+  }
+
+  /**
+   * A paragraph that holds text boxes: each "{" inside its <w:txbxContent> elements is written as
+   * &#123;, and the paragraph's own runs are joined as any other paragraph's. A paragraph that
+   * holds paragraphs outside a text box is copied unchanged.
+   */
+  private String joinAroundTextBoxes(String para) {
+    List<String> boxes = new List<String>();
+    List<String> pieces = new List<String>();
+    Integer pos = 0;
+    while (true) {
+      Integer s = para.indexOf(TXBX_OPEN, pos);
+      if (s < 0) {
+        break;
+      }
+      Integer e = closeOfTextBox(para, s);
+      if (e < 0) {
+        return para;
+      }
+      String box = para.substring(s, e);
+      if (box.indexOf('{') >= 0) {
+        findings.addTags(PLACE_TEXT_BOX, joinedText(box, P_TEXT));
+        box = box.replace('{', BRACE_REF);
+      }
+      pieces.add(para.substring(pos, s));
+      pieces.add(BOX_MARK + boxes.size() + BOX_MARK);
+      boxes.add(box);
+      pos = e;
+    }
+    pieces.add(para.substring(pos));
+    String rest = String.join(pieces, '');
+    if (
+      boxes.isEmpty() ||
+      rest.indexOf('<w:p>', 1) >= 0 ||
+      rest.indexOf('<w:p ', 1) >= 0
+    ) {
+      return para;
+    }
+    if (rest.indexOf('{') >= 0) {
+      rest = joinParagraph(escapeDeletedText(rest));
+    }
+    for (Integer i = 0; i < boxes.size(); i++) {
+      rest = rest.replace(BOX_MARK + i + BOX_MARK, boxes[i]);
+    }
+    return rest;
+  }
+
+  // End (exclusive) of the <w:txbxContent> element starting at s, counting nested ones; -1 if open.
+  private static Integer closeOfTextBox(String para, Integer s) {
+    Integer depth = 0;
+    Integer p = s;
+    Integer closeAt = para.indexOf(TXBX_CLOSE, p);
+    while (closeAt >= 0) {
+      Integer openAt = para.indexOf(TXBX_OPEN, p);
+      if (openAt >= 0 && openAt < closeAt) {
+        Integer gt = para.indexOf('>', openAt);
+        if (para.charAt(gt - 1) != 47) {
+          depth++;
+        } else if (depth == 0) {
+          return gt + 1; // <w:txbxContent/> is empty
+        }
+        p = gt + 1;
+      } else {
+        depth--;
+        p = closeAt + TXBX_CLOSE.length();
+        if (depth == 0) {
+          return p;
+        }
+      }
+      closeAt = para.indexOf(TXBX_CLOSE, p);
+    }
+    return -1;
+  }
+
+  // The paragraph with every "{" in its deleted text (<w:delText>) written as &#123;.
+  private String escapeDeletedText(String para) {
+    if (para.indexOf('<w:delText') < 0) {
+      return para;
+    }
+    List<String> out = new List<String>();
+    List<String> texts = new List<String>();
+    Integer prev = 0;
+    Matcher m = P_DEL_TEXT.matcher(para);
+    while (m.find()) {
+      String text = m.group(1);
+      texts.add(text);
+      if (text.indexOf('{') >= 0) {
+        out.add(para.substring(prev, m.start(1)));
+        out.add(text.replace('{', BRACE_REF));
+        prev = m.end(1);
+      }
+    }
+    findings.addTags(PLACE_DELETED_TEXT, String.join(texts, ''));
+    if (prev == 0) {
+      return para;
+    }
+    out.add(para.substring(prev));
+    return String.join(out, '');
+  }
+
+  // The text of the elements p matches (group 1), joined.
+  private static String joinedText(String piece, Pattern p) {
+    List<String> texts = new List<String>();
+    Matcher m = p.matcher(piece);
+    while (m.find()) {
+      texts.add(m.group(1));
+    }
+    return String.join(texts, '');
   }
 
   // True when the element starting at s is written <… />.

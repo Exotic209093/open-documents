@@ -40,6 +40,27 @@
   margin-left: auto;
 }
 
+/* Second row: filters and sort side by side, wrapping on a phone. */
+.od-filters {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--slds-g-spacing-2, 0.5rem) var(--slds-g-spacing-4, 1rem);
+}
+
+.od-filters lightning-combobox {
+  flex: 0 1 12rem;
+  min-width: 9rem;
+}
+
+/* Two filters per row at 390 px; sort and Clear filters share the next. */
+@media (max-width: 30em) {
+  .od-filters lightning-combobox {
+    flex: 1 1 9rem;
+  }
+}
+
 .od-desk {
   padding: var(--slds-g-spacing-4, 1rem);
   background: var(--od-desk);
@@ -141,6 +162,17 @@
 .od-panel-text {
   margin-bottom: var(--slds-g-spacing-2, 0.5rem);
   overflow-wrap: anywhere;
+}
+
+.od-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--slds-g-spacing-2, 0.5rem);
+}
+
+/* A failed install: the reason in the error colour, above the actions. */
+.od-install-error {
+  color: var(--slds-g-color-error-1, var(--lwc-colorTextError));
 }
 
 .od-no-matches {
