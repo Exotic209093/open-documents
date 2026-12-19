@@ -691,6 +691,26 @@ public with sharing class ODTemplateController {
     }
   }
 
+  /** The template file (ODTemplateTransfer) for the templates, as JSON. */
+  @AuraEnabled
+  public static String exportTemplates(List<Id> templateIds) {
+    try {
+      return ODTemplateTransfer.exportTemplates(templateIds);
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** Creates a template with a Draft version for every valid entry of a template file. */
+  @AuraEnabled
+  public static ODTemplateTransfer.ImportResult importTemplates(String json) {
+    try {
+      return ODTemplateTransfer.importTemplates(json);
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
   /** Saves the draft without a concurrency check. For Apex callers; returns the Draft version Id. */
   public static Id saveDraft(Id templateId, String bodyHtml, String css) {
     return saveDraft(templateId, bodyHtml, css, null).id;
