@@ -2,8 +2,7 @@
   min-height: 3rem;
 }
 
-.od-field,
-.od-helper {
+.od-field {
   width: 100%;
   text-align: left;
   line-height: 1.25;
@@ -12,8 +11,7 @@
   color: var(--slds-g-color-on-surface-2, var(--lwc-colorTextDefault));
 }
 
-.od-field:hover,
-.od-helper:hover {
+.od-field:hover {
   background: var(
     --slds-g-color-surface-container-2,
     var(--lwc-colorBackgroundRowHover)
@@ -24,14 +22,4 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-}
-
-.od-helper {
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-.od-helper-code {
-  font-family: var(--slds-g-font-family-monospace, monospace);
-  max-width: 100%;
 }

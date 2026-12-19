@@ -33,6 +33,7 @@ import {
   watchWorkspace
 } from "c/odStudioLayout";
 import { panelOf } from "c/odStudioRightPanel";
+import { loadRailState, saveRailState } from "c/odStudioRail";
 import { VersionPanel } from "c/odStudioVersionPanel";
 import { formatMs, now, reduceError, templateStudioPageRef } from "c/odUtils";
 
@@ -57,6 +58,8 @@ export default class OdTemplateStudio extends NavigationMixin(
   panel = "preview";
   /** The right panel; a hidden or inactive preview is not rendered, so it calls no Apex. */
   panelOpen = true;
+  /** Left rail (#201): open or the icon strip, and its tab, remembered in this browser. */
+  rail = loadRailState();
 
   errors = [];
   validationWarnings = [];
@@ -733,6 +736,26 @@ export default class OdTemplateStudio extends NavigationMixin(
     } else {
       this.panelOpen = false;
     }
+  }
+
+  handleRailSelect(event) {
+    this.rail = { open: true, tab: event.detail.tab };
+    saveRailState(this.rail);
+  }
+
+  handleRailHide() {
+    this.rail = { ...this.rail, open: false };
+    saveRailState(this.rail);
+  }
+
+  get railClass() {
+    return `od-rail od-region${this.rail.open ? "" : " od-rail_closed"}`;
+  }
+
+  /** The Fields tree stays mounted while Blocks shows, keeping its open lookups and search. */
+  get railView() {
+    const hidden = (tab) => (this.rail.tab === tab ? "" : "od-view_hidden");
+    return { fields: hidden("fields"), blocks: hidden("blocks") };
   }
 
   get previewOpen() {

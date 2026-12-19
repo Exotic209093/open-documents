@@ -55,14 +55,26 @@
         </div>
 
         <div class="od-body">
-          <aside class="od-rail od-region" aria-labelledby="od-rail-title">
-            <h2 class="od-region-head" id="od-rail-title">Fields</h2>
-            <div class="od-region-body">
-              <c-od-studio-field-picker
-                root-object={rootObject}
-                oninsert={handleInsert}
-              ></c-od-studio-field-picker>
-            </div>
+          <aside class={railClass} aria-label="Template resources">
+            <c-od-studio-rail
+              lwc:ref="rail"
+              open={rail.open}
+              tab={rail.tab}
+              onselect={handleRailSelect}
+              onhide={handleRailHide}
+            >
+              <div class={railView.fields}>
+                <c-od-studio-field-picker
+                  root-object={rootObject}
+                  oninsert={handleInsert}
+                ></c-od-studio-field-picker>
+              </div>
+              <div class={railView.blocks}>
+                <c-od-studio-blocks
+                  oninsert={handleInsert}
+                ></c-od-studio-blocks>
+              </div>
+            </c-od-studio-rail>
           </aside>
 
           <section

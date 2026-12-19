@@ -37,6 +37,11 @@
   border-right: 1px solid var(--od-line);
 }
 
+/* Closed rail: the 3 rem icon strip; the canvas takes the panel's width (#201). */
+.od-rail_closed {
+  width: 3rem;
+}
+
 .od-canvas {
   position: relative;
   flex: 1 1 0;
@@ -109,17 +114,6 @@
   flex: none;
   width: var(--od-panel-width);
   border-left: 1px solid var(--od-line);
-}
-
-.od-region-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  min-height: 3.0625rem;
-  padding: 0 var(--slds-g-spacing-4, 1rem);
-  border-bottom: 1px solid var(--od-line);
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 
 .od-region-body {
