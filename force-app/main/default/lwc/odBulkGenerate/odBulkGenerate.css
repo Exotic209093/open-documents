@@ -5,3 +5,11 @@
 .od-counts dd {
   font-variant-numeric: tabular-nums;
 }
+
+.od-outputs-summary {
+  cursor: pointer;
+}
+
+.od-output-file {
+  white-space: nowrap;
+}

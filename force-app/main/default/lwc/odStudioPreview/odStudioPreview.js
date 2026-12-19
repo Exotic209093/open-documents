@@ -102,6 +102,8 @@ export default class OdStudioPreview extends LightningElement {
   _rerun = false;
   /** True from an edit until its debounced preview starts: the shown pages are out of date. */
   _pending = false;
+  /** True from the author picking a record until a preview of it is shown. */
+  _picked = false;
 
   @api
   get rootObject() {
@@ -113,6 +115,7 @@ export default class OdStudioPreview extends LightningElement {
     }
     this._rootObject = value;
     this._plan = null;
+    this._picked = false;
     this.recordId = null;
     this.recordName = "";
     this.records = [];
@@ -195,6 +198,8 @@ export default class OdStudioPreview extends LightningElement {
 
   disconnectedCallback() {
     this._connected = false;
+    // A preview still running is dropped, so a removed preview never fires `rendered`.
+    this._seq++;
     clearTimeout(this._timer);
     clearTimeout(this._searchTimer);
     this.cancelRest();
@@ -297,6 +302,7 @@ export default class OdStudioPreview extends LightningElement {
     if (remember) {
       rememberRecord(this._rootObject, record.id);
     }
+    this._picked = remember === true;
     this.run();
   }
 
@@ -525,8 +531,11 @@ export default class OdStudioPreview extends LightningElement {
       if (Math.min(this.pageCount, MAX_PREVIEW_PAGES) > this.pages.length) {
         this.scheduleRest(seq, merge.html, options);
       }
-      // The first pages are shown: firstPage() now returns this preview's page 1.
-      this.dispatchEvent(new CustomEvent("rendered"));
+      // The first pages are shown: firstPage() now returns this preview's page 1. `picked` is
+      // true for the first preview after the author picked its record.
+      const picked = this._picked;
+      this._picked = false;
+      this.dispatchEvent(new CustomEvent("rendered", { detail: { picked } }));
     } catch (error) {
       if (seq !== this._seq) {
         return;
