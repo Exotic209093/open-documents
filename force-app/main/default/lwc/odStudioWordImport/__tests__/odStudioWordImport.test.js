@@ -58,6 +58,22 @@ describe("c-od-studio-word-import", () => {
     expect(click).toHaveBeenCalled();
   });
 
+  it("hides its button when buttonless and opens the chooser through choose()", async () => {
+    const el = mount();
+    el.buttonless = true;
+    await Promise.resolve();
+    expect($(el, "lightning-button.od-import-word")).toBeNull();
+    expect($(el, ".od-import-help")).toBeNull();
+    const click = jest
+      .spyOn($(el, "input.od-file-input"), "click")
+      .mockImplementation(() => {});
+    el.choose();
+    expect(click).toHaveBeenCalledTimes(1);
+    el.disabled = true;
+    el.choose();
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
   it("says which merge-field styles are recognised", () => {
     const el = mount();
     const help = $(el, ".od-import-help").textContent;

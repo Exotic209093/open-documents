@@ -93,10 +93,10 @@ export async function generate(values, deps, secrets, ctx) {
   }
   const timeoutMs = timeoutSeconds(values.timeout) * 1000;
 
-  const session = await getSession(values["target-org"], {
-    run: deps.runSf,
-    secrets
-  });
+  // The MCP server passes the session it already holds.
+  const session =
+    deps.session ??
+    (await getSession(values["target-org"], { run: deps.runSf, secrets }));
   const result = await request(session, `${APEX_REST}/generate`, {
     fetchFn: deps.fetch,
     body: generateBody(template, values),

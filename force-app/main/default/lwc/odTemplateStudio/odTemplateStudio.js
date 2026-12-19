@@ -17,13 +17,7 @@ import saveThumbnail from "@salesforce/apex/ODTemplateController.saveThumbnail";
 import { pageThumbnail } from "./thumbnail";
 import { storeImages } from "c/odStudioWordImport";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
-import {
-  DraftSession,
-  normalizeTemplate,
-  saveIcon,
-  saveIconVariant,
-  saveLabel
-} from "c/odStudioDraft";
+import { DraftSession, normalizeTemplate } from "c/odStudioDraft";
 import {
   Validator,
   fieldWarningPrompt,
@@ -34,6 +28,14 @@ import {
   warningItems,
   warningsFor
 } from "c/odStudioProblems";
+import {
+  fitWorkspace,
+  viewFromUrl,
+  viewUrlState,
+  watchWorkspace
+} from "c/odStudioLayout";
+import { panelOf } from "c/odStudioRightPanel";
+import { VersionPanel } from "c/odStudioVersionPanel";
 import { formatMs, now, reduceError, templateStudioPageRef } from "c/odUtils";
 
 const EDITOR_TABS = new Set(["visual", "code"]);
@@ -44,16 +46,19 @@ export default class OdTemplateStudio extends NavigationMixin(
   templateId;
   template;
   versions = [];
-  /** The View or Compare panel on the Versions tab. */
-  versionPanel;
-  restoring = false;
   bodyHtml = "";
   css = "";
   loadingTemplate = false;
   loadError;
 
+  /** Editor view: "visual", "code" (HTML) or "css". */
   activeTab = "visual";
+  /** Last of Visual or HTML, where field inserts go. */
   mode = "visual";
+  /** Right panel tab: "preview", "details" or "history" (#142). */
+  panel = "preview";
+  /** The right panel; a hidden or inactive preview is not rendered, so it calls no Apex. */
+  panelOpen = true;
 
   errors = [];
   validationWarnings = [];
@@ -96,12 +101,19 @@ export default class OdTemplateStudio extends NavigationMixin(
       }
     }
   });
+  /** History's View, Compare and Restore; `_versionView` is its state. */
+  _versions = new VersionPanel({
+    host: this,
+    onChange: (state) => {
+      this._versionView = state;
+    }
+  });
+  _versionView = this._versions.state;
   _pendingInsert;
   _pendingJump;
   /** { id, file }: a Word file to import once the new template it was chosen for has loaded. */
   _pendingImport;
   _loadSeq = 0;
-  _panelSeq = 0;
   /** Template Id whose thumbnail is due after a publish, saved from the next finished preview. */
   _thumbnailDue = null;
   /** Templates whose thumbnail this session already saved or tried to save. */
@@ -117,6 +129,8 @@ export default class OdTemplateStudio extends NavigationMixin(
   _newFromLink = false;
   /** Set once the gallery has been shown; it then stays mounted (hidden while a template is open). */
   _galleryMounted = false;
+  /** Stops the workspace fit watcher (watchWorkspace). */
+  _unwatchWorkspace = () => {};
   /** Set when a template changed (draft save, publish, settings, new), so the gallery reloads when shown again. */
   _galleryStale = false;
   /** Where focus goes after the next render: "back" (a template opened) or "gallery" (one closed). */
@@ -135,6 +149,9 @@ export default class OdTemplateStudio extends NavigationMixin(
     this._pageRef = ref;
     const state = (ref && ref.state) || {};
     const id = state.c__templateId || null;
+    if (id) {
+      this.applyViewState(state);
+    }
     if (!id && (state.c__new === "1" || state.c__new === "true")) {
       this.openNewFromLink(state.c__object);
     }
@@ -163,15 +180,65 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.validateNow();
   }
 
+  /** Panel and editor view from the URL (c__panel, c__mode); absent values mean the defaults. */
+  applyViewState(state) {
+    const { panel, view } = viewFromUrl(state);
+    this.panel = panel;
+    if (view !== this.activeTab) {
+      this.showTab(view, false);
+    }
+  }
+
+  /** Records the panel and editor view in the URL (replacing the entry), so reload keeps them. */
+  syncViewState() {
+    const state =
+      this._pageRef &&
+      this.templateId &&
+      viewUrlState(this.panel, this.activeTab, this._pageRef.state);
+    if (state) {
+      const ref = templateStudioPageRef(this.templateId);
+      Object.assign(ref.state, state);
+      this[NavigationMixin.Navigate](ref, true);
+    }
+  }
+
+  connectedCallback() {
+    this._onResize = () => this.fitWorkspace();
+    window.addEventListener("resize", this._onResize);
+  }
+
   disconnectedCallback() {
+    window.removeEventListener("resize", this._onResize);
+    this._unwatchWorkspace();
     this._validator.stop();
     this._draft.dispose();
+  }
+
+  /**
+   * The workspace fills the viewport below its top edge; only its regions scroll.
+   * Measured when the workspace mounts, on resize, and when content above it moves it
+   * (watchWorkspace), not on every render, so typing never forces a layout read.
+   */
+  fitWorkspace(force = true) {
+    const workspace = this.refs && this.refs.workspace;
+    if (!force && workspace === this._fittedWorkspace) {
+      return;
+    }
+    if (workspace !== this._fittedWorkspace) {
+      this._unwatchWorkspace();
+      this._unwatchWorkspace = watchWorkspace(workspace, () =>
+        this.fitWorkspace()
+      );
+    }
+    this._fittedWorkspace = workspace;
+    fitWorkspace(workspace);
   }
 
   renderedCallback() {
     if (!this._galleryMounted && !this.templateId) {
       this._galleryMounted = true;
     }
+    this.fitWorkspace(false);
     this.moveFocus();
     this.startPendingImport();
     if (this._pendingInsert && EDITOR_TABS.has(this.activeTab)) {
@@ -222,10 +289,10 @@ export default class OdTemplateStudio extends NavigationMixin(
   moveFocus() {
     const target = this._focusAfterRender;
     if (target === "back" && this.templateId) {
-      const back = this.refs.back;
-      if (back) {
+      const header = this.refs.header;
+      if (header) {
         this._focusAfterRender = null;
-        back.focus();
+        header.focusBack();
       }
     } else if (target === "gallery" && !this.templateId) {
       const gallery = this.refs.gallery;
@@ -377,7 +444,6 @@ export default class OdTemplateStudio extends NavigationMixin(
       return;
     }
     this._validator.cancel();
-    this._panelSeq++;
     if (this.templateId) {
       // The Templates button goes away with the toolbar, so focus moves to the gallery search.
       this._focusAfterRender = "gallery";
@@ -387,7 +453,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.loadingTemplate = false;
     this.loadError = null;
     this._draft.reset();
-    this.versionPanel = null;
+    this._versions.reset();
     this.versions = [];
     this.bodyHtml = "";
     this.css = "";
@@ -409,7 +475,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.template = normalizeTemplate(d.template, id);
     const draft = d.draft || {};
     this._draft.load(d);
-    this.versionPanel = null;
+    this._versions.close();
     this.bodyHtml = draft.bodyHtml || "";
     this.css = draft.css || "";
     this.versions = d.versions || [];
@@ -544,11 +610,13 @@ export default class OdTemplateStudio extends NavigationMixin(
       return;
     }
     const snippet = event.detail;
+    // Inserting goes back to editing.
+    this._versions.close();
     if (EDITOR_TABS.has(this.activeTab)) {
       this.insertInto(this.activeTab, snippet);
     } else {
       this._pendingInsert = snippet;
-      this.activeTab = this.mode;
+      this.showTab(this.mode);
     }
   }
 
@@ -566,10 +634,31 @@ export default class OdTemplateStudio extends NavigationMixin(
     }
   }
 
-  // ---------- tabs ----------
+  // ---------- views and panels ----------
 
-  handleTabActive(event) {
-    const value = event.target.value;
+  /** The header's Visual / Code switch; Code opens the last of HTML and CSS. */
+  handleModeChange(event) {
+    const mode = event.detail.mode;
+    this.showTab(mode === "code" ? this._codeView || "code" : mode);
+  }
+
+  /** The HTML / CSS tabs above the code editor. */
+  handleCodeView(event) {
+    this.showTab(event.detail.value);
+  }
+
+  get codeViews() {
+    return [
+      {
+        value: "code",
+        label: this.errors.length ? `HTML (${this.errors.length})` : "HTML"
+      },
+      { value: "css", label: "CSS" }
+    ];
+  }
+
+  /** @param {boolean} record also record the view in the URL (false when it came from there) */
+  showTab(value, record = true) {
     if (this._pendingJump && this._pendingJump.tab !== value) {
       this._pendingJump = null;
     }
@@ -577,6 +666,91 @@ export default class OdTemplateStudio extends NavigationMixin(
     if (EDITOR_TABS.has(value)) {
       this.mode = value;
     }
+    if (value !== "visual") {
+      this._codeView = value;
+    }
+    if (record) {
+      this.syncViewState();
+    }
+  }
+
+  /** Shows the right panel on a tab ("preview", "details" or "history"). */
+  openPanel(panel) {
+    this.panel = panelOf(panel);
+    this.panelOpen = true;
+    this.syncViewState();
+  }
+
+  handlePanelSelect(event) {
+    this.openPanel(event.detail.panel);
+  }
+
+  handlePanelHide() {
+    this.panelOpen = false;
+    const header = this.refs.header;
+    if (header) {
+      header.focusPreview();
+    }
+  }
+
+  handleShowSettings() {
+    this.openPanel("details");
+  }
+
+  handleShowHistory() {
+    this.openPanel("history");
+  }
+
+  /** The header's Preview button: shows the preview, or hides the panel while it shows it. */
+  handlePreviewToggle(event) {
+    if (event.detail.open) {
+      this.openPanel("preview");
+    } else {
+      this.panelOpen = false;
+    }
+  }
+
+  get previewOpen() {
+    return this.panelOpen && this.panel === "preview";
+  }
+
+  /**
+   * `{ preview, history }`: which of the two to render. Neither is rendered while the panel
+   * is hidden, so a hidden preview calls no Apex.
+   */
+  get panelShown() {
+    return this.panelOpen ? { [this.panel]: true } : {};
+  }
+
+  /**
+   * The panel element stays in the page once a template is open, hidden by CSS: the
+   * settings form in it holds unsaved edits until Save settings.
+   */
+  get hasPanel() {
+    return this.panelOpen || this.hasTemplate;
+  }
+
+  get panelClass() {
+    return this.panelOpen
+      ? "od-panel od-region"
+      : "od-panel od-region od-view_hidden";
+  }
+
+  get settingsClass() {
+    return this.panelOpen && this.panel === "details" ? "" : "od-view_hidden";
+  }
+
+  /** Editors stay mounted (keeping caret and scroll); only the active one shows. */
+  get viewClass() {
+    const cls = {};
+    for (const view of ["visual", "code", "css"]) {
+      cls[view] = `od-view${this.activeTab === view ? "" : " od-view_hidden"}`;
+    }
+    return cls;
+  }
+
+  get codeActive() {
+    return this.activeTab !== "visual";
   }
 
   // ---------- settings ----------
@@ -676,6 +850,14 @@ export default class OdTemplateStudio extends NavigationMixin(
     }
   }
 
+  /** The header's template menu: Import Word… opens the file picker. */
+  handleImportWordChoose() {
+    const importer = this.refs.wordImport;
+    if (importer && !this.importDisabled) {
+      importer.choose();
+    }
+  }
+
   /** Uploads the import's pictures as Files; returns the HTML pointing at them. */
   async storeImportedImages(d, notes) {
     const images = d.images || [];
@@ -745,8 +927,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       await this.validateNow();
       if (this.errors.length) {
         const n = this.errors.length;
-        this.activeTab = "code";
-        this.mode = "code";
+        this.showTab("code");
         throw new Error(
           `Fix ${n} template error${n === 1 ? "" : "s"} before publishing.`
         );
@@ -879,7 +1060,12 @@ export default class OdTemplateStudio extends NavigationMixin(
     }
   }
 
+  /** Refreshes the preview; a hidden preview opens instead, and renders as it mounts. */
   handleRefreshPreview() {
+    if (!this.previewOpen) {
+      this.openPanel("preview");
+      return;
+    }
     const preview = this.refs.preview;
     if (preview) {
       preview.refresh();
@@ -912,21 +1098,71 @@ export default class OdTemplateStudio extends NavigationMixin(
     return this.template ? this.template.name : "";
   }
 
-  get subtitle() {
+  /** Number of the live (active) version, or null. */
+  get liveVersionNumber() {
     if (!this.template) {
-      return "Design document templates";
+      return null;
     }
     const live = this.versions.find(
       (v) => v.id === this.template.activeVersionId
     );
-    const status = live ? `v${live.versionNumber} live` : "Not published";
-    return `${this.template.rootObject} · ${status}`;
+    return live ? live.versionNumber : null;
   }
 
-  get baseNote() {
+  get templateActive() {
+    return !!this.template && this.template.active;
+  }
+
+  get hasDraft() {
+    return !!this.draftId;
+  }
+
+  /** The version shown while no draft exists yet; the header says the first change starts one. */
+  get baseNoteVersion() {
     return this.baseLoaded && !this.draftId && this.saveState === "idle"
-      ? `Showing version ${this.baseVersionNumber}. Your first change starts a new draft.`
-      : "";
+      ? this.baseVersionNumber
+      : null;
+  }
+
+  /** The header's Visual / Code switch: CSS counts as Code. */
+  get editorMode() {
+    return this.activeTab === "css" ? "code" : this.mode;
+  }
+
+  /** Status bar placeholder: the problem count until #202 adds the problems list. */
+  get problemsSummary() {
+    const errors = this.errors.length;
+    const warnings = this.validationWarnings.length;
+    const parts = [];
+    if (errors) {
+      parts.push(`${errors} ${errors === 1 ? "error" : "errors"}`);
+    }
+    if (warnings) {
+      parts.push(`${warnings} ${warnings === 1 ? "warning" : "warnings"}`);
+    }
+    return parts.length ? parts.join(" · ") : "No problems";
+  }
+
+  get problemsIcon() {
+    if (this.errors.length) {
+      return "utility:error";
+    }
+    return this.validationWarnings.length
+      ? "utility:warning"
+      : "utility:success";
+  }
+
+  /** Status bar: page size, orientation and margin, as the preview renders them. */
+  get pageSetupText() {
+    const { pageSize, orientation, marginMm } = this.pageSettings;
+    if (!pageSize) {
+      return "";
+    }
+    const parts = [`${pageSize} ${(orientation || "portrait").toLowerCase()}`];
+    if (marginMm !== undefined && marginMm !== null && marginMm !== "") {
+      parts.push(`${marginMm} mm margins`);
+    }
+    return parts.join(", ");
   }
 
   // Draft state (DraftSession); reading _draftView makes the template re-render on changes.
@@ -947,24 +1183,13 @@ export default class OdTemplateStudio extends NavigationMixin(
     return this._draftView.saveError;
   }
 
+  /** When the draft was last saved; the header shows it as a relative time. */
+  get savedAt() {
+    return this._draftView.savedAt;
+  }
+
   get conflict() {
     return this._draftView.conflict;
-  }
-
-  get saveLabel() {
-    return saveLabel(this._draftView);
-  }
-
-  get saveIcon() {
-    return saveIcon(this.saveState);
-  }
-
-  get saveIconVariant() {
-    return saveIconVariant(this.saveState);
-  }
-
-  get isSaveError() {
-    return this.saveState === "error";
   }
 
   /** True when the template is locked and the user lacks Manage Locked Templates. */
@@ -978,24 +1203,6 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   get importDisabled() {
     return this.importing || this.readOnly;
-  }
-
-  get publishDisabled() {
-    return (
-      this.readOnly ||
-      this.publishing ||
-      this.saveState === "conflict" ||
-      !this.templateId ||
-      (!this.draftId && this.saveState !== "dirty")
-    );
-  }
-
-  get publishLabel() {
-    return this.publishing ? "Publishing…" : "Publish";
-  }
-
-  get codeTabLabel() {
-    return this.errors.length ? `Code (${this.errors.length})` : "Code";
   }
 
   get hasValidationWarnings() {
@@ -1040,6 +1247,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     const tab = source === "css" ? "css" : "code";
     const target = { tab, line: Number(line), column: Number(column) };
     const editor = tab === "css" ? this.refs.css : this.refs.code;
+    this._versions.close();
     if (this.activeTab === tab && editor) {
       // The tab is already open, so nothing re-renders: jump now and drop
       // any older jump so a later render cannot move the caret back.
@@ -1047,10 +1255,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       editor.jumpTo(target.line, target.column);
       return;
     }
-    this.activeTab = tab;
-    if (tab === "code") {
-      this.mode = "code";
-    }
+    this.showTab(tab);
     // The editor's tab opens on the next render; renderedCallback jumps then.
     this._pendingJump = target;
   }
@@ -1061,14 +1266,13 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   /** Disables Restore as draft while a restore runs or the draft is in conflict. */
   get versionsBusy() {
-    return this.restoring || this.saveState === "conflict";
+    return this._versionView.restoring || this.saveState === "conflict";
   }
 
-  // ---------- versions: view, compare, restore ----------
+  // ---------- History: view, compare, restore (odStudioVersionPanel) ----------
 
-  /** One version's content (cached by DraftSession). */
-  loadVersion(versionId) {
-    return this._draft.loadVersion(versionId);
+  get liveVersionId() {
+    return this.activeVersionId;
   }
 
   versionNumberOf(versionId) {
@@ -1079,109 +1283,40 @@ export default class OdTemplateStudio extends NavigationMixin(
     return version ? version.versionNumber : null;
   }
 
-  async openVersionPanel(versionId, mode, target) {
-    const seq = ++this._panelSeq;
-    const number = this.versionNumberOf(versionId);
-    this.versionPanel = {
-      versionId,
-      mode,
-      target,
-      loading: true,
-      error: null,
-      title:
-        mode === "view"
-          ? `Version ${number}`
-          : `Version ${number} compared with the ${target === "live" ? "live version" : "current draft"}`
-    };
-    try {
-      const content = await this._draft.versionContent(
-        versionId,
-        mode,
-        target,
-        this.template && this.template.activeVersionId
-      );
-      if (seq !== this._panelSeq) {
-        return;
-      }
-      this.versionPanel = { ...this.versionPanel, loading: false, ...content };
-    } catch (error) {
-      if (seq === this._panelSeq) {
-        this.versionPanel = {
-          ...this.versionPanel,
-          loading: false,
-          error: reduceError(error)
-        };
-      }
-    }
+  get draft() {
+    return this._draft;
+  }
+
+  confirm(options) {
+    return LightningConfirm.open(options);
+  }
+
+  /** Replaces the editors' content (a restored version). */
+  applyContent({ bodyHtml, css }) {
+    this.bodyHtml = bodyHtml;
+    this.css = css;
+    this.baseLoaded = false;
   }
 
   handleVersionView(event) {
-    this.openVersionPanel(event.detail.versionId, "view");
+    this._versions.open(event.detail.versionId, "view");
   }
 
   handleVersionCompare(event) {
     const { versionId, target } = event.detail;
-    this.openVersionPanel(versionId, "compare", target);
+    this._versions.open(versionId, "compare", target);
   }
 
   handleCloseVersionPanel() {
-    this._panelSeq++;
-    this.versionPanel = null;
+    this._versions.close();
   }
 
-  /**
-   * Copies a version's HTML and CSS into the draft through saveDraft, so history stays linear:
-   * publishing the draft creates a new version number. Asks first when a draft or unsaved changes exist.
-   */
-  async handleVersionRestore(event) {
-    const { versionId } = event.detail;
-    if (
-      !versionId ||
-      this.readOnly ||
-      this.restoring ||
-      this.saveState === "conflict"
-    ) {
-      return;
-    }
-    const number = this.versionNumberOf(versionId);
-    const unsaved = ["dirty", "saving", "error"].includes(this.saveState);
-    if (unsaved || this.draftId) {
-      const ok = await LightningConfirm.open({
-        label: `Restore version ${number}?`,
-        message: unsaved
-          ? `Your unsaved changes will be replaced by version ${number}.`
-          : `The current draft will be replaced by version ${number}. Published versions are not changed.`,
-        theme: "warning"
-      });
-      if (!ok) {
-        return;
-      }
-    }
-    this.restoring = true;
-    try {
-      const version = await this.loadVersion(versionId);
-      this._draft.stop();
-      this.bodyHtml = version.bodyHtml || "";
-      this.css = version.css || "";
-      this.baseLoaded = false;
-      this._draft.contentReplaced();
-      await this.saveNow();
-      this._draft.assertSaved("restore again");
-      await this.reloadDetail().catch(() => {
-        // The version list refreshes on the next load.
-      });
-      this.validateNow();
-      this.versionPanel = null;
-      this.toast(
-        "Version restored",
-        `Version ${number} is now draft version ${this.draftVersionNumber}. Publish it to make it live.`,
-        "success"
-      );
-    } catch (error) {
-      this.toast("Not restored", reduceError(error), "error");
-    } finally {
-      this.restoring = false;
-    }
+  handleVersionRestore(event) {
+    return this._versions.restore(event.detail.versionId);
+  }
+
+  get versionPanel() {
+    return this._versionView.panel;
   }
 
   get hasVersionPanel() {

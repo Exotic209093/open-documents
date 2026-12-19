@@ -24,7 +24,7 @@ To get an `od` command on your PATH, run `npm link` in `cli/`.
 | `od generate "Opportunity Quote" -o my-org --record 006... --out quote.pdf` | Generates a document and saves the file                                                                     |
 | `od describe Opportunity -o my-org`                                         | Lists fields, lookups and child relationships; `--q amount` filters, `Opportunity.Account` follows a lookup |
 | `od lint quote -o my-org`                                                   | Checks the folder in the org; prints `file:line:col: severity: message`, exit 1 on errors                   |
-| `od grammar -o my-org`                                                      | Lists the helpers, blocks, loop variables and globals of the tag language                                   |
+| `od grammar -o my-org`                                                      | Lists the helpers, blocks, loop variables and globals of the tag language, and the data limits              |
 
 ### Pull, edit, push and publish
 
@@ -79,10 +79,57 @@ quote/
 
 `--target-org` is required for every command that talks to an org. There is no default org, so a command never runs against the wrong one by accident.
 
+## MCP server
+
+`od mcp --target-org my-org` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdio, so an MCP client such as Claude Code can work with templates without shell scripting. The client starts it; for Claude Code, add it to `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "open-documents": {
+      "command": "node",
+      "args": ["cli/bin/od.mjs", "mcp", "--target-org", "my-org"]
+    }
+  }
+}
+```
+
+It serves six read-only tools:
+
+| Tool              | What it does                                                                  |
+| ----------------- | ----------------------------------------------------------------------------- |
+| `od_grammar`      | Lists the helpers, blocks, loop variables and globals of the tag language     |
+| `od_describe`     | Lists the fields, lookups and child relationships of an object or path        |
+| `od_templates`    | Lists the templates you can see, optionally for one object                    |
+| `od_template_get` | Reads a template's settings and the HTML, CSS and stamp of its draft          |
+| `od_lint`         | Checks HTML and CSS without saving                                            |
+| `od_preview`      | Merges unsaved HTML or a published template with one record; nothing is saved |
+
+Setup for other clients, where your data goes and sample prompts are in [docs/mcp.md](../docs/mcp.md).
+
+The tools run as your `sf` user, so they see only what you can see. Results go to the MCP client and the model it uses, and `od_template_get` and `od_preview` return template source and record data: connect only a client you trust with that data.
+
+### Write tools
+
+The server changes nothing unless you start it with `--allow-write` (add it to `args` after the org alias). That adds three tools:
+
+| Tool               | What it does                                                                                 |
+| ------------------ | -------------------------------------------------------------------------------------------- |
+| `od_template_save` | Saves a template's draft, or creates the template when the name is new                       |
+| `od_publish`       | Publishes the saved draft, so new documents use it                                           |
+| `od_generate`      | Generates a document for a record, saved in Salesforce Files, and can also save it to a file |
+
+- Without the flag these tools are not listed, and a call to one is refused before it reaches Salesforce.
+- `od_template_save` never overwrites blindly. Without `expectedStamp` it can only create a template; to change one, the client reads it with `od_template_get` and sends that stamp. If someone else saved in between, the save is refused.
+- `od_publish` needs the stamp the save returned, so it publishes exactly the draft the client saved.
+- `od_generate` writes a file only when given `out`, only inside the folder the server was started in, and never over an existing file. It waits up to 50 seconds for a queued generation (`timeoutSeconds`); after that the result has the generation Id and the last status, and the document appears in Files when it finishes.
+- Saving and publishing need the Open Documents Admin permission set, as in Template Studio.
+
 ## Security
 
 - The CLI asks `sf` for the instance URL and access token once per run and keeps the token in memory only.
 - The token is sent only to the org's own https instance URL. It is never printed, logged or written to disk, and it is removed from every error message. A test checks this.
+- `od mcp` keeps one session for as long as it runs and asks `sf` for a new one when Salesforce answers 401. Every message it writes is redacted in the same way.
 
 ## Tests
 

@@ -439,7 +439,8 @@ public with sharing class ODTemplateCompiler {
   /**
    * The tag grammar as data, for clients that check or write templates (docs/contracts.md,
    * Tag grammar): helpers as { name: [min args, max args (-1 = unlimited), example?] } with the
-   * documented casing, then blocks, loop variables, globals and the operators of `where`.
+   * documented casing, then blocks, loop variables, globals, the operators of `where` and the
+   * data limits: `limits: { maxParentHops, maxLoopDepth, maxModelNodes }`.
    */
   public static Map<String, Object> grammar() {
     Map<String, Object> byName = new Map<String, Object>();
@@ -459,7 +460,12 @@ public with sharing class ODTemplateCompiler {
       'blocks' => prefixed('#', new List<String>(BLOCKS)),
       'loopVars' => prefixed('@', new List<String>(LOOP_VARS)),
       'globals' => prefixed('$', GLOBAL_NAMES),
-      'whereOps' => new List<String>(WHERE_OPS)
+      'whereOps' => new List<String>(WHERE_OPS),
+      'limits' => new Map<String, Object>{
+        'maxParentHops' => ODQueryPlanner.MAX_PARENT_HOPS,
+        'maxLoopDepth' => ODQueryPlanner.MAX_LOOP_DEPTH,
+        'maxModelNodes' => ODQueryPlanner.MAX_MODEL_NODES
+      }
     };
   }
 

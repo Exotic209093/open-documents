@@ -1740,14 +1740,26 @@ public with sharing class ODGenerateController {
     return r;
   }
 
-  /** AuraHandledException with a readable message. */
-  public static AuraHandledException auraError(Exception e) {
-    if (e instanceof AuraHandledException) {
-      return (AuraHandledException) e;
+  /**
+   * The error a controller method throws: an AuraHandledException with a readable message.
+   * Salesforce allows that type only for Lightning and Visualforce; creating one in an Apex REST
+   * request ends the request with an uncatchable LimitException (500 APEX_ERROR). The REST
+   * resources call these controller methods, so in a REST request the error is an ODException
+   * with the same message, which the resource catches and answers.
+   */
+  public static Exception auraError(Exception e) {
+    Boolean rest = RestContext.request != null;
+    if (
+      e instanceof AuraHandledException || (rest && e instanceof ODException)
+    ) {
+      return e;
     }
     String msg = e.getMessage();
     if (e instanceof DmlException) {
       msg = ((DmlException) e).getDmlMessage(0);
+    }
+    if (rest) {
+      return new ODException(msg);
     }
     AuraHandledException ae = new AuraHandledException(msg);
     ae.setMessage(msg);

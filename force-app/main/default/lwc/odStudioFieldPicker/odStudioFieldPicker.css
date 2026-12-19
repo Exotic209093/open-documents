@@ -1,7 +1,5 @@
 .od-field-list {
   min-height: 3rem;
-  max-height: 45vh;
-  overflow: auto;
 }
 
 .od-field,

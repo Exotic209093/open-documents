@@ -8,9 +8,10 @@
 // samples.json is an array of
 //   { name, templateType, rootObject, description, pageSize, orientation, marginMm,
 //     fileNamePattern, bodyHtml, css }
-// with the HTML and CSS inlined. templateType is "HTML" or "Word"; a Word sample has docxBase64
-// (the .docx file, base64), and empty bodyHtml and css so readers of HTML samples still work. samples/templates/edge-cases.* is a test
-// fixture and is not included.
+// with the HTML and CSS inlined. templateType is "HTML", "Word" or "Block". A Word sample has
+// docxBase64 (the .docx file, base64), and empty bodyHtml and css so readers of HTML samples
+// still work. A block, reusable markup, has { name, templateType, description, bodyHtml } only.
+// samples/templates/edge-cases.* is a test fixture and is not included.
 //
 // Before writing, every template is checked against the tag language in docs/contracts.md:
 // balanced blocks, known helpers, no stray braces. Problems are reported with line numbers and
@@ -33,6 +34,12 @@ const outFile = path.join(root, "samples", "samples.json");
 
 // Order is the order shown in the sample picker.
 const SAMPLES = [
+  {
+    file: "project-terms",
+    name: "Project Terms",
+    templateType: "Block",
+    description: "Shared review and change terms for Opportunity documents."
+  },
   {
     file: "opportunity-quote",
     name: "Opportunity Quote",
@@ -134,6 +141,17 @@ const SAMPLES = [
     fileNamePattern: "Mutual NDA - {{Name}}"
   },
   {
+    file: "project-brief",
+    name: "Project Brief",
+    rootObject: "Opportunity",
+    description:
+      "Project scope, fee, decision date and work plan with a reusable Project Terms content block.",
+    pageSize: "A4",
+    orientation: "Portrait",
+    marginMm: 20,
+    fileNamePattern: "Project Brief - {{Name}}"
+  },
+  {
     file: "case-summary",
     name: "Case Summary",
     rootObject: "Case",
@@ -227,6 +245,13 @@ function wordText(xml) {
     .replace(/&amp;/g, "&");
 }
 
+const blockNames = new Set(
+  SAMPLES.filter((s) => s.templateType === "Block").map((s) =>
+    s.name.trim().replace(/\s/g, "_").toLowerCase()
+  )
+);
+
+// chrome: false for content blocks and Word parts, which have no od-header or od-footer.
 function validate(file, text, { chrome = true } = {}) {
   const errors = [];
   const stack = [];
@@ -243,6 +268,15 @@ function validate(file, text, { chrome = true } = {}) {
     const raw = (m[1] ?? m[2]).trim();
     if (!raw) {
       errors.push(`${where}: empty tag`);
+      continue;
+    }
+    if (m[2] !== undefined && raw.startsWith(">")) {
+      const name = raw.slice(1).trim();
+      if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) {
+        errors.push(`${where}: invalid content block name "${name}"`);
+      } else if (!blockNames.has(name.toLowerCase())) {
+        errors.push(`${where}: unknown content block "${name}"`);
+      }
       continue;
     }
     if (raw.startsWith("#")) {
@@ -302,9 +336,15 @@ const read = (name, ext) =>
   );
 
 const problems = [];
-const htmlFiles = SAMPLES.filter((s) => !isWord(s)).map((s) => s.file);
-for (const name of [...htmlFiles, ...FIXTURES]) {
-  problems.push(...validate(`${name}.html`, read(name, "html")));
+for (const { file, templateType } of [
+  ...SAMPLES.filter((s) => !isWord(s)),
+  ...FIXTURES.map((file) => ({ file }))
+]) {
+  problems.push(
+    ...validate(`${file}.html`, read(file, "html"), {
+      chrome: templateType !== "Block"
+    })
+  );
 }
 const docxFiles = {};
 for (const s of SAMPLES.filter(isWord)) {
@@ -321,24 +361,21 @@ if (problems.length) {
   process.exit(1);
 }
 
-const output = SAMPLES.map(({ file, templateType = "HTML", ...meta }) =>
-  templateType === "Word"
-    ? {
-        name: meta.name,
-        templateType,
-        ...meta,
-        bodyHtml: "",
-        css: "",
-        docxBase64: docxFiles[file].toString("base64")
-      }
-    : {
-        name: meta.name,
-        templateType,
-        ...meta,
-        bodyHtml: read(file, "html"),
-        css: read(file, "css")
-      }
-);
+const output = SAMPLES.map(({ file, templateType = "HTML", ...meta }) => {
+  const entry = { name: meta.name, templateType, ...meta };
+  if (templateType === "Word") {
+    return {
+      ...entry,
+      bodyHtml: "",
+      css: "",
+      docxBase64: docxFiles[file].toString("base64")
+    };
+  }
+  if (templateType === "Block") {
+    return { ...entry, bodyHtml: read(file, "html") };
+  }
+  return { ...entry, bodyHtml: read(file, "html"), css: read(file, "css") };
+});
 const docxPath = (file) => path.join(templatesDir, `${file}.docx`);
 const json = `${JSON.stringify(output, null, 2)}\n`;
 
@@ -369,7 +406,7 @@ if (process.argv.includes("--check")) {
       process.exit(1);
     }
   }
-  console.log(`samples.json is up to date (${output.length} templates).`);
+  console.log(`samples.json is up to date (${output.length} samples).`);
 } else {
   writeFileSync(outFile, json);
   for (const [file, docx] of Object.entries(docxFiles)) {
@@ -388,6 +425,6 @@ if (process.argv.includes("--check")) {
     json
   );
   console.log(
-    `Wrote samples/samples.json: ${output.length} templates, ${json.length} bytes.`
+    `Wrote samples/samples.json: ${output.length} samples, ${Buffer.byteLength(json)} bytes.`
   );
 }

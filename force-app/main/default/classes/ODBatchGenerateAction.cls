@@ -87,6 +87,7 @@ public with sharing class ODBatchGenerateAction {
   )
   public static List<Output> start(List<Input> inputs) {
     List<Output> outs = new List<Output>();
+    WordTemplates wordTemplates = new WordTemplates(inputs);
     for (Input i : inputs) {
       Output o = new Output();
       o.success = false;
@@ -101,7 +102,7 @@ public with sharing class ODBatchGenerateAction {
         opts.zip = i.zip == true;
         opts.combinedPdf = i.combinedPdf == true;
         if (opts.combinedPdf) {
-          String word = wordTemplateName(i.templateId, i.templateName);
+          String word = wordTemplates.nameFor(i.templateId, i.templateName);
           if (word != null) {
             throw new ODException(
               'Template "' +
@@ -146,37 +147,62 @@ public with sharing class ODBatchGenerateAction {
   }
 
   /**
-   * The name of the template the run would use when it is a Word template, else null (user mode).
-   * By name, an active template is preferred, then the most recently changed, as generation does.
+   * The templates of the inputs that ask for a combined PDF, read with one user-mode query for
+   * all inputs. By name, an active template is preferred, then the most recently changed, and one
+   * the user may use over a restricted one, as generation does.
    */
-  private static String wordTemplateName(Id templateId, String templateName) {
-    List<Document_Template__c> ts;
-    if (templateId != null) {
-      ts = [
-        SELECT Name, Template_Type__c
+  private class WordTemplates {
+    private Map<Id, Document_Template__c> byId = new Map<Id, Document_Template__c>();
+    private Map<String, Document_Template__c> byName = new Map<String, Document_Template__c>();
+
+    WordTemplates(List<Input> inputs) {
+      Set<Id> ids = new Set<Id>();
+      Set<String> names = new Set<String>();
+      for (Input i : inputs) {
+        if (i == null || i.combinedPdf != true) {
+          continue;
+        }
+        if (i.templateId != null) {
+          ids.add(i.templateId);
+        } else if (String.isNotBlank(i.templateName)) {
+          names.add(i.templateName.trim());
+        }
+      }
+      if (ids.isEmpty() && names.isEmpty()) {
+        return;
+      }
+      for (Document_Template__c t : [
+        SELECT Id, Name, Template_Type__c, Required_Permission__c
         FROM Document_Template__c
-        WHERE Id = :templateId
-        WITH USER_MODE
-        LIMIT 1
-      ];
-    } else {
-      String name = templateName == null ? null : templateName.trim();
-      ts = [
-        SELECT Name, Template_Type__c
-        FROM Document_Template__c
-        WHERE Name = :name
+        WHERE Id IN :ids OR Name IN :names
         WITH USER_MODE
         ORDER BY Active__c DESC, LastModifiedDate DESC
-        LIMIT 1
-      ];
+        LIMIT 2000
+      ]) {
+        byId.put(t.Id, t);
+        String k = t.Name.toLowerCase();
+        if (
+          !byName.containsKey(k) ||
+          (!ODTemplateAccess.canUse(byName.get(k)) &&
+          ODTemplateAccess.canUse(t))
+        ) {
+          byName.put(k, t);
+        }
+      }
     }
-    if (
-      !ts.isEmpty() &&
-      ODMergeService.normaliseTemplateType(ts[0].Template_Type__c) ==
-      ODMergeService.TEMPLATE_TYPE_WORD
-    ) {
-      return ts[0].Name;
+
+    /** The name of the template the run would use when it is a Word template, else null. */
+    String nameFor(Id templateId, String templateName) {
+      Document_Template__c t = templateId != null
+        ? byId.get(templateId)
+        : (String.isBlank(templateName)
+            ? null
+            : byName.get(templateName.trim().toLowerCase()));
+      return t != null &&
+        ODMergeService.normaliseTemplateType(t.Template_Type__c) ==
+        ODMergeService.TEMPLATE_TYPE_WORD
+        ? t.Name
+        : null;
     }
-    return null;
   }
 }

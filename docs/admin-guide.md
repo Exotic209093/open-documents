@@ -52,7 +52,7 @@ sf org assign permset --name Open_Documents_Admin --target-org <your-org>
 
 ## Locked and restricted templates
 
-Two settings on each template, in Template Studio's **Settings** tab (or on the Document Template record), control who can change it and who can use it.
+Two settings on each template, in Template Studio's **Details** tab (or on the Document Template record), control who can change it and who can use it.
 
 **Locked.** Lock a template to protect its layout and branding. Only users with the **Manage Locked Templates** custom permission can then edit its drafts, publish versions, change its settings, import a Word file into it, or unlock it. Only they can lock a template in the first place. Everyone else sees a **Locked** badge, and Template Studio opens the template read-only. The rule is enforced in Apex and by validation rules on `Document_Template__c` and `Document_Template_Version__c`, so it also applies to record pages, data loads and the API. Locking does not stop users from generating documents from the template, and it does not stop deletion: control that with the object's Delete permission.
 
@@ -99,7 +99,7 @@ The folders are not shared when you install the package. Share them (Reports or 
 
 Reports have no percentile, so the **Generation Duration (p95)** report groups durations into bands with a cumulative share: p95 is in the first band where **Cumulative %** reaches 95%. The **Usage** card on Home shows the exact figure.
 
-**Install sample templates.** Press the button in the setup card's **Templates** step to create ten ready-made templates (Opportunity Quote, Opportunity Proposal, Opportunity Proposal (Word), Order Confirmation, Opportunity Invoice, Account Statement, Contact Letter, Certificate of Completion, Mutual NDA, Case Summary) and publish them. Opportunity Proposal (Word) is a [Word template](user-guide.md#word-templates): its Word file is stored on its template version and it makes Word files. Running it again creates only the ones that are missing. Delete or edit them freely.
+**Install sample templates.** Press the button in the setup card's **Templates** step to create eleven ready-made templates (Opportunity Quote, Opportunity Proposal, Opportunity Proposal (Word), Order Confirmation, Opportunity Invoice, Account Statement, Contact Letter, Certificate of Completion, Mutual NDA, Project Brief, Case Summary) and publish them. The installer publishes the **Project Terms** content block first so Project Brief can include it. Opportunity Proposal (Word) is a [Word template](user-guide.md#word-templates): its Word file is stored on its template version and it makes Word files. Running it again creates only the ones that are missing. Delete or edit them freely.
 
 ## Add the Generate Document action to your layouts
 
@@ -233,7 +233,7 @@ Open Documents sends one email per request with the file attached, and logs the 
 Without a From address, an email comes from the user who sends it. For automation that is whoever started the Flow, batch or agent session, which is rarely what customers should see. To send quotes and statements from a shared address such as billing@ or sales@:
 
 1. Setup, **Organization-Wide Addresses**. Add the address, choose which profiles may use it (or allow all profiles), and click the link in the verification email Salesforce sends to it.
-2. Enter the address as the default **From address** in the setup wizard's **Email** step, or per template in Template Studio, **Settings**, **Email from**. A template's address wins over the default.
+2. Enter the address as the default **From address** in the setup wizard's **Email** step, or per template in Template Studio, **Details**, **Email from**. A template's address wins over the default.
 3. In Template Studio, press **Send test email**. It sends a short message to you from the address in the form, so you can check it before saving.
 
 If the address is not an Org-Wide Email Address, is not verified yet, or the sender's profile may not use it, the email still goes out, from the sender, and the result message says why (for example `The org-wide address "billing@example.com" is not verified yet, so the email was sent from your own address.`). The email panel shows the From address before a user sends, or `From: you (...)` with the reason when the configured address can't be used.
@@ -432,6 +432,7 @@ Platform-event-triggered flows run as the Automated Process user. To stop publis
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Rows per child list     | 5,000 by default (`Max_Child_Rows__c`). Extra rows are cut off and the user gets a warning. Raise or lower it in Document Settings.                                                                                                                                                                                                    |
 | Loop depth              | Ten levels: loops inside loops. Two levels cost about one query; queries don't grow with the number of records.                                                                                                                                                                                                                        |
+| Lookups in a path       | 50 (`{{Account.Parent.Owner.Name}}` is three). Every five lookups after the first five cost one more query, never more with the number of records.                                                                                                                                                                                     |
 | In-browser page sizes   | A4, Letter, Legal. A3 falls back to A4 with a warning.                                                                                                                                                                                                                                                                                 |
 | File size, in-browser   | Up to about 3 MB goes straight to Apex. Larger PDFs go through the upload bridge (a Visualforce page), which supports files up to Salesforce's file limit.                                                                                                                                                                             |
 | Images, native renderer | PNG, JPEG, GIF, BMP from Salesforce Files the user can read. Inline `data:` images are not drawn. External URLs need a Remote Site Setting.                                                                                                                                                                                            |

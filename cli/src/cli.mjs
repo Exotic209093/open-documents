@@ -1,7 +1,7 @@
 // The od command. main() takes its dependencies so tests can stub sf and fetch.
 import { stat, writeFile } from "node:fs/promises";
 import { pull, push, publish } from "./sync.mjs";
-import { authoring, templatePath } from "./authoring.mjs";
+import { authoring, templatePath, describePath } from "./authoring.mjs";
 export { API } from "./authoring.mjs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -26,6 +26,7 @@ import {
   lintProblems
 } from "./report.mjs";
 import { DEFAULT_TIMEOUT_SECONDS, generate, SF_ID } from "./generate.mjs";
+import { mcp } from "./mcp.mjs";
 
 export const HELP = `od: the Open Documents command-line tool
 
@@ -46,6 +47,8 @@ Commands:
   lint <dir>           Check a template folder; prints file:line:col: messages
                        and exits 1 when the template has errors
   grammar              Show the helpers, blocks and globals of the tag language
+  mcp                  Serve tools to an MCP client over stdio: read-only,
+                       unless --allow-write adds save, publish and generate
   help                 Show this help
 
 Options:
@@ -53,6 +56,7 @@ Options:
       --object <name>       Root object API name for init, such as Opportunity
       --q <text>            describe: keep only names containing the text
       --json                Print the result as JSON
+      --allow-write         mcp: also serve the tools that change data
   -h, --help                Show this help
 
 generate options:
@@ -74,6 +78,7 @@ never printed or saved.
 const OPTIONS = {
   "target-org": { type: "string", short: "o" },
   html: { type: "boolean" },
+  "allow-write": { type: "boolean" },
   dir: { type: "string" },
   force: { type: "boolean" },
   object: { type: "string" },
@@ -123,22 +128,12 @@ async function orgRequest(values, deps, secrets, apiPath, body) {
   return call(apiPath, body);
 }
 
-// An object API name, optionally followed by relationship names: Opportunity.Account.
-const DESCRIBE_PATH = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$/;
-
 async function describe(values, deps, secrets, { args: [objectPath] }) {
-  if (!DESCRIBE_PATH.test(objectPath)) {
-    throw new OdError(
-      `${objectPath} is not an object or path; use API names such as Opportunity or Opportunity.Account`,
-      2
-    );
-  }
-  const query = values.q ? `?q=${encodeURIComponent(values.q)}` : "";
   const result = await orgRequest(
     values,
     deps,
     secrets,
-    `/describe/${objectPath}${query}`
+    describePath(objectPath, values.q)
   );
   return values.json ? JSON.stringify(result) + "\n" : formatDescribe(result);
 }
@@ -271,7 +266,8 @@ const COMMANDS = {
     usage: "od lint <dir> --target-org <alias>",
     options: []
   },
-  grammar: { run: grammar, args: 0, options: [] }
+  grammar: { run: grammar, args: 0, options: [] },
+  mcp: { run: mcp, args: 0, options: ["allow-write"] }
 };
 const COMMON_OPTIONS = ["target-org", "json", "help"];
 

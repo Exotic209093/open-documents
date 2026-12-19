@@ -22,6 +22,7 @@ public with sharing class ODDataResolver {
     Set<String> warned = new Set<String>();
     Integer cap = ODQueryPlanner.rowCap();
     Map<String, ODQueryPlanner.ChildPlan> nodes;
+    Map<String, ODQueryPlanner.RerootPlan> reroots;
     // Node path => Id => every map loaded for that record under the node. Only nodes that key a
     // later step are indexed.
     Map<String, Map<Id, List<Map<String, Object>>>> index = new Map<String, Map<Id, List<Map<String, Object>>>>();
@@ -37,6 +38,7 @@ public with sharing class ODDataResolver {
     List<ODQueryGraph.Step> steps = ODQueryGraph.compile(plan);
     Run run = new Run();
     run.nodes = ODQueryGraph.nodes(plan);
+    run.reroots = ODQueryGraph.reroots(plan);
     for (ODQueryGraph.Step s : steps) {
       if (s.keyNode != null) {
         run.index.put(s.keyNode, new Map<Id, List<Map<String, Object>>>());
@@ -45,6 +47,8 @@ public with sharing class ODDataResolver {
     for (ODQueryGraph.Step s : steps) {
       if (s.kind == ODQueryGraph.KIND_ROOT) {
         runRoot(plan, s, recordIds, run);
+      } else if (s.kind == ODQueryGraph.KIND_REROOT) {
+        runReroot(s, run);
       } else {
         runKeyed(s, run);
       }
@@ -106,6 +110,7 @@ public with sharing class ODDataResolver {
     Integer cap = run.cap;
     for (Integer si = 0; si < subs.size(); si++) {
       ODQueryPlanner.ChildPlan c = subs[si];
+      String key = ODQueryGraph.listKey(c);
       List<Object> kids = new List<Object>();
       // Large subquery results arrive in batches as they are iterated. Only a for loop
       // directly over row.getSObjects() fetches every batch: the list inside
@@ -113,7 +118,7 @@ public with sharing class ODDataResolver {
       // dropping the rest), and assigning getSObjects() to a variable throws "Aggregate query
       // has too many rows for direct assignment". toMap(row) has the key only when the
       // relationship has rows.
-      if (m.containsKey(c.key)) {
+      if (m.containsKey(key)) {
         Integer i = 0;
         Map<Id, List<Map<String, Object>>> index = run.index.get(paths[si]);
         for (SObject child : row.getSObjects(c.relationshipName)) {
@@ -137,7 +142,7 @@ public with sharing class ODDataResolver {
           i++;
         }
       }
-      m.put(c.key, kids);
+      m.put(key, kids);
     }
   }
 
@@ -149,13 +154,13 @@ public with sharing class ODDataResolver {
    */
   private static void runKeyed(ODQueryGraph.Step step, Run run) {
     ODQueryPlanner.ChildPlan g = run.nodes.get(step.node);
-    Map<Id, List<Map<String, Object>>> parents = run.index.get(step.keyNode);
+    String key = ODQueryGraph.listKey(g);
+    Map<Id, List<Map<String, Object>>> parents = owners(
+      run.index.get(step.keyNode),
+      step.via,
+      key
+    );
     Map<Id, List<Map<String, Object>>> index = run.index.get(step.node);
-    for (List<Map<String, Object>> pms : parents.values()) {
-      for (Map<String, Object> pm : pms) {
-        pm.put(g.key, new List<Object>());
-      }
-    }
     if (parents.isEmpty()) {
       return;
     }
@@ -194,7 +199,7 @@ public with sharing class ODDataResolver {
       }
       Boolean attached = false;
       for (Map<String, Object> parent : pms) {
-        List<Object> kids = (List<Object>) parent.get(g.key);
+        List<Object> kids = (List<Object>) parent.get(key);
         if (kids.size() >= cap) {
           addWarning(
             run.res,
@@ -217,6 +222,110 @@ public with sharing class ODDataResolver {
         attachSubqueries(row, m, step.subqueries, subs, run);
       }
     }
+  }
+
+  /**
+   * A re-root step: the records step.via leads to from every map of step.keyNode, queried again
+   * by Id for the rest of their lookup paths. Each row's values are added to every map of its
+   * record there (values the map already has are kept). With no records there is no query.
+   */
+  private static void runReroot(ODQueryGraph.Step step, Run run) {
+    ODQueryPlanner.RerootPlan r = run.reroots.get(
+      ODQueryGraph.rerootKey(step.node, step.via)
+    );
+    Map<Id, List<Map<String, Object>>> targets = lookupTargets(
+      run.index.get(step.keyNode),
+      step.via
+    );
+    if (r == null || targets.isEmpty()) {
+      return;
+    }
+    List<SObject> rows = query(
+      ODQueryPlanner.rerootSoql(r),
+      new Map<String, Object>{ 'ids' => targets.keySet() },
+      r.objectName,
+      run.res,
+      run.warned
+    );
+    for (SObject row : rows) {
+      List<Map<String, Object>> maps = targets.get(row.Id);
+      if (maps == null) {
+        continue;
+      }
+      Map<String, Object> m = toMap(row);
+      for (Map<String, Object> target : maps) {
+        for (String k : m.keySet()) {
+          if (!target.containsKey(k)) {
+            target.put(k, m.get(k));
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * The maps `via` (a lowercase lookup path) leads to from each map in `keyMaps`, by record Id.
+   * The same map can be listed more than once when looked-up maps are shared.
+   */
+  private static Map<Id, List<Map<String, Object>>> lookupTargets(
+    Map<Id, List<Map<String, Object>>> keyMaps,
+    String via
+  ) {
+    List<String> segs = via.split('\\.');
+    Map<Id, List<Map<String, Object>>> out = new Map<Id, List<Map<String, Object>>>();
+    for (List<Map<String, Object>> pms : keyMaps.values()) {
+      for (Map<String, Object> pm : pms) {
+        Map<String, Object> target = pm;
+        for (String seg : segs) {
+          Object next = target.get(seg);
+          target = next instanceof Map<String, Object>
+            ? (Map<String, Object>) next
+            : null;
+          if (target == null) {
+            break;
+          }
+        }
+        Object rid = target == null ? null : target.get('id');
+        if (rid != null) {
+          indexMap(out, (Id) rid, target);
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The maps a keyed step attaches its rows to, by record Id, each given an empty list under
+   * `key`: the key node's maps, or with `via` the maps of the records its lookups lead to. A
+   * looked-up record shared by many rows (the same Account on 30 Opportunities) is one key with
+   * every map of it. A map reached twice gets its list once.
+   */
+  private static Map<Id, List<Map<String, Object>>> owners(
+    Map<Id, List<Map<String, Object>>> keyMaps,
+    String via,
+    String key
+  ) {
+    if (String.isBlank(via)) {
+      for (List<Map<String, Object>> pms : keyMaps.values()) {
+        for (Map<String, Object> pm : pms) {
+          pm.put(key, new List<Object>());
+        }
+      }
+      return keyMaps;
+    }
+    Map<Id, List<Map<String, Object>>> out = new Map<Id, List<Map<String, Object>>>();
+    Map<Id, List<Map<String, Object>>> targets = lookupTargets(keyMaps, via);
+    for (Id rid : targets.keySet()) {
+      for (Map<String, Object> target : targets.get(rid)) {
+        // A looked-up record's map never holds a child list from SOQL, so an existing key
+        // means this step already reached the map.
+        if (!target.containsKey(key)) {
+          target.put(key, new List<Object>());
+          indexMap(out, rid, target);
+        }
+      }
+    }
+    return out;
   }
 
   private static void indexMap(

@@ -25,6 +25,11 @@ public with sharing class ODDocxLint {
   public static final String CODE_HTML_HELPER = 'HTML_HELPER';
   /** Any other compiler error (error). */
   public static final String CODE_SYNTAX = 'SYNTAX';
+  /** A Word merge field (MERGEFIELD) that is read as the tag {{Name}} (info). */
+  public static final String CODE_MERGEFIELD_CONVERTED = 'MERGEFIELD_CONVERTED';
+
+  /** Severity of a finding that needs no change, such as MERGEFIELD_CONVERTED. */
+  public static final String SEVERITY_INFO = 'info';
 
   public static final String PART_BODY = 'Body';
   public static final String PART_HEADER = 'Header';
@@ -57,7 +62,10 @@ public with sharing class ODDocxLint {
 
   /** One problem, worded for the author of the Word file. */
   public class Finding {
-    /** 'error' (the merge fails or the file breaks) or 'warning' (ODDocxPackage.SEVERITY_*). */
+    /**
+     * 'error' (the merge fails or the file breaks) or 'warning' (ODDocxPackage.SEVERITY_*), or
+     * 'info' (SEVERITY_INFO) for a note that needs no change.
+     */
     @AuraEnabled
     public String severity;
     /** One of the CODE_* constants. */
@@ -341,6 +349,30 @@ public with sharing class ODDocxLint {
       checkTags(tpl.nodes);
       if (xml.contains('<w:tc') || xml.contains('<w:tr')) {
         checkCells();
+      }
+      mergeFields(n.mergeFields);
+    }
+
+    /** MERGEFIELD_CONVERTED at each tag a Word merge field became, found in document order. */
+    void mergeFields(List<String> tags) {
+      if (tags == null) {
+        return;
+      }
+      Integer searchAt = 0;
+      for (String tag : tags) {
+        Integer at = xml.indexOf(tag, searchAt);
+        if (at >= 0) {
+          searchAt = at + tag.length();
+        } else {
+          // Not after the last one found: report it at its first place, not without a tag.
+          at = xml.indexOf(tag);
+        }
+        add(
+          at,
+          SEVERITY_INFO,
+          CODE_MERGEFIELD_CONVERTED,
+          'A Word merge field, filled as this tag.'
+        );
       }
     }
 

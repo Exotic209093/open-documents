@@ -1,0 +1,33 @@
+<template>
+  <div class="od-side">
+    <div class="od-side-head">
+      <c-od-studio-tabs
+        class="od-side-tabs"
+        label="Side panel"
+        tabs={tabs}
+        value={active}
+        onselect={handleSelect}
+      ></c-od-studio-tabs>
+      <button
+        class="slds-button od-icon-button od-panel-hide"
+        type="button"
+        title="Hide side panel"
+        onclick={handleHide}
+      >
+        <lightning-icon
+          icon-name="utility:toggle_panel_right"
+          size="x-small"
+          alternative-text="Hide side panel"
+        ></lightning-icon>
+      </button>
+    </div>
+    <div
+      class="od-side-body"
+      role="tabpanel"
+      aria-label={activeLabel}
+      data-panel={active}
+    >
+      <slot></slot>
+    </div>
+  </div>
+</template>

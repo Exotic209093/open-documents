@@ -1,0 +1,190 @@
+<template>
+  <div class="od-header od-toolbar">
+    <div class="od-identity">
+      <button
+        lwc:ref="back"
+        class="slds-button od-button od-back"
+        aria-label="Templates"
+        title="Back to all templates"
+        onclick={handleBack}
+      >
+        <lightning-icon
+          icon-name="utility:chevronleft"
+          size="x-small"
+          alternative-text=""
+        ></lightning-icon>
+        <span class="od-back-label">Templates</span>
+      </button>
+      <span class="od-divide" aria-hidden="true"></span>
+      <h2 class="od-title slds-truncate" title={templateName}>
+        {templateName}
+      </h2>
+      <lightning-button-menu
+        class="od-template-menu"
+        icon-name="utility:chevrondown"
+        icon-size="x-small"
+        variant="bare"
+        alternative-text={nameTitle}
+        title={nameTitle}
+        menu-alignment="left"
+        onselect={handleMenuSelect}
+      >
+        <lightning-menu-item
+          value="settings"
+          label="Template settings"
+          prefix-icon-name="utility:settings"
+        ></lightning-menu-item>
+        <lightning-menu-item
+          value="history"
+          label="Version history"
+          prefix-icon-name="utility:clock"
+        ></lightning-menu-item>
+        <lightning-menu-item
+          value="importword"
+          label="Import Word…"
+          title="Replace the draft with a Word document (.docx, up to 10 MB)"
+          prefix-icon-name="utility:upload"
+          disabled={importDisabled}
+        ></lightning-menu-item>
+      </lightning-button-menu>
+      <span class="od-object slds-truncate" title="Root object"
+        >{objectName}</span
+      >
+      <span class={chipClass} title={chip.title}>
+        <lightning-icon
+          class="od-chip-icon"
+          icon-name={chip.icon}
+          size="xx-small"
+          alternative-text=""
+        ></lightning-icon>
+        <span class="od-chip-label slds-truncate">{chip.label}</span>
+        <span class="slds-assistive-text">{chip.title}</span>
+      </span>
+    </div>
+
+    <div class="od-modes" role="group" aria-label="Editor view">
+      <button
+        class={visualClass}
+        data-mode="visual"
+        aria-pressed={visualPressed}
+        title="Edit the page as it will look"
+        onclick={handleMode}
+      >
+        <lightning-icon
+          icon-name="utility:edit"
+          size="x-small"
+          alternative-text=""
+        ></lightning-icon>
+        <span>Visual</span>
+      </button>
+      <button
+        class={codeClass}
+        data-mode="code"
+        aria-pressed={codePressed}
+        title="Edit the HTML and CSS"
+        onclick={handleMode}
+      >
+        <lightning-icon
+          icon-name="utility:apex"
+          size="x-small"
+          alternative-text=""
+        ></lightning-icon>
+        <span>Code</span>
+      </button>
+      <button
+        class="od-mode od-mode_test"
+        aria-disabled="true"
+        title="Testing with sample records arrives in a later release"
+      >
+        <lightning-icon
+          icon-name="utility:task"
+          size="x-small"
+          alternative-text=""
+        ></lightning-icon>
+        <span>Test</span>
+        <span class="slds-assistive-text">(coming later)</span>
+      </button>
+    </div>
+
+    <div class="od-actions">
+      <span class={saveClass} title={save.title}>
+        <lightning-icon
+          icon-name={save.icon}
+          variant={saveIconVariant}
+          size="xx-small"
+          alternative-text=""
+        ></lightning-icon>
+        <span class="od-save-text slds-truncate">{save.text}</span>
+      </span>
+      <span class="slds-assistive-text" aria-live="polite"
+        >{save.announce}</span
+      >
+      <template lwc:if={isSaveError}>
+        <button
+          class="slds-button od-button od-retry-save"
+          title="Save the draft again"
+          onclick={handleRetry}
+        >
+          Retry
+        </button>
+      </template>
+      <span class="od-divide" aria-hidden="true"></span>
+      <button
+        class="slds-button od-icon-button od-refresh-preview"
+        title="Refresh preview (Ctrl+Enter)"
+        onclick={handleRefresh}
+      >
+        <lightning-icon
+          icon-name="utility:refresh"
+          size="x-small"
+          alternative-text="Refresh preview"
+        ></lightning-icon>
+      </button>
+      <button
+        class="slds-button od-icon-button od-history"
+        title="Version history"
+        onclick={handleHistory}
+      >
+        <lightning-icon
+          icon-name="utility:clock"
+          size="x-small"
+          alternative-text="Version history"
+        ></lightning-icon>
+      </button>
+      <span class="od-divide" aria-hidden="true"></span>
+      <button
+        lwc:ref="preview"
+        class={previewClass}
+        aria-pressed={previewPressed}
+        aria-label="Preview"
+        title={previewTitle}
+        onclick={handlePreview}
+      >
+        <lightning-icon
+          icon-name="utility:preview"
+          size="x-small"
+          alternative-text=""
+        ></lightning-icon>
+        <span class="od-preview-label">Preview</span>
+      </button>
+      <button
+        class="slds-button slds-button_brand od-publish"
+        disabled={publishDisabled}
+        title={publishTitle}
+        aria-describedby="publish-reason"
+        onclick={handlePublish}
+      >
+        <lightning-icon
+          icon-name="utility:upload"
+          variant="inverse"
+          size="x-small"
+          alternative-text=""
+        ></lightning-icon>
+        <span>{publishLabel}</span>
+      </button>
+      <span id="publish-reason" class="slds-assistive-text"
+        >{publishTitle}</span
+      >
+    </div>
+  </div>
+</template>

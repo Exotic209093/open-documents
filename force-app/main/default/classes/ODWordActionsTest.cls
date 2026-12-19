@@ -154,6 +154,19 @@ private class ODWordActionsTest {
       files.templateId = t.Id;
       files.recordIds = ids;
       files.zip = true;
+      // The template type is read once for all inputs, not once per input.
+      Integer q0 = Limits.getQueries();
+      List<ODBatchGenerateAction.Output> refused = ODBatchGenerateAction.start(
+        new List<ODBatchGenerateAction.Input>{ combined, byName, combined }
+      );
+      Assert.areEqual(
+        1,
+        Limits.getQueries() - q0,
+        'one query for three inputs'
+      );
+      Assert.areEqual(3, refused.size());
+      Assert.isFalse(refused[2].success);
+
       Test.startTest();
       List<ODBatchGenerateAction.Output> outs = ODBatchGenerateAction.start(
         new List<ODBatchGenerateAction.Input>{ combined, byName, files }

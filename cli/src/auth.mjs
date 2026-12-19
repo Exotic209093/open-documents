@@ -177,12 +177,13 @@ function httpError(session, response, url, text) {
   try {
     const body = JSON.parse(text);
     const first = Array.isArray(body) ? body[0] : body;
-    detail = [
-      first?.errorCode || first?.error,
-      first?.message || first?.error_description
-    ]
-      .filter(Boolean)
-      .join(": ");
+    const code = first?.errorCode || first?.error;
+    const message = first?.message || first?.error_description;
+    // Some messages already start with their code ("DRAFT_CONFLICT: Ada changed this draft").
+    detail =
+      code && message?.startsWith(`${code}: `)
+        ? message
+        : [code, message].filter(Boolean).join(": ");
   } catch {
     // Plain-text error body.
   }
@@ -190,12 +191,15 @@ function httpError(session, response, url, text) {
     response.status === 401 || response.status === 403
       ? " The session may have expired: run sf org login web for this org."
       : "";
-  return new OdError(
+  const error = new OdError(
     redact(
       `Salesforce returned ${response.status} for ${url.pathname}${detail ? ` (${redact(detail, [session.accessToken]).slice(0, 200)})` : ""}.${hint}`,
       [session.accessToken]
     )
   );
+  // Lets a caller tell one failure from another, such as a 409 conflict.
+  error.status = response.status;
+  return error;
 }
 
 // Calls a path on the org (defaults to GET, or POST when `body` is given) and returns the parsed JSON body.

@@ -1785,8 +1785,9 @@ public with sharing class ODTemplateController {
    * Fields, lookups and child relationships for the field picker. `objectApiName` is an object
    * (Opportunity) or an object followed by a relationship path (Opportunity.Account,
    * Opportunity.OpportunityLineItems.Product2). `path` on each node is the merge path to insert:
-   * lookups add a prefix (Account.Name); a child relationship starts a new loop context, so the
-   * paths of its fields are relative to the loop (Quantity).
+   * lookups add a prefix (Account.Name, and Account.Contacts for a list on the looked-up record);
+   * a child relationship starts a new loop context, so the paths of its fields are relative to the
+   * loop (Quantity).
    */
   @AuraEnabled(cacheable=true)
   public static List<FieldNode> describeFields(String objectApiName) {
@@ -1894,7 +1895,8 @@ public with sharing class ODTemplateController {
       n.apiName = cr.getRelationshipName();
       n.label = cd.getLabelPlural() + ' (' + cr.getRelationshipName() + ')';
       n.type = 'child';
-      n.path = cr.getRelationshipName();
+      // Under a lookup the list is on the looked-up record: {{#each Account.Contacts}}.
+      n.path = prefix + cr.getRelationshipName();
       n.referenceTo = cd.getName();
       n.relationshipName = cr.getRelationshipName();
       n.isChild = true;
@@ -2127,8 +2129,12 @@ public with sharing class ODTemplateController {
     return di;
   }
 
-  /** The DRAFT_CONFLICT error for a version that changed since the caller's stamp. */
-  private static AuraHandledException conflict(Document_Template_Version__c v) {
+  /**
+   * The DRAFT_CONFLICT error for a version that changed since the caller's stamp. An ODException,
+   * so it can be raised in a REST request too; auraError turns it into an AuraHandledException
+   * for Lightning.
+   */
+  private static ODException conflict(Document_Template_Version__c v) {
     String who = String.isBlank(v.LastModifiedBy?.Name)
       ? 'Someone'
       : v.LastModifiedBy.Name;
@@ -2139,9 +2145,7 @@ public with sharing class ODTemplateController {
       ' changed this draft at ' +
       v.SystemModstamp.format() +
       '.';
-    AuraHandledException e = new AuraHandledException(msg);
-    e.setMessage(msg);
-    return e;
+    return new ODException(msg);
   }
 
   private static Boolean hiddenName(String name) {

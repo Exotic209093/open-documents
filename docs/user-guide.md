@@ -41,7 +41,7 @@ A pack is several templates generated together, for example a cover letter, a qu
 
 Template authors work in **Template Studio** (the Open Documents app, **Template Studio** tab). You need the **Open Documents Admin** permission set.
 
-**The layout.** The Studio opens on a gallery of every template, each shown as its first page, with a search box and **New template**. Choose a template to open it. On the left is the **Fields** list. In the middle are the editor tabs **Visual**, **Code** (the template HTML), **CSS**, **Settings** and **Versions**. On the right is a live preview. **Templates**, at the top left, takes you back to the gallery with your search as you left it; the browser's Back button does the same.
+**The layout.** The Studio opens on a gallery of every template, each shown as its first page, with a search box and **New template**. Choose a template to open it. On the left is the **Fields** list. In the middle is the document: **Visual** at the top switches to the page as it will look, **Code** to the template's **HTML** and **CSS** tabs. On the right is a side panel with three tabs: **Preview** (a live preview), **Details** (the template's settings) and **History** (its versions), so the document stays in view while you change settings or look back. **Preview** at the top shows or hides the panel. **Templates**, at the top left, takes you back to the gallery with your search as you left it; the browser's Back button does the same.
 
 ### Create a template
 
@@ -75,7 +75,9 @@ The **Fields** list, left of the editor, shows the fields of the template's obje
 - Click a child list (Opportunity Products, Contacts, Cases) to insert a ready-made table with a loop, using the first useful columns. Edit the columns afterwards.
 - **Helpers** (below the field list) inserts snippets for conditions, formatting, date arithmetic, text changes, sums, QR codes, images and headers.
 
-### Settings
+### Details
+
+The **Details** tab in the side panel (also **Template settings** in the template name's menu) holds these settings:
 
 | Setting                                         | What it does                                                                              |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -87,11 +89,11 @@ The **Fields** list, left of the editor, shows the fields of the template's obje
 | **Output format** **(next release)**            | PDF (default) or Word (DOCX).                                                             |
 | **Email subject / body** **(next release)**     | Defaults for the Email form. Both accept tags.                                            |
 
-### Versions
+### History
 
-**Versions** lists the draft and every published version. Each publish creates a new numbered version and records who published it (**Published By**). Old versions stay for the record: a published or archived version can't be edited, from Template Studio or anywhere else, so edit the draft and publish again. Import a Word file into the draft, not into a published version. Each row has:
+**History**, in the side panel (also **Version history** at the top), lists the draft and every published version. Each publish creates a new numbered version and records who published it (**Published By**). Old versions stay for the record: a published or archived version can't be edited, from Template Studio or anywhere else, so edit the draft and publish again. Import a Word file into the draft, not into a published version. Each row has:
 
-- **View**: the version's HTML and CSS, read-only.
+- **View**: the version's HTML and CSS, read-only, over the editor. **Back to editing** returns to the document.
 - **Compare**: a line-by-line comparison **With the current draft** (what is in the editor now) or **With the live version**. Lines marked − are only in the version you chose; lines marked + are only in the one you compare it with. Long unchanged stretches are folded.
 - **Restore as draft**: copies the version's HTML and CSS into the draft. Nothing published changes: the old version keeps its number, and publishing the draft creates a new one. For example, restoring version 1 while version 3 is live makes draft version 4, and publishing it makes version 4 live. If you have a draft or unsaved changes, the Studio asks first, because they are replaced.
 
@@ -146,6 +148,7 @@ Examples below use an Opportunity.
 - Inside a loop: `{{@index}}` (starting at 0), `{{@number}}` (starting at 1), `{{@first}}` and `{{@last}}` (true or false, for use in conditions).
 - `{{../Name}}` is the parent's value: inside a loop over line items, `{{../Name}}` is the Opportunity name. Two levels up is `{{../../Name}}`.
 - A loop can sit inside another loop, up to ten levels deep, for example Contacts, then each Contact's Cases, then each Case's comments.
+- A loop can go through lookups first: on an Opportunity, `{{#each Account.Contacts}}` lists the Account's contacts. Inside it, `{{../Name}}` is still the Opportunity.
 - Each list shows at most 5,000 rows. The document gets a warning if rows were cut off.
 
 ### Conditions
@@ -430,7 +433,7 @@ The in-browser and hosted renderers (the same engine) draw modern CSS. The nativ
 - Keep the page count in mind: very long tables (thousands of rows) are fine, but each list is capped at 5,000 rows.
 - Chinese, Japanese and Korean text prints in the browser and with a hosted renderer. The native renderer drops those characters.
 
-**How to check both:** set **Preferred renderer** to **Native** in Settings and generate from a record. Compare it with the preview, which uses the in-browser renderer. Fix any difference, then set the renderer back to Auto.
+**How to check both:** set **Preferred renderer** to **Native** in Details and generate from a record. Compare it with the preview, which uses the in-browser renderer. Fix any difference, then set the renderer back to Auto.
 
 ## A small complete example
 
@@ -469,4 +472,6 @@ Template for **Account** (a one-page statement):
 <p>Total value on record: {{currency (sum Opportunities "Amount")}}</p>
 ```
 
-The ten sample templates (install them from the Home page) are complete, tested designs for Opportunity (a quote, a proposal, an order confirmation, an invoice with tax, and the proposal again as a [Word template](#word-templates)), Account (a statement and a [mutual NDA with e-signature fields](recipes.md#try-the-mutual-nda)), Contact (a letter and a landscape certificate of completion) and Case. Copy one and change it.
+The eleven sample templates (install them from the Home page) are complete, tested designs for Opportunity (a quote, a proposal, an order confirmation, an invoice with tax, a project brief, and the proposal again as a [Word template](#word-templates)), Account (a statement and a [mutual NDA with e-signature fields](recipes.md#try-the-mutual-nda)), Contact (a letter and a landscape certificate of completion) and Case. Copy one and change it.
+
+**Project Brief** includes `{{> Project_Terms}}`. The shared **Project Terms** block adds review terms, the opportunity's next step when it has one, and its owner's contact details. Use the same tag in another Opportunity template to share those terms: the block carries its own inline styles, so it looks the same wherever it is included. Publishing a new version of the block changes every document that includes it the next time you generate them.

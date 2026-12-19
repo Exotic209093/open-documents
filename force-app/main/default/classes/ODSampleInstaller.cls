@@ -1,12 +1,13 @@
 /**
  * Installs the sample templates from the odSamples static resource: a JSON array of
  * {name, templateType, rootObject, description, pageSize, orientation, marginMm, fileNamePattern,
- * bodyHtml, css}, where a Word sample (templateType Word) has docxBase64, the .docx file, and
- * empty bodyHtml and css. installSamples creates each sample not already present (matched by
- * template name) with one published version, skipping samples whose root object doesn't exist in
- * the org; a Word sample's file is stored on its version and published as ODTemplateController
- * publishes a Word template. listSamples and createFromSample let Template Studio start one new
- * HTML template, as a draft, from a chosen sample; they leave Word samples out.
+ * bodyHtml, css}. A content block (templateType Block) carries name, description and bodyHtml
+ * only. A Word sample (templateType Word) has docxBase64, the .docx file, and empty bodyHtml and
+ * css. installSamples creates each sample not already present (matched by template name) with one
+ * published version, blocks first, skipping samples whose root object doesn't exist in the org;
+ * a Word sample's file is stored on its version and published as ODTemplateController publishes
+ * a Word template. listSamples and createFromSample let Template Studio start one new HTML
+ * template, as a draft, from a chosen sample; they leave content blocks and Word samples out.
  */
 public with sharing class ODSampleInstaller {
   public static final String RESOURCE_NAME = 'odSamples';
@@ -17,6 +18,8 @@ public with sharing class ODSampleInstaller {
   public class InstallResult {
     @AuraEnabled
     public Integer created = 0;
+    @AuraEnabled
+    public Integer createdBlocks = 0;
     @AuraEnabled
     public List<String> createdNames = new List<String>();
     @AuraEnabled
@@ -52,24 +55,41 @@ public with sharing class ODSampleInstaller {
     String fileNamePattern;
     String bodyHtml;
     String css;
+
+    Boolean isBlock() {
+      return ODContentBlocks.isBlock(templateType);
+    }
   }
 
   @AuraEnabled
   public static InstallResult installSamples() {
     try {
-      return install(readSamples());
+      List<Sample> blocks = new List<Sample>();
+      List<Sample> documents = new List<Sample>();
+      for (Sample s : readSamples()) {
+        if (s.isBlock()) {
+          blocks.add(s);
+        } else {
+          documents.add(s);
+        }
+      }
+      InstallResult result = new InstallResult();
+      install(blocks, result);
+      result.createdBlocks = result.created;
+      install(documents, result);
+      return result;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
   }
 
-  /** The samples in the odSamples resource, in resource order, leaving out any without a name. */
+  /** Only named document samples can start a new draft. */
   @AuraEnabled(cacheable=true)
   public static List<SampleInfo> listSamples() {
     try {
       List<SampleInfo> rows = new List<SampleInfo>();
       for (Sample s : readSamples()) {
-        if (String.isBlank(s.name) || isWord(s)) {
+        if (s.isBlock() || isWord(s) || String.isBlank(s.name)) {
           continue;
         }
         SampleInfo row = new SampleInfo();
@@ -92,17 +112,19 @@ public with sharing class ODSampleInstaller {
   /**
    * Creates one template named `name` (blank: the sample's name) from the sample called
    * `sampleName` (any case), with a Draft version 1 holding the sample's HTML and CSS, in user
-   * mode. Does not publish. Returns the new template Id.
+   * mode. Publishes missing block dependencies only. Returns the new template Id.
    */
   @AuraEnabled
   public static Id createFromSample(String sampleName, String name) {
     try {
       Sample chosen = null;
       String wanted = sampleName == null ? '' : sampleName.trim();
-      for (Sample s : readSamples()) {
+      List<Sample> samples = readSamples();
+      for (Sample s : samples) {
         if (
-          String.isNotBlank(s.name) &&
+          !s.isBlock() &&
           !isWord(s) &&
+          String.isNotBlank(s.name) &&
           s.name.trim().equalsIgnoreCase(wanted)
         ) {
           chosen = s;
@@ -120,6 +142,34 @@ public with sharing class ODSampleInstaller {
         throw new ODException(
           'Object ' + chosen.rootObject + ' is not available in this org.'
         );
+      }
+      ODTemplateCompiler.Template body = ODTemplateCompiler.compile(
+        chosen.bodyHtml
+      );
+      if (!body.includes.isEmpty()) {
+        Set<String> needed = new Set<String>();
+        for (ODTemplateCompiler.Include inc : body.includes) {
+          needed.add(inc.name.toLowerCase());
+        }
+        List<Sample> dependencies = new List<Sample>();
+        for (Sample s : samples) {
+          if (
+            s.isBlock() &&
+            String.isNotBlank(s.name) &&
+            needed.contains(blockKey(s.name))
+          ) {
+            dependencies.add(s);
+          }
+        }
+        install(dependencies, new InstallResult());
+        ODContentBlocks.Expansion ex = ODContentBlocks.expand(
+          chosen.bodyHtml,
+          body,
+          null
+        );
+        if (!ex.errors.isEmpty()) {
+          throw new ODException(ex.errors[0].toString());
+        }
       }
       Document_Template__c t = templateFor(
         chosen,
@@ -150,7 +200,10 @@ public with sharing class ODSampleInstaller {
   ) {
     return new Document_Template__c(
       Name = name.left(80),
-      Root_Object__c = info.name,
+      Template_Type__c = s.isBlock()
+        ? ODContentBlocks.TEMPLATE_TYPE_BLOCK
+        : ODMergeService.TEMPLATE_TYPE_HTML,
+      Root_Object__c = info?.name,
       Description__c = s.description,
       Page_Size__c = String.isBlank(s.pageSize) ? 'A4' : s.pageSize,
       Orientation__c = String.isBlank(s.orientation)
@@ -172,7 +225,7 @@ public with sharing class ODSampleInstaller {
   public static Set<String> sampleNames() {
     Set<String> names = new Set<String>();
     for (Sample s : readSamples()) {
-      if (String.isNotBlank(s.name)) {
+      if (!s.isBlock() && String.isNotBlank(s.name)) {
         names.add(s.name);
       }
     }
@@ -215,22 +268,35 @@ public with sharing class ODSampleInstaller {
     }
   }
 
-  private static InstallResult install(List<Sample> samples) {
-    InstallResult res = new InstallResult();
+  private static String blockKey(String name) {
+    return name.trim().replaceAll('\\s', '_').toLowerCase();
+  }
+
+  /**
+   * One batch for blocks, then one for documents, so includes see published versions. Word
+   * samples in the batch are installed one by one after its HTML samples.
+   */
+  private static void install(List<Sample> samples, InstallResult res) {
+    if (samples.isEmpty()) {
+      return;
+    }
+    Boolean blocks = samples[0].isBlock();
     Set<String> names = new Set<String>();
     for (Sample s : samples) {
       if (String.isNotBlank(s.name)) {
-        names.add(s.name.trim());
+        names.add(blocks ? blockKey(s.name) : s.name.trim());
       }
     }
     Set<String> existing = new Set<String>();
+    // As in ODContentBlocks, _ matches spaces in a block name. Check the exact key below.
+    Set<String> patterns = blocks ? names : new Set<String>();
     for (Document_Template__c t : [
       SELECT Name
       FROM Document_Template__c
-      WHERE Name IN :names
+      WHERE Name IN :names OR Name LIKE :patterns
       WITH USER_MODE
     ]) {
-      existing.add(t.Name.toLowerCase());
+      existing.add(blocks ? blockKey(t.Name) : t.Name.toLowerCase());
     }
 
     List<Sample> toCreate = new List<Sample>();
@@ -249,46 +315,52 @@ public with sharing class ODSampleInstaller {
         continue;
       }
       String name = s.name.trim();
-      if (existing.contains(name.toLowerCase())) {
+      String key = blocks ? blockKey(name) : name.toLowerCase();
+      if (existing.contains(key)) {
         res.skipped.add(name + ': already installed.');
         continue;
       }
-      ODQueryPlanner.ObjectInfo info = ODQueryPlanner.info(s.rootObject);
-      if (info == null) {
+      ODQueryPlanner.ObjectInfo info = blocks
+        ? null
+        : ODQueryPlanner.info(s.rootObject);
+      if (!blocks && info == null) {
         res.skipped.add(
           name + ': object ' + s.rootObject + ' is not available in this org.'
         );
         continue;
       }
       if (word) {
-        existing.add(name.toLowerCase());
+        existing.add(key);
         words.add(s);
         continue;
       }
-      List<ODTemplateCompiler.TemplateError> errs = ODTemplateCompiler.validate(
-        s.bodyHtml
-      );
+      ODTemplateCompiler.Template tpl = ODTemplateCompiler.compile(s.bodyHtml);
+      List<ODTemplateCompiler.TemplateError> errs = tpl.errors;
+      if (errs.isEmpty() && !tpl.includes.isEmpty()) {
+        errs = ODContentBlocks.expand(s.bodyHtml, tpl, blocks ? name : null)
+          .errors;
+      }
       if (!errs.isEmpty()) {
         res.skipped.add(name + ': template error. ' + errs[0].toString());
         continue;
       }
-      existing.add(name.toLowerCase());
+      existing.add(key);
       toCreate.add(s);
       templates.add(templateFor(s, name, info));
     }
     if (!templates.isEmpty()) {
-      installHtml(toCreate, templates, res);
+      installHtml(toCreate, templates, blocks, res);
     }
     for (Sample s : words) {
       installWord(s, res);
     }
-    return res;
   }
 
-  /** Inserts the HTML sample templates, each with a published version 1. */
+  /** Inserts the HTML sample templates or blocks, each with a published version 1. */
   private static void installHtml(
     List<Sample> toCreate,
     List<Document_Template__c> templates,
+    Boolean blocks,
     InstallResult res
   ) {
     Database.insert(templates, AccessLevel.USER_MODE);
@@ -296,6 +368,19 @@ public with sharing class ODSampleInstaller {
     List<Document_Template_Version__c> versions = new List<Document_Template_Version__c>();
     for (Integer i = 0; i < templates.size(); i++) {
       Sample s = toCreate[i];
+      versions.add(
+        new Document_Template_Version__c(
+          Template__c = templates[i].Id,
+          Version_Number__c = 1,
+          Status__c = 'Published',
+          Published_Date__c = Datetime.now(),
+          Body_Html__c = s.bodyHtml,
+          Css__c = s.css
+        )
+      );
+      if (blocks) {
+        continue;
+      }
       ODTemplateCompiler.Template body = ODTemplateCompiler.compile(s.bodyHtml);
       Map<String, Set<String>> paths = body.collectFieldPaths();
       ODTemplateCompiler.Template fileTpl = ODTemplateCompiler.compile(
@@ -310,17 +395,7 @@ public with sharing class ODSampleInstaller {
         templates[i].Root_Object__c,
         paths
       );
-      versions.add(
-        new Document_Template_Version__c(
-          Template__c = templates[i].Id,
-          Version_Number__c = 1,
-          Status__c = 'Published',
-          Published_Date__c = Datetime.now(),
-          Body_Html__c = s.bodyHtml,
-          Css__c = s.css,
-          Query_Tree__c = JSON.serialize(plan)
-        )
-      );
+      versions[i].Query_Tree__c = JSON.serialize(plan);
     }
     Database.insert(versions, AccessLevel.USER_MODE);
     ODTemplateController.recordPublisher(
