@@ -4,9 +4,11 @@
   min-height: 20rem;
 }
 
-.od-save-state {
-  display: inline-flex;
-  align-items: center;
+.od-locked-note {
+  padding: 0.375rem var(--slds-g-spacing-5, 1.25rem);
+  border-bottom: 1px solid var(--od-line);
+  background: var(--od-soft);
+  color: var(--od-ink);
 }
 
 .od-warning-jump {

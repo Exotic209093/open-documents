@@ -11,105 +11,48 @@
     </template>
 
     <template lwc:if={templateId}>
-      <!-- The app page draws its own "Template Studio" header, so this is a slim toolbar. -->
-      <div
-        class="od-toolbar slds-grid slds-wrap slds-grid_vertical-align-center slds-grid_align-spread slds-m-bottom_small"
-      >
-        <div class="slds-col slds-grow slds-m-right_small">
-          <lightning-button
-            class="od-back"
-            lwc:ref="back"
-            variant="base"
-            label="Templates"
-            title="Back to all templates"
-            icon-name="utility:chevronleft"
-            onclick={handleBack}
-          ></lightning-button>
-          <template lwc:if={template}>
-            <h2
-              class="od-title slds-text-heading_small slds-truncate"
-              title={title}
-            >
-              {title}
-            </h2>
-            <p class="od-subtitle slds-text-body_small slds-text-color_weak">
-              <template lwc:if={isLocked}>
-                <span
-                  class="od-lock-badge slds-badge slds-m-right_x-small"
-                  title="Only users with the Manage Locked Templates permission can change this template"
-                >
-                  <lightning-icon
-                    class="slds-m-right_xx-small"
-                    icon-name="utility:lock"
-                    size="xx-small"
-                    alternative-text=""
-                  ></lightning-icon>
-                  Locked
-                </span>
-              </template>
-              {subtitle}
-            </p>
-            <template lwc:if={readOnly}>
-              <p class="od-locked-note slds-text-body_small" role="status">
-                This template is locked. You can view it, but only users with
-                the Manage Locked Templates permission can change or publish it.
-              </p>
-            </template>
-            <template lwc:if={baseNote}>
-              <p class="od-base-note slds-text-body_small">{baseNote}</p>
-            </template>
-          </template>
-        </div>
-        <div
-          class="od-actions slds-grid slds-grid_vertical-align-center slds-wrap"
-        >
-          <span
-            class="od-save-state slds-text-body_small slds-m-right_small"
-            aria-live="polite"
-          >
-            <lightning-icon
-              class="slds-m-right_xx-small"
-              icon-name={saveIcon}
-              variant={saveIconVariant}
-              size="xx-small"
-              alternative-text=""
-            ></lightning-icon>
-            {saveLabel}
-          </span>
-          <template lwc:if={isSaveError}>
-            <lightning-button
-              class="slds-m-right_x-small od-retry-save"
-              variant="base"
-              label="Retry"
-              onclick={handleRetrySave}
-            ></lightning-button>
-          </template>
-          <c-od-studio-word-import
-            lwc:ref="wordImport"
-            class="slds-m-right_x-small"
-            root-object={rootObject}
-            disabled={importDisabled}
-            onimport={handleWordImport}
-          ></c-od-studio-word-import>
-          <lightning-button-group>
-            <lightning-button
-              class="od-refresh-preview"
-              label="Refresh preview"
-              title="Refresh preview (Ctrl+Enter)"
-              icon-name="utility:refresh"
-              onclick={handleRefreshPreview}
-            ></lightning-button>
-            <lightning-button
-              class="od-publish"
-              variant="brand"
-              label={publishLabel}
-              title="Publish this draft so users generate with it"
-              disabled={publishDisabled}
-              onclick={handlePublish}
-            ></lightning-button>
-          </lightning-button-group>
-        </div>
-      </div>
+      <c-od-studio-header
+        lwc:ref="header"
+        template-name={title}
+        object-name={rootObject}
+        live-version={liveVersionNumber}
+        has-draft={hasDraft}
+        active={templateActive}
+        locked={isLocked}
+        read-only={readOnly}
+        ready={hasTemplate}
+        save-state={saveState}
+        saved-at={savedAt}
+        save-error={saveError}
+        base-version={baseNoteVersion}
+        mode={editorMode}
+        preview-open={previewOpen}
+        publishing={publishing}
+        import-disabled={importDisabled}
+        onback={handleBack}
+        onretry={handleRetrySave}
+        onmode={handleModeChange}
+        onpreview={handlePreviewToggle}
+        onrefresh={handleRefreshPreview}
+        onhistory={handleShowHistory}
+        onsettings={handleShowSettings}
+        onimportword={handleImportWordChoose}
+        onpublish={handlePublish}
+      ></c-od-studio-header>
+      <!-- The header's template menu opens this file picker. -->
+      <c-od-studio-word-import
+        lwc:ref="wordImport"
+        buttonless
+        root-object={rootObject}
+        disabled={importDisabled}
+        onimport={handleWordImport}
+      ></c-od-studio-word-import>
+      <template lwc:if={readOnly}>
+        <p class="od-locked-note slds-text-body_small" role="status">
+          This template is locked. You can view it, but only users with the
+          Manage Locked Templates permission can change or publish it.
+        </p>
+      </template>
 
       <template lwc:if={hasConflict}>
         <div
@@ -157,9 +100,7 @@
           </div>
         </div>
 
-        <div
-          class="slds-col slds-size_1-of-1 slds-large-size_5-of-12 slds-m-bottom_small"
-        >
+        <div class={editorColumnClass}>
           <div
             class="slds-card slds-p-around_x-small slds-is-relative od-editor-card"
           >
@@ -321,33 +262,35 @@
           </div>
         </div>
 
-        <div class="slds-col slds-size_1-of-1 slds-large-size_4-of-12">
-          <div class="slds-card slds-p-around_x-small">
-            <h2 class="slds-text-heading_small slds-m-bottom_x-small">
-              Preview
-            </h2>
-            <template lwc:if={hasTemplate}>
-              <c-od-studio-preview
-                lwc:ref="preview"
-                root-object={rootObject}
-                body-html={bodyHtml}
-                css={css}
-                page-size={previewPageSize}
-                orientation={previewOrientation}
-                margin-mm={previewMargin}
-                onjump={handlePreviewJump}
-                onrendered={handlePreviewRendered}
-              ></c-od-studio-preview>
-            </template>
-            <template lwc:else>
-              <p
-                class="od-preview-note slds-text-body_small slds-text-color_weak"
-              >
-                {previewNote}
-              </p>
-            </template>
+        <template lwc:if={previewOpen}>
+          <div class="slds-col slds-size_1-of-1 slds-large-size_4-of-12">
+            <div class="slds-card slds-p-around_x-small">
+              <h2 class="slds-text-heading_small slds-m-bottom_x-small">
+                Preview
+              </h2>
+              <template lwc:if={hasTemplate}>
+                <c-od-studio-preview
+                  lwc:ref="preview"
+                  root-object={rootObject}
+                  body-html={bodyHtml}
+                  css={css}
+                  page-size={previewPageSize}
+                  orientation={previewOrientation}
+                  margin-mm={previewMargin}
+                  onjump={handlePreviewJump}
+                  onrendered={handlePreviewRendered}
+                ></c-od-studio-preview>
+              </template>
+              <template lwc:else>
+                <p
+                  class="od-preview-note slds-text-body_small slds-text-color_weak"
+                >
+                  {previewNote}
+                </p>
+              </template>
+            </div>
           </div>
-        </div>
+        </template>
       </div>
     </template>
   </div>

@@ -1,19 +1,21 @@
 <template>
-  <div class="slds-grid slds-grid_vertical-align-center">
-    <lightning-button
-      class="od-import-word"
-      label="Import Word"
-      title="Replace the draft with a Word document (.docx, up to 10 MB)"
-      icon-name="utility:upload"
-      disabled={disabled}
-      onclick={handleChoose}
-    ></lightning-button>
-    <p
-      class="od-import-help slds-m-left_x-small slds-text-body_small slds-text-color_weak"
-    >
-      {helpText}
-    </p>
-  </div>
+  <template lwc:if={showButton}>
+    <div class="slds-grid slds-grid_vertical-align-center">
+      <lightning-button
+        class="od-import-word"
+        label="Import Word"
+        title="Replace the draft with a Word document (.docx, up to 10 MB)"
+        icon-name="utility:upload"
+        disabled={disabled}
+        onclick={handleChoose}
+      ></lightning-button>
+      <p
+        class="od-import-help slds-m-left_x-small slds-text-body_small slds-text-color_weak"
+      >
+        {helpText}
+      </p>
+    </div>
+  </template>
   <input
     lwc:ref="file"
     class="od-file-input slds-assistive-text"
