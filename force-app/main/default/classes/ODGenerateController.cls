@@ -82,6 +82,9 @@ public with sharing class ODGenerateController {
     public String createdByName;
     @AuraEnabled
     public Id contentDocumentId;
+    /** File name with extension, such as "Quote - Acme.pdf"; set by getHistory only. */
+    @AuraEnabled
+    public String fileTitle;
     @AuraEnabled
     public String error;
     @AuraEnabled
@@ -184,6 +187,35 @@ public with sharing class ODGenerateController {
     } catch (Exception e) {
       throw auraError(e);
     }
+  }
+
+  /** What the Generate card's empty state offers: whether the user can author templates, and for which object. */
+  public class AuthoringInfo {
+    @AuraEnabled
+    public Boolean canCreateTemplates = false;
+    @AuraEnabled
+    public String objectApiName;
+    @AuraEnabled
+    public String objectLabel;
+  }
+
+  /**
+   * For the Generate card when a record has no templates: whether the running user can create
+   * templates (Document_Template__c and its versions) and the record's object name and label.
+   * Reads schema only, no records.
+   */
+  @AuraEnabled(cacheable=true)
+  public static AuthoringInfo getAuthoringInfo(Id recordId) {
+    AuthoringInfo info = new AuthoringInfo();
+    info.canCreateTemplates =
+      Schema.SObjectType.Document_Template__c.isCreateable() &&
+      Schema.SObjectType.Document_Template_Version__c.isCreateable();
+    if (recordId != null) {
+      Schema.DescribeSObjectResult d = recordId.getSObjectType().getDescribe();
+      info.objectApiName = d.getName();
+      info.objectLabel = d.getLabel();
+    }
+    return info;
   }
 
   /**
@@ -419,9 +451,43 @@ public with sharing class ODGenerateController {
       ]) {
         out.add(toRow(g));
       }
+      addFileTitles(out);
       return out;
     } catch (Exception e) {
       throw auraError(e);
+    }
+  }
+
+  /** Sets fileTitle from the rows' files in one user-mode query; files the user can't see stay null. */
+  private static void addFileTitles(List<GenerationRow> rows) {
+    Set<Id> docIds = new Set<Id>();
+    for (GenerationRow r : rows) {
+      if (r.contentDocumentId != null) {
+        docIds.add(r.contentDocumentId);
+      }
+    }
+    if (docIds.isEmpty()) {
+      return;
+    }
+    Map<Id, String> titles = new Map<Id, String>();
+    for (ContentDocument d : [
+      SELECT Id, Title, FileExtension
+      FROM ContentDocument
+      WHERE Id IN :docIds
+      WITH USER_MODE
+    ]) {
+      String ext = String.isBlank(d.FileExtension) ? '' : '.' + d.FileExtension;
+      titles.put(
+        d.Id,
+        d.Title == null || d.Title.endsWithIgnoreCase(ext)
+          ? d.Title
+          : d.Title + ext
+      );
+    }
+    for (GenerationRow r : rows) {
+      if (r.contentDocumentId != null) {
+        r.fileTitle = titles.get(r.contentDocumentId);
+      }
     }
   }
 
@@ -952,6 +1018,7 @@ public with sharing class ODGenerateController {
   /** Most records startBatch takes in one request (the Generate Documents list button). */
   public static final Integer MAX_BATCH_RECORDS = 2000;
   private static final Integer MAX_BATCH_FAILURES = 100;
+  private static final Integer MAX_BATCH_OUTPUTS = 200;
   private static final Set<String> FINISHED_JOB_STATUSES = new Set<String>{
     'Completed',
     'Failed',
@@ -978,6 +1045,23 @@ public with sharing class ODGenerateController {
     public Boolean finished = false;
     @AuraEnabled
     public List<BatchFailure> failures = new List<BatchFailure>();
+    /** Succeeded records with their files, in selection order; filled once the run has finished. */
+    @AuraEnabled
+    public List<BatchOutput> outputs = new List<BatchOutput>();
+  }
+
+  public class BatchOutput {
+    @AuraEnabled
+    public Id generationId;
+    @AuraEnabled
+    public String generationName;
+    @AuraEnabled
+    public Id recordId;
+    @AuraEnabled
+    public String recordName;
+    /** ContentDocument Id of the generated file (Output_File_Id__c). */
+    @AuraEnabled
+    public Id contentDocumentId;
   }
 
   public class BatchFailure {
@@ -1081,7 +1165,7 @@ public with sharing class ODGenerateController {
       if (!wanted.isEmpty() && templateId != null) {
         Id me = UserInfo.getUserId();
         for (Document_Generation__c g : [
-          SELECT Id, Name, Record_Id__c, Status__c, Error__c
+          SELECT Id, Name, Record_Id__c, Status__c, Error__c, Output_File_Id__c
           FROM Document_Generation__c
           WHERE
             Record_Id__c IN :wanted
@@ -1099,12 +1183,14 @@ public with sharing class ODGenerateController {
       }
       Integer pending = 0;
       List<Id> missing = new List<Id>();
+      List<Document_Generation__c> done = new List<Document_Generation__c>();
       for (Id rid : ids) {
         Document_Generation__c g = latest.get(String.valueOf(rid));
         if (g == null) {
           missing.add(rid);
         } else if (g.Status__c == ODGenerationService.STATUS_SUCCEEDED) {
           p.succeeded++;
+          done.add(g);
         } else if (
           g.Status__c == ODGenerationService.STATUS_FAILED ||
           g.Status__c == ODGenerationService.STATUS_CANCELLED
@@ -1127,10 +1213,11 @@ public with sharing class ODGenerateController {
           p.failed++;
           addFailure(p, null, null, rid, reason);
         }
+        addOutputs(p, done);
       } else {
         p.queued = pending + missing.size();
       }
-      nameFailures(p.failures);
+      nameRecords(p);
       return p;
     } catch (Exception e) {
       throw auraError(e);
@@ -1201,16 +1288,54 @@ public with sharing class ODGenerateController {
     p.failures.add(f);
   }
 
-  /** Fills recordName from the object's name field, where the user can read it. */
-  private static void nameFailures(List<BatchFailure> failures) {
-    if (failures.isEmpty()) {
-      return;
+  private static void addOutputs(
+    BatchProgress p,
+    List<Document_Generation__c> succeeded
+  ) {
+    for (Document_Generation__c g : succeeded) {
+      if (p.outputs.size() >= MAX_BATCH_OUTPUTS) {
+        return;
+      }
+      BatchOutput o = new BatchOutput();
+      o.generationId = g.Id;
+      o.generationName = g.Name;
+      o.recordId = (Id) g.Record_Id__c;
+      o.contentDocumentId = String.isBlank(g.Output_File_Id__c)
+        ? null
+        : (Id) g.Output_File_Id__c;
+      p.outputs.add(o);
     }
-    Schema.SObjectType type = failures[0].recordId.getSObjectType();
+  }
+
+  /** Fills recordName of failures and outputs from the object's name field, where the user can read it. */
+  private static void nameRecords(BatchProgress p) {
     Set<Id> ids = new Set<Id>();
-    for (BatchFailure f : failures) {
-      if (f.recordId.getSObjectType() == type) {
-        ids.add(f.recordId);
+    for (BatchFailure f : p.failures) {
+      ids.add(f.recordId);
+    }
+    for (BatchOutput o : p.outputs) {
+      ids.add(o.recordId);
+    }
+    Map<Id, String> names = recordNames(ids);
+    for (BatchFailure f : p.failures) {
+      f.recordName = names.get(f.recordId);
+    }
+    for (BatchOutput o : p.outputs) {
+      o.recordName = names.get(o.recordId);
+    }
+  }
+
+  /** Name field values of records of one object (the first Id's), read in user mode. */
+  private static Map<Id, String> recordNames(Set<Id> recordIds) {
+    Map<Id, String> names = new Map<Id, String>();
+    if (recordIds.isEmpty()) {
+      return names;
+    }
+    Schema.SObjectType type = new List<Id>(recordIds)[0].getSObjectType();
+    Set<Id> ids = new Set<Id>();
+    for (Id rid : recordIds) {
+      if (rid.getSObjectType() == type) {
+        ids.add(rid);
       }
     }
     String nameField;
@@ -1226,9 +1351,8 @@ public with sharing class ODGenerateController {
       }
     }
     if (nameField == null) {
-      return;
+      return names;
     }
-    Map<Id, String> names = new Map<Id, String>();
     try {
       for (
         SObject row : Database.queryWithBinds(
@@ -1244,11 +1368,9 @@ public with sharing class ODGenerateController {
         names.put(row.Id, String.valueOf(row.get(nameField)));
       }
     } catch (Exception e) {
-      return;
+      return new Map<Id, String>();
     }
-    for (BatchFailure f : failures) {
-      f.recordName = names.get(f.recordId);
-    }
+    return names;
   }
 
   // ------------------------------------------------------------------ helpers

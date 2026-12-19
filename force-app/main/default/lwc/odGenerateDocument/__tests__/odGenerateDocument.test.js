@@ -1,6 +1,7 @@
 import { createElement } from "lwc";
 import OdGenerateDocument from "c/odGenerateDocument";
 import getTemplates from "@salesforce/apex/ODGenerateController.getTemplates";
+import getAuthoringInfo from "@salesforce/apex/ODGenerateController.getAuthoringInfo";
 import prepare from "@salesforce/apex/ODGenerateController.prepare";
 import complete from "@salesforce/apex/ODGenerateController.complete";
 import completeUploaded from "@salesforce/apex/ODGenerateController.completeUploaded";
@@ -64,6 +65,11 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODGenerateController.getTemplates",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODGenerateController.getAuthoringInfo",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -463,20 +469,61 @@ describe("c-od-generate-document", () => {
     });
   });
 
-  it("shows an empty state that links to Template Studio", async () => {
+  it("offers authors a link that opens the New template dialog for the object", async () => {
     getTemplates.mockResolvedValue([]);
+    getAuthoringInfo.mockResolvedValue({
+      canCreateTemplates: true,
+      objectApiName: "Opportunity",
+      objectLabel: "Opportunity"
+    });
+    const el = mount();
+    await settle();
+
+    expect(getAuthoringInfo).toHaveBeenCalledWith({ recordId: RECORD_ID });
+    expect($(el, ".od-empty")).not.toBeNull();
+    expect($(el, ".od-ask-admin")).toBeNull();
+    expect($(el, "lightning-button.od-generate").disabled).toBe(true);
+    const button = $(el, "lightning-button.od-open-studio");
+    expect(button.label).toBe("Create a template for Opportunity");
+    button.dispatchEvent(new CustomEvent("click"));
+    expect(mockNavigate.mock.calls[0][0]).toEqual({
+      type: "standard__navItemPage",
+      attributes: { apiName: "OD_Template_Studio" },
+      state: { c__new: "1", c__object: "Opportunity" }
+    });
+  });
+
+  it("tells users who cannot author templates to ask an admin", async () => {
+    getTemplates.mockResolvedValue([]);
+    getAuthoringInfo.mockResolvedValue({
+      canCreateTemplates: false,
+      objectApiName: "Opportunity",
+      objectLabel: "Opportunity"
+    });
     const el = mount();
     await settle();
 
     expect($(el, ".od-empty")).not.toBeNull();
-    expect($(el, "lightning-button.od-generate").disabled).toBe(true);
-    $(el, "lightning-button.od-open-studio").dispatchEvent(
-      new CustomEvent("click")
+    expect($(el, "lightning-button.od-open-studio")).toBeNull();
+    expect($(el, ".od-ask-admin").textContent).toContain(
+      "Ask your Open Documents admin to publish a template for Opportunity."
     );
-    expect(mockNavigate.mock.calls[0][0]).toEqual({
-      type: "standard__navItemPage",
-      attributes: { apiName: "OD_Template_Studio" }
-    });
+  });
+
+  it("offers no Studio link when authoring access cannot be read", async () => {
+    getTemplates.mockResolvedValue([]);
+    getAuthoringInfo.mockRejectedValue({ body: { message: "No access" } });
+    const el = mount();
+    await settle();
+
+    expect($(el, "lightning-button.od-open-studio")).toBeNull();
+    expect($(el, ".od-ask-admin").textContent).toContain("this object");
+  });
+
+  it("does not ask about authoring when the record has templates", async () => {
+    mount();
+    await settle();
+    expect(getAuthoringInfo).not.toHaveBeenCalled();
   });
 
   it("shows a readable error when templates cannot load", async () => {
