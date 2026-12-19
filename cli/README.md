@@ -107,6 +107,22 @@ It serves six read-only tools:
 
 The tools run as your `sf` user, so they see only what you can see. Results go to the MCP client and the model it uses, and `od_template_get` and `od_preview` return template source and record data: connect only a client you trust with that data.
 
+### Write tools
+
+The server changes nothing unless you start it with `--allow-write` (add it to `args` after the org alias). That adds three tools:
+
+| Tool               | What it does                                                                                 |
+| ------------------ | -------------------------------------------------------------------------------------------- |
+| `od_template_save` | Saves a template's draft, or creates the template when the name is new                       |
+| `od_publish`       | Publishes the saved draft, so new documents use it                                           |
+| `od_generate`      | Generates a document for a record, saved in Salesforce Files, and can also save it to a file |
+
+- Without the flag these tools are not listed, and a call to one is refused before it reaches Salesforce.
+- `od_template_save` never overwrites blindly. Without `expectedStamp` it can only create a template; to change one, the client reads it with `od_template_get` and sends that stamp. If someone else saved in between, the save is refused.
+- `od_publish` needs the stamp the save returned, so it publishes exactly the draft the client saved.
+- `od_generate` writes a file only when given `out`, only inside the folder the server was started in, and never over an existing file. It waits up to 50 seconds for a queued generation (`timeoutSeconds`); after that the result has the generation Id and the last status, and the document appears in Files when it finishes.
+- Saving and publishing need the Open Documents Admin permission set, as in Template Studio.
+
 ## Security
 
 - The CLI asks `sf` for the instance URL and access token once per run and keeps the token in memory only.
