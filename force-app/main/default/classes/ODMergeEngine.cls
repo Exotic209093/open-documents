@@ -1172,6 +1172,12 @@ public with sharing class ODMergeEngine {
         if (name == 'first') {
           return lf.index == 0;
         }
+        if (name == 'depth') {
+          // A data model recursive row's level; blank on other rows.
+          return lf.data instanceof Map<String, Object>
+            ? ((Map<String, Object>) lf.data).get('@depth')
+            : null;
+        }
         return lf.index == lf.count - 1;
       }
       Object root = globals.get(e.globalName);

@@ -180,7 +180,8 @@ public with sharing class ODTemplateCompiler {
     'index',
     'number',
     'first',
-    'last'
+    'last',
+    'depth'
   };
   private static final Set<String> BLOCKS = new Set<String>{
     'each',
@@ -1834,7 +1835,7 @@ public with sharing class ODTemplateCompiler {
           throw new ParseException(
             'Unknown loop variable @' +
               w.substring(1) +
-              '. Use @index, @number, @first or @last.'
+              '. Use @index, @number, @first, @last or @depth.'
           );
         }
         e.pathType = PATH_LOOP;

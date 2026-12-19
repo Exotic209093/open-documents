@@ -16,6 +16,11 @@ public with sharing class ODQueryGraph {
   public static final String KIND_KEYED = 'keyed';
   public static final String KIND_REROOT = 'reroot';
   /**
+   * A data model recursive list: the walk up or down a self relationship from the maps of
+   * `keyNode` (past `via`), several queries in one step (ODDataResolver).
+   */
+  public static final String KIND_RECURSIVE = 'recursive';
+  /**
    * Re-roots chained from one node, at most: MAX_PARENT_HOPS ÷ SOQL_HOPS. A path of
    * MAX_PARENT_HOPS lookups needs one fewer on the root or a keyed node (re-roots at 5, 10, … 45
    * lookups) and all of them on a node fetched as a subquery, where the first starts one lookup
@@ -55,7 +60,7 @@ public with sharing class ODQueryGraph {
     public Integer id;
     /** Level of the data tree the step loads: 0 for the root, 2 for a list inside a list. */
     public Integer level;
-    /** KIND_ROOT, KIND_KEYED or KIND_REROOT. */
+    /** KIND_ROOT, KIND_KEYED, KIND_REROOT or KIND_RECURSIVE. */
     public String kind;
     /**
      * Node path: '' for the root, otherwise lowercase relationship keys joined by '.'. For a
@@ -76,6 +81,8 @@ public with sharing class ODQueryGraph {
      * level for the root step, the level below `node` for a keyed step.
      */
     public List<String> subqueries = new List<String>();
+    /** Recursive steps: the lowercase key of the RecursivePlan it walks; null otherwise. */
+    public String recursive;
   }
 
   /** A node loaded by a step, waiting for the steps of its children. */
@@ -187,7 +194,60 @@ public with sharing class ODQueryGraph {
         );
       }
     }
+    addRecursives(steps, '', 0, plan.recursives);
+    addNodeRecursives(steps, '', plan.children, 1, maxLevel);
     return steps;
+  }
+
+  /**
+   * One recursive step per RecursivePlan of `node` with a plain key (and lookup path), after
+   * every list step, so the maps it starts from are loaded.
+   */
+  private static void addRecursives(
+    List<Step> steps,
+    String node,
+    Integer level,
+    List<ODQueryPlanner.RecursivePlan> recursives
+  ) {
+    for (
+      ODQueryPlanner.RecursivePlan r : recursives == null
+        ? new List<ODQueryPlanner.RecursivePlan>()
+        : recursives
+    ) {
+      if (
+        r == null ||
+        !isName(r.key) ||
+        (r.via != null && !rerootInRange(r.via + '.x'))
+      ) {
+        continue;
+      }
+      Step s = new Step();
+      s.id = steps.size();
+      s.level = level;
+      s.kind = KIND_RECURSIVE;
+      s.node = node;
+      s.keyNode = node;
+      s.via = r.via;
+      s.recursive = r.key;
+      steps.add(s);
+    }
+  }
+
+  private static void addNodeRecursives(
+    List<Step> steps,
+    String prefix,
+    List<ODQueryPlanner.ChildPlan> children,
+    Integer level,
+    Integer maxLevel
+  ) {
+    if (level > maxLevel) {
+      return;
+    }
+    for (ODQueryPlanner.ChildPlan c : children(children)) {
+      String path = join(prefix, c.key);
+      addRecursives(steps, path, level, c.recursives);
+      addNodeRecursives(steps, path, c.children, level + 1, maxLevel);
+    }
   }
 
   /**

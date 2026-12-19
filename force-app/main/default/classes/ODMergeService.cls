@@ -349,7 +349,9 @@ public with sharing class ODMergeService {
             srcs[0].plan.children,
             srcs[0].plan.reroots,
             0
-          ) && planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl));
+          ) &&
+          plainRecursives(srcs[0].plan.recursives) &&
+          planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl));
     // A template pinned to a data model version is planned again from that version. Sources
     // merged together share one plan, so they share a model only when all are pinned to the same
     // version.
@@ -642,6 +644,7 @@ public with sharing class ODMergeService {
       (p.pathWarnings != null && !p.pathWarnings.isEmpty()) ||
       hasPolys(p.polys) ||
       hasModelLists(p.children) ||
+      p.recursives != null ||
       !plainNames(p.fields, p.children, p.reroots, 0)
     ) {
       return false;
@@ -709,7 +712,48 @@ public with sharing class ODMergeService {
         c.parentField == null ||
         !PLAN_NAME.matcher(c.parentField).matches() ||
         hasPolys(c.polys) ||
+        !plainRecursives(c.recursives) ||
         !plainNames(c.fields, c.children, c.reroots, level + 1)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * True when a stored node's recursive lists use plain names as the planner writes them: an
+   * alias whose lowercase form is the key, a lookup path, object, relationship and field names,
+   * a direction and a depth from 1 to ODDataModel.MAX_RECURSION. The relationship is checked
+   * against describe again and the filter built again when the query runs.
+   */
+  private static Boolean plainRecursives(
+    List<ODQueryPlanner.RecursivePlan> recursives
+  ) {
+    for (
+      ODQueryPlanner.RecursivePlan r : recursives == null
+        ? new List<ODQueryPlanner.RecursivePlan>()
+        : recursives
+    ) {
+      if (
+        r == null ||
+        r.alias == null ||
+        !PLAN_NAME.matcher(r.alias).matches() ||
+        r.alias.contains('.') ||
+        !r.alias.toLowerCase().equals(r.key) ||
+        (r.via != null && !VIA_NAME.matcher(r.via).matches()) ||
+        (r.direction != 'up' &&
+        r.direction != 'down') ||
+        r.objectName == null ||
+        !PLAN_NAME.matcher(r.objectName).matches() ||
+        r.relationshipName == null ||
+        !PLAN_NAME.matcher(r.relationshipName).matches() ||
+        r.lookupField == null ||
+        !PLAN_NAME.matcher(r.lookupField).matches() ||
+        r.maxDepth == null ||
+        r.maxDepth < 1 ||
+        r.maxDepth > ODDataModel.MAX_RECURSION ||
+        !plainFields(r.fields)
       ) {
         return false;
       }
@@ -738,6 +782,7 @@ public with sharing class ODMergeService {
         c.filter != null ||
         c.sortBy != null ||
         c.rowLimit != null ||
+        c.recursives != null ||
         hasModelLists(c.children))
       ) {
         return true;
