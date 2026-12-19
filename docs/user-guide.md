@@ -41,20 +41,20 @@ A pack is several templates generated together, for example a cover letter, a qu
 
 Template authors work in **Template Studio** (the Open Documents app, **Template Studio** tab). You need the **Open Documents Admin** permission set.
 
-**The layout.** On the left are two tabs: **Templates** (search, and **New** to create one) and **Fields**. In the middle are the editor tabs **Visual**, **Code** (the template HTML), **CSS**, **Settings** and **Versions**. On the right is a live preview.
+**The layout.** The Studio opens on a gallery of every template, each shown as its first page, with a search box and **New template**. Choose a template to open it. On the left is the **Fields** list. In the middle are the editor tabs **Visual**, **Code** (the template HTML), **CSS**, **Settings** and **Versions**. On the right is a live preview. **Templates**, at the top left, takes you back to the gallery with your search as you left it; the browser's Back button does the same.
 
 ### Create a template
 
-1. Press **New**. Give it a **Name**, choose the **Object** it is built from (the "root object": Opportunity, Account, a custom object), a **Page size** (A4, Letter, Legal) and an **Orientation**.
-2. Edit the content (below). The preview refreshes as you type. Press **Refresh preview** or Ctrl+Enter to force it.
-3. Pick a **Preview record** above the preview (search by name) so you see real data.
+1. In the gallery, press **New template**. Give it a **Name**, choose the **Object** it is built from (the "root object": Opportunity, Account, a custom object), a **Page size** (A4, Letter, Legal) and an **Orientation**.
+2. Edit the content (below). The preview refreshes as you type; the pages stay on screen with a thin bar above them while it updates. Press **Refresh preview** or Ctrl+Enter to force it. If the template has an error, the preview keeps the last pages that worked, says **Showing the last good preview** with the error, and **Go to line** takes you to it.
+3. Pick a **Preview record** above the preview so you see real data: type to search by name, or open the list with the Down arrow. Studio remembers your choice for each object and uses it for that object's other templates.
 4. Press **Publish**. Publishing checks the template, makes it the active version and archives the previous one. Until you publish, users keep generating with the last published version. Edits are saved as a **Draft**.
 
 If the template has a mistake (an unknown helper, a missing `{{/each}}`), Publish stops and shows the line and column.
 
 ### Visual mode
 
-Visual mode is a word-processor view. Use the toolbar for headings (H1 to H3), paragraph, bold, italic, underline, bulleted and numbered lists, alignment, **Insert table**, **Insert image by URL**, **Page break**, **Header** and **Footer**. Click a field in the **Fields** tab to drop its tag at the cursor. Tags show as text such as `{{Name}}` and print as values.
+Visual mode is a word-processor view. Use the toolbar for headings (H1 to H3), paragraph, bold, italic, underline, bulleted and numbered lists, alignment, **Insert table**, **Insert image by URL**, **Page break**, **Header** and **Footer**. Click a field in the **Fields** list to drop its tag at the cursor. Tags show as text such as `{{Name}}` and print as values.
 
 Visual mode is best for letters and simple layouts. Switch to Code for anything detailed. Visual mode keeps your tags and CSS, but it may tidy the HTML.
 
@@ -64,7 +64,7 @@ The **Code** tab is the template's HTML with merge tags. The **CSS** tab is its 
 
 ### The field picker
 
-Open the **Fields** tab. It lists the fields of the template's object.
+The **Fields** list, left of the editor, shows the fields of the template's object.
 
 - Click a field to insert its merge tag at the cursor, formatted for the field type (a currency field inserts `{{currency Amount}}`, a percent field `{{percent Probability}}`, a date field `{{date CloseDate}}`, a checkbox `{{yesno IsPrivate "Yes" "No"}}`). A date with no pattern prints in your locale's short format. Add a pattern to change it: `{{date CloseDate "d MMMM yyyy"}}`.
 - Click the arrow on a lookup (Account, Owner) to open the parent record and pick its fields, which inserts paths such as `{{Account.Owner.Name}}`.
@@ -330,7 +330,7 @@ In the in-browser renderer, images must come from Salesforce Files, static resou
 
 ## Word import **(next release)**
 
-You can start from a Word document. In Template Studio, create a template and choose the Word import option, then pick your `.docx`. The browser converts it to HTML and CSS. Open Documents finds merge fields in the Word file (Word MERGEFIELDs, and text like `«Name»` or `{{Name}}`) and rewrites them as tags such as `{{Name}}`. Any it cannot match to a field it lists, so you can map each one by hand.
+You can start from a Word document. In Template Studio, click **New**, choose **A Word file** under **Start from**, pick your `.docx`, choose the object and click **Create**. The import review opens, and **Replace draft** fills the new template from the document. To replace the draft of a template you already have, use **Import Word** instead. The browser converts it to HTML and CSS. Open Documents finds merge fields in the Word file (Word MERGEFIELDs, and text like `«Name»` or `{{Name}}`) and rewrites them as tags such as `{{Name}}`. Any it cannot match to a field it lists, so you can map each one by hand.
 
 Check the result in the preview. Complicated Word features (text boxes, floating shapes, columns) may need adjusting in Code mode. The original Word file is kept on the template version.
 

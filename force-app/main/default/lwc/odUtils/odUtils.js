@@ -85,6 +85,65 @@ export function formatMs(ms) {
   return `${(rounded / 1000).toFixed(1)} s`;
 }
 
+const RELATIVE_UNITS = [
+  ["minute", 60, 3600],
+  ["hour", 3600, 86400],
+  ["day", 86400, 7 * 86400]
+];
+
+/**
+ * When something happened, relative to `from`: "just now", "5 minutes ago",
+ * "yesterday", then a short date for a week or more ("on Dec 3", with the
+ * year when it differs). The relative text is English; the date follows the
+ * locale. A time after `from` is "just now".
+ * @param {string|number|Date} value
+ * @param {Date} [from] defaults to the current time
+ * @returns {string} "" for a missing or invalid value
+ */
+export function formatRelativeTime(value, from = new Date()) {
+  const date = value === null || value === undefined ? null : new Date(value);
+  if (!date || isNaN(date.getTime())) {
+    return "";
+  }
+  // A time slightly ahead of `from` (client clock behind the server) is "just now".
+  const seconds = Math.max(0, (from.getTime() - date.getTime()) / 1000);
+  if (seconds < 60) {
+    return "just now";
+  }
+  // Round first, then pick the unit, so 59.6 minutes is "1 hour ago", not "60 minutes ago".
+  for (const [unit, size, below] of RELATIVE_UNITS) {
+    const count = Math.round(seconds / size);
+    if (count * size < below) {
+      // English, like the rest of the caption ("Edited ... by ...").
+      return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(
+        -count,
+        unit
+      );
+    }
+  }
+  const options = { month: "short", day: "numeric" };
+  if (date.getFullYear() !== from.getFullYear()) {
+    options.year = "numeric";
+  }
+  return `on ${date.toLocaleDateString(undefined, options)}`;
+}
+
+/**
+ * Full date and time for a tooltip, such as "Dec 15, 2026, 2:03 PM".
+ * @param {string|number|Date} value
+ * @returns {string} "" for a missing or invalid value
+ */
+export function formatDateTime(value) {
+  const date = value === null || value === undefined ? null : new Date(value);
+  if (!date || isNaN(date.getTime())) {
+    return "";
+  }
+  return date.toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short"
+  });
+}
+
 /** Wall-clock milliseconds with sub-ms precision where available. */
 export function now() {
   return typeof performance !== "undefined" && performance.now
@@ -193,14 +252,25 @@ export function objectLayoutsUrl(objectApiName) {
   return `/lightning/setup/ObjectManager/${encodeURIComponent(objectApiName)}/PageLayouts/view`;
 }
 
-/** Page reference for the Template Studio tab, optionally opening one template. */
-export function templateStudioPageRef(templateId) {
+/**
+ * Page reference for the Template Studio tab. With a template Id it opens that template.
+ * Without one, `options.newTemplate` opens the New template dialog and `options.objectApiName`
+ * preselects its object. Callers pass plain options; the c__ state keys are built only here.
+ * @param {string} [templateId]
+ * @param {{newTemplate?: boolean, objectApiName?: string}} [options]
+ */
+export function templateStudioPageRef(templateId, options = {}) {
   const ref = {
     type: "standard__navItemPage",
     attributes: { apiName: "OD_Template_Studio" }
   };
   if (templateId) {
     ref.state = { c__templateId: templateId };
+  } else if (options && options.newTemplate) {
+    ref.state = { c__new: "1" };
+    if (options.objectApiName) {
+      ref.state.c__object = options.objectApiName;
+    }
   }
   return ref;
 }

@@ -173,6 +173,15 @@ export default class OdEmailComposer extends LightningElement {
 
   // ---------- send ----------
 
+  /**
+   * Keeps focus where it is when Cancel or Send is pressed. Otherwise the To or Cc
+   * input blurs on mousedown, its typed text becomes a pill, the form grows and the
+   * button moves before mouseup, so the click is lost. handleSend commits typed text.
+   */
+  handleActionMousedown(event) {
+    event.preventDefault();
+  }
+
   async handleSend() {
     this.commit("to");
     this.commit("cc");

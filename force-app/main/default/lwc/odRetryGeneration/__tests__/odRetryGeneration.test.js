@@ -1,7 +1,7 @@
 import { createElement } from "lwc";
 import OdRetryGeneration from "c/odRetryGeneration";
 import retryOne from "@salesforce/apex/ODRetryGenerationAction.retryOne";
-import { notifyRecordUpdateAvailable } from "lightning/uiRecordApi";
+import { getRecord, notifyRecordUpdateAvailable } from "lightning/uiRecordApi";
 
 jest.mock(
   "@salesforce/apex/ODRetryGenerationAction.retryOne",
@@ -10,13 +10,28 @@ jest.mock(
 );
 
 const GEN_ID = "a03000000000001AAA";
+const STORED =
+  '{"templateId":"a01000000000001AAA","recordId":"001000000000001AAA"}';
 
-function mount() {
+function record(status, requestJson) {
+  return {
+    fields: {
+      Name: { value: "GEN-000001" },
+      Status__c: { value: status },
+      Request_Json__c: { value: requestJson }
+    }
+  };
+}
+
+function mount(data) {
   const el = createElement("c-od-retry-generation", { is: OdRetryGeneration });
   el.recordId = GEN_ID;
   document.body.appendChild(el);
   const toasts = [];
   el.addEventListener("lightning__showtoast", (e) => toasts.push(e.detail));
+  if (data) {
+    getRecord.emit(data);
+  }
   return { el, toasts };
 }
 
@@ -26,6 +41,15 @@ describe("c-od-retry-generation", () => {
       document.body.removeChild(document.body.firstChild);
     }
     jest.clearAllMocks();
+    jest.useRealTimers();
+  });
+
+  it("reads the generation's status and stored request", async () => {
+    mount();
+    await Promise.resolve();
+    expect(getRecord.getLastConfig()).toEqual(
+      expect.objectContaining({ recordId: GEN_ID })
+    );
   });
 
   it("retries the record and refreshes it", async () => {
@@ -33,7 +57,7 @@ describe("c-od-retry-generation", () => {
       success: true,
       message: "Generated Quote.pdf."
     });
-    const { el, toasts } = mount();
+    const { el, toasts } = mount(record("Failed", STORED));
     await el.invoke();
     expect(retryOne).toHaveBeenCalledWith({ generationId: GEN_ID });
     expect(toasts).toEqual([
@@ -53,17 +77,73 @@ describe("c-od-retry-generation", () => {
       success: true,
       message: "Queued. The document will be generated in the background."
     });
-    const { el, toasts } = mount();
+    const { el, toasts } = mount(record("Queued", STORED));
     await el.invoke();
     expect(toasts[0].title).toBe("Generation queued again");
   });
 
-  it("shows why a generation can't be retried", async () => {
+  it("explains, without calling the server, when the request was not stored", async () => {
+    const { el, toasts } = mount(record("Failed", null));
+    await el.invoke();
+    expect(retryOne).not.toHaveBeenCalled();
+    expect(notifyRecordUpdateAvailable).not.toHaveBeenCalled();
+    expect(toasts).toEqual([
+      expect.objectContaining({
+        title: "Can't retry",
+        message: expect.stringContaining(
+          "GEN-000001 can't be retried: its request was not stored"
+        ),
+        variant: "warning"
+      })
+    ]);
+  });
+
+  it("explains, without calling the server, when the generation is not Failed or Queued", async () => {
+    const { el, toasts } = mount(record("Succeeded", null));
+    await el.invoke();
+    expect(retryOne).not.toHaveBeenCalled();
+    expect(toasts[0]).toEqual(
+      expect.objectContaining({
+        title: "Can't retry",
+        message: expect.stringContaining("GEN-000001 is Succeeded."),
+        variant: "warning"
+      })
+    );
+  });
+
+  it("leaves the check to the server when the record can't be read", async () => {
     retryOne.mockResolvedValue({
       success: false,
-      message: "Generation GEN-000001 can't be retried."
+      message: "Generation not found, or you don't have access to it."
     });
     const { el, toasts } = mount();
+    getRecord.error({ message: "No access" });
+    await el.invoke();
+    expect(retryOne).toHaveBeenCalledTimes(1);
+    expect(toasts[0]).toEqual(
+      expect.objectContaining({ title: "Not retried", variant: "error" })
+    );
+  });
+
+  it("leaves the check to the server when the record doesn't load in time", async () => {
+    jest.useFakeTimers();
+    retryOne.mockResolvedValue({ success: true, message: "Generated." });
+    const { el } = mount();
+    const run = el.invoke();
+    await Promise.resolve();
+    expect(retryOne).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(5000);
+    await run;
+    expect(retryOne).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows why the server would not retry it", async () => {
+    retryOne.mockResolvedValue({
+      success: false,
+      message:
+        "Generation GEN-000001 is Queued. Only Failed generations, or Queued ones with no background job, can be retried."
+    });
+    const { el, toasts } = mount(record("Queued", STORED));
     await el.invoke();
     expect(toasts[0]).toEqual(
       expect.objectContaining({ title: "Not retried", variant: "error" })
@@ -77,18 +157,18 @@ describe("c-od-retry-generation", () => {
         reject = rej;
       })
     );
-    const { el, toasts } = mount();
+    const { el, toasts } = mount(record("Failed", STORED));
     const first = el.invoke();
     await el.invoke();
-    expect(retryOne).toHaveBeenCalledTimes(1);
     reject({ body: { message: "Insufficient access" } });
     await first;
-    expect(toasts[0]).toEqual(
+    expect(retryOne).toHaveBeenCalledTimes(1);
+    expect(toasts).toEqual([
       expect.objectContaining({
         title: "Not retried",
         message: "Insufficient access",
         variant: "error"
       })
-    );
+    ]);
   });
 });

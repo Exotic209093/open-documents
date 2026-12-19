@@ -15,11 +15,40 @@ To get an `od` command on your PATH, run `npm link` in `cli/`.
 
 ## Commands
 
-| Command                         | What it does                                |
-| ------------------------------- | ------------------------------------------- |
-| `od --help`                     | Shows usage                                 |
-| `od whoami --target-org my-org` | Shows the org ID and username for the alias |
-| `od whoami -o my-org --json`    | The same as JSON: `{ "orgId", "username" }` |
+| Command                                                                     | What it does                                |
+| --------------------------------------------------------------------------- | ------------------------------------------- |
+| `od --help`                                                                 | Shows usage                                 |
+| `od whoami --target-org my-org`                                             | Shows the org ID and username for the alias |
+| `od whoami -o my-org --json`                                                | The same as JSON: `{ "orgId", "username" }` |
+| `od init quote --object Opportunity`                                        | Writes a starter template folder `quote/`   |
+| `od generate "Opportunity Quote" -o my-org --record 006... --out quote.pdf` | Generates a document and saves the file     |
+
+### od generate
+
+```sh
+od generate <template> --record <recordId> --target-org <alias> [--out <file>] [--locale de_DE] [--language de] [--timeout 120] [--json]
+od generate --template-id <templateId> --record <recordId> --target-org <alias> [options]
+```
+
+- `<template>` is always a template name, even one that looks like an Id. To pick a template by Id, use `--template-id` (15 or 18 characters) instead of `<template>`.
+- It calls `POST /opendocs/v1/generate`. When the generation is queued (for example the hosted renderer is busy), it checks `GET /opendocs/v1/generations/{id}` every 2 seconds until it finishes or `--timeout` seconds pass.
+- With `--out`, a finished file is downloaded from the ContentVersion `VersionData` endpoint, which works with the CLI's session (the `downloadUrl` in the result only works in a signed-in browser). Without `--out`, nothing is downloaded and the file stays in Salesforce.
+- It prints the status, the `errorCode` of a failed generation, the generation and file version Ids and any warnings. It exits 0 when the document was generated and 1 when it failed, was cancelled or is still queued at the timeout, with the message on stderr. When the wait times out or the file cannot be written, the Ids are still printed, so a script can read the generation later. `--json` prints `{ status, errorCode, message, warnings, generationId, contentVersionId, contentDocumentId, file, bytes }`.
+- The template decides the output format (PDF or Word).
+
+## Template folders
+
+A template folder holds one template as files, so it can live in git and be edited by agents:
+
+```text
+quote/
+  template.html   the body, in the Open Documents tag language
+  template.css    the styles
+  template.json   name, rootObject, description, pageSize, orientation, marginMm,
+                  fileNamePattern, outputFormat, preferredRenderer, emailSubject
+```
+
+`name` and `rootObject` are required; the other settings are optional. A bad `template.json` gives one error per field. The full rules are in [docs/contracts.md](../docs/contracts.md#template-folder-format). `od init` refuses a folder that already has files.
 
 `--target-org` is required for every command that talks to an org. There is no default org, so a command never runs against the wrong one by accident.
 

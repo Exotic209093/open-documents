@@ -87,6 +87,8 @@ const SAMPLES = [
 const FIXTURES = ["edge-cases"];
 
 // ---- tag language check (docs/contracts.md) ----
+// Must match ODTemplateCompiler.HELPERS (case-insensitive); scripts/test/sample-helpers.test.mjs
+// fails when they differ.
 const HELPERS = new Set([
   "eq",
   "ne",
@@ -108,6 +110,12 @@ const HELPERS = new Set([
   "lower",
   "image",
   "qr",
+  "add",
+  "sub",
+  "mul",
+  "div",
+  "round",
+  "barcode",
   "where",
   "sortBy",
   "limit",
