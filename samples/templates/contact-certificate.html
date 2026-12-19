@@ -1,0 +1,30 @@
+{{!-- Contact. Replace the course title and duration below. The issue date is the day of generation. --}}
+<div class="od-header">{{$Brand.CompanyName}}</div>
+<div class="od-footer">Professional learning &nbsp; / &nbsp; {{date $Today "yyyy"}}</div>
+
+<div class="frame">
+  <div class="award">
+    <div class="banner">CERTIFICATE OF COMPLETION</div>
+    <div class="intro">Presented to</div>
+    <div class="recipient">{{Name}}</div>
+    {{#if Account.Name}}<div class="affiliation">{{Account.Name}}</div>{{/if}}
+    <div class="citation">for completing the six-hour workshop</div>
+    <div class="course">Facilitating Effective Meetings</div>
+    <table class="details">
+      <tr>
+        <td>
+          <div class="value">{{date $Today "d MMMM yyyy"}}</div>
+          <div class="label">ISSUED ON</div>
+        </td>
+        <td class="issuer">
+          <div class="value">{{$Brand.CompanyName}}</div>
+          <div class="label">ISSUED BY</div>
+        </td>
+        <td>
+          <div class="value">{{$User.Name}}</div>
+          <div class="label">AUTHORISED BY</div>
+        </td>
+      </tr>
+    </table>
+  </div>
+</div>

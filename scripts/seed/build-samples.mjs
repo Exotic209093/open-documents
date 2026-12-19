@@ -93,6 +93,17 @@ const SAMPLES = [
     fileNamePattern: "Letter - {{Name}}"
   },
   {
+    file: "contact-certificate",
+    name: "Certificate of Completion",
+    rootObject: "Contact",
+    description:
+      "Landscape workshop certificate with the recipient, optional account, issue date and authorising user.",
+    pageSize: "A4",
+    orientation: "Landscape",
+    marginMm: 20,
+    fileNamePattern: "Certificate - {{Name}}"
+  },
+  {
     file: "case-summary",
     name: "Case Summary",
     rootObject: "Case",

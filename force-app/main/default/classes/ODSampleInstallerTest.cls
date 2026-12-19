@@ -109,6 +109,41 @@ private class ODSampleInstallerTest {
   }
 
   @IsTest
+  static void certificateMergesContactAndOptionalAccountOnLandscapePaper() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSampleInstaller.installSamples();
+      Document_Template__c cert = [
+        SELECT Active_Version__c
+        FROM Document_Template__c
+        WHERE Name = 'Certificate of Completion'
+        WITH USER_MODE
+      ];
+      Account company = new Account(Name = 'Fern Studio');
+      insert as user company;
+      Contact person = new Contact(
+        FirstName = 'Mira',
+        LastName = 'Vale',
+        AccountId = company.Id
+      );
+      insert as user person;
+      ODMergeService.MergeResult doc = ODMergeService.mergeVersion(
+        cert.Active_Version__c,
+        person.Id
+      );
+      Assert.areEqual('Landscape', doc.orientation);
+      Assert.areEqual('A4', doc.pageSize);
+      Assert.isTrue(doc.warnings.isEmpty(), String.valueOf(doc.warnings));
+      Assert.isTrue(doc.html.contains('Mira Vale'));
+      Assert.isTrue(doc.html.contains('Fern Studio'));
+      Assert.isTrue(doc.html.contains(String.valueOf(Date.today().year())));
+      person.AccountId = null;
+      update as user person;
+      doc = ODMergeService.mergeVersion(cert.Active_Version__c, person.Id);
+      Assert.isFalse(doc.html.contains('class="affiliation"'));
+    }
+  }
+
+  @IsTest
   static void listsSampleNames() {
     System.runAs(ODTestFactory.adminUser()) {
       ODSampleInstaller.overrideJson = '[{"name":"A"},{"name":" "},{"name":"B"}]';
