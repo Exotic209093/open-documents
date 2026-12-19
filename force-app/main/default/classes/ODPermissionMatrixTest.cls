@@ -437,12 +437,12 @@ private class ODPermissionMatrixTest {
     User first = ODTestFactory.basicUser();
     User second = ODTestFactory.anotherBasicUser();
     Id firstDone;
-    Id firstRunning;
+    Id firstPrepared;
     System.runAs(first) {
       Map<String, Object> prep = ODGenerateController.prepare(t.Id, a.Id);
       firstDone = (Id) prep.get('generationId');
       ODGenerateController.complete(firstDone, 'First.pdf', pdf('1'), 5, 1);
-      firstRunning = (Id) ODGenerateController.prepare(t.Id, a.Id)
+      firstPrepared = (Id) ODGenerateController.prepare(t.Id, a.Id)
         .get('generationId');
     }
     System.runAs(second) {
@@ -464,10 +464,11 @@ private class ODPermissionMatrixTest {
       Assert.areEqual(3, m.total);
       Assert.areEqual(3, m.slowest.size());
 
-      // The other user's generations can't be completed, failed or emailed.
-      expectNotFound(firstRunning, 'complete');
-      expectNotFound(firstRunning, 'fail');
-      expectNotFound(firstRunning, 'completeUploaded');
+      // The other user's generations can't be started, completed, failed or emailed.
+      expectNotFound(firstPrepared, 'complete');
+      expectNotFound(firstPrepared, 'fail');
+      expectNotFound(firstPrepared, 'completeUploaded');
+      expectNotFound(firstPrepared, 'start');
       expectNotFound(firstDone, 'getEmailDefaults');
       expectNotFound(firstDone, 'emailDocument');
     }
@@ -476,13 +477,11 @@ private class ODPermissionMatrixTest {
         a.Id,
         50
       );
-      Assert.areEqual(2, rows.size());
-      for (ODGenerateController.GenerationRow r : rows) {
-        Assert.areEqual(first.LastName, r.createdByName);
-      }
-      // One succeeded and one still running.
-      Assert.areEqual(2, ODGenerateController.getMetrics().total);
-      Assert.areEqual('Running', generation(firstRunning).Status__c);
+      // One succeeded; the one still Prepared (no file yet) is left out of history and metrics.
+      Assert.areEqual(1, rows.size());
+      Assert.areEqual(first.LastName, rows[0].createdByName);
+      Assert.areEqual(1, ODGenerateController.getMetrics().total);
+      Assert.areEqual('Prepared', generation(firstPrepared).Status__c);
     }
   }
 
@@ -499,6 +498,8 @@ private class ODPermissionMatrixTest {
           1,
           1
         );
+      } else if (method == 'start') {
+        ODGenerateController.start(generationId);
       } else if (method == 'getEmailDefaults') {
         ODGenerateController.getEmailDefaults(generationId);
       } else {

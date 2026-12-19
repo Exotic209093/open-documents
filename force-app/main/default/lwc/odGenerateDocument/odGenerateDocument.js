@@ -9,6 +9,7 @@ import prepare from "@salesforce/apex/ODGenerateController.prepare";
 import complete from "@salesforce/apex/ODGenerateController.complete";
 import completeUploaded from "@salesforce/apex/ODGenerateController.completeUploaded";
 import fail from "@salesforce/apex/ODGenerateController.fail";
+import start from "@salesforce/apex/ODGenerateController.start";
 import generateNative from "@salesforce/apex/ODGenerateController.generateNative";
 import getPacks from "@salesforce/apex/ODGenerateController.getPacks";
 import preparePack from "@salesforce/apex/ODGenerateController.preparePack";
@@ -586,7 +587,8 @@ export default class OdGenerateDocument extends NavigationMixin(
       return;
     }
     fail({ generationId, error }).catch(() => {
-      // Best effort: the record stays Running if this fails.
+      // Best effort: the record stays Prepared (before Generate) or Running (after it) if this
+      // fails, and the maintenance job closes it.
     });
   }
 
@@ -731,6 +733,10 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.setStep("save", "pending");
     this.setStep("total", "running");
     const clickedAt = now();
+    // Not awaited: Prepared becomes Running alongside the render, so the click-to-file time is unchanged.
+    start({ generationId: prepared.generationId }).catch(() => {
+      // Best effort: complete or fail still finish a Prepared row.
+    });
 
     await this.startEngine();
 

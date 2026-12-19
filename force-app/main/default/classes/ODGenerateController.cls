@@ -218,7 +218,11 @@ public with sharing class ODGenerateController {
     return info;
   }
 
-  /** Returns { generationId: Id, merge: ODMergeService.MergeResult } (the contract's PrepareResult). */
+  /**
+   * Returns { generationId: Id, merge: ODMergeService.MergeResult } (the contract's PrepareResult).
+   * The generation is Prepared until Generate (start) makes it Running, or complete, completeUploaded
+   * or fail finishes it, so a page that closes before Generate leaves no Running row.
+   */
   @AuraEnabled
   public static Map<String, Object> prepare(Id templateId, Id recordId) {
     try {
@@ -231,12 +235,44 @@ public with sharing class ODGenerateController {
         Template_Version__c = t.Active_Version__c,
         Record_Id__c = String.valueOf(recordId),
         Renderer__c = 'In_Browser',
-        Status__c = ODGenerationService.STATUS_RUNNING,
+        Status__c = ODGenerationService.STATUS_PREPARED,
         Merge_ms__c = m.queryMs + m.mergeMs,
         Output_Format__c = m.outputFormat
       );
       Database.insert(g, AccessLevel.USER_MODE);
       return new Map<String, Object>{ 'generationId' => g.Id, 'merge' => m };
+    } catch (Exception e) {
+      throw auraError(e);
+    }
+  }
+
+  /**
+   * Generate clicked: moves a Prepared generation to Running. The UI calls it without waiting, so a
+   * generation lost after the click stays Running and the maintenance job marks it Abandoned.
+   * Any other status (already finished by complete or fail) is left as it is.
+   */
+  @AuraEnabled
+  public static void start(Id generationId) {
+    try {
+      ODTemplateAccess.checkCanGenerate();
+      List<Document_Generation__c> gs = [
+        SELECT Id, Status__c
+        FROM Document_Generation__c
+        WHERE Id = :generationId
+        WITH USER_MODE
+        LIMIT 1
+        FOR UPDATE
+      ];
+      if (gs.isEmpty()) {
+        throw new ODException(
+          'Generation not found, or you don\'t have access to it.'
+        );
+      }
+      if (gs[0].Status__c != ODGenerationService.STATUS_PREPARED) {
+        return;
+      }
+      gs[0].Status__c = ODGenerationService.STATUS_RUNNING;
+      Database.update(gs[0], AccessLevel.USER_MODE);
     } catch (Exception e) {
       throw auraError(e);
     }
@@ -406,7 +442,9 @@ public with sharing class ODGenerateController {
           Output_File_Id__c,
           Error__c
         FROM Document_Generation__c
-        WHERE Record_Id__c = :rid
+        WHERE
+          Record_Id__c = :rid
+          AND Status__c != :ODGenerationService.STATUS_PREPARED
         WITH USER_MODE
         ORDER BY CreatedDate DESC
         LIMIT :lim
@@ -459,12 +497,14 @@ public with sharing class ODGenerateController {
     try {
       Metrics m = new Metrics();
       Datetime since = Datetime.now().addDays(-m.days);
+      List<String> hidden = new List<String>{
+        ODGenerationService.STATUS_CANCELLED,
+        ODGenerationService.STATUS_PREPARED
+      };
       for (AggregateResult ar : [
         SELECT Renderer__c renderer, Status__c status, COUNT(Id) cnt
         FROM Document_Generation__c
-        WHERE
-          CreatedDate >= :since
-          AND Status__c != :ODGenerationService.STATUS_CANCELLED
+        WHERE CreatedDate >= :since AND Status__c NOT IN :hidden
         WITH USER_MODE
         GROUP BY Renderer__c, Status__c
       ]) {
@@ -958,7 +998,7 @@ public with sharing class ODGenerateController {
         Pack__c = pack.Id,
         Record_Id__c = String.valueOf(recordId),
         Renderer__c = 'In_Browser',
-        Status__c = ODGenerationService.STATUS_RUNNING,
+        Status__c = ODGenerationService.STATUS_PREPARED,
         Merge_ms__c = mergeMs,
         Output_Format__c = ODMergeService.FORMAT_PDF
       );
@@ -1133,6 +1173,7 @@ public with sharing class ODGenerateController {
             AND Pack__c = NULL
             AND CreatedById = :me
             AND CreatedDate >= :since
+            AND Status__c != :ODGenerationService.STATUS_PREPARED
           WITH USER_MODE
           ORDER BY CreatedDate ASC, Name ASC
           LIMIT 10000
