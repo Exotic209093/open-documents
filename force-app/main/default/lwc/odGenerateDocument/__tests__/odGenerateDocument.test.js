@@ -1466,8 +1466,9 @@ describe("c-od-generate-document", () => {
       await settle();
       clickGenerate(el);
       await settle();
+      // Lightning Web Security refuses a Blob of the Word MIME type.
       expect(URL.createObjectURL.mock.calls[0][0].type).toBe(
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "application/octet-stream"
       );
       expect($(el, "a.od-open-local")).toBeNull();
       expect($(el, "a.od-download-local").getAttribute("download")).toBe(
