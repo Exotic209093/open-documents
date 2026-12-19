@@ -94,7 +94,7 @@
                 ></c-od-studio-tabs>
               </div>
             </template>
-            <div class="od-region-body od-canvas-body slds-is-relative">
+            <div class={canvasBodyClass}>
               <template lwc:if={loadingTemplate}>
                 <lightning-spinner
                   alternative-text="Loading template"
@@ -150,6 +150,24 @@
                 </div>
               </template>
             </div>
+
+            <!-- Test mode stays mounted once opened, so its results survive a switch to editing. -->
+            <template lwc:if={testMounted}>
+              <div class={testViewClass}>
+                <c-od-studio-test
+                  lwc:ref="test"
+                  template-id={templateId}
+                  root-object={rootObject}
+                  body-html={bodyHtml}
+                  css={css}
+                  page-size={previewPageSize}
+                  orientation={previewOrientation}
+                  margin-mm={previewMargin}
+                  ontestrun={handleTestRun}
+                  onjump={handleTestJump}
+                ></c-od-studio-test>
+              </div>
+            </template>
 
             <!-- History's View and Compare open over the editor (#142). -->
             <template lwc:if={hasVersionPanel}>
