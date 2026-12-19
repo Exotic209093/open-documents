@@ -138,7 +138,7 @@ Templates are HTML with merge tags, edited in Template Studio inside Salesforce.
   <span class="od-pages"></span></div>
 ```
 
-The full tag language is in [docs/contracts.md](docs/contracts.md). Agents that write templates can start with the one-page [agent guide](docs/agent-guide.md): tags, helpers, rules and the authoring workflow.
+The full tag language is in [docs/contracts.md](docs/contracts.md). Agents that write templates can start with the one-page [agent guide](docs/agent-guide.md): tags, helpers, rules and the authoring workflow. An MCP client such as Claude Code can connect to the [MCP server](docs/mcp.md) to look up fields and to check, preview, save and generate templates.
 
 ## What's in the package
 
