@@ -63,7 +63,7 @@ private class ODGrammarRestTest {
         grammar.get('blocks')
       );
       Assert.areEqual(
-        new List<Object>{ '@index', '@number', '@first', '@last' },
+        new List<Object>{ '@index', '@number', '@first', '@last', '@depth' },
         grammar.get('loopVars')
       );
       List<Object> globals = (List<Object>) grammar.get('globals');

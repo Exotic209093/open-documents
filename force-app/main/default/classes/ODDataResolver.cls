@@ -55,6 +55,8 @@ public with sharing class ODDataResolver {
         runRoot(plan, s, recordIds, run);
       } else if (s.kind == ODQueryGraph.KIND_REROOT) {
         runReroot(s, run);
+      } else if (s.kind == ODQueryGraph.KIND_RECURSIVE) {
+        runRecursive(plan, s, run);
       } else {
         runKeyed(s, run);
       }
@@ -62,6 +64,304 @@ public with sharing class ODDataResolver {
     }
     run.res.queryMs = (Integer) (System.currentTimeMillis() - t0);
     return run.res;
+  }
+
+  // ------------------------------------------------------------------ recursive lists
+
+  /**
+   * A recursive step: walks the self relationship of the records of step.node (or those step.via
+   * leads to) up or down, at most maxDepth levels. Every record is queried once, so a loop in
+   * the data ends; each owner's list skips records already in it. Each owner gets a flat,
+   * depth-first list of fresh row maps, each with `@depth` (1 for the direct parent or child),
+   * under the plan's key. Up loads several levels per query (ODQueryPlanner.recursiveLevels);
+   * down one level per query, children in Id order.
+   */
+  private static void runRecursive(
+    ODQueryPlanner.Plan plan,
+    ODQueryGraph.Step step,
+    Run run
+  ) {
+    ODQueryPlanner.RecursivePlan r = null;
+    List<ODQueryPlanner.RecursivePlan> all = String.isEmpty(step.node)
+      ? plan.recursives
+      : (run.nodes.get(step.node) == null
+          ? null
+          : run.nodes.get(step.node).recursives);
+    for (
+      ODQueryPlanner.RecursivePlan c : all == null
+        ? new List<ODQueryPlanner.RecursivePlan>()
+        : all
+    ) {
+      if (
+        c != null &&
+        c.key == step.recursive &&
+        (c.via == null ? step.via == null : c.via == step.via)
+      ) {
+        r = c;
+        break;
+      }
+    }
+    Map<Id, List<Map<String, Object>>> index = run.index.get(step.keyNode);
+    if (r == null || index == null || index.isEmpty()) {
+      return;
+    }
+    Map<Id, List<Map<String, Object>>> owners = String.isBlank(step.via)
+      ? index
+      : lookupTargets(index, step.via);
+    if (owners.isEmpty()) {
+      return;
+    }
+    Map<String, Object> binds = new Map<String, Object>();
+    String soql = ODQueryPlanner.recursiveSoql(r, binds);
+    addProblems(run);
+    Integer maxDepth = r.maxDepth == null
+      ? ODQueryPlanner.DEFAULT_RECURSION
+      : Math.max(1, Math.min(ODDataModel.MAX_RECURSION, r.maxDepth));
+    Boolean up = r.direction == 'up';
+    String lookupKey = r.lookupField == null
+      ? null
+      : r.lookupField.toLowerCase();
+    // Every record loaded, and its parent (up) or its children (down).
+    Map<Id, Map<String, Object>> byId = new Map<Id, Map<String, Object>>();
+    Map<Id, List<Id>> links = new Map<Id, List<Id>>();
+    if (soql != null && up) {
+      walkUp(
+        r,
+        soql,
+        binds,
+        owners,
+        lookupKey,
+        maxDepth,
+        byId,
+        links,
+        step,
+        run
+      );
+    } else if (soql != null) {
+      walkDown(
+        r,
+        soql,
+        binds,
+        owners,
+        lookupKey,
+        maxDepth,
+        byId,
+        links,
+        step,
+        run
+      );
+    }
+    for (Id oid : owners.keySet()) {
+      List<Object> out = new List<Object>();
+      Set<Id> visited = new Set<Id>{ oid };
+      if (soql != null && up) {
+        Object first = owners.get(oid)[0].get(lookupKey);
+        Id cur = first instanceof Id ? (Id) first : null;
+        Integer depth = 1;
+        while (
+          cur != null &&
+          depth <= maxDepth &&
+          byId.containsKey(cur) &&
+          visited.add(cur)
+        ) {
+          out.add(recursiveRow(byId.get(cur), depth));
+          List<Id> parent = links.get(cur);
+          cur = parent == null ? null : parent[0];
+          depth++;
+        }
+      } else if (soql != null) {
+        addDescendants(oid, 1, maxDepth, links, byId, visited, out);
+      }
+      for (Map<String, Object> m : owners.get(oid)) {
+        m.put(r.key, out);
+      }
+    }
+  }
+
+  private static void walkUp(
+    ODQueryPlanner.RecursivePlan r,
+    String soql,
+    Map<String, Object> binds,
+    Map<Id, List<Map<String, Object>>> owners,
+    String lookupKey,
+    Integer maxDepth,
+    Map<Id, Map<String, Object>> byId,
+    Map<Id, List<Id>> links,
+    ODQueryGraph.Step step,
+    Run run
+  ) {
+    String relKey = r.relationshipName.toLowerCase();
+    Integer levels = ODQueryPlanner.recursiveLevels(r);
+    Set<Id> frontier = new Set<Id>();
+    for (List<Map<String, Object>> ms : owners.values()) {
+      Object pid = ms[0].get(lookupKey);
+      if (pid instanceof Id) {
+        frontier.add((Id) pid);
+      }
+    }
+    String what = what(step, run);
+    for (
+      Integer walked = 0;
+      !frontier.isEmpty() && walked < maxDepth;
+      walked += levels
+    ) {
+      run.guard.beforeQuery(step.node, what, frontier.size());
+      binds.put('ids', frontier);
+      Set<Id> next = new Set<Id>();
+      for (SObject row : recursiveQuery(r, soql, binds, 'Id', run)) {
+        Map<String, Object> m = toMap(row);
+        for (Integer j = 0; j < levels && m != null; j++) {
+          Object id = m.get('id');
+          if (!(id instanceof Id)) {
+            break;
+          }
+          Object above = m.get(relKey);
+          Object pid = m.get(lookupKey);
+          if (!byId.containsKey((Id) id)) {
+            byId.put((Id) id, m);
+          }
+          if (pid instanceof Id) {
+            links.put((Id) id, new List<Id>{ (Id) pid });
+            if (j == levels - 1 || !(above instanceof Map<String, Object>)) {
+              next.add((Id) pid);
+            }
+          }
+          m = above instanceof Map<String, Object>
+            ? (Map<String, Object>) above
+            : null;
+        }
+      }
+      next.removeAll(byId.keySet());
+      frontier = next;
+      run.guard.check(step.node, what);
+    }
+  }
+
+  private static void walkDown(
+    ODQueryPlanner.RecursivePlan r,
+    String soql,
+    Map<String, Object> binds,
+    Map<Id, List<Map<String, Object>>> owners,
+    String lookupKey,
+    Integer maxDepth,
+    Map<Id, Map<String, Object>> byId,
+    Map<Id, List<Id>> links,
+    ODQueryGraph.Step step,
+    Run run
+  ) {
+    Set<Id> frontier = new Set<Id>(owners.keySet());
+    Set<Id> queried = new Set<Id>(frontier);
+    Integer fields = r.fields == null ? 1 : r.fields.size();
+    String what = what(step, run);
+    for (
+      Integer walked = 0; !frontier.isEmpty() && walked < maxDepth; walked++
+    ) {
+      run.guard.beforeQuery(step.node, what);
+      Integer remaining = Limits.getLimitQueryRows() - Limits.getQueryRows();
+      Integer fit = run.guard.rowsThatFit(fields);
+      if (fit < 1) {
+        throw ODBudget.over(run.guard.bindingReason(fields), step.node, what);
+      }
+      Integer lim = Math.max(
+        1,
+        Math.min(
+          Math.min(remaining, fit + 1),
+          Math.min(50000, run.cap * frontier.size() + 1)
+        )
+      );
+      binds.put('ids', frontier);
+      binds.put('lim', lim);
+      List<SObject> rows = recursiveQuery(r, soql, binds, r.lookupField, run);
+      Set<Id> next = new Set<Id>();
+      for (SObject row : rows) {
+        Map<String, Object> m = toMap(row);
+        Object pid = m.get(lookupKey);
+        if (!(pid instanceof Id) || byId.containsKey(row.Id)) {
+          continue;
+        }
+        byId.put(row.Id, m);
+        List<Id> kids = links.get((Id) pid);
+        if (kids == null) {
+          kids = new List<Id>();
+          links.put((Id) pid, kids);
+        }
+        kids.add(row.Id);
+        if (queried.add(row.Id)) {
+          next.add(row.Id);
+        }
+      }
+      if (rows.size() >= lim) {
+        addWarning(
+          run.res,
+          run.warned,
+          'Some ' + r.alias + ' rows were left out because of query limits.'
+        );
+        next.clear();
+      }
+      frontier = next;
+      run.guard.check(step.node, what);
+    }
+  }
+
+  /**
+   * Records tests give a recursive walk in place of its queries: standard self relationships
+   * refuse a loop in the data (CIRCULAR_DEPENDENCY), so a loop is only possible on a custom one.
+   */
+  @TestVisible
+  private static List<SObject> recursiveRecords;
+
+  /** A recursive walk's query, or with recursiveRecords those whose `field` is in :ids. */
+  private static List<SObject> recursiveQuery(
+    ODQueryPlanner.RecursivePlan r,
+    String soql,
+    Map<String, Object> binds,
+    String field,
+    Run run
+  ) {
+    if (recursiveRecords == null) {
+      return query(soql, binds, r.objectName, run.res, run.warned);
+    }
+    Set<Id> ids = (Set<Id>) binds.get('ids');
+    List<SObject> out = new List<SObject>();
+    for (SObject s : recursiveRecords) {
+      if (ids.contains((Id) s.get(field))) {
+        out.add(s);
+      }
+    }
+    return out;
+  }
+
+  /** Adds the descendants of `id` at `depth` and below, depth first, each record once. */
+  private static void addDescendants(
+    Id id,
+    Integer depth,
+    Integer maxDepth,
+    Map<Id, List<Id>> links,
+    Map<Id, Map<String, Object>> byId,
+    Set<Id> visited,
+    List<Object> out
+  ) {
+    List<Id> kids = links.get(id);
+    if (kids == null || depth > maxDepth) {
+      return;
+    }
+    for (Id k : kids) {
+      if (!byId.containsKey(k) || !visited.add(k)) {
+        continue;
+      }
+      out.add(recursiveRow(byId.get(k), depth));
+      addDescendants(k, depth + 1, maxDepth, links, byId, visited, out);
+    }
+  }
+
+  /** A fresh copy of a loaded record's map with its `@depth`, so owners never share a row. */
+  private static Map<String, Object> recursiveRow(
+    Map<String, Object> m,
+    Integer depth
+  ) {
+    Map<String, Object> row = new Map<String, Object>(m);
+    row.put('@depth', depth);
+    return row;
   }
 
   /** The root step: root fields, parent paths and the first-level child lists as subqueries. */
@@ -104,6 +404,9 @@ public with sharing class ODDataResolver {
     }
     if (step.kind == ODQueryGraph.KIND_REROOT) {
       return 'the lookups past ' + step.via;
+    }
+    if (step.kind == ODQueryGraph.KIND_RECURSIVE) {
+      return 'the ' + step.recursive + ' hierarchy';
     }
     ODQueryPlanner.ChildPlan c = run.nodes.get(step.node);
     return 'the ' + (c == null ? step.node : c.relationshipName) + ' list';

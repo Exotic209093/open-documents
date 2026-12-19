@@ -129,10 +129,11 @@ public with sharing class ODBudget {
   ) {
     Estimate e = new Estimate();
     Integer records = Math.max(1, recordCount == null ? 1 : recordCount);
-    e.queries = ODQueryGraph.compile(plan).size();
+    e.queries = ODQueryGraph.compile(plan).size() + recursiveQueries(plan);
     Tally t = new Tally(ODQueryPlanner.rowCap());
     t.add('', 1, 1, plan.fields);
     t.addReroots('', plan.reroots, 1, 1);
+    t.addRecursives('', plan.recursives, 1, 1);
     t.addChildren('', plan.children, 1, 1);
     e.rowsLikely = t.rowsLikely.round(RoundingMode.CEILING);
     e.rowsWorst = t.rowsWorst.round(RoundingMode.CEILING);
@@ -198,6 +199,39 @@ public with sharing class ODBudget {
     return n < 1 ? 0 : Math.min(n, 1000000).intValue();
   }
 
+  private static Integer depthOf(ODQueryPlanner.RecursivePlan r) {
+    return r == null ||
+      r.maxDepth == null
+      ? ODQueryPlanner.DEFAULT_RECURSION
+      : Math.max(1, Math.min(ODDataModel.MAX_RECURSION, r.maxDepth));
+  }
+
+  /**
+   * Queries recursive lists add past their one step: up, one per ODQueryPlanner.recursiveLevels
+   * levels; down, one per level (at most maxDepth).
+   */
+  private static Integer recursiveQueries(ODQueryPlanner.Plan plan) {
+    List<ODQueryPlanner.RecursivePlan> all = new List<ODQueryPlanner.RecursivePlan>();
+    if (plan.recursives != null) {
+      all.addAll(plan.recursives);
+    }
+    for (ODQueryPlanner.ChildPlan c : ODQueryGraph.nodes(plan).values()) {
+      if (c != null && c.recursives != null) {
+        all.addAll(c.recursives);
+      }
+    }
+    Integer extra = 0;
+    for (ODQueryPlanner.RecursivePlan r : all) {
+      if (r == null) {
+        continue;
+      }
+      Integer depth = depthOf(r);
+      Integer levels = ODQueryPlanner.recursiveLevels(r);
+      extra += (depth + levels - 1) / levels - 1;
+    }
+    return extra;
+  }
+
   /** Likely and worst rows, heap and CPU of one record, walking the plan's nodes. */
   private class Tally {
     Integer cap;
@@ -261,7 +295,32 @@ public with sharing class ODBudget {
         }
         add(path, l, w, c.fields);
         addReroots(path, c.reroots, l, w);
+        addRecursives(path, c.recursives, l, w);
         addChildren(path, c.children, l, w);
+      }
+    }
+
+    /**
+     * Recursive lists on a node with `likely` and `worst` rows: up, at most maxDepth rows per
+     * owner (DEFAULT_ROWS_PER_LIST likely); down, the row cap per level worst.
+     */
+    void addRecursives(
+      String node,
+      List<ODQueryPlanner.RecursivePlan> recursives,
+      Decimal likely,
+      Decimal worst
+    ) {
+      for (
+        ODQueryPlanner.RecursivePlan r : recursives == null
+          ? new List<ODQueryPlanner.RecursivePlan>()
+          : recursives
+      ) {
+        Integer depth = depthOf(r);
+        Decimal l = likely * Math.min(depth, DEFAULT_ROWS_PER_LIST);
+        Decimal w = r.direction == 'up'
+          ? worst * depth
+          : Math.min(worst * cap * depth, 1000000000000.0);
+        add(node, l, w, r.fields);
       }
     }
   }

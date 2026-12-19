@@ -75,6 +75,8 @@ public with sharing class ODQueryPlanner {
     public List<RerootPlan> reroots = new List<RerootPlan>();
     /** Polymorphic lookups on the root loaded with TYPEOF (see PolyPlan). Null in older plans. */
     public List<PolyPlan> polys;
+    /** Data model recursive lists on the root records (see RecursivePlan); null when none. */
+    public List<RecursivePlan> recursives;
   }
 
   /**
@@ -164,6 +166,30 @@ public with sharing class ODQueryPlanner {
     public String filter;
     public String sortBy;
     public Integer rowLimit;
+    /** Data model recursive lists on this node's records (see RecursivePlan); null when none. */
+    public List<RecursivePlan> recursives;
+  }
+
+  /**
+   * A data model `recursive` node a loop uses: the records a self relationship leads to, walked
+   * up (`direction` up, `relationshipName` the lookup) or down (the child relationship), at most
+   * `maxDepth` levels, from the node's records (or, with `via`, from the records a lowercase
+   * lookup path leads to). `lookupField` is the self lookup on `objectName`. `fields` (SOQL
+   * paths, with Id and `lookupField`) are loaded for every row; `filter` (JSON text) ends the
+   * walk at a row it leaves out. The rows are a flat, depth-first list under `key`, each with
+   * `@depth` (1 for the direct parent or child). See recursiveSoql.
+   */
+  public class RecursivePlan {
+    public String alias;
+    public String key;
+    public String via;
+    public String direction;
+    public String relationshipName;
+    public String lookupField;
+    public String objectName;
+    public List<String> fields = new List<String>();
+    public Integer maxDepth;
+    public String filter;
   }
 
   /** Cached describe data for one object. */
@@ -374,6 +400,8 @@ public with sharing class ODQueryPlanner {
     ODDataModel.Node node;
     // The data model nodes in scope on this node's records (the root's, or the list node's).
     List<ODDataModel.Node> scope = new List<ODDataModel.Node>();
+    // Recursive lists on this node's records, by '<via>|<key>'.
+    Map<String, RecursivePlan> recursives = new Map<String, RecursivePlan>();
 
     Builder(ObjectInfo info, Integer level) {
       this.info = info;
@@ -457,6 +485,11 @@ public with sharing class ODQueryPlanner {
       if (String.isEmpty(ctx)) {
         continue;
       }
+      if (planRecursive(p, root, ctx, scope, paths.get(ctx))) {
+        // Loaded by its recursive step, not as a list.
+        badCtx.add(ctx.toLowerCase());
+        continue;
+      }
       Builder b = walkContext(p, root, ctx, scope);
       if (b == null) {
         badCtx.add(ctx.toLowerCase());
@@ -488,6 +521,7 @@ public with sharing class ODQueryPlanner {
       p.children.add(toChildPlan(c, asSubquery(c, subqueries, true)));
     }
     p.reroots = toRerootPlans(root);
+    p.recursives = recursivePlans(root);
     p.v = ODQueryGraph.PLAN_FORMAT;
     p.steps = ODQueryGraph.compile(p);
     Map<String, ChildPlan> nodes = ODQueryGraph.nodes(p);
@@ -630,6 +664,343 @@ public with sharing class ODQueryPlanner {
       n.nodes == null
       ? new List<ODDataModel.Node>()
       : n.nodes;
+  }
+
+  // ------------------------------------------------------------------ recursive lists
+
+  /** Levels a recursive node without `maxDepth` walks. */
+  public static final Integer DEFAULT_RECURSION = 10;
+
+  private static List<RecursivePlan> recursivePlans(Builder b) {
+    return b.recursives.isEmpty() ? null : b.recursives.values();
+  }
+
+  /**
+   * Plans loop context `ctx` when its last segment names a recursive node in scope (after lists,
+   * and lookups through parent nodes) and returns true. A context that goes on past a recursive
+   * node is a loop warning (lists inside its rows can't be loaded) and also returns true. False
+   * for any other context, which plans as a list.
+   */
+  private static Boolean planRecursive(
+    Plan p,
+    Builder root,
+    String ctx,
+    List<ODDataModel.Node> scope,
+    Set<String> ctxPaths
+  ) {
+    if (scope == null || scope.isEmpty()) {
+      return false;
+    }
+    List<String> segs = ctx.split('\\.');
+    ObjectInfo cur = root.info;
+    List<ODDataModel.Node> sc = scope;
+    List<String> pending = new List<String>();
+    List<String> lookups = new List<String>();
+    List<ObjectInfo> lookupObjs = new List<ObjectInfo>();
+    Integer lastList = -1;
+    for (Integer i = 0; i < segs.size(); i++) {
+      String seg = segs[i];
+      ODDataModel.Node rn = pending.isEmpty() ? recursiveNode(sc, seg) : null;
+      if (rn != null) {
+        if (i < segs.size() - 1) {
+          warnLoop(
+            p,
+            ctx,
+            'Lists inside "' +
+              seg +
+              '" rows can\'t be loaded. {{#each ' +
+              ctx +
+              '}} will be empty.'
+          );
+          return true;
+        }
+        Builder b = root;
+        if (lastList >= 0) {
+          List<String> listSegs = new List<String>();
+          for (Integer j = 0; j <= lastList; j++) {
+            listSegs.add(segs[j]);
+          }
+          b = walkContext(p, root, String.join(listSegs, '.'), scope);
+          if (b == null) {
+            return true;
+          }
+        }
+        addRecursive(p, b, lookups, lookupObjs, cur, rn, ctx, ctxPaths);
+        return true;
+      }
+      if (i == segs.size() - 1) {
+        return false;
+      }
+      ODDataModel.Node listed = pending.isEmpty() ? listNode(sc, seg) : null;
+      ObjectInfo ci = listed != null
+        ? childObject(cur, listed.path)
+        : childObject(cur, seg);
+      if (ci != null) {
+        cur = ci;
+        sc = nodesOf(listed);
+        pending = new List<String>();
+        lookups = new List<String>();
+        lookupObjs = new List<ObjectInfo>();
+        lastList = i;
+        continue;
+      }
+      Schema.DescribeFieldResult rel = cur.parentRel(seg);
+      if (
+        rel == null ||
+        rel.getReferenceTo().size() != 1 ||
+        rel.isNamePointing()
+      ) {
+        return false;
+      }
+      cur = info(String.valueOf(rel.getReferenceTo()[0]));
+      if (cur == null) {
+        return false;
+      }
+      lookups.add(rel.getRelationshipName());
+      lookupObjs.add(cur);
+      pending.add(seg);
+      ODDataModel.Node parent = scopeNode(
+        sc,
+        'parent',
+        String.join(pending, '.'),
+        false
+      );
+      if (parent != null) {
+        sc = nodesOf(parent);
+        pending.clear();
+      }
+    }
+    return false;
+  }
+
+  /** The recursive node in `scope` a loop segment names: by alias, else by path. */
+  private static ODDataModel.Node recursiveNode(
+    List<ODDataModel.Node> scope,
+    String seg
+  ) {
+    for (ODDataModel.Node n : scope) {
+      if (
+        n != null &&
+        n.kind == 'recursive' &&
+        String.isNotBlank(n.path) &&
+        (String.isNotBlank(n.alias) ? n.alias : n.path).equalsIgnoreCase(seg)
+      ) {
+        return n;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Adds recursive node `n` on the records of `b` past `lookups` (objects `lookupObjs`, ending at
+   * `cur`), with the field paths its loop uses. The owner loads its Id and, to walk up, its self
+   * lookup. A relationship that isn't a readable self relationship of `cur` is a loop warning.
+   */
+  private static void addRecursive(
+    Plan p,
+    Builder b,
+    List<String> lookups,
+    List<ObjectInfo> lookupObjs,
+    ObjectInfo cur,
+    ODDataModel.Node n,
+    String ctx,
+    Set<String> ctxPaths
+  ) {
+    String name = String.isNotBlank(n.alias) ? n.alias : n.path;
+    String relName;
+    String lookupField;
+    if (n.direction == 'up') {
+      Schema.DescribeFieldResult rel = cur.parentRel(n.path);
+      if (
+        rel != null &&
+        rel.getReferenceTo().size() == 1 &&
+        !rel.isNamePointing() &&
+        String.valueOf(rel.getReferenceTo()[0]) == cur.name
+      ) {
+        relName = rel.getRelationshipName();
+        lookupField = rel.getName();
+      }
+    } else if (n.direction == 'down') {
+      Schema.ChildRelationship cr = cur.childRel(n.path);
+      if (cr != null && String.valueOf(cr.getChildSObject()) == cur.name) {
+        relName = cr.getRelationshipName();
+        lookupField = String.valueOf(cr.getField());
+      }
+    }
+    Schema.DescribeFieldResult fk = lookupField == null
+      ? null
+      : cur.field(lookupField);
+    if (relName == null || fk == null || !fk.isAccessible()) {
+      warnLoop(
+        p,
+        ctx,
+        '"' +
+          name +
+          '" is not a self relationship of ' +
+          cur.name +
+          ' you can read. {{#each ' +
+          ctx +
+          '}} will be empty.'
+      );
+      return;
+    }
+    String via = lookups.isEmpty()
+      ? null
+      : String.join(lookups, '.').toLowerCase();
+    String key = (via == null ? '' : via) + '|' + name.toLowerCase();
+    RecursivePlan rp = b.recursives.get(key);
+    if (rp == null) {
+      rp = new RecursivePlan();
+      rp.alias = name;
+      rp.key = name.toLowerCase();
+      rp.via = via;
+      rp.direction = n.direction;
+      rp.relationshipName = relName;
+      rp.lookupField = lookupField;
+      rp.objectName = cur.name;
+      rp.maxDepth = n.maxDepth instanceof Integer
+        ? Math.max(1, Math.min(ODDataModel.MAX_RECURSION, (Integer) n.maxDepth))
+        : DEFAULT_RECURSION;
+      rp.filter = n.filter == null ? null : JSON.serialize(n.filter);
+      b.recursives.put(key, rp);
+      if (lookups.isEmpty()) {
+        b.add(lookupField);
+      } else {
+        for (String last : new List<String>{ 'Id', lookupField }) {
+          List<String> segs = new List<String>(lookups);
+          segs.add(last);
+          addResolved(b, segs, new List<ObjectInfo>(lookupObjs));
+        }
+      }
+      if (rp.filter != null) {
+        ChildPlan c = new ChildPlan();
+        c.objectName = cur.name;
+        c.filter = rp.filter;
+        c.alias = name;
+        String problem = listProblem(c);
+        if (problem != null) {
+          warnLoop(p, ctx, problem);
+        }
+      }
+    }
+    Builder rows = new Builder(cur, b.level + 1);
+    rows.scope = nodesOf(n);
+    for (String f : rp.fields) {
+      rows.add(f);
+    }
+    rows.add(lookupField);
+    List<String> sorted = new List<String>(
+      ctxPaths == null ? new Set<String>() : ctxPaths
+    );
+    sorted.sort();
+    for (String path : sorted) {
+      addPath(p, rows, ctx, path);
+    }
+    if (
+      !rows.childOrder.isEmpty() ||
+      !rows.polys.isEmpty() ||
+      !rows.longSegs.isEmpty()
+    ) {
+      warnLoop(
+        p,
+        ctx,
+        'Lists, lookups that can point to more than one object and paths of more than ' +
+          SOQL_HOPS +
+          ' lookups can\'t be loaded on "' +
+          name +
+          '" rows, so they are blank.'
+      );
+    }
+    rp.fields = rows.fields;
+  }
+
+  /**
+   * Levels one query of a recursive node loads: up to SOQL_HOPS when walking up without a filter
+   * (each level one more `<relationship>.` before the fields, within SOQL's 5 lookups per path),
+   * else 1.
+   */
+  public static Integer recursiveLevels(RecursivePlan r) {
+    if (r.direction != 'up' || r.filter != null) {
+      return 1;
+    }
+    Integer hops = 0;
+    for (String f : r.fields == null ? new List<String>() : r.fields) {
+      hops = Math.max(hops, f == null ? 0 : f.countMatches('.'));
+    }
+    return Math.max(1, Math.min(SOQL_HOPS, SOQL_HOPS + 1 - hops));
+  }
+
+  /**
+   * A recursive node's query, or null when its names don't describe a self relationship (a
+   * problem for takeProblems()). Up: `SELECT <fields>, <rel>.<fields>, … FROM <object> WHERE Id
+   * IN :ids` (recursiveLevels levels); down: `SELECT <fields> FROM <object> WHERE <lookupField>
+   * IN :ids ORDER BY Id LIMIT :lim`. The filter is built as a list's, with values in `binds`.
+   */
+  public static String recursiveSoql(
+    RecursivePlan r,
+    Map<String, Object> binds
+  ) {
+    ObjectInfo oi = r.objectName == null ||
+      !SOQL_NAME.matcher(r.objectName).matches()
+      ? null
+      : info(r.objectName);
+    Boolean ok = false;
+    if (oi != null && r.lookupField != null && r.relationshipName != null) {
+      if (r.direction == 'up') {
+        Schema.DescribeFieldResult rel = oi.parentRel(r.relationshipName);
+        ok =
+          rel != null &&
+          rel.getName().equalsIgnoreCase(r.lookupField) &&
+          rel.getReferenceTo().size() == 1 &&
+          String.valueOf(rel.getReferenceTo()[0]) == oi.name;
+      } else if (r.direction == 'down') {
+        Schema.ChildRelationship cr = oi.childRel(r.relationshipName);
+        ok =
+          cr != null &&
+          String.valueOf(cr.getField()).equalsIgnoreCase(r.lookupField) &&
+          String.valueOf(cr.getChildSObject()) == oi.name;
+      }
+    }
+    if (!ok) {
+      problems.add(
+        'The ' + r.alias + ' hierarchy can\'t be loaded, so it is empty.'
+      );
+      return null;
+    }
+    List<String> fields = new List<String>{ 'Id', r.lookupField };
+    Set<String> seen = new Set<String>{ 'id', r.lookupField.toLowerCase() };
+    for (String f : plainPaths(r.fields)) {
+      if (seen.add(f.toLowerCase())) {
+        fields.add(f);
+      }
+    }
+    Integer levels = recursiveLevels(r);
+    List<String> items = new List<String>();
+    String prefix = '';
+    for (Integer j = 0; j < levels; j++) {
+      for (String f : fields) {
+        items.add(prefix + f);
+      }
+      prefix += r.relationshipName + '.';
+    }
+    String filter = null;
+    if (r.filter != null) {
+      ChildPlan c = new ChildPlan();
+      c.objectName = oi.name;
+      c.filter = r.filter;
+      c.alias = r.alias;
+      filter = filterSoql(c, binds);
+    }
+    Boolean up = r.direction == 'up';
+    return 'SELECT ' +
+      String.join(items, ', ') +
+      ' FROM ' +
+      oi.name +
+      ' WHERE ' +
+      (up ? 'Id' : r.lookupField) +
+      ' IN :ids' +
+      (filter == null ? '' : ' AND (' + filter + ')') +
+      (up ? '' : ' ORDER BY Id LIMIT :lim');
   }
 
   /** Start of the warning for a loop nested more than MAX_LOOP_DEPTH levels. */
@@ -981,6 +1352,7 @@ public with sharing class ODQueryPlanner {
     cp.polys = toPolyPlans(b);
     cp.fields = b.fields;
     cp.reroots = toRerootPlans(b);
+    cp.recursives = recursivePlans(b);
     Set<String> subqueries = new Set<String>();
     for (Builder c : b.childOrder) {
       cp.children.add(toChildPlan(c, asSubquery(c, subqueries, !asSubquery)));
