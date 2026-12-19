@@ -152,6 +152,15 @@ The full tag language is in [docs/contracts.md](docs/contracts.md). Agents that 
 - **[Hosted renderer](docs/hosted.md):** a small Node service on the same engine for full-fidelity automation (2,358 forty-four-page documents a minute on 4 workers).
 - **[Open Documents Companion](docs/extension.md):** an optional browser extension that makes images for templates (screenshots, signatures, banners, QR codes, or AI images with your own provider key) and saves them to Salesforce Files.
 
+## Where things are
+
+In the **Open Documents** app:
+
+- **Admins.** **Home** has setup, recent activity and a link to the dashboard. **Template Studio** is where you build, preview and publish templates. **Document Generations** is the log of every document, with Failed and Running or queued list views. **Document Packs** holds documents made from several templates.
+- **Users.** The **Generate Document** card on Account, Contact, Opportunity and Case pages, or the **Generate Document** quick action on page layouts. Flows use the **Generate Document** screen component. The **Generate Documents** list button generates for many records at once.
+
+Every page above can be opened from a link. [Navigation and deep links](docs/contracts.md#navigation-and-deep-links) lists the URLs, for example `/lightning/n/OD_Template_Studio?c__new=1&c__object=Opportunity` for a new Opportunity template.
+
 ## Repository layout
 
 | Path             | What it is                                                             |

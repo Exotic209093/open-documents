@@ -159,10 +159,10 @@ For another object, copy one of the pages, for example `ODListViewGenerateAccoun
 The **Generate Document** component can also sit on the page. It shows the template picker, a preview of the first page, the generation timings and a link to the file.
 
 1. Open a record, then the gear, **Edit Page**.
-2. Drag **Generate Document** into a region. Optionally add **Generation History**, which lists the documents already generated for this record.
+2. Drag **Generate Document** to the top of the sidebar (the right-hand column). It is built for a column about 400 px wide, keeps the record details at the top of the main column, and lists the three latest documents for the record under **Generate**, with **View all** for the rest. **Generation History**, the full list of documents generated for the record, is still available in App Builder if you want it on the page as well.
 3. Save and **Activate**.
 
-The app ships record pages for Account, Contact, Opportunity and Case (`OD_*_Record_Page`). They apply inside the Open Documents app only, including to records opened from search or a lookup; the app's navigation bar does not need those objects' tabs.
+The app ships record pages for Account, Contact, Opportunity and Case (`OD_*_Record_Page`) with one Open Documents card: **Generate Document** at the top of the sidebar, above the related lists, and the record details first in the main column. They apply inside the Open Documents app only, including to records opened from search or a lookup; the app's navigation bar does not need those objects' tabs.
 
 ### The screen flow component
 

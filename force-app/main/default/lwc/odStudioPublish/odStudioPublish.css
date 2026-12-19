@@ -23,3 +23,20 @@
   flex: none;
   margin-top: 0.125rem;
 }
+
+/* The last test run: failures warn, they don't block (docs/contracts.md, Template Studio test mode). */
+.od-publish-tests {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.125rem 0;
+}
+
+.od-publish-tests_failed {
+  font-weight: 600;
+}
+
+.od-publish-tests lightning-icon {
+  flex: none;
+  margin-top: 0.125rem;
+}

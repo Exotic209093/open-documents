@@ -217,6 +217,9 @@ public with sharing class ODTemplateController {
     public DraftInfo draft;
     @AuraEnabled
     public List<VersionRow> versions = new List<VersionRow>();
+    /** The data model the draft (or, with no draft, the latest version) is bound to, or null. */
+    @AuraEnabled
+    public ODDataModel.Binding dataModel;
   }
 
   public class ValidationResult {
@@ -537,6 +540,7 @@ public with sharing class ODTemplateController {
         draftId != null ? draftId : latestId,
         draftId != null
       );
+      d.dataModel = ODDataModel.binding(draftId != null ? draftId : latestId);
       return d;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
@@ -865,7 +869,8 @@ public with sharing class ODTemplateController {
           Template__r.Root_Object__c,
           Template__r.Template_Type__c,
           Template__r.File_Name_Pattern__c,
-          Source_Docx_Id__c
+          Source_Docx_Id__c,
+          Data_Model_Version__c
         FROM Document_Template_Version__c
         WHERE Id = :versionId
         WITH USER_MODE
@@ -878,6 +883,14 @@ public with sharing class ODTemplateController {
       }
       Document_Template_Version__c v = vs[0];
       ODTemplateAccess.checkEditable(v.Template__r);
+      // The bound data model version is pinned: the plan is compiled from it (docs/contracts.md,
+      // Data models). A content block has no root object, so no model.
+      options.model = String.isBlank(v.Template__r.Root_Object__c)
+        ? null
+        : ODDataModel.forPublish(
+            v.Data_Model_Version__c,
+            v.Template__r.Root_Object__c
+          );
       if (expectedStamp != null && v.SystemModstamp != expectedStamp) {
         throw conflict(v);
       }
@@ -910,7 +923,11 @@ public with sharing class ODTemplateController {
       // A content block has no root object and no query plan of its own.
       ODQueryPlanner.Plan plan = String.isBlank(v.Template__r.Root_Object__c)
         ? null
-        : ODQueryPlanner.plan(v.Template__r.Root_Object__c, paths);
+        : ODQueryPlanner.plan(
+            v.Template__r.Root_Object__c,
+            paths,
+            options.model
+          );
 
       markPublished(v, plan, options);
       PublishResult result = new PublishResult();
@@ -956,6 +973,8 @@ public with sharing class ODTemplateController {
   private class PublishOptions {
     String note;
     Boolean makeActive = false;
+    // The definition of the pinned data model version, or null.
+    ODDataModel.Definition model;
   }
 
   /**
@@ -1052,7 +1071,7 @@ public with sharing class ODTemplateController {
     addFileNamePaths(paths, v.Template__r.File_Name_Pattern__c);
     ODQueryPlanner.Plan plan = String.isBlank(root)
       ? null
-      : ODQueryPlanner.plan(root, paths);
+      : ODQueryPlanner.plan(root, paths, options.model);
     markPublished(v, plan, options);
     PublishResult result = new PublishResult();
     result.versionId = v.Id;
@@ -1872,6 +1891,26 @@ public with sharing class ODTemplateController {
         recordId,
         plan
       );
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /**
+   * Test mode: merges an unsaved draft for one test record as previewDraft does, with the limits
+   * the merge used and the branches the record took (ODStudioTestRun). A failed merge comes back
+   * in `error`, so one bad record doesn't stop a run.
+   */
+  @AuraEnabled
+  public static ODStudioTestRun.Result testDraft(
+    String bodyHtml,
+    String css,
+    String rootObject,
+    Id recordId,
+    String plan
+  ) {
+    try {
+      return ODStudioTestRun.run(bodyHtml, css, rootObject, recordId, plan);
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
