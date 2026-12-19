@@ -935,11 +935,14 @@ let pdfLibPromise;
 /**
  * Joins several PDFs into one, in order. pdf-lib (MIT) is loaded from the odPdfLib static
  * resource the first time this runs, so pages that never build a pack don't pay for it.
+ * With `titles`, the joined PDF gets one bookmark per part (a document outline pointing at
+ * the part's first page) and opens with the bookmarks shown. One part is returned unchanged.
  * @param {Uint8Array[]} parts
  * @param {object} host the calling component (needed by loadScript)
+ * @param {{titles?: string[]}} [options] one bookmark title per part; blank: "Part n"
  * @returns {Promise<Uint8Array>}
  */
-export async function mergePdfs(parts, host) {
+export async function mergePdfs(parts, host, { titles } = {}) {
   if (!parts || parts.length === 0) {
     throw new Error("Nothing to merge.");
   }
@@ -956,14 +959,68 @@ export async function mergePdfs(parts, host) {
   }
   const PDFLib = await pdfLibPromise;
   const merged = await PDFLib.PDFDocument.create();
+  const starts = [];
   for (const bytes of parts) {
+    starts.push(merged.getPageCount());
     // eslint-disable-next-line no-await-in-loop
     const src = await PDFLib.PDFDocument.load(bytes);
     // eslint-disable-next-line no-await-in-loop
     const pages = await merged.copyPages(src, src.getPageIndices());
     pages.forEach((p) => merged.addPage(p));
   }
+  if (Array.isArray(titles) && titles.length) {
+    addOutline(PDFLib, merged, starts, titles);
+  }
   return merged.save();
+}
+
+/**
+ * Writes a flat document outline: one bookmark per part, in order, each opening the part's first
+ * page (/Fit), and sets /PageMode /UseOutlines so viewers show the bookmarks. Parts without pages
+ * get none. pdf-lib has no outline API, so this uses its low-level objects.
+ */
+function addOutline(PDFLib, doc, starts, titles) {
+  const { PDFName, PDFHexString } = PDFLib;
+  const pageCount = doc.getPageCount();
+  const entries = [];
+  starts.forEach((start, i) => {
+    const end = i + 1 < starts.length ? starts[i + 1] : pageCount;
+    if (end > start) {
+      const title = String(titles[i] || "").trim() || `Part ${i + 1}`;
+      entries.push({ start, title });
+    }
+  });
+  if (!entries.length) {
+    return;
+  }
+  const context = doc.context;
+  const outlines = context.nextRef();
+  const refs = entries.map(() => context.nextRef());
+  entries.forEach((entry, i) => {
+    const item = context.obj({
+      Title: PDFHexString.fromText(entry.title),
+      Parent: outlines,
+      Dest: [doc.getPage(entry.start).ref, "Fit"]
+    });
+    if (i > 0) {
+      item.set(PDFName.of("Prev"), refs[i - 1]);
+    }
+    if (i < refs.length - 1) {
+      item.set(PDFName.of("Next"), refs[i + 1]);
+    }
+    context.assign(refs[i], item);
+  });
+  context.assign(
+    outlines,
+    context.obj({
+      Type: "Outlines",
+      First: refs[0],
+      Last: refs[refs.length - 1],
+      Count: refs.length
+    })
+  );
+  doc.catalog.set(PDFName.of("Outlines"), outlines);
+  doc.catalog.set(PDFName.of("PageMode"), PDFName.of("UseOutlines"));
 }
 
 /**

@@ -870,6 +870,10 @@ describe("c-od-generate-document", () => {
         new Uint8Array([2])
       ]);
       expect(mergePdfs.mock.calls[0][1]).toBeTruthy();
+      // One bookmark per part, named like the part.
+      expect(mergePdfs.mock.calls[0][2]).toEqual({
+        titles: ["Part-1", "Part-2"]
+      });
       expect(complete).toHaveBeenCalledWith({
         generationId: PACK_PREPARED.generationId,
         fileName: "Onboarding-Acme.pdf",
