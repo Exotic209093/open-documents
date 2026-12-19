@@ -41,7 +41,7 @@ A pack is several templates generated together, for example a cover letter, a qu
 
 Template authors work in **Template Studio** (the Open Documents app, **Template Studio** tab). You need the **Open Documents Admin** permission set.
 
-**The layout.** The Studio opens on a gallery of every template, each shown as its first page, with a search box and **New template**. Choose a template to open it. On the left is the **Fields** list. In the middle is the document: **Visual** at the top switches to the page as it will look, **Code** to the template's **HTML** and **CSS** tabs. On the right is a side panel with three tabs: **Preview** (a live preview), **Details** (the template's settings) and **History** (its versions), so the document stays in view while you change settings or look back. **Preview** at the top shows or hides the panel. Along the bottom, the status bar shows **Problems**, whether your draft is saved, and the page count, cursor position, page setup and version; click the page setup to open **Details** or the version to open **History**. **Templates**, at the top left, takes you back to the gallery with your search as you left it; the browser's Back button does the same.
+**The layout.** The Studio opens on a gallery of every template, each shown as its first page, with a search box and **New template**. Choose a template to open it. On the left is a rail with two tabs: **Fields** (the field list) and **Blocks** (snippets for every tag). Its hide button folds it to a strip of icons, which give the document more room and reopen either tab; the Studio remembers your choice in this browser. In the middle is the document: **Visual** at the top switches to the page as it will look, **Code** to the template's **HTML** and **CSS** tabs. On the right is a side panel with three tabs: **Preview** (a live preview), **Details** (the template's settings) and **History** (its versions), so the document stays in view while you change settings or look back. **Preview** at the top shows or hides the panel. Along the bottom, the status bar shows **Problems**, whether your draft is saved, and the page count, cursor position, page setup and version; click the page setup to open **Details** or the version to open **History**. **Templates**, at the top left, takes you back to the gallery with your search as you left it; the browser's Back button does the same.
 
 ### Create a template
 
@@ -72,12 +72,12 @@ To insert a field while you type in the **Code** tab, type `{{`. A list of the o
 
 ### The field picker
 
-The **Fields** list, left of the editor, shows the fields of the template's object.
+The **Fields** tab, left of the editor, shows the fields of the template's object.
 
 - Click a field to insert its merge tag at the cursor, formatted for the field type (a currency field inserts `{{currency Amount}}`, a percent field `{{percent Probability}}`, a date field `{{date CloseDate}}`, a checkbox `{{yesno IsPrivate "Yes" "No"}}`). A date with no pattern prints in your locale's short format. Add a pattern to change it: `{{date CloseDate "d MMMM yyyy"}}`.
 - Click the arrow on a lookup (Account, Owner) to open the parent record and pick its fields, which inserts paths such as `{{Account.Owner.Name}}`.
 - Click a child list (Opportunity Products, Contacts, Cases) to insert a ready-made table with a loop, using the first useful columns. Edit the columns afterwards.
-- **Helpers** (below the field list) inserts snippets for conditions, formatting, date arithmetic, text changes, sums, QR codes, images and headers.
+- The **Blocks** tab inserts snippets for conditions, formatting, date arithmetic, text changes, sums, QR codes, images and headers. Open a group, then click a snippet to insert it at the cursor.
 
 ### Details
 

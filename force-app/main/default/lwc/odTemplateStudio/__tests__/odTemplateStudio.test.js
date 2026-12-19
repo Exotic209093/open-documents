@@ -243,6 +243,8 @@ async function showPanel(el, panel) {
 
 describe("c-od-template-studio", () => {
   beforeEach(() => {
+    // The rail remembers its state in localStorage; each test starts from the default.
+    window.localStorage.clear();
     getTemplate.mockResolvedValue(DETAIL);
     saveDraft.mockResolvedValue(DETAIL.draft.id);
     publishVersion.mockResolvedValue({
@@ -2342,6 +2344,66 @@ describe("c-od-template-studio", () => {
       await drain();
       expect($(el, ".od-compare")).toBeNull();
       expect(view(el)).toBe("code");
+    });
+  });
+
+  describe("left rail (#201)", () => {
+    const rail = (el) => $(el, "c-od-studio-rail");
+    const shown = (el, tag) =>
+      !rail(el)
+        .querySelector(tag)
+        .parentElement.classList.contains("od-view_hidden");
+
+    it("opens on Fields and switches to Blocks, keeping the field tree mounted", async () => {
+      const el = await mountOpen();
+      expect(rail(el).open).toBe(true);
+      expect(rail(el).tab).toBe("fields");
+      expect(shown(el, "c-od-studio-field-picker")).toBe(true);
+      expect(shown(el, "c-od-studio-blocks")).toBe(false);
+      rail(el).dispatchEvent(
+        new CustomEvent("select", { detail: { tab: "blocks" } })
+      );
+      await drain();
+      expect(rail(el).tab).toBe("blocks");
+      expect(shown(el, "c-od-studio-blocks")).toBe(true);
+      expect(rail(el).querySelector("c-od-studio-field-picker")).not.toBeNull();
+    });
+
+    it("closes to the icon strip and gives the canvas the room", async () => {
+      const el = await mountOpen();
+      expect($(el, "aside.od-rail").classList).not.toContain("od-rail_closed");
+      rail(el).dispatchEvent(new CustomEvent("hide"));
+      await drain();
+      expect(rail(el).open).toBe(false);
+      expect($(el, "aside.od-rail").classList).toContain("od-rail_closed");
+    });
+
+    it("remembers the rail for the next visit", async () => {
+      const first = await mountOpen();
+      rail(first).dispatchEvent(
+        new CustomEvent("select", { detail: { tab: "blocks" } })
+      );
+      rail(first).dispatchEvent(new CustomEvent("hide"));
+      await drain();
+      document.body.removeChild(first);
+      const el = await mountOpen();
+      expect(rail(el).open).toBe(false);
+      expect(rail(el).tab).toBe("blocks");
+    });
+
+    it("inserts a snippet from Blocks into the active editor", async () => {
+      const el = await mountOpen();
+      rail(el)
+        .querySelector("c-od-studio-blocks")
+        .dispatchEvent(
+          new CustomEvent("insert", {
+            detail: { text: "{{upper Name}}", isHtml: false }
+          })
+        );
+      await drain();
+      expect($(el, "c-od-studio-code-editor").value).toBe(
+        "<p>Hello {{Name}}</p>{{upper Name}}"
+      );
     });
   });
 

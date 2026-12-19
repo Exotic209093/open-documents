@@ -8,21 +8,13 @@ import {
   searchFields,
   tagFor
 } from "c/odStudioFields";
-import { HELPER_GROUPS } from "./helpers";
 
 /**
- * Field tree for the template's root object, lazy lookups, child relationship
- * scaffolds and helper snippets. Fires `insert` with { text, isHtml }.
+ * Field tree for the template's root object, lazy lookups and child relationship
+ * scaffolds (the rail's Fields tab; snippets are in odStudioBlocks). Fires `insert` with
+ * { text, isHtml }.
  */
 export default class OdStudioFieldPicker extends LightningElement {
-  helperGroups = HELPER_GROUPS.map((g) => ({
-    ...g,
-    items: g.items.map((item, index) => ({
-      ...item,
-      key: `${g.key}-${index}`
-    }))
-  }));
-
   loading = false;
   error;
   searchTerm = "";
@@ -185,14 +177,6 @@ export default class OdStudioFieldPicker extends LightningElement {
     }
   }
 
-  handleHelperClick(event) {
-    const { group, index } = event.currentTarget.dataset;
-    const item = HELPER_GROUPS.find((g) => g.key === group).items[
-      Number(index)
-    ];
-    this.fireInsert(item.text, item.isHtml);
-  }
-
   // ---------- view ----------
 
   get rows() {
@@ -254,16 +238,5 @@ export default class OdStudioFieldPicker extends LightningElement {
 
   get showPickObject() {
     return !this._rootObject;
-  }
-
-  get helperItems() {
-    return this.helperGroups.map((g) => ({
-      ...g,
-      items: g.items.map((item, index) => ({
-        ...item,
-        index,
-        group: g.key
-      }))
-    }));
   }
 }
