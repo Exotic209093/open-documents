@@ -133,6 +133,7 @@ public with sharing class ODBudget {
     Tally t = new Tally(ODQueryPlanner.rowCap());
     t.add('', 1, 1, plan.fields);
     t.addReroots('', plan.reroots, 1, 1);
+    t.addRollups('', plan.rollups, 1, 1);
     t.addChildren('', plan.children, 1, 1);
     e.rowsLikely = t.rowsLikely.round(RoundingMode.CEILING);
     e.rowsWorst = t.rowsWorst.round(RoundingMode.CEILING);
@@ -261,7 +262,37 @@ public with sharing class ODBudget {
         }
         add(path, l, w, c.fields);
         addReroots(path, c.reroots, l, w);
+        addRollups(path, c.rollups, l, w);
         addChildren(path, c.children, l, w);
+      }
+    }
+
+    /**
+     * Rollups computed by an aggregate query on a node with `likely` and `worst` rows: a count
+     * costs one query row per owner, the others every row they aggregate (DEFAULT_ROWS_PER_LIST
+     * likely, the row cap worst, per owner). Rollups computed from loaded lists cost none.
+     */
+    void addRollups(
+      String node,
+      List<ODQueryPlanner.RollupPlan> rollups,
+      Decimal likely,
+      Decimal worst
+    ) {
+      if (rollups == null) {
+        return;
+      }
+      for (ODQueryPlanner.RollupPlan r : rollups) {
+        if (r == null || r.listKey != null) {
+          continue;
+        }
+        Boolean count = r.fn == 'count';
+        Decimal l = count ? likely : likely * DEFAULT_ROWS_PER_LIST;
+        Decimal w = count ? worst : Math.min(worst * cap, 1000000000000.0);
+        rowsLikely += l;
+        rowsWorst += w;
+        // Aggregated rows never reach the heap: one small result row per owner.
+        heap += likely * bytesPerRow(2);
+        cpu += likely * CPU_PER_ROW_MS;
       }
     }
   }

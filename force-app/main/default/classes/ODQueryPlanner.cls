@@ -75,6 +75,55 @@ public with sharing class ODQueryPlanner {
     public List<RerootPlan> reroots = new List<RerootPlan>();
     /** Polymorphic lookups on the root loaded with TYPEOF (see PolyPlan). Null in older plans. */
     public List<PolyPlan> polys;
+    /** The data model's rollups the template uses on the root records (see RollupPlan). */
+    public List<RollupPlan> rollups;
+    /** The data model's computed values the template uses on the root records. */
+    public List<ComputedPlan> computed;
+  }
+
+  /**
+   * A data model rollup used on a node's records (or, with `via`, on the records a lookup path
+   * leads to from them): `fn` (count, sum, avg, min, max) of `field` over the rows of `objectName`
+   * whose `groupField` (a SOQL path from those rows to the owner's Id) is the owner. `filters` are
+   * the filters of the list node it summarises and of each list node between it and the owner.
+   * With `listKey` set, the value is computed from the owner's loaded list of that key (no query);
+   * otherwise by an aggregate query (ODQueryGraph KIND_AGGREGATE). The value is under `key`.
+   */
+  public class RollupPlan {
+    public String alias;
+    /** Lowercase `alias`. */
+    public String key;
+    /** Lowercase lookup path from the node's maps to the owner record, or null for the node itself. */
+    public String via;
+    public String fn;
+    /** SOQL path on `objectName` (relative to the rows); null for count. */
+    public String field;
+    public String objectName;
+    public String groupField;
+    public List<RollupFilter> filters = new List<RollupFilter>();
+    public String listKey;
+  }
+
+  /**
+   * One list node's filter in a rollup's aggregate query: `filter` (JSON text) on `objectName`,
+   * reached from the rolled-up rows by `prefix` (relationship names and a dot; '' for the rows).
+   */
+  public class RollupFilter {
+    public String prefix;
+    public String objectName;
+    public String filter;
+  }
+
+  /**
+   * A data model computed value used on a node's records (or, with `via`, on the records a lookup
+   * path leads to): the tag expression `expr` evaluated on the owner's map after the data loads,
+   * stored under `key`. A node's computed values are in dependency order.
+   */
+  public class ComputedPlan {
+    public String alias;
+    public String key;
+    public String via;
+    public String expr;
   }
 
   /**
@@ -164,6 +213,10 @@ public with sharing class ODQueryPlanner {
     public String filter;
     public String sortBy;
     public Integer rowLimit;
+    /** The data model's rollups used on this list's rows (see RollupPlan); null when none. */
+    public List<RollupPlan> rollups;
+    /** The data model's computed values used on this list's rows; null when none. */
+    public List<ComputedPlan> computed;
   }
 
   /** Cached describe data for one object. */
@@ -374,6 +427,12 @@ public with sharing class ODQueryPlanner {
     ODDataModel.Node node;
     // The data model nodes in scope on this node's records (the root's, or the list node's).
     List<ODDataModel.Node> scope = new List<ODDataModel.Node>();
+    // Data model rollups and computed values used on this node's records (or past lookups),
+    // in the order they are planned; `named` holds 'via|alias' of each, so each plans once.
+    List<RollupUse> rollupUses = new List<RollupUse>();
+    List<ComputedPlan> computed = new List<ComputedPlan>();
+    Set<String> named = new Set<String>();
+    List<RollupPlan> rollupPlans = new List<RollupPlan>();
 
     Builder(ObjectInfo info, Integer level) {
       this.info = info;
@@ -477,8 +536,11 @@ public with sharing class ODQueryPlanner {
         addPath(p, b, ctx, path);
       }
     }
+    planRollups(p, root);
 
     p.polys = toPolyPlans(root);
+    p.rollups = root.rollupPlans.isEmpty() ? null : root.rollupPlans;
+    p.computed = root.computed.isEmpty() ? null : root.computed;
     p.fields = root.fields;
     Set<String> subqueries = new Set<String>();
     for (Builder c : root.childOrder) {
@@ -978,6 +1040,8 @@ public with sharing class ODQueryPlanner {
     }
     cp.objectName = b.info.name;
     cp.parentField = b.parentField;
+    cp.rollups = b.rollupPlans.isEmpty() ? null : b.rollupPlans;
+    cp.computed = b.computed.isEmpty() ? null : b.computed;
     cp.polys = toPolyPlans(b);
     cp.fields = b.fields;
     cp.reroots = toRerootPlans(b);
@@ -1046,6 +1110,9 @@ public with sharing class ODQueryPlanner {
     if (String.isBlank(path)) {
       return;
     }
+    if (addModelValue(p, b, ctx, path)) {
+      return;
+    }
     List<String> segs = path.split('\\.');
     ODDataModel.Node named = segs.size() == 1 &&
       b.info.field(segs[0]) == null &&
@@ -1109,6 +1176,426 @@ public with sharing class ODQueryPlanner {
     for (Typed t : typed) {
       addResolved(b, t.segs, t.objs);
     }
+  }
+
+  // ------------------------------------------------------------- rollups and computed values
+
+  /** A rollup a template uses: its node, the lookups from the builder to its owner, and the owner. */
+  private class RollupUse {
+    ODDataModel.Node node;
+    List<String> lookups;
+    List<ObjectInfo> lookupObjs;
+    ObjectInfo owner;
+    List<ODDataModel.Node> ownerScope;
+    String ctx;
+    String path;
+  }
+
+  /**
+   * Plans `path` when it names a data model rollup or computed value: `Units` on the node's
+   * records, or `Account.OpenCases` past lookups whose record a `parent` node describes. Lookups
+   * load the owner's Id. A computed value plans the fields its expression uses; a rollup is
+   * planned once every path is known (planRollups). False when `path` is anything else.
+   */
+  private static Boolean addModelValue(
+    Plan p,
+    Builder b,
+    String ctx,
+    String path
+  ) {
+    if (b.scope == null || b.scope.isEmpty()) {
+      return false;
+    }
+    List<String> segs = path.split('\\.');
+    String name = segs[segs.size() - 1];
+    ObjectInfo cur = b.info;
+    List<ODDataModel.Node> scope = b.scope;
+    List<String> lookups = new List<String>();
+    List<ObjectInfo> objs = new List<ObjectInfo>();
+    List<String> pending = new List<String>();
+    for (Integer i = 0; i < segs.size() - 1; i++) {
+      Schema.DescribeFieldResult rel = cur.parentRel(segs[i]);
+      if (
+        rel == null ||
+        rel.getReferenceTo().size() != 1 ||
+        rel.isNamePointing()
+      ) {
+        return false;
+      }
+      lookups.add(rel.getRelationshipName());
+      cur = info(String.valueOf(rel.getReferenceTo()[0]));
+      if (cur == null) {
+        return false;
+      }
+      objs.add(cur);
+      pending.add(segs[i]);
+      ODDataModel.Node parent = scopeNode(
+        scope,
+        'parent',
+        String.join(pending, '.'),
+        false
+      );
+      if (parent != null) {
+        scope = nodesOf(parent);
+        pending.clear();
+      }
+    }
+    if (
+      !pending.isEmpty() ||
+      cur.field(name) != null ||
+      cur.parentRel(name) != null ||
+      cur.childRel(name) != null
+    ) {
+      return false;
+    }
+    ODDataModel.Node n = valueNode(scope, name);
+    if (n == null) {
+      return false;
+    }
+    String via = lookups.isEmpty()
+      ? null
+      : String.join(lookups, '.').toLowerCase();
+    if (!b.named.add((via == null ? '' : via) + '|' + n.alias.toLowerCase())) {
+      return true;
+    }
+    if (!lookups.isEmpty()) {
+      List<String> idPath = new List<String>(lookups);
+      idPath.add('Id');
+      addResolved(b, idPath, objs);
+    }
+    if (n.kind == 'rollup') {
+      RollupUse u = new RollupUse();
+      u.node = n;
+      u.lookups = lookups;
+      u.lookupObjs = objs;
+      u.owner = cur;
+      u.ownerScope = scope;
+      u.ctx = ctx;
+      u.path = path;
+      b.rollupUses.add(u);
+    } else {
+      planComputed(p, b, ctx, path, n, segs, via);
+    }
+    return true;
+  }
+
+  /** The rollup or computed node in `scope` whose alias is `name`, or null. */
+  private static ODDataModel.Node valueNode(
+    List<ODDataModel.Node> scope,
+    String name
+  ) {
+    for (ODDataModel.Node n : scope) {
+      if (
+        n != null &&
+        (n.kind == 'rollup' ||
+        n.kind == 'computed') &&
+        n.alias != null &&
+        n.alias.equalsIgnoreCase(name)
+      ) {
+        return n;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Plans computed value `n` (used as `path`, past the lookups in `segs` before its name): every
+   * field and list its expression uses, relative to the owner, then the value itself, after the
+   * computed values it uses. An expression that doesn't compile, or uses $Data, is a warning.
+   */
+  private static void planComputed(
+    Plan p,
+    Builder b,
+    String ctx,
+    String path,
+    ODDataModel.Node n,
+    List<String> segs,
+    String via
+  ) {
+    ODTemplateCompiler.Template t = String.isBlank(n.expr) ||
+      n.expr.contains('{{') ||
+      n.expr.contains('}}')
+      ? null
+      : ODTemplateCompiler.compile('{{' + n.expr + '}}');
+    if (
+      t == null ||
+      !t.isValid() ||
+      t.globals.contains('data') ||
+      t.nodes.size() != 1
+    ) {
+      warn(
+        p,
+        ctx,
+        path,
+        '"' +
+          n.alias +
+          '" can\'t be computed: its expression doesn\'t compile. It will be blank.'
+      );
+      return;
+    }
+    List<String> head = new List<String>();
+    for (Integer i = 0; i < segs.size() - 1; i++) {
+      head.add(segs[i]);
+    }
+    String prefix = head.isEmpty() ? '' : String.join(head, '.') + '.';
+    Map<String, Set<String>> used = t.collectFieldPaths();
+    List<String> contexts = new List<String>(used.keySet());
+    contexts.sort();
+    for (String c : contexts) {
+      Builder target = b;
+      if (String.isNotEmpty(c)) {
+        target = walkContext(p, b, prefix + c, b.scope);
+        if (target == null) {
+          continue;
+        }
+      }
+      List<String> ps = new List<String>(used.get(c));
+      ps.sort();
+      for (String ep : ps) {
+        addPath(p, target, ctx, (String.isEmpty(c) ? prefix : '') + ep);
+      }
+    }
+    ComputedPlan cp = new ComputedPlan();
+    cp.alias = n.alias;
+    cp.key = n.alias.toLowerCase();
+    cp.via = via;
+    cp.expr = n.expr;
+    b.computed.add(cp);
+  }
+
+  /** Plans the rollups used on `b` and below it, now that every list the template loads is known. */
+  private static void planRollups(Plan p, Builder b) {
+    List<RollupPlan> plans = new List<RollupPlan>();
+    for (RollupUse u : b.rollupUses) {
+      RollupPlan rp = toRollupPlan(p, b, u);
+      if (rp != null) {
+        plans.add(rp);
+      }
+    }
+    b.rollupPlans = plans;
+    for (Builder c : b.childOrder) {
+      planRollups(p, c);
+    }
+  }
+
+  /**
+   * The children nodes from `scope` down to the node with id `ofId`, each in the one before (the
+   * first in `scope`); null when there is no such chain of children nodes.
+   */
+  private static List<ODDataModel.Node> chainTo(
+    List<ODDataModel.Node> scope,
+    String ofId
+  ) {
+    for (
+      ODDataModel.Node n : scope == null ? new List<ODDataModel.Node>() : scope
+    ) {
+      if (n == null || n.kind != 'children' || String.isBlank(n.path)) {
+        continue;
+      }
+      if (n.id == ofId) {
+        return new List<ODDataModel.Node>{ n };
+      }
+      List<ODDataModel.Node> rest = chainTo(n.nodes, ofId);
+      if (rest != null) {
+        rest.add(0, n);
+        return rest;
+      }
+    }
+    return null;
+  }
+
+  private static void rollupWarning(RollupUse u, Plan p, String why) {
+    warn(
+      p,
+      u.ctx,
+      u.path,
+      '"' +
+        u.node.alias +
+        '" can\'t be computed (' +
+        why +
+        '). It will be blank.'
+    );
+  }
+
+  /**
+   * The plan of one rollup: the list nodes from its owner to the node it summarises give the
+   * object, the group field (each level's lookup back up, then the first level's parent field)
+   * and the filters. It is computed from the owner's loaded list when that list is the node
+   * directly below the owner and holds every matching row (no limit, or a `limited` rollup, which
+   * loads the list when the template doesn't); otherwise by an aggregate query.
+   */
+  private static RollupPlan toRollupPlan(Plan p, Builder b, RollupUse u) {
+    ODDataModel.Node n = u.node;
+    if (!ODDataModel.ROLLUP_FUNCTIONS.contains(n.fn)) {
+      rollupWarning(u, p, 'fn must be count, sum, avg, min or max');
+      return null;
+    }
+    List<ODDataModel.Node> chain = chainTo(u.ownerScope, n.ofNode);
+    if (chain == null) {
+      rollupWarning(u, p, 'its list must be a list node below it');
+      return null;
+    }
+    if (chain.size() > SOQL_HOPS) {
+      rollupWarning(u, p, 'its list is more than five levels below it');
+      return null;
+    }
+    ObjectInfo cur = u.owner;
+    List<ObjectInfo> objs = new List<ObjectInfo>();
+    List<String> relNames = new List<String>();
+    List<String> parentFields = new List<String>();
+    for (ODDataModel.Node cn : chain) {
+      Schema.ChildRelationship cr = cur.childRel(cn.path);
+      ObjectInfo ci = childObject(cur, cn.path);
+      Schema.DescribeFieldResult pf = cr == null ||
+        ci == null
+        ? null
+        : ci.field(String.valueOf(cr.getField()));
+      if (pf == null || pf.getRelationshipName() == null) {
+        rollupWarning(u, p, '"' + cn.path + '" is not a list it can sum');
+        return null;
+      }
+      objs.add(ci);
+      relNames.add(pf.getRelationshipName());
+      parentFields.add(pf.getName());
+      cur = ci;
+    }
+    Integer last = chain.size() - 1;
+    RollupPlan rp = new RollupPlan();
+    rp.alias = n.alias;
+    rp.key = n.alias.toLowerCase();
+    rp.via = u.lookups.isEmpty()
+      ? null
+      : String.join(u.lookups, '.').toLowerCase();
+    rp.fn = n.fn;
+    rp.objectName = objs[last].name;
+    List<String> groupPath = new List<String>();
+    for (Integer i = last; i >= 1; i--) {
+      groupPath.add(relNames[i]);
+    }
+    groupPath.add(parentFields[0]);
+    rp.groupField = String.join(groupPath, '.');
+    for (Integer i = last; i >= 0; i--) {
+      if (chain[i].filter == null) {
+        continue;
+      }
+      List<String> prefix = new List<String>();
+      for (Integer j = last; j > i; j--) {
+        prefix.add(relNames[j]);
+      }
+      RollupFilter f = new RollupFilter();
+      f.prefix = prefix.isEmpty() ? '' : String.join(prefix, '.') + '.';
+      f.objectName = objs[i].name;
+      f.filter = JSON.serialize(chain[i].filter);
+      rp.filters.add(f);
+    }
+    if (n.fn != 'count') {
+      rp.field = aggregateField(objs[last], n.field, n.fn);
+      if (rp.field == null) {
+        rollupWarning(
+          u,
+          p,
+          '"' +
+            n.field +
+            '" is not a field it can ' +
+            n.fn +
+            ' on ' +
+            objs[last].name
+        );
+        return null;
+      }
+    }
+    ODDataModel.Node ofNode = chain[last];
+    Boolean hasLimit = ofNode.rowLimit != null;
+    if (chain.size() == 1 && (!hasLimit || n.limited == true)) {
+      Builder target = loadedList(b, rp.via, ofNode);
+      if (target == null && n.limited == true && hasLimit) {
+        target = b.level >= MAX_LOOP_DEPTH
+          ? null
+          : child(
+              b,
+              u.lookups,
+              u.lookupObjs,
+              u.owner,
+              u.owner.childRel(ofNode.path).getRelationshipName(),
+              ofNode
+            );
+      }
+      if (target != null) {
+        if (rp.field != null) {
+          addPath(p, target, u.ctx, rp.field);
+        }
+        rp.listKey = listName(target).toLowerCase();
+      }
+    }
+    return rp;
+  }
+
+  /** The builder of list node `ofNode` on `b` (past lookups `via`) when the template loads it. */
+  private static Builder loadedList(
+    Builder b,
+    String via,
+    ODDataModel.Node ofNode
+  ) {
+    for (Builder c : b.childOrder) {
+      if (
+        c.node != null &&
+        c.node.id == ofNode.id &&
+        (c.via == null ? via == null : c.via.equalsIgnoreCase(via))
+      ) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The SOQL path of a rollup's field on `oi` (lookups to single objects, then a field the user
+   * can read that SOQL can aggregate with `fn`), or null.
+   */
+  private static String aggregateField(ObjectInfo oi, String path, String fn) {
+    if (String.isBlank(path) || !SOQL_PATH.matcher(path).matches()) {
+      return null;
+    }
+    List<String> segs = path.split('\\.');
+    if (segs.size() > SOQL_HOPS) {
+      return null;
+    }
+    ObjectInfo cur = oi;
+    List<String> names = new List<String>();
+    for (Integer i = 0; cur != null && i < segs.size() - 1; i++) {
+      Schema.DescribeFieldResult rel = cur.parentRel(segs[i]);
+      if (
+        rel == null ||
+        rel.getReferenceTo().size() != 1 ||
+        rel.isNamePointing()
+      ) {
+        return null;
+      }
+      names.add(rel.getRelationshipName());
+      cur = info(String.valueOf(rel.getReferenceTo()[0]));
+    }
+    Schema.DescribeFieldResult d = cur == null
+      ? null
+      : cur.field(segs[segs.size() - 1]);
+    if (d == null || !d.isAccessible() || !d.isAggregatable()) {
+      return null;
+    }
+    Schema.DisplayType t = d.getType();
+    Boolean numeric =
+      t == Schema.DisplayType.CURRENCY ||
+      t == Schema.DisplayType.DOUBLE ||
+      t == Schema.DisplayType.PERCENT ||
+      t == Schema.DisplayType.INTEGER ||
+      t == Schema.DisplayType.LONG;
+    Boolean ordered =
+      numeric ||
+      t == Schema.DisplayType.DATE ||
+      t == Schema.DisplayType.DATETIME;
+    if (((fn == 'sum' || fn == 'avg') && !numeric) || !ordered) {
+      return null;
+    }
+    names.add(d.getName());
+    return String.join(names, '.');
   }
 
   /**
@@ -1437,6 +1924,104 @@ public with sharing class ODQueryPlanner {
       ' LIMIT :lim';
   }
 
+  // Relationship names and a dot put before each filter field while a rollup's filter of a list
+  // node above its rows is built (aggregateSoql); '' otherwise.
+  private static String filterPrefix = '';
+
+  /** Rollups in one aggregate query, at most (each is one aggregate column). */
+  public static final Integer MAX_AGGREGATES = 50;
+
+  /**
+   * An aggregate step's query for rollups that share an object, group field and filters:
+   * `SELECT <groupField> k, COUNT(Id) a0, SUM(<field>) a1 … FROM <object> WHERE <groupField> IN :keys
+   * AND (<filters>) GROUP BY <groupField>`. Names come from describe (the field must be readable
+   * and aggregatable); filters are built as for lists, with every value bound in `binds`. Null
+   * when the names can't be used (a warning for takeProblems()).
+   */
+  public static String aggregateSoql(
+    List<RollupPlan> rs,
+    Map<String, Object> binds
+  ) {
+    RollupPlan r0 = rs[0];
+    ObjectInfo oi = r0.objectName == null ||
+      !SOQL_NAME.matcher(r0.objectName).matches()
+      ? null
+      : info(r0.objectName);
+    if (
+      oi == null ||
+      r0.groupField == null ||
+      !SOQL_PATH.matcher(r0.groupField).matches() ||
+      rs.size() > MAX_AGGREGATES
+    ) {
+      problems.add(
+        'The rollup ' + r0.alias + ' can\'t be computed, so it is blank.'
+      );
+      return null;
+    }
+    List<String> items = new List<String>{ r0.groupField + ' k' };
+    for (Integer i = 0; i < rs.size(); i++) {
+      RollupPlan r = rs[i];
+      if (r.fn == 'count') {
+        items.add('COUNT(Id) a' + i);
+        continue;
+      }
+      String field = r.field == null ? null : aggregateField(oi, r.field, r.fn);
+      if (field == null || !AGGREGATE_FNS.containsKey(r.fn)) {
+        problems.add(
+          'The rollup ' + r.alias + ' can\'t be computed, so it is blank.'
+        );
+        return null;
+      }
+      items.add(AGGREGATE_FNS.get(r.fn) + '(' + field + ') a' + i);
+    }
+    List<String> conditions = new List<String>();
+    for (
+      RollupFilter f : r0.filters == null
+        ? new List<RollupFilter>()
+        : r0.filters
+    ) {
+      if (
+        f == null ||
+        f.filter == null ||
+        f.objectName == null ||
+        !SOQL_NAME.matcher(f.objectName).matches() ||
+        f.prefix == null ||
+        !(f.prefix == '' ||
+        SOQL_PATH.matcher(f.prefix.removeEnd('.')).matches())
+      ) {
+        conditions.add('Id = null');
+        continue;
+      }
+      ChildPlan c = new ChildPlan();
+      c.objectName = f.objectName;
+      c.filter = f.filter;
+      c.alias = r0.alias;
+      filterPrefix = f.prefix;
+      try {
+        conditions.add(filterSoql(c, binds));
+      } finally {
+        filterPrefix = '';
+      }
+    }
+    return 'SELECT ' +
+      String.join(items, ', ') +
+      ' FROM ' +
+      oi.name +
+      ' WHERE ' +
+      r0.groupField +
+      ' IN :keys' +
+      (conditions.isEmpty() ? '' : ' AND ' + String.join(conditions, ' AND ')) +
+      ' GROUP BY ' +
+      r0.groupField;
+  }
+
+  private static final Map<String, String> AGGREGATE_FNS = new Map<String, String>{
+    'sum' => 'SUM',
+    'avg' => 'AVG',
+    'min' => 'MIN',
+    'max' => 'MAX'
+  };
+
   /** A re-root step's query: the re-root's fields of the records `:ids`. */
   public static String rerootSoql(RerootPlan r) {
     return 'SELECT ' +
@@ -1655,6 +2240,18 @@ public with sharing class ODQueryPlanner {
       null
     };
     String field = fieldPath(c.objectName, m.get('field'), f, false);
+    if (filterPrefix != '') {
+      // A rollup's filter of a list node above the rows: reached through the lookups in the
+      // prefix, within the lookups SOQL follows.
+      if (
+        filterPrefix.countMatches('.') + field.countMatches('.') > SOQL_HOPS
+      ) {
+        throw new ModelQueryException(
+          m.get('field') + ' is too many lookups away from the rows'
+        );
+      }
+      field = filterPrefix + field;
+    }
     String op = m.get('op') instanceof String ? (String) m.get('op') : '';
     if (op == 'isNull' || op == 'notNull') {
       return field + (op == 'isNull' ? ' = null' : ' != null');

@@ -55,13 +55,362 @@ public with sharing class ODDataResolver {
         runRoot(plan, s, recordIds, run);
       } else if (s.kind == ODQueryGraph.KIND_REROOT) {
         runReroot(s, run);
+      } else if (s.kind == ODQueryGraph.KIND_AGGREGATE) {
+        runAggregate(plan, s, run);
       } else {
         runKeyed(s, run);
       }
       run.guard.check(s.node, what(s, run));
     }
+    finishModelValues(plan, run);
     run.res.queryMs = (Integer) (System.currentTimeMillis() - t0);
     return run.res;
+  }
+
+  // ------------------------------------------------------------- rollups and computed values
+
+  /** The rollups and computed values of node `path` ('' for the root records). */
+  private static List<ODQueryPlanner.RollupPlan> rollupsOf(
+    ODQueryPlanner.Plan plan,
+    String path,
+    Run run
+  ) {
+    if (String.isEmpty(path)) {
+      return plan.rollups;
+    }
+    ODQueryPlanner.ChildPlan c = run.nodes.get(path);
+    return c == null ? null : c.rollups;
+  }
+
+  /**
+   * An aggregate step: the owners' Ids (the maps of step.node, or the records its lookups lead
+   * to), at most ODQueryGraph.MAX_GROUPS per query, grouped by the rollups' group field. Each
+   * owner gets each rollup's value: an owner with no rows gets 0 for count and sum, blank for the
+   * others. A query the user can't run (an unreadable field) leaves the rollups blank, with a
+   * warning.
+   */
+  private static void runAggregate(
+    ODQueryPlanner.Plan plan,
+    ODQueryGraph.Step step,
+    Run run
+  ) {
+    List<ODQueryPlanner.RollupPlan> rs = new List<ODQueryPlanner.RollupPlan>();
+    Set<String> keys = new Set<String>(step.rollups);
+    for (
+      ODQueryPlanner.RollupPlan r : nonNull(rollupsOf(plan, step.node, run))
+    ) {
+      if (
+        r != null &&
+        r.alias != null &&
+        keys.contains(r.alias.toLowerCase())
+      ) {
+        rs.add(r);
+      }
+    }
+    Map<Id, List<Map<String, Object>>> index = run.index.get(step.keyNode);
+    if (rs.isEmpty() || index == null || index.isEmpty()) {
+      return;
+    }
+    Map<Id, List<Map<String, Object>>> owners = String.isBlank(step.via)
+      ? index
+      : lookupTargets(index, step.via);
+    if (owners.isEmpty()) {
+      return;
+    }
+    Map<String, Object> binds = new Map<String, Object>();
+    String soql = ODQueryPlanner.aggregateSoql(rs, binds);
+    addProblems(run);
+    if (soql == null) {
+      return;
+    }
+    List<Id> ids = new List<Id>(owners.keySet());
+    Map<Id, AggregateResult> byOwner = new Map<Id, AggregateResult>();
+    String what = what(step, run);
+    for (
+      Integer start = 0; start < ids.size(); start += ODQueryGraph.MAX_GROUPS
+    ) {
+      Set<Id> chunk = new Set<Id>();
+      for (
+        Integer i = start;
+        i < ids.size() &&
+        i < start + ODQueryGraph.MAX_GROUPS;
+        i++
+      ) {
+        chunk.add(ids[i]);
+      }
+      run.guard.beforeQuery(step.node, what);
+      binds.put('keys', chunk);
+      List<AggregateResult> rows;
+      try {
+        rows = (List<AggregateResult>) Database.queryWithBinds(
+          soql,
+          binds,
+          AccessLevel.USER_MODE
+        );
+      } catch (Exception e) {
+        // Aggregates have no stripInaccessible fallback: the rollups stay blank.
+        for (ODQueryPlanner.RollupPlan r : rs) {
+          addWarning(
+            run.res,
+            run.warned,
+            'You don\'t have access to the ' +
+              rs[0].objectName +
+              ' fields ' +
+              r.alias +
+              ' needs, so it is blank.'
+          );
+        }
+        return;
+      }
+      for (AggregateResult ar : rows) {
+        Object k = ar.get('k');
+        if (k instanceof Id) {
+          byOwner.put((Id) k, ar);
+        }
+      }
+    }
+    for (Id oid : owners.keySet()) {
+      AggregateResult ar = byOwner.get(oid);
+      for (Integer i = 0; i < rs.size(); i++) {
+        Object v = ar == null ? null : ar.get('a' + i);
+        if (v == null && (rs[i].fn == 'count' || rs[i].fn == 'sum')) {
+          v = 0;
+        }
+        for (Map<String, Object> m : owners.get(oid)) {
+          m.put(rs[i].key, v);
+        }
+      }
+    }
+  }
+
+  private static List<ODQueryPlanner.RollupPlan> nonNull(
+    List<ODQueryPlanner.RollupPlan> rs
+  ) {
+    return rs == null ? new List<ODQueryPlanner.RollupPlan>() : rs;
+  }
+
+  /**
+   * After every step: rollups computed from loaded lists, then computed values, deepest nodes
+   * first (a computed value may sum a list's computed values), each node's in plan order.
+   */
+  private static void finishModelValues(ODQueryPlanner.Plan plan, Run run) {
+    List<String> paths = new List<String>{ '' };
+    paths.addAll(run.nodes.keySet());
+    for (String path : paths) {
+      List<ODQueryPlanner.RollupPlan> rs = rollupsOf(plan, path, run);
+      if (rs == null) {
+        continue;
+      }
+      List<Map<String, Object>> maps = null;
+      for (ODQueryPlanner.RollupPlan r : rs) {
+        if (r == null || r.listKey == null || r.key == null) {
+          continue;
+        }
+        if (maps == null) {
+          maps = mapsOf(path, run);
+        }
+        List<String> fieldKeys = r.field == null
+          ? null
+          : r.field.toLowerCase().split('\\.');
+        for (Map<String, Object> m : maps) {
+          Map<String, Object> owner = follow(m, r.via);
+          if (owner != null) {
+            owner.put(r.key, rollupOf(owner.get(r.listKey), r.fn, fieldKeys));
+          }
+        }
+      }
+    }
+    List<String> byDepth = new List<String>();
+    for (Integer i = paths.size() - 1; i >= 0; i--) {
+      byDepth.add(paths[i]);
+    }
+    // Node paths come parents first, so reversed they come children first.
+    for (String path : byDepth) {
+      List<ODQueryPlanner.ComputedPlan> cs = String.isEmpty(path)
+        ? plan.computed
+        : (run.nodes.get(path) == null ? null : run.nodes.get(path).computed);
+      if (cs == null || cs.isEmpty()) {
+        continue;
+      }
+      List<Map<String, Object>> maps = mapsOf(path, run);
+      for (ODQueryPlanner.ComputedPlan c : cs) {
+        evaluateComputed(c, maps, run);
+      }
+    }
+  }
+
+  private static void evaluateComputed(
+    ODQueryPlanner.ComputedPlan c,
+    List<Map<String, Object>> maps,
+    Run run
+  ) {
+    if (c == null || c.key == null || String.isBlank(c.expr)) {
+      return;
+    }
+    ODTemplateCompiler.Template t = c.expr.contains('{{') ||
+      c.expr.contains('}}')
+      ? null
+      : ODTemplateCompiler.compile('{{' + c.expr + '}}');
+    if (
+      t == null ||
+      !t.isValid() ||
+      t.nodes.size() != 1 ||
+      t.nodes[0].expr == null ||
+      t.globals.contains('data')
+    ) {
+      addWarning(
+        run.res,
+        run.warned,
+        '"' + c.alias + '" can\'t be computed, so it is blank.'
+      );
+      return;
+    }
+    ODTemplateCompiler.Expr e = t.nodes[0].expr;
+    Map<String, Object> globals = ODMergeEngine.defaultGlobals(t.globals);
+    for (Map<String, Object> m : maps) {
+      Map<String, Object> owner = follow(m, c.via);
+      if (owner == null) {
+        continue;
+      }
+      Object v;
+      try {
+        v = ODMergeEngine.evaluate(e, owner, globals);
+      } catch (Exception ex) {
+        addWarning(
+          run.res,
+          run.warned,
+          '"' +
+            c.alias +
+            '" can\'t be computed for every row, so it is blank there.'
+        );
+        v = null;
+      }
+      owner.put(c.key, v);
+    }
+  }
+
+  /**
+   * Every map loaded under node `path`: the root records for '', else the maps reached by
+   * following each lowercase key of the path (a lookup's map or a list's maps) from them.
+   */
+  private static List<Map<String, Object>> mapsOf(String path, Run run) {
+    List<Map<String, Object>> cur = new List<Map<String, Object>>(
+      run.res.records.values()
+    );
+    if (String.isEmpty(path)) {
+      return cur;
+    }
+    for (String seg : path.split('\\.')) {
+      List<Map<String, Object>> next = new List<Map<String, Object>>();
+      for (Map<String, Object> m : cur) {
+        Object v = m.get(seg);
+        if (v instanceof Map<String, Object>) {
+          next.add((Map<String, Object>) v);
+        } else if (v instanceof List<Object>) {
+          for (Object o : (List<Object>) v) {
+            if (o instanceof Map<String, Object>) {
+              next.add((Map<String, Object>) o);
+            }
+          }
+        }
+      }
+      cur = next;
+    }
+    return cur;
+  }
+
+  /** The map a lowercase lookup path leads to from `m` (`m` itself for none), or null. */
+  private static Map<String, Object> follow(Map<String, Object> m, String via) {
+    if (String.isBlank(via)) {
+      return m;
+    }
+    Object cur = m;
+    for (String seg : via.split('\\.')) {
+      cur = cur instanceof Map<String, Object>
+        ? ((Map<String, Object>) cur).get(seg)
+        : null;
+    }
+    return cur instanceof Map<String, Object>
+      ? (Map<String, Object>) cur
+      : null;
+  }
+
+  /**
+   * `fn` over the loaded rows (count: the rows; sum and avg: the numbers at `fieldKeys`;
+   * min and max: numbers, dates or times). Sum of no rows is 0; avg, min and max of none blank.
+   */
+  @TestVisible
+  private static Object rollupOf(
+    Object loaded,
+    String fn,
+    List<String> fieldKeys
+  ) {
+    List<Object> rows = loaded instanceof List<Object>
+      ? (List<Object>) loaded
+      : new List<Object>();
+    if (fn == 'count') {
+      return rows.size();
+    }
+    Decimal sum = 0;
+    Integer n = 0;
+    Object best = null;
+    for (Object o : rows) {
+      Object v = o instanceof Map<String, Object> && fieldKeys != null
+        ? valueAt((Map<String, Object>) o, fieldKeys)
+        : null;
+      if (v == null) {
+        continue;
+      }
+      if (fn == 'sum' || fn == 'avg') {
+        if (
+          v instanceof Decimal ||
+          v instanceof Integer ||
+          v instanceof Long ||
+          v instanceof Double
+        ) {
+          sum += Decimal.valueOf(String.valueOf(v));
+          n++;
+        }
+      } else if (
+        best == null || (fn == 'min' ? less(v, best) : less(best, v))
+      ) {
+        best = v;
+      }
+    }
+    if (fn == 'sum') {
+      return sum;
+    }
+    if (fn == 'avg') {
+      return n == 0 ? null : (Object) (sum / n);
+    }
+    return best;
+  }
+
+  private static Boolean less(Object a, Object b) {
+    if (a instanceof Date && b instanceof Date) {
+      return (Date) a < (Date) b;
+    }
+    if (a instanceof Datetime && b instanceof Datetime) {
+      return (Datetime) a < (Datetime) b;
+    }
+    try {
+      return Decimal.valueOf(String.valueOf(a)) <
+        Decimal.valueOf(String.valueOf(b));
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /** The value at `keys` (lookups, then a field) in a resolved map, or null. */
+  private static Object valueAt(Map<String, Object> m, List<String> keys) {
+    Object cur = m;
+    for (String k : keys) {
+      if (!(cur instanceof Map<String, Object>)) {
+        return null;
+      }
+      cur = ((Map<String, Object>) cur).get(k);
+    }
+    return cur instanceof Map<String, Object> ? null : cur;
   }
 
   /** The root step: root fields, parent paths and the first-level child lists as subqueries. */
@@ -104,6 +453,9 @@ public with sharing class ODDataResolver {
     }
     if (step.kind == ODQueryGraph.KIND_REROOT) {
       return 'the lookups past ' + step.via;
+    }
+    if (step.kind == ODQueryGraph.KIND_AGGREGATE) {
+      return String.join(step.rollups, ', ');
     }
     ODQueryPlanner.ChildPlan c = run.nodes.get(step.node);
     return 'the ' + (c == null ? step.node : c.relationshipName) + ' list';

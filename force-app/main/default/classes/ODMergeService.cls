@@ -349,7 +349,9 @@ public with sharing class ODMergeService {
             srcs[0].plan.children,
             srcs[0].plan.reroots,
             0
-          ) && planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl));
+          ) &&
+          plainModelValues(srcs[0].plan.rollups, srcs[0].plan.computed) &&
+          planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl));
     // A template pinned to a data model version is planned again from that version. Sources
     // merged together share one plan, so they share a model only when all are pinned to the same
     // version.
@@ -642,6 +644,8 @@ public with sharing class ODMergeService {
       (p.pathWarnings != null && !p.pathWarnings.isEmpty()) ||
       hasPolys(p.polys) ||
       hasModelLists(p.children) ||
+      p.rollups != null ||
+      p.computed != null ||
       !plainNames(p.fields, p.children, p.reroots, 0)
     ) {
       return false;
@@ -709,12 +713,79 @@ public with sharing class ODMergeService {
         c.parentField == null ||
         !PLAN_NAME.matcher(c.parentField).matches() ||
         hasPolys(c.polys) ||
+        !plainModelValues(c.rollups, c.computed) ||
         !plainNames(c.fields, c.children, c.reroots, level + 1)
       ) {
         return false;
       }
     }
     return true;
+  }
+
+  /**
+   * True when a stored node's rollups and computed values use plain names: an alias equal to its
+   * key's case, lookups (`via`) and SOQL paths as the planner writes them. Their fields and
+   * filters are checked against describe again when the aggregate query is built, and a computed
+   * expression only reads loaded data.
+   */
+  private static Boolean plainModelValues(
+    List<ODQueryPlanner.RollupPlan> rollups,
+    List<ODQueryPlanner.ComputedPlan> computed
+  ) {
+    for (
+      ODQueryPlanner.RollupPlan r : rollups == null
+        ? new List<ODQueryPlanner.RollupPlan>()
+        : rollups
+    ) {
+      if (
+        r == null ||
+        !plainAlias(r.alias, r.key) ||
+        (r.via != null && !VIA_NAME.matcher(r.via).matches()) ||
+        r.objectName == null ||
+        !PLAN_NAME.matcher(r.objectName).matches() ||
+        r.groupField == null ||
+        !PLAN_NAME.matcher(r.groupField).matches() ||
+        (r.field != null && !PLAN_NAME.matcher(r.field).matches()) ||
+        (r.listKey != null && !PLAN_NAME.matcher(r.listKey).matches()) ||
+        r.filters == null
+      ) {
+        return false;
+      }
+      for (ODQueryPlanner.RollupFilter f : r.filters) {
+        if (
+          f == null ||
+          f.prefix == null ||
+          (f.prefix != '' &&
+          !PLAN_NAME.matcher(f.prefix.removeEnd('.')).matches()) ||
+          f.objectName == null ||
+          !PLAN_NAME.matcher(f.objectName).matches()
+        ) {
+          return false;
+        }
+      }
+    }
+    for (
+      ODQueryPlanner.ComputedPlan c : computed == null
+        ? new List<ODQueryPlanner.ComputedPlan>()
+        : computed
+    ) {
+      if (
+        c == null ||
+        !plainAlias(c.alias, c.key) ||
+        (c.via != null && !VIA_NAME.matcher(c.via).matches()) ||
+        String.isBlank(c.expr)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static Boolean plainAlias(String alias, String key) {
+    return alias != null &&
+      !alias.contains('.') &&
+      PLAN_NAME.matcher(alias).matches() &&
+      alias.toLowerCase().equals(key);
   }
 
   private static Boolean hasPolys(List<ODQueryPlanner.PolyPlan> polys) {
@@ -738,6 +809,8 @@ public with sharing class ODMergeService {
         c.filter != null ||
         c.sortBy != null ||
         c.rowLimit != null ||
+        c.rollups != null ||
+        c.computed != null ||
         hasModelLists(c.children))
       ) {
         return true;

@@ -245,6 +245,31 @@ public with sharing class ODMergeEngine {
   }
 
   /**
+   * The value of one tag expression for the record `data` (a resolved map), as `{{expr}}` would
+   * evaluate it before formatting: a data model's computed values (ODDataResolver). `globals` are
+   * the $ variables it may use (defaultGlobals); null for none.
+   */
+  public static Object evaluate(
+    ODTemplateCompiler.Expr e,
+    Map<String, Object> data,
+    Map<String, Object> globals
+  ) {
+    Renderer r = new Renderer(
+      globals == null ? new Map<String, Object>() : globals,
+      new Options()
+    );
+    return r.eval(
+      e,
+      new Frame(
+        data == null ? new Map<String, Object>() : data,
+        null,
+        null,
+        null
+      )
+    );
+  }
+
+  /**
    * Values for the $ variables the template uses: $Org, $User, $Brand, $Today, $Now, $Locale,
    * $Language. Only the ones in `used` are loaded (each costs at most one query per transaction).
    */

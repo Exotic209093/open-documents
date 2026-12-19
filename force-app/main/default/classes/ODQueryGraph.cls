@@ -15,6 +15,10 @@ public with sharing class ODQueryGraph {
   public static final String KIND_ROOT = 'root';
   public static final String KIND_KEYED = 'keyed';
   public static final String KIND_REROOT = 'reroot';
+  /** Data model rollups computed by one aggregate query, after the steps that load the rows. */
+  public static final String KIND_AGGREGATE = 'aggregate';
+  /** Owners (group keys) in one aggregate query, at most: SOQL returns 2,000 groups at once. */
+  public static final Integer MAX_GROUPS = 2000;
   /**
    * Re-roots chained from one node, at most: MAX_PARENT_HOPS ÷ SOQL_HOPS. A path of
    * MAX_PARENT_HOPS lookups needs one fewer on the root or a keyed node (re-roots at 5, 10, … 45
@@ -76,6 +80,11 @@ public with sharing class ODQueryGraph {
      * level for the root step, the level below `node` for a keyed step.
      */
     public List<String> subqueries = new List<String>();
+    /**
+     * Aggregate steps: the keys of the rollups of `node` it computes (sharing `via`, object, group
+     * field and filters, and whether they only count). Null for other steps.
+     */
+    public List<String> rollups;
   }
 
   /** A node loaded by a step, waiting for the steps of its children. */
@@ -187,7 +196,76 @@ public with sharing class ODQueryGraph {
         );
       }
     }
+    addAggregates(steps, '', 0, plan.rollups);
+    addNodeAggregates(steps, '', 1, plan.children, maxLevel);
     return steps;
+  }
+
+  private static void addNodeAggregates(
+    List<Step> steps,
+    String prefix,
+    Integer level,
+    List<ODQueryPlanner.ChildPlan> level0,
+    Integer maxLevel
+  ) {
+    if (level > maxLevel) {
+      return;
+    }
+    for (ODQueryPlanner.ChildPlan c : children(level0)) {
+      String path = join(prefix, c.key);
+      addAggregates(steps, path, level, c.rollups);
+      addNodeAggregates(steps, path, level + 1, c.children, maxLevel);
+    }
+  }
+
+  /**
+   * One aggregate step per group of `node`'s rollups that aren't computed from a loaded list:
+   * rollups with the same lookups, object, group field and filters share a step, except that
+   * counts (1 query row per group) never share with the others (every row they aggregate counts).
+   */
+  private static void addAggregates(
+    List<Step> steps,
+    String node,
+    Integer level,
+    List<ODQueryPlanner.RollupPlan> rollups
+  ) {
+    if (rollups == null) {
+      return;
+    }
+    Map<String, Step> bySignature = new Map<String, Step>();
+    for (ODQueryPlanner.RollupPlan r : rollups) {
+      if (r == null || r.listKey != null || !isName(r.alias)) {
+        continue;
+      }
+      String signature = rollupSignature(r);
+      Step s = bySignature.get(signature);
+      if (s == null) {
+        s = new Step();
+        s.id = steps.size();
+        s.level = level;
+        s.kind = KIND_AGGREGATE;
+        s.node = node;
+        s.keyNode = node;
+        s.via = String.isBlank(r.via) ? null : r.via.toLowerCase();
+        s.rollups = new List<String>();
+        steps.add(s);
+        bySignature.put(signature, s);
+      }
+      s.rollups.add(r.alias.toLowerCase());
+    }
+  }
+
+  /** What rollups must share to be computed by one aggregate query. */
+  public static String rollupSignature(ODQueryPlanner.RollupPlan r) {
+    return (r.via == null ? '' : r.via.toLowerCase()) +
+      '|' +
+      r.objectName +
+      '|' +
+      r.groupField +
+      '|' +
+      JSON.serialize(r.filters) +
+      '|' +
+      (r.fn == 'count');
   }
 
   /**
