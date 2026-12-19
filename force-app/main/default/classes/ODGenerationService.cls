@@ -71,6 +71,10 @@ public with sharing class ODGenerationService {
   public static final String ERR_PDF_NEEDS_RENDERER = 'PDF_NEEDS_RENDERER';
   /** In the background, one record's data needs more than the transaction allows. */
   public static final String ERR_DATA_TOO_LARGE = 'DATA_TOO_LARGE';
+  /** The user can't read a node the template's data model marks `required`. */
+  public static final String ERR_DATA_NO_ACCESS = ODDataResolver.DATA_NO_ACCESS;
+  /** A required `single` $Data record wasn't found for the record. */
+  public static final String ERR_DATA_REQUIRED_MISSING = ODDataResolver.DATA_REQUIRED_MISSING;
 
   /**
    * True once this mergeAll has started resolving data. A chunk tried while it is false has the
@@ -975,6 +979,14 @@ public with sharing class ODGenerationService {
   }
 
   /** Marks the item Failed with a Result.errorCode and a readable message. */
+  /** The errorCode for a merge that threw `e`: a data model node's code, else MERGE_FAILED. */
+  private static String mergeCode(Exception e) {
+    return e instanceof ODDataResolver.DataException &&
+      ((ODDataResolver.DataException) e).code != null
+      ? ((ODDataResolver.DataException) e).code
+      : ERR_MERGE_FAILED;
+  }
+
   private static void fail(Item it, String code, String message) {
     it.error = message;
     it.errorCode = code;
@@ -1030,7 +1042,7 @@ public with sharing class ODGenerationService {
     } catch (Exception e) {
       for (List<Item> grp : groups.values()) {
         for (Item it : grp) {
-          fail(it, ERR_MERGE_FAILED, e.getMessage());
+          fail(it, mergeCode(e), e.getMessage());
         }
       }
       return;
@@ -1045,7 +1057,7 @@ public with sharing class ODGenerationService {
         }
       } catch (Exception e) {
         for (Item it : grp) {
-          fail(it, ERR_MERGE_FAILED, e.getMessage());
+          fail(it, mergeCode(e), e.getMessage());
           it.merged = null;
         }
       }
@@ -1108,6 +1120,11 @@ public with sharing class ODGenerationService {
         List<ODMergeService.MergeResult> parts = shared.parts.get(
           it.req.recordId
         );
+        ODDataResolver.Failure failure = shared.failures.get(it.req.recordId);
+        if (failure != null) {
+          fail(it, failure.code, failure.message);
+          continue;
+        }
         if (parts == null) {
           fail(it, ERR_RECORD_NOT_FOUND, recordMissing(it.req.recordId));
           continue;
@@ -1143,6 +1160,8 @@ public with sharing class ODGenerationService {
         wg.data = r;
       } else {
         wg.data.records.putAll(r.records);
+        wg.data.dataGlobal.putAll(r.dataGlobal);
+        wg.data.failures.putAll(r.failures);
         for (String w : r.warnings) {
           if (!wg.data.warnings.contains(w)) {
             wg.data.warnings.add(w);
@@ -1151,7 +1170,10 @@ public with sharing class ODGenerationService {
         wg.data.queryMs += r.queryMs;
       }
       for (Item it : items) {
-        if (!r.records.containsKey(it.req.recordId)) {
+        ODDataResolver.Failure failure = r.failures.get(it.req.recordId);
+        if (failure != null) {
+          fail(it, failure.code, failure.message);
+        } else if (!r.records.containsKey(it.req.recordId)) {
           fail(it, ERR_RECORD_NOT_FOUND, recordMissing(it.req.recordId));
         } else {
           it.wordGroup = wg;
@@ -1286,8 +1308,11 @@ public with sharing class ODGenerationService {
       return;
     }
     List<ODMergeService.MergeResult> parts = shared.parts.get(recordId);
+    ODDataResolver.Failure failure = shared.failures.get(recordId);
     for (Integer i = 0; i < grp.size(); i++) {
-      if (parts == null) {
+      if (failure != null) {
+        fail(grp[i], failure.code, failure.message);
+      } else if (parts == null) {
         fail(grp[i], ERR_RECORD_NOT_FOUND, recordMissing(recordId));
       } else {
         applyMerge(grp[i], parts[i]);
@@ -1337,7 +1362,7 @@ public with sharing class ODGenerationService {
       files = ODDocxMerge.loadFiles(docIds);
     } catch (Exception e) {
       for (Item it : words) {
-        fail(it, ERR_MERGE_FAILED, e.getMessage());
+        fail(it, mergeCode(e), e.getMessage());
       }
       return;
     }
@@ -1386,7 +1411,7 @@ public with sharing class ODGenerationService {
         inChunks(grp, new WordChunk(wg));
       } catch (Exception e) {
         for (Item it : grp) {
-          fail(it, ERR_MERGE_FAILED, e.getMessage());
+          fail(it, mergeCode(e), e.getMessage());
         }
       }
     }
@@ -1419,7 +1444,7 @@ public with sharing class ODGenerationService {
           : textOr(r.texts, 'body', it.wordGroup.emailTexts.get('body'));
       }
     } catch (Exception e) {
-      fail(it, ERR_MERGE_FAILED, e.getMessage());
+      fail(it, mergeCode(e), e.getMessage());
     }
     it.mergeMs += (Integer) (System.currentTimeMillis() - t0);
   }

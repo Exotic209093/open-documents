@@ -15,6 +15,8 @@ public with sharing class ODQueryGraph {
   public static final String KIND_ROOT = 'root';
   public static final String KIND_KEYED = 'keyed';
   public static final String KIND_REROOT = 'reroot';
+  /** A data model's $Data name (records found by criteria): one query per run, after the rest. */
+  public static final String KIND_QUERY = 'query';
   /**
    * Re-roots chained from one node, at most: MAX_PARENT_HOPS ÷ SOQL_HOPS. A path of
    * MAX_PARENT_HOPS lookups needs one fewer on the root or a keyed node (re-roots at 5, 10, … 45
@@ -187,7 +189,60 @@ public with sharing class ODQueryGraph {
         );
       }
     }
+    // $Data names run last: a `ref` reads values of the generated records, which may come from
+    // any step above (a re-root, for a long lookup path).
+    Map<String, ODQueryPlanner.QueryPlan> valid = queries(plan);
+    for (
+      ODQueryPlanner.QueryPlan q : plan.queries == null
+        ? new List<ODQueryPlanner.QueryPlan>()
+        : plan.queries
+    ) {
+      if (q == null || q.key == null || valid.get(queryNode(q)) !== q) {
+        continue;
+      }
+      Step s = new Step();
+      s.id = steps.size();
+      s.level = 0;
+      s.kind = KIND_QUERY;
+      s.node = queryNode(q);
+      steps.add(s);
+      addReroots(steps, s.node, 0, q.reroots, q.polys, '', 0);
+    }
     return steps;
+  }
+
+  /** Node path of a $Data name's step: `$data.` and its lowercase alias. */
+  public static String queryNode(ODQueryPlanner.QueryPlan q) {
+    return QUERY_PREFIX + q.key;
+  }
+
+  private static final String QUERY_PREFIX = '$data.';
+
+  /**
+   * The plan's $Data names that get a step, by queryNode, in plan order: each with a plain alias
+   * whose lowercase form is its key, and a plain object name. Others are left out.
+   */
+  public static Map<String, ODQueryPlanner.QueryPlan> queries(
+    ODQueryPlanner.Plan plan
+  ) {
+    Map<String, ODQueryPlanner.QueryPlan> out = new Map<String, ODQueryPlanner.QueryPlan>();
+    for (
+      ODQueryPlanner.QueryPlan q : plan.queries == null
+        ? new List<ODQueryPlanner.QueryPlan>()
+        : plan.queries
+    ) {
+      if (
+        q != null &&
+        isName(q.alias) &&
+        q.alias.toLowerCase().equals(q.key) &&
+        isName(q.objectName) &&
+        q.fields != null &&
+        !out.containsKey(queryNode(q))
+      ) {
+        out.put(queryNode(q), q);
+      }
+    }
+    return out;
   }
 
   /**
@@ -295,6 +350,11 @@ public with sharing class ODQueryGraph {
     for (String path : all.keySet()) {
       ODQueryPlanner.ChildPlan c = all.get(path);
       addRerootNodes(out, path, '', c.reroots, c.polys, 0);
+    }
+    Map<String, ODQueryPlanner.QueryPlan> qs = queries(plan);
+    for (String node : qs.keySet()) {
+      ODQueryPlanner.QueryPlan q = qs.get(node);
+      addRerootNodes(out, node, '', q.reroots, q.polys, 0);
     }
     return out;
   }

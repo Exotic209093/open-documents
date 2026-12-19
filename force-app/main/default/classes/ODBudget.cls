@@ -134,6 +134,7 @@ public with sharing class ODBudget {
     t.add('', 1, 1, plan.fields);
     t.addReroots('', plan.reroots, 1, 1);
     t.addChildren('', plan.children, 1, 1);
+    t.addQueries(plan.queries);
     e.rowsLikely = t.rowsLikely.round(RoundingMode.CEILING);
     e.rowsWorst = t.rowsWorst.round(RoundingMode.CEILING);
     e.heapBytes = (t.heap * records).round(RoundingMode.CEILING);
@@ -262,6 +263,34 @@ public with sharing class ODBudget {
         add(path, l, w, c.fields);
         addReroots(path, c.reroots, l, w);
         addChildren(path, c.children, l, w);
+      }
+    }
+
+    /**
+     * A plan's $Data names, counted per record: one row for a `single` node, else its limit (at
+     * most the row cap), with DEFAULT_ROWS_PER_LIST likely when it has none.
+     */
+    void addQueries(List<ODQueryPlanner.QueryPlan> queries) {
+      if (queries == null) {
+        return;
+      }
+      for (ODQueryPlanner.QueryPlan q : queries) {
+        if (q == null) {
+          continue;
+        }
+        Integer worst = q.single == true
+          ? 1
+          : (q.rowLimit != null &&
+              q.rowLimit >= 1
+              ? Math.min(cap, q.rowLimit)
+              : cap);
+        Integer likely = Math.min(worst, DEFAULT_ROWS_PER_LIST);
+        if (q.single != true && q.rowLimit == null) {
+          lists.add('$Data.' + q.alias);
+        }
+        String node = '$data.' + q.key;
+        add(node, likely, worst, q.fields);
+        addReroots(node, q.reroots, likely, worst);
       }
     }
   }

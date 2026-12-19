@@ -75,6 +75,31 @@ public with sharing class ODQueryPlanner {
     public List<RerootPlan> reroots = new List<RerootPlan>();
     /** Polymorphic lookups on the root loaded with TYPEOF (see PolyPlan). Null in older plans. */
     public List<PolyPlan> polys;
+    /** The data model's $Data names the template uses (see QueryPlan). Null when none. */
+    public List<QueryPlan> queries;
+  }
+
+  /**
+   * Records a data model finds by criteria (a `query` node), for `{{$Data.<alias>}}`: `fields` of
+   * `objectName` (with `polys` and `reroots` as on a ChildPlan), loaded by one query per run.
+   * `filter` and `sortBy` are the node's JSON as text, built into SOQL when the step runs (as for
+   * a ChildPlan); a `ref` condition binds the distinct values of a field of the generated records,
+   * and each record keeps the rows that match its own value. `rowLimit` is the rows each record
+   * keeps; a `single` node gives each record one record (or none) instead of a list.
+   */
+  public class QueryPlan {
+    public String alias;
+    /** Lowercase `alias`: the key of the value in `$Data`. */
+    public String key;
+    public String objectName;
+    public List<String> fields = new List<String>();
+    public List<RerootPlan> reroots = new List<RerootPlan>();
+    public List<PolyPlan> polys;
+    public Boolean single = false;
+    public Boolean required = false;
+    public String filter;
+    public String sortBy;
+    public Integer rowLimit;
   }
 
   /**
@@ -454,7 +479,7 @@ public with sharing class ODQueryPlanner {
     );
     ctxKeys.sort();
     for (String ctx : ctxKeys) {
-      if (String.isEmpty(ctx)) {
+      if (String.isEmpty(ctx) || isDataContext(ctx)) {
         continue;
       }
       Builder b = walkContext(p, root, ctx, scope);
@@ -467,7 +492,7 @@ public with sharing class ODQueryPlanner {
 
     for (String ctx : ctxKeys) {
       String lk = ctx.toLowerCase();
-      if (badCtx.contains(lk)) {
+      if (badCtx.contains(lk) || isDataContext(ctx)) {
         continue;
       }
       Builder b = byCtx.get(lk);
@@ -477,6 +502,9 @@ public with sharing class ODQueryPlanner {
         addPath(p, b, ctx, path);
       }
     }
+    // $Data names: planned after the root's own paths, adding the root fields their `ref`
+    // conditions read.
+    p.queries = planQueries(p, root, paths, ctxKeys, scope, model != null);
 
     p.polys = toPolyPlans(root);
     p.fields = root.fields;
@@ -499,7 +527,208 @@ public with sharing class ODQueryPlanner {
         warnLoop(p, path, problem);
       }
     }
+    for (QueryPlan q : p.queries == null ? new List<QueryPlan>() : p.queries) {
+      String problem = queryProblem(q, p.objectName);
+      if (problem != null) {
+        warnLoop(p, ODTemplateCompiler.DATA_CONTEXT + q.alias, problem);
+      }
+    }
     return p;
+  }
+
+  /** True for the context key of a $Data name (`$Data.Terms`, `$data.terms.lines__r`). */
+  public static Boolean isDataContext(String ctx) {
+    return ctx != null &&
+      ctx.toLowerCase()
+        .startsWith(ODTemplateCompiler.DATA_CONTEXT.toLowerCase());
+  }
+
+  /**
+   * The query plans of the $Data names the template uses, in name order, or null when it uses
+   * none. A name must be a `query` node of the data model (`scope`, the root's nodes); others
+   * are loop warnings. Lists inside $Data records are not loaded (a loop warning). Each `ref`
+   * condition adds its field to the query and the root path it reads to the root's fields.
+   */
+  private static List<QueryPlan> planQueries(
+    Plan p,
+    Builder root,
+    Map<String, Set<String>> paths,
+    List<String> ctxKeys,
+    List<ODDataModel.Node> scope,
+    Boolean hasModel
+  ) {
+    Map<String, Builder> builders = new Map<String, Builder>();
+    Map<String, ODDataModel.Node> queryNodes = new Map<String, ODDataModel.Node>();
+    Set<String> missing = new Set<String>();
+    for (String ctx : ctxKeys) {
+      if (!isDataContext(ctx)) {
+        continue;
+      }
+      List<String> segs = ctx.substring(
+          ODTemplateCompiler.DATA_CONTEXT.length()
+        )
+        .split('\\.');
+      if (segs.size() > 1) {
+        warnLoop(
+          p,
+          ctx,
+          '{{#each ' +
+            ctx +
+            '}}: lists inside $Data records can\'t be loaded. Its loop will be empty.'
+        );
+        continue;
+      }
+      String name = segs[0];
+      String k = name.toLowerCase();
+      Builder qb = builders.get(k);
+      if (qb == null) {
+        if (missing.contains(k)) {
+          continue;
+        }
+        ODDataModel.Node qn = queryNode(scope, name);
+        ObjectInfo qi = qn == null ? null : info(qn.objectName);
+        String problem = qn == null
+          ? (hasModel
+              ? '$Data.' +
+                name +
+                ' is not in the data model, so it will be empty.'
+              : '$Data.' +
+                name +
+                ' comes from a data model, and this template has none, so it will be empty.')
+          : (qi == null || !qi.describe.isQueryable()
+              ? '$Data.' +
+                name +
+                ': object "' +
+                qn.objectName +
+                '" is not available, so it will be empty.'
+              : null);
+        if (problem != null) {
+          missing.add(k);
+          warnLoop(p, ODTemplateCompiler.DATA_CONTEXT + name, problem);
+          continue;
+        }
+        qb = new Builder(qi, 0);
+        builders.put(k, qb);
+        queryNodes.put(k, qn);
+        for (Object f : qn.fields == null ? new List<Object>() : qn.fields) {
+          if (f instanceof String) {
+            addQueryPath(p, qb, ctx, (String) f);
+          }
+        }
+        for (Map<String, Object> c : refConditions(qn.filter)) {
+          if (c.get('field') instanceof String) {
+            addQueryPath(p, qb, ctx, (String) c.get('field'));
+          }
+          if (c.get('ref') instanceof String) {
+            addPath(p, root, '', (String) c.get('ref'));
+          }
+        }
+      }
+      List<String> sorted = new List<String>(paths.get(ctx));
+      sorted.sort();
+      for (String path : sorted) {
+        addQueryPath(p, qb, ctx, path);
+      }
+    }
+    if (builders.isEmpty()) {
+      return null;
+    }
+    List<String> keys = new List<String>(builders.keySet());
+    keys.sort();
+    List<QueryPlan> out = new List<QueryPlan>();
+    for (String k : keys) {
+      out.add(toQueryPlan(builders.get(k), queryNodes.get(k)));
+    }
+    return out;
+  }
+
+  /** The top-level query node of the data model whose alias is `name`, or null. */
+  private static ODDataModel.Node queryNode(
+    List<ODDataModel.Node> scope,
+    String name
+  ) {
+    for (
+      ODDataModel.Node n : scope == null ? new List<ODDataModel.Node>() : scope
+    ) {
+      if (
+        n != null &&
+        n.kind == 'query' &&
+        n.alias != null &&
+        n.alias.equalsIgnoreCase(name)
+      ) {
+        return n;
+      }
+    }
+    return null;
+  }
+
+  /** A field path of a $Data record: like addPath, but a child list there is a warning. */
+  private static void addQueryPath(
+    Plan p,
+    Builder qb,
+    String ctx,
+    String path
+  ) {
+    if (String.isBlank(path)) {
+      return;
+    }
+    List<String> segs = path.split('\\.');
+    if (
+      segs.size() == 1 &&
+      qb.info.field(segs[0]) == null &&
+      qb.info.parentRel(segs[0]) == null &&
+      qb.info.childRel(segs[0]) != null
+    ) {
+      warn(
+        p,
+        ctx,
+        path,
+        '"' +
+          segs[0] +
+          '": lists inside $Data records can\'t be loaded. It will be empty.'
+      );
+      return;
+    }
+    addPath(p, qb, ctx, path);
+  }
+
+  private static QueryPlan toQueryPlan(Builder b, ODDataModel.Node n) {
+    QueryPlan q = new QueryPlan();
+    q.alias = n.alias;
+    q.key = n.alias.toLowerCase();
+    q.objectName = b.info.name;
+    q.single = n.single == true;
+    q.required = n.required == true;
+    q.filter = n.filter == null ? null : JSON.serialize(n.filter);
+    q.sortBy = n.sortBy == null ? null : JSON.serialize(n.sortBy);
+    q.rowLimit = n.rowLimit instanceof Integer ? (Integer) n.rowLimit : null;
+    q.polys = toPolyPlans(b);
+    q.fields = b.fields;
+    q.reroots = toRerootPlans(b);
+    return q;
+  }
+
+  /**
+   * The `ref` conditions of a filter that can run: those directly in its top-level `all` group.
+   * A `ref` anywhere else makes the filter fail (see queryProblem).
+   */
+  private static List<Map<String, Object>> refConditions(
+    Map<String, Object> filter
+  ) {
+    List<Map<String, Object>> out = new List<Map<String, Object>>();
+    Object entries = filter == null ? null : filter.get('all');
+    if (!(entries instanceof List<Object>)) {
+      return out;
+    }
+    for (Object e : (List<Object>) entries) {
+      if (
+        e instanceof Map<String, Object> &&
+        ((Map<String, Object>) e).containsKey('ref')
+      ) {
+        out.add((Map<String, Object>) e);
+      }
+    }
+    return out;
   }
 
   /**
@@ -1531,13 +1760,182 @@ public with sharing class ODQueryPlanner {
 
   /** Why list `c`'s data model filter or sort can't run, or null when it can (or has none). */
   public static String listProblem(ChildPlan c) {
+    return problem(spec(c));
+  }
+
+  /**
+   * Why $Data name `q`'s filter or sort can't run, or null when it can (or has none). Each `ref`
+   * must be a field path from a record of `rootObject`.
+   */
+  public static String queryProblem(QueryPlan q, String rootObject) {
+    Map<String, List<Object>> refValues = new Map<String, List<Object>>();
+    for (String ref : refKeys(q, rootObject).keySet()) {
+      refValues.put(ref, new List<Object>());
+    }
+    return problem(spec(q, refValues));
+  }
+
+  private static String problem(Spec s) {
     try {
-      buildFilter(c, new Map<String, Object>());
-      buildOrder(c);
+      buildFilter(s, new Map<String, Object>());
+      buildOrder(s);
       return null;
     } catch (ModelQueryException e) {
       return e.getMessage();
     }
+  }
+
+  /**
+   * What a filter and sort are built for: a list (ChildPlan) or a $Data name (QueryPlan). Only a
+   * $Data name has `refValues` (each `ref`, in lower case, with the distinct values the records
+   * have there), so only its filter may use `ref`; building it fills `refs`.
+   */
+  private class Spec {
+    String objectName;
+    String filter;
+    String sortBy;
+    String label;
+    Map<String, List<Object>> refValues;
+    List<RefMatch> refs = new List<RefMatch>();
+  }
+
+  private static Spec spec(ChildPlan c) {
+    Spec s = new Spec();
+    s.objectName = c.objectName;
+    s.filter = c.filter;
+    s.sortBy = c.sortBy;
+    s.label = String.isNotBlank(c.alias) ? c.alias : c.relationshipName;
+    return s;
+  }
+
+  private static Spec spec(QueryPlan q, Map<String, List<Object>> refValues) {
+    Spec s = new Spec();
+    s.objectName = q.objectName;
+    s.filter = q.filter;
+    s.sortBy = q.sortBy;
+    s.label = '$Data.' + q.alias;
+    s.refValues = refValues == null
+      ? new Map<String, List<Object>>()
+      : refValues;
+    return s;
+  }
+
+  /**
+   * A `ref` condition of a $Data filter: a row belongs to a record when the row's value at `field`
+   * (lowercase keys of the row's map) equals the record's value at `ref` (the condition's `ref`
+   * in lower case; ODQueryPlanner.refKeys gives its keys in the record's map).
+   */
+  public class RefMatch {
+    public List<String> field;
+    public String ref;
+  }
+
+  /** A $Data name's query: the SOQL (binds :lim and the filter's values) and its `ref` conditions. */
+  public class QueryBuild {
+    public String soql;
+    public List<RefMatch> refs = new List<RefMatch>();
+  }
+
+  /**
+   * The query for $Data name `q`: its fields from every matching record, filtered and sorted as
+   * its data model node says, `LIMIT :lim`. A `ref` condition becomes `<field> IN :<values>`, the
+   * distinct values the records have at that `ref` (`refValues`). A filter that can't be built
+   * matches no row (`Id = null`) and a sort that can't be built is left out, each with a problem
+   * for takeProblems().
+   */
+  public static QueryBuild querySoql(
+    QueryPlan q,
+    Map<String, Object> binds,
+    Map<String, List<Object>> refValues
+  ) {
+    Spec s = spec(q, refValues);
+    String filter;
+    try {
+      filter = buildFilter(s, binds);
+    } catch (ModelQueryException e) {
+      problems.add(e.getMessage());
+      filter = 'Id = null';
+      s.refs.clear();
+    }
+    QueryBuild b = new QueryBuild();
+    b.refs = s.refs;
+    b.soql =
+      'SELECT ' +
+      selectList(q.fields, q.polys, null, null) +
+      ' FROM ' +
+      q.objectName +
+      (filter == null ? '' : ' WHERE ' + filter) +
+      orderSoql(s) +
+      ' LIMIT :lim';
+    return b;
+  }
+
+  /**
+   * Each `ref` of $Data name `q`'s filter (in lower case) that is a field path from a record of
+   * `rootObject`, with its keys in the record's map: lowercase relationship names, then the field.
+   * Lookups must lead to one object; a ref that isn't such a path is left out (its filter then
+   * can't run).
+   */
+  public static Map<String, List<String>> refKeys(
+    QueryPlan q,
+    String rootObject
+  ) {
+    Map<String, List<String>> out = new Map<String, List<String>>();
+    Object parsed;
+    try {
+      parsed = q.filter == null ? null : JSON.deserializeUntyped(q.filter);
+    } catch (Exception e) {
+      return out;
+    }
+    if (!(parsed instanceof Map<String, Object>)) {
+      return out;
+    }
+    for (Map<String, Object> c : refConditions((Map<String, Object>) parsed)) {
+      Object ref = c.get('ref');
+      if (
+        !(ref instanceof String) ||
+        !SOQL_PATH_ANY.matcher((String) ref).matches()
+      ) {
+        continue;
+      }
+      List<String> keys = mapKeys(rootObject, (String) ref);
+      if (keys != null) {
+        out.put(((String) ref).toLowerCase(), keys);
+      }
+    }
+    return out;
+  }
+
+  /** Lookup paths of up to MAX_PARENT_HOPS relationship names, then a field. */
+  private static final Pattern SOQL_PATH_ANY = Pattern.compile(
+    '[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*){0,50}'
+  );
+
+  /** The keys of field path `path` in a resolved map of `objectName`, or null. */
+  private static List<String> mapKeys(String objectName, String path) {
+    List<String> segs = path.split('\\.');
+    List<String> keys = new List<String>();
+    ObjectInfo cur = info(objectName);
+    for (Integer i = 0; cur != null && i < segs.size() - 1; i++) {
+      Schema.DescribeFieldResult rel = cur.parentRel(segs[i]);
+      if (
+        rel == null ||
+        rel.getReferenceTo().size() != 1 ||
+        rel.isNamePointing()
+      ) {
+        return null;
+      }
+      keys.add(rel.getRelationshipName().toLowerCase());
+      cur = info(String.valueOf(rel.getReferenceTo()[0]));
+    }
+    Schema.DescribeFieldResult f = cur == null
+      ? null
+      : cur.field(segs[segs.size() - 1]);
+    if (f == null) {
+      return null;
+    }
+    keys.add(f.getName().toLowerCase());
+    return keys;
   }
 
   /**
@@ -1547,7 +1945,7 @@ public with sharing class ODQueryPlanner {
    */
   private static String filterSoql(ChildPlan c, Map<String, Object> binds) {
     try {
-      return buildFilter(c, binds);
+      return buildFilter(spec(c), binds);
     } catch (ModelQueryException e) {
       problems.add(e.getMessage());
       return 'Id = null';
@@ -1556,8 +1954,12 @@ public with sharing class ODQueryPlanner {
 
   /** ' ORDER BY …' for list `c`'s data model sort, or ''. A sort that can't be built is left out. */
   private static String orderSoql(ChildPlan c) {
+    return orderSoql(spec(c));
+  }
+
+  private static String orderSoql(Spec s) {
     try {
-      return buildOrder(c);
+      return buildOrder(s);
     } catch (ModelQueryException e) {
       problems.add(e.getMessage());
       return '';
@@ -1573,37 +1975,35 @@ public with sharing class ODQueryPlanner {
     }
   }
 
-  private static String listLabel(ChildPlan c) {
-    return String.isNotBlank(c.alias) ? c.alias : c.relationshipName;
-  }
-
-  private static String buildFilter(ChildPlan c, Map<String, Object> binds) {
-    if (c.filter == null) {
+  private static String buildFilter(Spec s, Map<String, Object> binds) {
+    if (s.filter == null) {
       return null;
     }
     Integer[] count = new List<Integer>{ 0 };
     try {
-      Object g = untyped(c.filter);
+      Object g = untyped(s.filter);
       if (!(g instanceof Map<String, Object>)) {
         throw new ModelQueryException(
           'a filter is { "all": [...] } or { "any": [...] }'
         );
       }
-      return group((Map<String, Object>) g, c, binds, 0, count);
+      return group((Map<String, Object>) g, s, binds, 0, count);
     } catch (ModelQueryException e) {
       throw new ModelQueryException(
         'The filter on ' +
-          listLabel(c) +
+          s.label +
           ' can\'t run (' +
           e.getMessage() +
-          '), so the list is empty.'
+          '), so ' +
+          (s.refValues == null ? 'the list is' : 'it is') +
+          ' empty.'
       );
     }
   }
 
   private static String group(
     Map<String, Object> g,
-    ChildPlan c,
+    Spec s,
     Map<String, Object> binds,
     Integer depth,
     Integer[] count
@@ -1626,8 +2026,8 @@ public with sharing class ODQueryPlanner {
       Map<String, Object> m = (Map<String, Object>) e;
       parts.add(
         m.containsKey('all') || m.containsKey('any')
-          ? group(m, c, binds, depth + 1, count)
-          : condition(m, c, binds, count)
+          ? group(m, s, binds, depth + 1, count)
+          : condition(m, s, binds, count, depth == 0 && all)
       );
     }
     if (parts.isEmpty()) {
@@ -1636,11 +2036,17 @@ public with sharing class ODQueryPlanner {
     return '(' + String.join(parts, all ? ' AND ' : ' OR ') + ')';
   }
 
+  /**
+   * One condition as SOQL with its value bound. `topAll` is true directly in the filter's
+   * top-level `all` group, the only place a `ref` may be (so each record's rows are the query's
+   * rows that match its own value).
+   */
   private static String condition(
     Map<String, Object> m,
-    ChildPlan c,
+    Spec s,
     Map<String, Object> binds,
-    Integer[] count
+    Integer[] count,
+    Boolean topAll
   ) {
     count[0]++;
     if (count[0] > MAX_CONDITIONS) {
@@ -1648,14 +2054,18 @@ public with sharing class ODQueryPlanner {
         'more than ' + MAX_CONDITIONS + ' conditions'
       );
     }
-    if (m.containsKey('ref')) {
+    Boolean isRef = m.containsKey('ref');
+    if (isRef && s.refValues == null) {
       throw new ModelQueryException('ref is for records found by criteria');
     }
     Schema.DescribeFieldResult[] f = new List<Schema.DescribeFieldResult>{
       null
     };
-    String field = fieldPath(c.objectName, m.get('field'), f, false);
+    String field = fieldPath(s.objectName, m.get('field'), f, false);
     String op = m.get('op') instanceof String ? (String) m.get('op') : '';
+    if (isRef) {
+      return refCondition(m, s, binds, field, f[0], op, topAll);
+    }
     if (op == 'isNull' || op == 'notNull') {
       return field + (op == 'isNull' ? ' = null' : ' != null');
     }
@@ -1678,20 +2088,118 @@ public with sharing class ODQueryPlanner {
     } else {
       bound = bindValue(v, f[0].getType());
     }
+    return field + ' ' + soqlOp + ' :' + bind(binds, bound);
+  }
+
+  /** Puts `value` in `binds` under a new name and returns the name. */
+  private static String bind(Map<String, Object> binds, Object value) {
     String name = 'md' + binds.size();
     while (binds.containsKey(name)) {
       name += '_';
     }
-    binds.put(name, bound);
-    return field + ' ' + soqlOp + ' :' + name;
+    binds.put(name, value);
+    return name;
   }
 
-  private static String buildOrder(ChildPlan c) {
-    if (c.sortBy == null) {
+  /**
+   * A `ref` condition of a $Data filter: `eq`, directly in the top-level `all` group. In SOQL it is
+   * `<field> IN :<the records' distinct values at ref>`; each record then keeps the rows whose
+   * value equals its own (RefMatch).
+   */
+  private static String refCondition(
+    Map<String, Object> m,
+    Spec s,
+    Map<String, Object> binds,
+    String field,
+    Schema.DescribeFieldResult f,
+    String op,
+    Boolean topAll
+  ) {
+    if (!topAll) {
+      throw new ModelQueryException(
+        'a ref condition must be directly in the top-level all group'
+      );
+    }
+    if (op != 'eq') {
+      throw new ModelQueryException('a ref condition uses eq');
+    }
+    if (f.getType() == Schema.DisplayType.BOOLEAN) {
+      throw new ModelQueryException('ref can\'t match a checkbox');
+    }
+    String ref = m.get('ref') instanceof String
+      ? ((String) m.get('ref')).toLowerCase()
+      : null;
+    List<Object> values = ref == null ? null : s.refValues.get(ref);
+    if (values == null) {
+      throw new ModelQueryException(
+        String.valueOf(m.get('ref')) + ' is not a field of the record'
+      );
+    }
+    RefMatch rm = new RefMatch();
+    rm.field = field.toLowerCase().split('\\.');
+    rm.ref = ref;
+    s.refs.add(rm);
+    return field + ' IN :' + bind(binds, refList(values, f.getType()));
+  }
+
+  /**
+   * The records' values for a `ref` condition as a typed list for IN. A value that doesn't suit
+   * the field can't match a row, so it is left out.
+   */
+  private static Object refList(List<Object> values, Schema.DisplayType t) {
+    List<Date> dates = new List<Date>();
+    List<Datetime> times = new List<Datetime>();
+    List<Decimal> numbers = new List<Decimal>();
+    List<String> texts = new List<String>();
+    for (Object v : values) {
+      if (v == null) {
+        continue;
+      }
+      switch on t {
+        when DATE {
+          if (v instanceof Date) {
+            dates.add((Date) v);
+          }
+        }
+        when DATETIME {
+          if (v instanceof Datetime) {
+            times.add((Datetime) v);
+          }
+        }
+        when CURRENCY, DOUBLE, PERCENT, INTEGER, LONG {
+          try {
+            numbers.add(Decimal.valueOf(String.valueOf(v)));
+          } catch (Exception e) {
+            continue;
+          }
+        }
+        when else {
+          texts.add(String.valueOf(v));
+        }
+      }
+    }
+    switch on t {
+      when DATE {
+        return dates;
+      }
+      when DATETIME {
+        return times;
+      }
+      when CURRENCY, DOUBLE, PERCENT, INTEGER, LONG {
+        return numbers;
+      }
+      when else {
+        return texts;
+      }
+    }
+  }
+
+  private static String buildOrder(Spec s) {
+    if (s.sortBy == null) {
       return '';
     }
     try {
-      Object parsed = untyped(c.sortBy);
+      Object parsed = untyped(s.sortBy);
       if (!(parsed instanceof List<Object>)) {
         throw new ModelQueryException('a sort is a list of { field, dir }');
       }
@@ -1715,7 +2223,7 @@ public with sharing class ODQueryPlanner {
         }
         keys.add(
           fieldPath(
-            c.objectName,
+            s.objectName,
             m.get('field'),
             new List<Schema.DescribeFieldResult>{ null },
             true
@@ -1726,14 +2234,13 @@ public with sharing class ODQueryPlanner {
     } catch (ModelQueryException e) {
       throw new ModelQueryException(
         'The sort on ' +
-          listLabel(c) +
+          s.label +
           ' can\'t run (' +
           e.getMessage() +
           '), so it is left unsorted.'
       );
     }
   }
-
   /**
    * The SOQL path of a filter or sort field on `objectName`: lookups (single object, readable),
    * then a field that can be filtered or sorted on, with names from describe. Sets `f[0]`.

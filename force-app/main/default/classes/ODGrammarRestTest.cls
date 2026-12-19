@@ -69,7 +69,8 @@ private class ODGrammarRestTest {
       List<Object> globals = (List<Object>) grammar.get('globals');
       Assert.isTrue(globals.contains('$Org'), String.valueOf(globals));
       Assert.isTrue(globals.contains('$Language'), String.valueOf(globals));
-      Assert.areEqual(8, globals.size());
+      Assert.isTrue(globals.contains('$Data'), String.valueOf(globals));
+      Assert.areEqual(9, globals.size());
       Assert.areEqual(
         new List<Object>{ 'eq', 'ne', 'gt', 'gte', 'lt', 'lte' },
         grammar.get('whereOps')

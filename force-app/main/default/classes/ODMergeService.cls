@@ -95,6 +95,26 @@ public with sharing class ODMergeService {
   public class Shared {
     public Map<Id, List<MergeResult>> parts = new Map<Id, List<MergeResult>>();
     public Map<Id, Map<String, String>> texts = new Map<Id, Map<String, String>>();
+    /**
+     * Records not merged because a required data model node failed for them (ODDataResolver,
+     * DATA_REQUIRED_MISSING), with why. They have no `parts`.
+     */
+    public Map<Id, ODDataResolver.Failure> failures = new Map<Id, ODDataResolver.Failure>();
+  }
+
+  /**
+   * Throws ODDataResolver.DataException (code and message of the failure) when `recordId`
+   * failed a required data model node in `s`.
+   */
+  public static void throwIfFailed(Shared s, Id recordId) {
+    ODDataResolver.Failure f = s == null ? null : s.failures.get(recordId);
+    if (f != null) {
+      ODDataResolver.DataException e = new ODDataResolver.DataException(
+        f.message
+      );
+      e.code = f.code;
+      throw e;
+    }
   }
 
   // ------------------------------------------------------------------ contract API
@@ -349,7 +369,9 @@ public with sharing class ODMergeService {
             srcs[0].plan.children,
             srcs[0].plan.reroots,
             0
-          ) && planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl));
+          ) &&
+          plainQueries(srcs[0].plan.queries) &&
+          planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl));
     // A template pinned to a data model version is planned again from that version. Sources
     // merged together share one plan, so they share a model only when all are pinned to the same
     // version.
@@ -402,10 +424,14 @@ public with sharing class ODMergeService {
     }
 
     Shared out = new Shared();
+    out.failures.putAll(data.failures);
     for (Id rid : data.records.keySet()) {
       Map<String, Object> rec = data.records.get(rid);
       if (used.contains('record')) {
         globals.put('record', recordGlobal(rid, plan.objectName));
+      }
+      if (used.contains(ODTemplateCompiler.DATA_GLOBAL)) {
+        globals.put(ODTemplateCompiler.DATA_GLOBAL, dataGlobal(data, rid));
       }
       List<MergeResult> recParts = new List<MergeResult>();
       for (Compiled c : compiled) {
@@ -572,6 +598,15 @@ public with sharing class ODMergeService {
     Set<String> known = lowerSet(stored.fields);
     known.addAll(lowerSet(stored.invalidPaths));
     Map<String, Set<String>> fnPaths = fileTpl.collectFieldPaths();
+    // $Data fields the stored plan already loads, by name.
+    for (String ctx : new List<String>(fnPaths.keySet())) {
+      if (
+        ODQueryPlanner.isDataContext(ctx) &&
+        queryLoads(stored.queries, ctx, fnPaths.get(ctx))
+      ) {
+        fnPaths.remove(ctx);
+      }
+    }
     Boolean simple = true;
     for (String ctx : fnPaths.keySet()) {
       Set<String> ps = fnPaths.get(ctx);
@@ -598,6 +633,27 @@ public with sharing class ODMergeService {
         fn.children,
         fn.reroots
       );
+  }
+
+  /** True when a stored $Data name for context `ctx` ($Data.Terms) loads every path, by name. */
+  private static Boolean queryLoads(
+    List<ODQueryPlanner.QueryPlan> queries,
+    String ctx,
+    Set<String> paths
+  ) {
+    String key = ctx.substring(ODTemplateCompiler.DATA_CONTEXT.length())
+      .toLowerCase();
+    for (
+      ODQueryPlanner.QueryPlan q : queries == null
+        ? new List<ODQueryPlanner.QueryPlan>()
+        : queries
+    ) {
+      if (q != null && key.equals(q.key)) {
+        return lowerSet(q.fields)
+          .containsAll(lowerSet(new List<String>(paths)));
+      }
+    }
+    return false;
   }
 
   private static final Pattern PLAN_NAME = Pattern.compile(
@@ -642,6 +698,7 @@ public with sharing class ODMergeService {
       (p.pathWarnings != null && !p.pathWarnings.isEmpty()) ||
       hasPolys(p.polys) ||
       hasModelLists(p.children) ||
+      (p.queries != null && !p.queries.isEmpty()) ||
       !plainNames(p.fields, p.children, p.reroots, 0)
     ) {
       return false;
@@ -710,6 +767,35 @@ public with sharing class ODMergeService {
         !PLAN_NAME.matcher(c.parentField).matches() ||
         hasPolys(c.polys) ||
         !plainNames(c.fields, c.children, c.reroots, level + 1)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * True when every $Data name of a stored plan is one ODQueryGraph.compile gives a step, with
+   * plain fields and re-roots and no TYPEOF lookups (a plan with them is planned again). Its
+   * filter and sort are checked again when the query is built.
+   */
+  private static Boolean plainQueries(List<ODQueryPlanner.QueryPlan> queries) {
+    if (queries == null) {
+      return true;
+    }
+    for (ODQueryPlanner.QueryPlan q : queries) {
+      if (
+        q == null ||
+        q.alias == null ||
+        !q.alias.toLowerCase().equals(q.key) ||
+        !PLAN_NAME.matcher(q.alias).matches() ||
+        q.alias.contains('.') ||
+        q.objectName == null ||
+        !PLAN_NAME.matcher(q.objectName).matches() ||
+        q.objectName.contains('.') ||
+        !plainFields(q.fields) ||
+        hasPolys(q.polys) ||
+        !plainReroots(q.reroots, 0, '')
       ) {
         return false;
       }
@@ -996,8 +1082,15 @@ public with sharing class ODMergeService {
       );
     }
     Integer cpu0 = Limits.getCpuTime();
-    Map<Id, MergeResult> rs = mergeMany(src, new List<Id>{ recordId });
-    MergeResult r = rs.get(recordId);
+    Shared s = mergeShared(
+      new List<Source>{ src },
+      new List<Id>{ recordId },
+      null,
+      null
+    );
+    throwIfFailed(s, recordId);
+    List<MergeResult> parts = s.parts.get(recordId);
+    MergeResult r = parts == null ? null : parts[0];
     if (r == null) {
       throw new ODException(
         'Record not found, or you don\'t have access to it.'
@@ -1082,6 +1175,15 @@ public with sharing class ODMergeService {
   }
 
   /** {{$Record.Id}} and {{$Record.Url}} (Lightning record page) for the root record. */
+  /** The value of {{$Data}} for record `rid`: its data model's records found by criteria. */
+  public static Map<String, Object> dataGlobal(
+    ODDataResolver.Result data,
+    Id rid
+  ) {
+    Map<String, Object> d = data == null ? null : data.dataGlobal.get(rid);
+    return d == null ? new Map<String, Object>() : d;
+  }
+
   public static Map<String, Object> recordGlobal(
     Id recordId,
     String objectName
