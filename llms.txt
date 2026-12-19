@@ -10,6 +10,7 @@ Read these before the README or the large design docs.
 - [Automation entry points](docs/contracts.md#automation-entry-points): invocable actions (Generate Document, Email, Find Templates, Find Records, Bulk) and the REST resources under /opendocs/v1, with inputs, outputs and error codes.
 - [MCP server](docs/mcp.md): connect an MCP client such as Claude Code with `od mcp`; the tools, what `--allow-write` enables and sample prompts.
 - [Agentforce](docs/agentforce.md): the invocable actions an agent calls and the optional Document Assistant agent kit.
+- [Navigation and deep links](docs/contracts.md#navigation-and-deep-links): app tabs, Template Studio, bulk and history URLs with their `c__` state, and the shipped list views.
 - [Hosted renderer](docs/hosted.md): the Node render service for Flow, batch, Agentforce and API generation, and how to run and connect it.
 
 ## Optional

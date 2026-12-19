@@ -49,6 +49,22 @@
   border-left: 0;
 }
 
+/* Test mode: odStudioTest has its own three regions, so the rail and panel step aside. */
+.od-body_test > .od-rail,
+.od-body_test > .od-panel,
+.od-body_test > .od-splitter {
+  display: none;
+}
+
+.od-test-view {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.od-test-view.od-view_hidden {
+  display: none;
+}
+
 /* Closed rail: the 3 rem icon strip; the canvas takes the panel's width (#201). */
 .od-rail_closed {
   width: 3rem;

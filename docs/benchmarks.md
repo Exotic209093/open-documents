@@ -381,9 +381,33 @@ What this test found and fixed: `{{image}}` with a ContentVersion Id never reach
 - The ZIP's time is almost all fetching file bytes: loading `ContentVersion.VersionData` costs about 60 ms of wall time per file, whether 10 or 50 files are fetched per query, and little CPU (fetching and zipping 100 files used 0.8 s of CPU in all). Building the archive for 50 files took 51 ms. Wall time is not a governor limit; CPU is (60 s in asynchronous Apex).
 - The combined PDF re-merges the records (one query set per 50) and renders once with `Blob.toPdf`: 200 one-page letters rendered in about 0.2 s.
 - `-fs-page-sequence: start` on each record makes `od-page` and `od-pages` count per record in the native renderer (checked: two 3-page records print "Page 1 of 3" to "Page 3 of 3" twice).
-- Heap: a batch transaction, `finish` included, has a 25,000,000-byte heap limit in this org (from the debug log's limit usage; older Apex documentation says 12 MB for asynchronous Apex). The same 200-record build also succeeded in a synchronous transaction with 10 MB of heap. The ZIP may use 40% of the free heap for file bytes, so about 10 MB of files with a 25 MB heap; the combined PDF's merged HTML may use 20%. Records beyond that are left out and reported, never the whole file.
-- **Cap:** 500 records per run (`ODBatchGenerate.MAX_CONSOLIDATED_RECORDS`). Larger documents reach the heap budget sooner: with about 10 MB of ZIP budget, 500 files average up to 20 KB each; a 1,000-line quote (237 KB as a PDF) fits about 40 per ZIP. Split those runs, or leave the ZIP off.
+- Heap: a batch transaction, `finish` included, has a 25,000,000-byte heap limit in this org (from the debug log's limit usage; older Apex documentation says 12 MB for asynchronous Apex). The same 200-record build also succeeded in a synchronous transaction with 10 MB of heap. The ZIP may use 40% of the free heap for file bytes, so about 10 MB of files with a 25 MB heap; the combined PDF's merged HTML may use 35% (20% until 19 December 2026; see [Combined PDF by record count](#combined-pdf-by-record-count-19-december-2026)). Records beyond that are left out and reported, never the whole file.
+- **Cap:** 500 records per run with a ZIP (`ODBatchGenerate.MAX_CONSOLIDATED_RECORDS`); a combined PDF without a ZIP takes up to 2,000 (`MAX_COMBINED_RECORDS`, since 19 December 2026). Larger documents reach the heap budget sooner: with about 10 MB of ZIP budget, 500 files average up to 20 KB each; a 1,000-line quote (237 KB as a PDF) fits about 40 per ZIP. Split those runs, or leave the ZIP off.
 - With a trace flag on, the combined PDF took 6 s instead of under 1 s, so leave debug logging off for timings. A synchronous build of the same 200 files (no batch) took 0.9 s for the PDF and 13 s for the ZIP.
+
+### Combined PDF by record count (19 December 2026)
+
+Issue #272. A combined PDF without a ZIP is no longer stopped at 500 records: it takes up to 2,000 (`ODBatchGenerate.MAX_COMBINED_RECORDS`) and its heap and CPU budgets decide what fits. The HTML heap ratio was set from these runs.
+
+`ODBatchGenerate.run` with `combinedPdf` and `perRecordFiles = false` (no file per record, one chunk, everything in `finish`), native renderer, Developer Edition scratch org (API 68.0, heap limit 25,000,000 bytes and CPU limit 60 s in `finish`), debug logging off. The figures were read inside `ODConsolidatedOutput.buildCombinedPdf` with `Limits` by a temporary patch that is not in the package. One run per row. "Contact Letter" is the one-page sample; the quote is `Opportunity Quote` on an Opportunity with 25 line items.
+
+| Records              | In the file | Left out | Merged HTML | Peak heap (share of limit) | CPU    | Queries | PDF     | Build (wall) |
+| -------------------- | ----------- | -------- | ----------- | -------------------------- | ------ | ------- | ------- | ------------ |
+| 500 letters          | 500         | 0        | 0.87 MB     | 1.91 MB (7.6%)             | 1.7 s  | 15      | 0.55 MB | 1.8 s        |
+| 1,000 letters        | 1,000       | 0        | 1.74 MB     | 3.78 MB (15.1%)            | 3.0 s  | 25      | 1.11 MB | 3.0 s        |
+| 2,000 letters        | 2,000       | 0        | 3.47 MB     | 7.51 MB (30.1%)            | 6.6 s  | 45      | 2.21 MB | 6.8 s        |
+| 100 quotes, 25 lines | 100         | 0        | 1.36 MB     | 2.84 MB (11.3%)            | 3.1 s  | 7       | 0.78 MB | 3.2 s        |
+| 200 quotes, 25 lines | 200         | 0        | 2.72 MB     | 5.59 MB (22.3%)            | 5.7 s  | 9       | 1.56 MB | 6.1 s        |
+| 400 quotes, 25 lines | 400         | 0        | 5.44 MB     | 11.08 MB (44.3%)           | 11.7 s | 13      | 3.12 MB | 12.6 s       |
+| 700 quotes, 25 lines | 641         | 59       | 8.73 MB     | 17.70 MB (70.8%)           | 18.7 s | 18      | 4.99 MB | 20.4 s       |
+
+- **Heap.** The peak is where the records' bodies are joined into one page (`String.join`): the bodies and the joined page are both held, 2.03 to 2.20 times the merged HTML in every run. The render and the save stay below it (2,000 letters: 3.85 MB after `Blob.toPdf`).
+- **Ratio.** The budget for the merged HTML is now 35% of the free heap (`htmlHeapRatio`; 20% before), so the build peaks at about 71% of the heap limit when the budget is full, as the 700-quote run shows: 641 records filled the 8.73 MB budget, the other 59 were left out with "The combined PDF reached its size limit (heap)." and are `Failed` rows, and the file was saved. With the 20% budget (4.99 MB) the same template stopped at 366 of 400 quotes.
+- **What fits.** A one-page letter is about 1,740 characters of merged HTML and a 25-line quote about 13,600, so the 35% budget holds about 5,000 letters or 640 quotes with a 25 MB heap, and about 2,400 letters or 300 quotes if the limit is 12 MB. The 2,000-record cap is reached first for one-page documents.
+- **CPU.** 3.0 to 3.5 ms per letter and 28 to 31 ms per quote, merge and render together. The combined PDF stops adding records at 50% of the CPU limit (30 s); the largest run used 18.7 s.
+- **Queries.** One query set per 50 records: 45 for 2,000 letters, of 200.
+
+The list-view path, which also saves one file per record: `ODGenerateController.startBatch` for 1,000 letters with a combined PDF and no ZIP ran as one batch job of scope 10 and finished in 353 s with 1,000 files and a combined PDF of 1,000 records, 0 left out. `getBatchProgress` reported the run unfinished for the 5 s between the job completing and the combined PDF being saved.
 
 ### Bulk throughput by job count (15 December 2026)
 
@@ -480,6 +504,27 @@ Issue #273. `node scripts/bench/run-stages.mjs --op bulk --runs 5` with the `con
 | 1,000              | 200    | 29 / 29       | 0.15 ms      |
 
 The hash adds 0.15 to 0.25 ms of CPU per document, under 1 ms, against 2.5 to 3.5 ms for the merge and 6 to 9 ms for `Blob.toPdf` in the same runs.
+
+### Skipping unchanged records (19 December 2026)
+
+Issue #274. With `skipUnchanged`, a bulk run leaves out a record whose merged document has the content hash of its newest generated file of the template: nothing is rendered or saved for it.
+
+Developer Edition scratch org (API 68.0), native renderer, 1,000 benchmark Contacts (`scripts/bench/bench-batch-seed.apex`), `Bulk_Parallel_Jobs__c` at 1, so every run is one batch job. The template is a copy of the "Contact Letter" sample without its `{{date $Today}}` line: the sample prints today's date, so it stores no content hash and is never skipped. Each run is `ODBatchGenerate.run(templateId, ids, 100, options)` with `skipUnchanged` unless the row says otherwise, on the same 1,000 records, one after the other. Job time is the batch job's `CreatedDate` to `CompletedDate`, in whole seconds.
+
+| Run                                         | Since the run before                 | Job time      | Chunks | New Files | New generations |
+| ------------------------------------------- | ------------------------------------ | ------------- | ------ | --------- | --------------- |
+| 1. First run                                | nothing to compare with              | 321 s         | 10     | 1,000     | 1,000           |
+| 2 to 4. Again, three times                  | nothing changed                      | 5 s, 6 s, 5 s | 10     | 0         | 0               |
+| 5. Again                                    | 10 Contacts renamed                  | 7 s           | 10     | 10        | 10              |
+| 6. Again                                    | the files of 5 other records deleted | 6 s           | 10     | 5         | 5               |
+| 7. From the list view (`startBatch`)        | nothing changed                      | 27 s          | 100    | 0         | 0               |
+| 8. `ODBatchGenerate.run` with a scope of 10 | nothing changed                      | 21 s          | 100    | 0         | 0               |
+
+- A repeated run of 1,000 unchanged records finishes in 5 to 6 s with one job and creates no File and no `Document_Generation__c` row, against 321 s to generate them. The target was under 30 s.
+- The list view starts its batch job with the default scope of 10, so the same run is 100 transactions and takes 21 to 27 s, most of it the platform's time between chunks. The Flow action with **Batch Size** 100 gets the 5 to 6 s.
+- A changed record and a record whose file was deleted are generated again, and only those.
+- After run 7, `getBatchProgress` with `skipUnchanged` reported 1,000 skipped, 0 succeeded and 0 failed, with 10 queries and 191 ms of CPU.
+- In a browser, the bulk page with 20 of these Contacts selected, 10 of them renamed since their last letter, finished after 7 s with "Finished: 10 generated, 10 unchanged and skipped."
 
 ### Per-stage and throughput baselines (15 December 2026)
 

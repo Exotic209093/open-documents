@@ -1,0 +1,430 @@
+<template>
+  <div class="od-test">
+    <!-- Test records: search, the set, the results. -->
+    <section class="od-test-records" aria-label="Test records">
+      <div class="od-side-head">
+        <h3 class="od-side-title">Test records</h3>
+        <button
+          class="slds-button slds-button_brand od-run-all"
+          disabled={runDisabled}
+          onclick={handleRunAll}
+        >
+          <lightning-icon
+            icon-name="utility:play"
+            variant="inverse"
+            size="x-small"
+            alternative-text=""
+          ></lightning-icon>
+          <span>{runLabel}</span>
+        </button>
+      </div>
+      <div class="od-search">
+        <div class="od-search-box">
+          <lightning-icon
+            class="od-search-icon"
+            icon-name="utility:search"
+            size="x-small"
+            alternative-text=""
+          ></lightning-icon>
+          <input
+            lwc:ref="search"
+            class="od-search-input"
+            type="search"
+            autocomplete="off"
+            role="combobox"
+            aria-label={searchLabel}
+            aria-controls="test-choices"
+            aria-expanded={ariaExpanded}
+            aria-autocomplete="list"
+            aria-activedescendant={activeOptionId}
+            placeholder={searchPlaceholder}
+            value={searchTerm}
+            oninput={handleSearchInput}
+            onfocus={handleSearchFocus}
+            onblur={handleSearchBlur}
+            onkeydown={handleSearchKeyDown}
+          />
+        </div>
+        <template lwc:if={showOptions}>
+          <div
+            id="test-choices"
+            class="od-choices"
+            role="listbox"
+            aria-label="Matching records"
+            onmousedown={handleListMouseDown}
+          >
+            <template for:each={optionRows} for:item="o">
+              <div
+                key={o.id}
+                id={o.optionId}
+                class={o.className}
+                role="option"
+                aria-selected={o.selected}
+                data-id={o.id}
+                onmousedown={handleListMouseDown}
+                onclick={handleOptionClick}
+              >
+                <span class="od-option-name">{o.name}</span>
+                <template lwc:if={o.inSet}>
+                  <span class="od-option-in">In set</span>
+                </template>
+              </div>
+            </template>
+            <template lwc:if={noMatches}>
+              <p class="od-choices-none">
+                No matching records. Try a name, a record Id or a record URL.
+              </p>
+            </template>
+          </div>
+        </template>
+        <template lwc:if={searchError}>
+          <p class="od-search-error" role="alert">{searchError}</p>
+        </template>
+      </div>
+      <div class="od-side-scroll">
+        <template lwc:if={hasRecords}>
+          <ul class="od-chips" aria-label="Test set">
+            <template for:each={chips} for:item="c">
+              <li key={c.id} class="od-chip">
+                <span class="od-chip-name">{c.name}</span>
+                <button
+                  class="slds-button od-chip-remove"
+                  data-id={c.id}
+                  title={c.removeLabel}
+                  aria-label={c.removeLabel}
+                  onclick={handleRemove}
+                >
+                  <lightning-icon
+                    icon-name="utility:close"
+                    size="xx-small"
+                    alternative-text=""
+                  ></lightning-icon>
+                </button>
+              </li>
+            </template>
+          </ul>
+        </template>
+        <template lwc:else>
+          <p class="od-chips-empty">Choose a record to start testing.</p>
+        </template>
+        <label class="od-remember">
+          <input type="checkbox" checked={remember} onchange={handleRemember} />
+          <span>Remember in this browser</span>
+        </label>
+        <template lwc:if={storageNote}>
+          <p class="od-storage-note">{storageNote}</p>
+        </template>
+
+        <template lwc:if={hasTotals}>
+          <div class="od-summary" role="status">
+            <strong>{summaryText}</strong>
+            <small>{summaryDetail}</small>
+            <template lwc:if={stale}>
+              <small class="od-stale">
+                The draft changed since this run. Run the tests again.
+              </small>
+            </template>
+          </div>
+        </template>
+        <ul class="od-results" aria-label="Test results">
+          <template for:each={resultRows} for:item="r">
+            <template lwc:if={r.shown}>
+              <li key={r.id} class={r.className}>
+                <button
+                  class="od-result-open"
+                  data-id={r.id}
+                  aria-pressed={r.chosen}
+                  onclick={handleShow}
+                >
+                  <span class="od-thumb" aria-hidden="true">
+                    <template lwc:if={r.hasThumb}>
+                      <img src={r.thumb} alt="" />
+                    </template>
+                  </span>
+                  <span class="od-result-text">
+                    <strong class="od-result-name">{r.name}</strong>
+                    <span class={r.stateClass}>
+                      <template lwc:if={r.running}>
+                        <span class="od-dot" aria-hidden="true"></span>
+                      </template>
+                      <template lwc:else>
+                        <lightning-icon
+                          icon-name={r.stateIcon}
+                          variant={r.stateVariant}
+                          size="xx-small"
+                          alternative-text=""
+                        ></lightning-icon>
+                      </template>
+                      {r.stateLabel}
+                    </span>
+                    <small class="od-result-detail">{r.detail}</small>
+                  </span>
+                </button>
+                <button
+                  class="slds-button od-rerun"
+                  data-id={r.id}
+                  title={r.rerunLabel}
+                  aria-label={r.rerunLabel}
+                  disabled={running}
+                  onclick={handleRunOne}
+                >
+                  <lightning-icon
+                    icon-name="utility:refresh"
+                    size="x-small"
+                    alternative-text=""
+                  ></lightning-icon>
+                </button>
+              </li>
+            </template>
+          </template>
+        </ul>
+      </div>
+    </section>
+
+    <!-- The chosen result. -->
+    <section class="od-test-result" aria-label="Test result">
+      <div class="od-result-bar">
+        <template lwc:if={hasCurrent}>
+          <strong class="od-result-title slds-truncate" title={currentName}
+            >{currentName}</strong
+          >
+          <span class="od-grow"></span>
+          <button
+            class="slds-button od-bar-button od-download-pdf"
+            disabled={downloadDisabled}
+            title="Download the test PDF"
+            onclick={handleDownloadPdf}
+          >
+            <lightning-icon
+              icon-name="doctype:pdf"
+              size="x-small"
+              alternative-text=""
+            ></lightning-icon>
+            <span>PDF</span>
+          </button>
+          <button
+            class="slds-button od-bar-button od-download-word"
+            disabled={wordDisabled}
+            title="Download the test as a Word file"
+            onclick={handleDownloadWord}
+          >
+            <lightning-icon
+              icon-name="doctype:word"
+              size="x-small"
+              alternative-text=""
+            ></lightning-icon>
+            <span>Word</span>
+          </button>
+        </template>
+        <template lwc:else>
+          <strong class="od-result-title">Test preview</strong>
+        </template>
+      </div>
+      <div class="od-desk" aria-busy={drawing}>
+        <template lwc:if={hasCurrent}>
+          <template lwc:if={currentFailed}>
+            <div class="od-failure" role="alert">
+              <lightning-icon
+                icon-name="utility:error"
+                variant="error"
+                size="small"
+                alternative-text=""
+              ></lightning-icon>
+              <div>
+                <strong>This record’s test failed</strong>
+                <template for:each={currentReasons} for:item="reason">
+                  <p key={reason}>{reason}</p>
+                </template>
+              </div>
+            </div>
+          </template>
+          <template lwc:if={hasCurrentWarnings}>
+            <details class="od-test-warnings">
+              <summary>Warnings for this record</summary>
+              <ul>
+                <template for:each={currentWarnings} for:item="w">
+                  <li key={w.key}>{w.text}</li>
+                </template>
+              </ul>
+            </details>
+          </template>
+          <template lwc:if={hasCurrentPages}>
+            <template for:each={currentPages} for:item="page">
+              <figure key={page.key} class="od-sheet">
+                <figcaption class="od-sheet-meta">
+                  <span>{page.label}</span>
+                  <span>DRAFT / TEST · {currentName}</span>
+                </figcaption>
+                <img class="od-sheet-image" src={page.src} alt={page.alt} />
+              </figure>
+            </template>
+            <template lwc:if={pagesNote}>
+              <p class="od-pages-note">{pagesNote}</p>
+            </template>
+          </template>
+          <template lwc:elseif={currentDrawError}>
+            <p class="od-draw-error" role="alert">{currentDrawError}</p>
+          </template>
+          <template lwc:elseif={currentFailed}></template>
+          <template lwc:else>
+            <div class="od-sheet od-sheet_stencil" aria-hidden="true"></div>
+          </template>
+        </template>
+        <template lwc:else>
+          <div class="od-empty">
+            <lightning-icon
+              icon-name="utility:task"
+              size="medium"
+              alternative-text=""
+            ></lightning-icon>
+            <h3 class="od-empty-title">{emptyTitle}</h3>
+            <p>{emptyText}</p>
+          </div>
+        </template>
+      </div>
+      <span class="slds-assistive-text" aria-live="polite">{busyText}</span>
+    </section>
+
+    <!-- Branch coverage across the records, and the chosen record's health. -->
+    <section class="od-test-inspector" aria-label="Branch coverage and health">
+      <div class="od-side-head">
+        <h3 class="od-side-title">Branch coverage</h3>
+        <small class="od-paths">{coverageText}</small>
+      </div>
+      <div class="od-side-scroll">
+        <template lwc:if={coverageEmpty}>
+          <p class="od-section od-coverage-empty">{coverageEmpty}</p>
+        </template>
+        <template lwc:else>
+          <template for:each={coverageBlocks} for:item="b">
+            <section key={b.key} class="od-section od-branch">
+              <button
+                class={b.className}
+                data-line={b.line}
+                data-column={b.column}
+                title={b.jumpLabel}
+                onclick={handleJump}
+              >
+                <lightning-icon
+                  icon-name={b.icon}
+                  size="xx-small"
+                  alternative-text=""
+                ></lightning-icon>
+                <span>{b.title}</span>
+              </button>
+              <div class="od-groups">
+                <details class="od-group">
+                  <summary>{b.shownLabel} · {b.shownCount}</summary>
+                  <template for:each={b.shown} for:item="r">
+                    <button
+                      key={r.id}
+                      class="slds-button od-group-record"
+                      data-id={r.id}
+                      onclick={handleShowRecord}
+                    >
+                      {r.label}
+                    </button>
+                  </template>
+                </details>
+                <details class="od-group">
+                  <summary>{b.otherLabel} · {b.otherCount}</summary>
+                  <template for:each={b.other} for:item="r">
+                    <button
+                      key={r.id}
+                      class="slds-button od-group-record"
+                      data-id={r.id}
+                      onclick={handleShowRecord}
+                    >
+                      {r.name}
+                    </button>
+                  </template>
+                </details>
+              </div>
+              <template lwc:if={b.hasUnreached}>
+                <small class="od-unreached">{b.unreachedText}</small>
+              </template>
+              <template lwc:if={b.gap}>
+                <p class="od-gap">
+                  <lightning-icon
+                    icon-name="utility:warning"
+                    variant="warning"
+                    size="xx-small"
+                    alternative-text="Gap:"
+                  ></lightning-icon>
+                  <span>{b.gap}</span>
+                </p>
+              </template>
+            </section>
+          </template>
+        </template>
+        <template lwc:if={coverageNote}>
+          <p class="od-section od-coverage-note">{coverageNote}</p>
+        </template>
+
+        <template lwc:if={health}>
+          <section class="od-section od-health" aria-label="Health and limits">
+            <div class="od-health-head">
+              <strong>Health and limits</strong>
+              <small>{currentName}</small>
+            </div>
+            <dl class="od-health-figures">
+              <div>
+                <dt>Merge</dt>
+                <dd>{health.merge}</dd>
+              </div>
+              <div>
+                <dt>Render</dt>
+                <dd>{health.render}</dd>
+              </div>
+              <div>
+                <dt>Pages</dt>
+                <dd>{health.pages}</dd>
+              </div>
+              <div>
+                <dt>Size</dt>
+                <dd>{health.size}</dd>
+              </div>
+            </dl>
+            <template for:each={health.limits} for:item="l">
+              <div key={l.key} class={l.className}>
+                <div class="od-limit-row">
+                  <span>
+                    <template lwc:if={l.near}>
+                      <lightning-icon
+                        icon-name="utility:warning"
+                        variant="warning"
+                        size="xx-small"
+                        alternative-text="Near the limit:"
+                      ></lightning-icon>
+                    </template>
+                    {l.label}
+                  </span>
+                  <b>{l.text}</b>
+                </div>
+                <div
+                  class="od-limit-track"
+                  role="meter"
+                  aria-label={l.label}
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow={l.pct}
+                >
+                  <i style={l.style}></i>
+                </div>
+              </div>
+            </template>
+            <template lwc:if={health.verdictNote}>
+              <p class="od-verdict">{health.verdictNote}</p>
+            </template>
+            <template for:each={health.notes} for:item="n">
+              <small key={n.key} class="od-budget-note">{n.text}</small>
+            </template>
+            <small class="od-health-basis">
+              Measured in a synchronous Apex transaction, as a click runs.
+            </small>
+          </section>
+        </template>
+      </div>
+    </section>
+  </div>
+</template>

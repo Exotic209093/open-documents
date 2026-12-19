@@ -217,4 +217,55 @@ describe("c-od-studio-publish", () => {
     $(el, ".od-publish-close").click();
     expect(mockClose).toHaveBeenCalledWith(undefined);
   });
+  it("warns about a failed test run but still offers Publish", async () => {
+    const el = mount({
+      testRun: {
+        text: "1 of 3 test records failed in the last test run.",
+        failed: true,
+        warn: false,
+        stale: false
+      }
+    });
+    await flush();
+    const note = $(el, ".od-publish-tests");
+    expect(note.className).toContain("od-publish-tests_failed");
+    expect(note.textContent).toContain(
+      "1 of 3 test records failed in the last test run."
+    );
+    expect(note.textContent).toContain("You can still publish this version.");
+    expect($(el, ".od-publish-confirm")).not.toBeNull();
+    await typeNote(el, "Ship it");
+    $(el, ".od-publish-confirm").click();
+    expect(mockClose).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "publish", note: "Ship it" })
+    );
+  });
+
+  it("shows a passed or stale run, and nothing without a run", async () => {
+    const el = mount({
+      testRun: {
+        text: "All 2 test records passed in the last test run.",
+        failed: false,
+        warn: false,
+        stale: false
+      }
+    });
+    await flush();
+    expect($(el, ".od-publish-tests").className).toContain(
+      "od-publish-tests_ok"
+    );
+    el.testRun = {
+      text: "All 2 test records passed in the last test run, before your latest changes.",
+      failed: false,
+      warn: false,
+      stale: true
+    };
+    await flush();
+    expect($(el, ".od-publish-tests").className).toContain(
+      "od-publish-tests_warn"
+    );
+    el.testRun = null;
+    await flush();
+    expect($(el, ".od-publish-tests")).toBeNull();
+  });
 });

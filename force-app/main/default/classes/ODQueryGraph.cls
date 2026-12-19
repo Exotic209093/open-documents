@@ -353,11 +353,18 @@ public with sharing class ODQueryGraph {
     if (childLevel > maxLevel) {
       return out;
     }
+    // SOQL follows a child relationship once per query, so a second list on the same one (two
+    // data model aliases) gets a keyed step.
+    Set<String> rels = new Set<String>();
     for (ODQueryPlanner.ChildPlan c : children(level)) {
       if (out.size() >= subqueryLimit) {
         break;
       }
-      if (String.isBlank(c.via)) {
+      String rel = c.relationshipName == null
+        ? c.key
+        : c.relationshipName.toLowerCase();
+      if (String.isBlank(c.via) && !rels.contains(rel)) {
+        rels.add(rel);
         out.add(join(prefix, c.key));
       }
     }
@@ -369,6 +376,9 @@ public with sharing class ODQueryGraph {
    * node's key without its lookups).
    */
   public static String listKey(ODQueryPlanner.ChildPlan c) {
+    if (String.isNotBlank(c.alias)) {
+      return c.alias.toLowerCase();
+    }
     return c.relationshipName == null
       ? c.key
       : c.relationshipName.toLowerCase();

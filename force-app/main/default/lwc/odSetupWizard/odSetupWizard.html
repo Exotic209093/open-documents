@@ -459,23 +459,129 @@
 
             <!-- Generate action (required, checked by hand) -->
             <template lwc:if={isAction}>
-              <p class="slds-m-bottom_x-small">
-                The Generate Document action is ready on these objects. Page
-                layouts can't be changed from inside Salesforce code, so add it
-                to each layout your users work with:
+              <template lwc:if={hasPlacements}>
+                <p class="od-action-summary slds-m-bottom_x-small">
+                  {actionSummary}
+                </p>
+                <ul class="od-action-layouts slds-has-dividers_top-space">
+                  <template for:each={placementRows} for:item="row">
+                    <li
+                      key={row.layoutFullName}
+                      class="od-action-layout slds-item slds-grid slds-grid_vertical-align-center"
+                      data-layout={row.layoutFullName}
+                      data-added={row.hasAction}
+                    >
+                      <template lwc:if={row.hasAction}>
+                        <lightning-icon
+                          class="slds-m-right_x-small"
+                          icon-name="utility:success"
+                          variant="success"
+                          alternative-text="Added"
+                          size="x-small"
+                        ></lightning-icon>
+                      </template>
+                      <template lwc:else>
+                        <lightning-input
+                          class="od-action-check slds-m-right_x-small"
+                          type="checkbox"
+                          label={row.checkLabel}
+                          variant="label-hidden"
+                          data-layout={row.layoutFullName}
+                          checked={row.checked}
+                          disabled={addingAction}
+                          onchange={handleLayoutCheck}
+                        ></lightning-input>
+                      </template>
+                      <span class="slds-col slds-truncate" title={row.title}
+                        >{row.layoutName}</span
+                      >
+                      <span
+                        class="od-action-state slds-text-body_small slds-text-color_weak slds-m-left_x-small"
+                        >{row.stateLabel}</span
+                      >
+                    </li>
+                  </template>
+                </ul>
+                <template lwc:if={hasMissingLayouts}>
+                  <lightning-button
+                    class="od-action-add slds-m-top_small"
+                    variant="brand"
+                    label="Add to selected layouts"
+                    disabled={addActionDisabled}
+                    onclick={handleAddAction}
+                  ></lightning-button>
+                </template>
+                <template lwc:if={actionSaveState}>
+                  <p
+                    class={actionSaveState.className}
+                    role="status"
+                    data-deploy={actionSaveState.state}
+                  >
+                    {actionSaveState.message}
+                  </p>
+                </template>
+              </template>
+              <template lwc:else>
+                <p class="od-action-manual slds-m-bottom_x-small">
+                  {actionManualIntro}
+                </p>
+              </template>
+
+              <details
+                class="od-action-other slds-m-top_small"
+                open={showOtherWays}
+              >
+                <summary class="od-action-other-summary">Other ways</summary>
+                <ol class="slds-list_ordered slds-m-vertical_x-small">
+                  <li>Open the object's page layouts below.</li>
+                  <li>
+                    Choose a layout, then Mobile &amp; Lightning Actions in the
+                    palette.
+                  </li>
+                  <li>
+                    Drag Generate Document into Salesforce Mobile and Lightning
+                    Experience Actions, then save.
+                  </li>
+                </ol>
+                <ul class="od-action-objects slds-has-dividers_top-space">
+                  <template for:each={actionObjects} for:item="o">
+                    <li
+                      key={o.apiName}
+                      class="slds-item slds-grid slds-grid_vertical-align-center"
+                    >
+                      <span class="slds-col">{o.label}</span>
+                      <a
+                        class="od-layout-link"
+                        href={o.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-object={o.apiName}
+                        >Page layouts</a
+                      >
+                    </li>
+                  </template>
+                </ul>
+                <p
+                  class="slds-text-body_small slds-text-color_weak slds-m-top_small"
+                >
+                  Using Dynamic Actions on a Lightning record page? Add the
+                  action in Lightning App Builder instead. For other objects,
+                  create a Lightning Web Component quick action that uses
+                  odGenerateDocument.
+                </p>
+              </details>
+
+              <h3 class="slds-text-heading_small slds-m-top_medium">
+                Bulk generate from list views
+              </h3>
+              <p class="slds-m-vertical_x-small">
+                To generate for many records at once, add the Generate Documents
+                button (OD_Generate_Documents) to each object's list view: in
+                Object Manager, open Search Layouts for Salesforce Classic, edit
+                List View, and move Generate Documents to Selected Buttons.
+                Lightning list views use that layout too.
               </p>
-              <ol class="slds-list_ordered slds-m-bottom_small">
-                <li>Open the object's page layouts below.</li>
-                <li>
-                  Choose a layout, then Mobile &amp; Lightning Actions in the
-                  palette.
-                </li>
-                <li>
-                  Drag Generate Document into Salesforce Mobile and Lightning
-                  Experience Actions, then save.
-                </li>
-              </ol>
-              <ul class="od-action-objects slds-has-dividers_top-space">
+              <ul class="od-list-buttons slds-has-dividers_top-space">
                 <template for:each={actionObjects} for:item="o">
                   <li
                     key={o.apiName}
@@ -483,24 +589,16 @@
                   >
                     <span class="slds-col">{o.label}</span>
                     <a
-                      class="od-layout-link"
-                      href={o.url}
+                      class="od-search-layout-link"
+                      href={o.objectUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       data-object={o.apiName}
-                      >Page layouts</a
+                      >Object Manager</a
                     >
                   </li>
                 </template>
               </ul>
-              <p
-                class="slds-text-body_small slds-text-color_weak slds-m-top_small"
-              >
-                Using Dynamic Actions on a Lightning record page? Add the action
-                in Lightning App Builder instead. For other objects, create a
-                Lightning Web Component quick action that uses
-                odGenerateDocument.
-              </p>
             </template>
 
             <!-- First document (required) -->
