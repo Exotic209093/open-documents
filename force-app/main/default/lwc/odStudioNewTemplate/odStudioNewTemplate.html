@@ -2,6 +2,7 @@
   <lightning-modal-header label={heading}></lightning-modal-header>
   <lightning-modal-body>
     <lightning-radio-group
+      lwc:if={isNew}
       class="od-start slds-m-bottom_small"
       label="Start from"
       type="button"
@@ -49,7 +50,14 @@
       onkeydown={handleNameKeydown}
     ></lightning-input>
 
-    <div class={objectFieldClass}>
+    <lightning-input
+      lwc:if={isDuplicate}
+      class="od-source-object slds-m-bottom_small"
+      label="Object"
+      value={sourceObject}
+      read-only
+    ></lightning-input>
+    <div lwc:else class={objectFieldClass}>
       <label class="slds-form-element__label" for="od-object-input">
         <abbr class="slds-required" title="required">* </abbr>Object
       </label>
@@ -226,7 +234,7 @@
     <lightning-button
       class="od-create slds-m-left_x-small"
       variant="brand"
-      label="Create"
+      label={createLabel}
       disabled={saving}
       onclick={handleCreate}
     ></lightning-button>

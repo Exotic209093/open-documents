@@ -2,6 +2,7 @@ import { createElement } from "lwc";
 import OdStudioGallery, { galleryPrefsKey } from "c/odStudioGallery";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
+import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import getImage from "@salesforce/apex/ODFileImageController.getImage";
 
@@ -23,6 +24,23 @@ jest.mock(
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
+jest.mock(
+  "@salesforce/apex/ODTemplateController.saveSettings",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+const mockNavigate = jest.fn();
+jest.mock("lightning/navigation", () => {
+  const Navigate = Symbol("Navigate");
+  const NavigationMixin = (Base) =>
+    class extends Base {
+      [Navigate](pageReference, replace) {
+        mockNavigate(pageReference, replace);
+      }
+    };
+  NavigationMixin.Navigate = Navigate;
+  return { NavigationMixin };
+});
 jest.mock(
   "@salesforce/apex/ODSampleInstaller.installSamples",
   () => ({ default: jest.fn() }),
@@ -464,6 +482,155 @@ describe("c-od-studio-gallery", () => {
     for (const card of cards(el)) {
       expect(card.shadowRoot.querySelectorAll("a[href]")).toHaveLength(1);
     }
+  });
+
+  describe("card menu", () => {
+    async function mountWithToasts() {
+      const el = mount();
+      const toasts = [];
+      el.addEventListener("lightning__showtoast", (e) => toasts.push(e.detail));
+      await flush();
+      return { el, toasts };
+    }
+
+    /** The card of ROWS[index]: the gallery sorts by last edit, not ROWS order. */
+    function cardOf(el, index) {
+      return cards(el).find((c) => c.row.id === ROWS[index].id);
+    }
+
+    function act(el, index, action) {
+      cardOf(el, index).dispatchEvent(
+        new CustomEvent("action", {
+          detail: { id: ROWS[index].id, action }
+        })
+      );
+    }
+
+    it("duplicates in the New template dialog, then reloads and opens the copy", async () => {
+      OdStudioNewTemplate.open.mockResolvedValue("a00000000000009AAA");
+      const { el, toasts } = await mountWithToasts();
+      const handler = jest.fn();
+      el.addEventListener("open", handler);
+      act(el, 2, "duplicate");
+      await flush();
+      expect(OdStudioNewTemplate.open).toHaveBeenCalledWith(
+        expect.objectContaining({
+          heading: "Duplicate template",
+          source: {
+            id: ROWS[2].id,
+            name: "Statement",
+            rootObject: "Invoice__c",
+            objectLabel: "Billing invoice"
+          }
+        })
+      );
+      expect(toasts).toEqual([
+        expect.objectContaining({
+          title: "Template duplicated",
+          variant: "success"
+        })
+      ]);
+      expect(listTemplates).toHaveBeenCalledTimes(2);
+      expect(handler.mock.calls[0][0].detail).toEqual({
+        id: "a00000000000009AAA"
+      });
+    });
+
+    it("does nothing when the duplicate dialog is cancelled", async () => {
+      OdStudioNewTemplate.open.mockResolvedValue(undefined);
+      const { el, toasts } = await mountWithToasts();
+      const handler = jest.fn();
+      el.addEventListener("open", handler);
+      act(el, 0, "duplicate");
+      await flush();
+      expect(toasts).toEqual([]);
+      expect(handler).not.toHaveBeenCalled();
+      expect(listTemplates).toHaveBeenCalledTimes(1);
+    });
+
+    it("deactivates a template and updates its card", async () => {
+      saveSettings.mockResolvedValue(undefined);
+      const { el, toasts } = await mountWithToasts();
+      act(el, 0, "deactivate");
+      await flush();
+      expect(saveSettings).toHaveBeenCalledWith({
+        templateId: ROWS[0].id,
+        settings: { Active__c: false }
+      });
+      expect(cardOf(el, 0).row.active).toBe(false);
+      expect(toasts).toEqual([
+        expect.objectContaining({
+          title: "Template deactivated",
+          variant: "success"
+        })
+      ]);
+      expect(listTemplates).toHaveBeenCalledTimes(1);
+    });
+
+    it("activates a template", async () => {
+      saveSettings.mockResolvedValue(undefined);
+      const { el, toasts } = await mountWithToasts();
+      act(el, 1, "activate");
+      await flush();
+      expect(saveSettings).toHaveBeenCalledWith({
+        templateId: ROWS[1].id,
+        settings: { Active__c: true }
+      });
+      expect(cardOf(el, 1).row.active).toBe(true);
+      expect(toasts[0]).toEqual(
+        expect.objectContaining({
+          title: "Template activated",
+          message: "Welcome letter is now active.",
+          variant: "success"
+        })
+      );
+    });
+
+    it("shows why activation failed and leaves the card as it was", async () => {
+      saveSettings.mockRejectedValue({
+        body: {
+          message:
+            'Template "Welcome letter" is locked. Only users with the Manage Locked Templates permission can change it.'
+        }
+      });
+      const { el, toasts } = await mountWithToasts();
+      act(el, 1, "activate");
+      await flush();
+      expect(cardOf(el, 1).row.active).toBe(false);
+      expect(toasts).toEqual([
+        expect.objectContaining({
+          title: "Template could not be activated",
+          message: expect.stringContaining("is locked"),
+          variant: "error"
+        })
+      ]);
+    });
+
+    it("opens the Document Template record", async () => {
+      const { el } = await mountWithToasts();
+      act(el, 0, "record");
+      await flush();
+      expect(mockNavigate).toHaveBeenCalledWith(
+        {
+          type: "standard__recordPage",
+          attributes: { recordId: ROWS[0].id, actionName: "view" }
+        },
+        undefined
+      );
+    });
+
+    it("opens a template from the menu's Open", async () => {
+      const el = mount();
+      await flush();
+      const handler = jest.fn();
+      el.addEventListener("open", handler);
+      cardOf(el, 0)
+        .shadowRoot.querySelector("lightning-button-menu")
+        .dispatchEvent(
+          new CustomEvent("select", { detail: { value: "open" } })
+        );
+      expect(handler.mock.calls[0][0].detail).toEqual({ id: ROWS[0].id });
+    });
   });
 
   it("sorts by last edited, newest first, by default and by name on request", async () => {

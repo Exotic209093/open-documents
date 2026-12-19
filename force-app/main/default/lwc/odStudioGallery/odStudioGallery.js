@@ -1,6 +1,8 @@
 import { LightningElement, api } from "lwc";
+import { NavigationMixin } from "lightning/navigation";
 import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
+import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import userId from "@salesforce/user/Id";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import getImage from "@salesforce/apex/ODFileImageController.getImage";
@@ -93,8 +95,10 @@ const thumbnailCache = new Map();
  * new template is created. Thumbnails are loaded with
  * `ODFileImageController.getImage` only for cards in view, a few at a time.
  * The empty state can install the sample templates.
+ * Each card's menu can also duplicate the template (then fires `open`
+ * with the copy), activate or deactivate it, and open its record.
  */
-export default class OdStudioGallery extends LightningElement {
+export default class OdStudioGallery extends NavigationMixin(LightningElement) {
   templates = [];
   loading = true;
   error;
@@ -429,6 +433,81 @@ export default class OdStudioGallery extends LightningElement {
   handleOpen(event) {
     event.stopPropagation();
     this.fireOpen(event.detail.id);
+  }
+
+  /** Runs a card menu action: duplicate, activate, deactivate or record. */
+  handleAction(event) {
+    event.stopPropagation();
+    const { id, action } = event.detail;
+    const row = this.templates.find((t) => t.id === id);
+    if (!row) {
+      return;
+    }
+    if (action === "duplicate") {
+      this.duplicate(row);
+    } else if (action === "activate" || action === "deactivate") {
+      this.setActive(row, action === "activate");
+    } else if (action === "record") {
+      this[NavigationMixin.Navigate]({
+        type: "standard__recordPage",
+        attributes: { recordId: id, actionName: "view" }
+      });
+    }
+  }
+
+  async duplicate(row) {
+    const id = await OdStudioNewTemplate.open({
+      size: "small",
+      label: "Duplicate template",
+      heading: "Duplicate template",
+      description: `Copy ${row.name} to a new template`,
+      source: {
+        id: row.id,
+        name: row.name,
+        rootObject: row.rootObject,
+        objectLabel: row.objectLabel
+      }
+    });
+    if (id) {
+      this.toast(
+        "Template duplicated",
+        `${row.name} is copied to a new inactive template.`,
+        "success"
+      );
+      await this.load();
+      this.fireOpen(id);
+    }
+  }
+
+  async setActive(row, active) {
+    try {
+      await saveSettings({
+        templateId: row.id,
+        settings: { Active__c: active }
+      });
+      this.templates = this.templates.map((t) => {
+        return t.id === row.id ? { ...t, active } : t;
+      });
+      this.toast(
+        active ? "Template activated" : "Template deactivated",
+        active
+          ? `${row.name} is now active.`
+          : `${row.name} is now inactive, so it can't be used to generate documents.`,
+        "success"
+      );
+    } catch (error) {
+      this.toast(
+        active
+          ? "Template could not be activated"
+          : "Template could not be deactivated",
+        reduceError(error),
+        "error"
+      );
+    }
+  }
+
+  toast(title, message, variant) {
+    this.dispatchEvent(new ShowToastEvent({ title, message, variant }));
   }
 
   async handleNew() {
