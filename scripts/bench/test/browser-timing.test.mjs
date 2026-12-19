@@ -14,17 +14,29 @@ test("harnessTimes splits the wall time at the page's click and ready moments", 
   // Script clicks at 1000 and sees the file at 1130; the page clicked at 1030.4, ready at 1102.
   assert.deepEqual(
     harnessTimes(1000, 130, { clickAt: 1030.4, readyAt: 1102 }),
-    { clickMs: 30, noticeMs: 28 }
+    { clickMs: 30, noticeMs: 28, pageMs: 72 }
   );
   // Clocks a little apart never give negative times.
   assert.deepEqual(harnessTimes(1000, 50, { clickAt: 999.2, readyAt: 1051 }), {
     clickMs: 0,
-    noticeMs: 0
+    noticeMs: 0,
+    pageMs: 52
   });
   assert.deepEqual(harnessTimes(1000, 50, { clickAt: null }), {
     clickMs: null,
-    noticeMs: null
+    noticeMs: null,
+    pageMs: null
   });
+});
+
+test("a render done before the click is not counted between the click and the file", () => {
+  const steps = { engine: { ms: 12 }, render: { ms: 200 }, offer: { ms: 9 } };
+  const harness = { clickMs: 20, noticeMs: 22 };
+  assert.deepEqual(attributeClickToReady(steps, 64, harness, true), {
+    attributedMs: 63,
+    attributedShare: 0.984
+  });
+  assert.equal(attributeClickToReady(steps, 264, harness).attributedMs, 263);
 });
 
 test("sums the harness and the named steps and gives their share of clickToReadyMs", () => {
