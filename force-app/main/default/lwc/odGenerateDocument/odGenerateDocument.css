@@ -62,3 +62,8 @@
   cursor: pointer;
   color: var(--slds-g-color-on-surface-1, var(--lwc-colorTextWeak));
 }
+
+/* Recent documents under the card footer, aligned with the card body. */
+.od-recent-wrap {
+  padding: 0 var(--slds-g-spacing-4, 1rem) var(--slds-g-spacing-3, 0.75rem);
+}
