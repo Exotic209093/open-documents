@@ -3,11 +3,12 @@
 // until no Open Documents job is pending and no row is Queued, and prints JSON to stdout.
 //
 //   node scripts/bench/bench-throughput.mjs --org <alias> --records 1000 \
-//     --mode batch|queueable --jobs 1,5,10,20,40 --scope 20 --runs 3 [--cleanup]
+//     --mode batch|queueable|bulkrun --jobs 1,5,10,20,40 --scope 20 --runs 3 [--cleanup]
 //
 // batch:     one ODBatchGenerate job per slice of the records, with --scope records per execute.
-// queueable: one ODGenerationJob per slice, enqueued by the script (the product does not fan out
-//            by itself yet); --scope is not used.
+// queueable: one ODGenerationJob per slice, enqueued by the script; --scope is not used.
+// bulkrun:   one ODBulkRun.start call, which slices by the org's Bulk_Parallel_Jobs__c setting;
+//            --jobs only labels the results and --scope is not used.
 // --cleanup deletes each run's Document_Generation__c rows and Files after it is measured.
 //
 // Needs the Salesforce CLI (`sf`) logged in to the org, the sample templates and
@@ -104,6 +105,9 @@ async function oneRun(jobs) {
   }
   const result = {
     ...runResult({ records, jobsStarted: jobIds.length, sinceMs, status }),
+    ...(started.parallelJobs == null
+      ? {}
+      : { parallelJobs: started.parallelJobs }),
     timedOut: !isFinished(status)
   };
   if (options.cleanup) {

@@ -363,6 +363,7 @@ Issue #165. `scripts/bench/bench-throughput.mjs --records 1000 --runs 3 --cleanu
 - Batch mode stops gaining at 5 jobs: Salesforce runs at most 5 batch jobs at once, so more jobs wait in the flex queue.
 - Queueables keep gaining up to 40 jobs in this org, but runs of 9 to 17 s carry 6 to 11% timestamp error, and the gain depends on the org's free asynchronous capacity, which Salesforce does not publish. A busy production org will see less.
 - One Queueable with 1,000 records is at the edge of the 60 s asynchronous CPU limit: one run failed before saving a row, and the two that finished took 205 and 297 s. Slices of 200 or fewer finished every time.
+- Issue #169, `--mode bulkrun` (one `ODBulkRun.start` call, `Bulk_Parallel_Jobs__c` set to 10, so 10 slices of 100), same org shape and template: **1,667** a minute (1,579–1,714), 35–38 s, 1,000 documents and 0 failures in each of 3 runs.
 
 ### Template Studio preview (15 December 2026)
 

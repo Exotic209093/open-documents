@@ -354,6 +354,16 @@ private class ODGenerateControllerTest {
       Assert.areEqual(1, m.failedCount);
       Assert.areEqual(10, m.recent.size());
       Assert.areEqual(UserInfo.getOrganizationName(), m.orgName);
+      List<Dashboard> dashboards = [
+        SELECT Id
+        FROM Dashboard
+        WHERE DeveloperName = :ODGenerateController.DASHBOARD_NAME
+      ];
+      Assert.areEqual(
+        dashboards.isEmpty() ? null : dashboards[0].Id,
+        m.dashboardId,
+        'an administrator sees the packaged dashboard when the org has it'
+      );
       Assert.areEqual(
         0,
         ODGenerateController.percentile(new List<Decimal>{ 0 }, 95)

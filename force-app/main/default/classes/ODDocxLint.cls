@@ -21,7 +21,7 @@ public with sharing class ODDocxLint {
   public static final String CODE_UNSUPPORTED_PLACE = 'UNSUPPORTED_PLACE';
   /** A {{{ }}} tag, which writes its value unescaped (error). */
   public static final String CODE_RAW_TAG = 'RAW_TAG';
-  /** A helper that produces HTML: image (outside a picture's alt text), qr, barcode, lines (error). */
+  /** A helper that produces HTML: image (outside a picture's alt text), qr, barcode, chart, lines (error). */
   public static final String CODE_HTML_HELPER = 'HTML_HELPER';
   /** Any other compiler error (error). */
   public static final String CODE_SYNTAX = 'SYNTAX';
@@ -39,6 +39,7 @@ public with sharing class ODDocxLint {
     'image',
     'qr',
     'barcode',
+    'chart',
     'lines'
   };
   private static final Map<String, String> NOTE_LABELS = new Map<String, String>{
