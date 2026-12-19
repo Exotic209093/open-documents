@@ -68,9 +68,11 @@ const STATUS_ICONS = {
   skipped: { icon: "utility:dash", variant: "", alt: "Skipped" }
 };
 
+// Lightning Web Security refuses a Blob of the Word MIME type ("Unsupported MIME type"), so the
+// Word copy is plain bytes; the link's .docx file name says what it is.
 const MIME_TYPES = {
   PDF: "application/pdf",
-  DOCX: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  DOCX: "application/octet-stream"
 };
 
 /**
