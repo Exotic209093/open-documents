@@ -26,7 +26,7 @@ LABEL org.opencontainers.image.title="Open Documents hosted renderer" \
       org.opencontainers.image.documentation="https://github.com/Exotic209093/open-documents/blob/main/docs/hosted.md" \
       org.opencontainers.image.version="${OD_VERSION}" \
       org.opencontainers.image.revision="${OD_REVISION}" \
-      org.opencontainers.image.licenses="Apache-2.0 AND LicenseRef-Docify-Binary-Licence AND OFL-1.1 AND Bitstream-Vera"
+      org.opencontainers.image.licenses="Apache-2.0 AND LicenseRef-Docify-Binary-Licence AND MPL-2.0 AND OFL-1.1 AND Bitstream-Vera"
 WORKDIR /app
 ENV NODE_ENV=production OD_HOST=0.0.0.0
 COPY LICENSE ./

@@ -505,6 +505,27 @@ Issue #273. `node scripts/bench/run-stages.mjs --op bulk --runs 5` with the `con
 
 The hash adds 0.15 to 0.25 ms of CPU per document, under 1 ms, against 2.5 to 3.5 ms for the merge and 6 to 9 ms for `Blob.toPdf` in the same runs.
 
+### Skipping unchanged records (19 December 2026)
+
+Issue #274. With `skipUnchanged`, a bulk run leaves out a record whose merged document has the content hash of its newest generated file of the template: nothing is rendered or saved for it.
+
+Developer Edition scratch org (API 68.0), native renderer, 1,000 benchmark Contacts (`scripts/bench/bench-batch-seed.apex`), `Bulk_Parallel_Jobs__c` at 1, so every run is one batch job. The template is a copy of the "Contact Letter" sample without its `{{date $Today}}` line: the sample prints today's date, so it stores no content hash and is never skipped. Each run is `ODBatchGenerate.run(templateId, ids, 100, options)` with `skipUnchanged` unless the row says otherwise, on the same 1,000 records, one after the other. Job time is the batch job's `CreatedDate` to `CompletedDate`, in whole seconds.
+
+| Run                                         | Since the run before                 | Job time      | Chunks | New Files | New generations |
+| ------------------------------------------- | ------------------------------------ | ------------- | ------ | --------- | --------------- |
+| 1. First run                                | nothing to compare with              | 321 s         | 10     | 1,000     | 1,000           |
+| 2 to 4. Again, three times                  | nothing changed                      | 5 s, 6 s, 5 s | 10     | 0         | 0               |
+| 5. Again                                    | 10 Contacts renamed                  | 7 s           | 10     | 10        | 10              |
+| 6. Again                                    | the files of 5 other records deleted | 6 s           | 10     | 5         | 5               |
+| 7. From the list view (`startBatch`)        | nothing changed                      | 27 s          | 100    | 0         | 0               |
+| 8. `ODBatchGenerate.run` with a scope of 10 | nothing changed                      | 21 s          | 100    | 0         | 0               |
+
+- A repeated run of 1,000 unchanged records finishes in 5 to 6 s with one job and creates no File and no `Document_Generation__c` row, against 321 s to generate them. The target was under 30 s.
+- The list view starts its batch job with the default scope of 10, so the same run is 100 transactions and takes 21 to 27 s, most of it the platform's time between chunks. The Flow action with **Batch Size** 100 gets the 5 to 6 s.
+- A changed record and a record whose file was deleted are generated again, and only those.
+- After run 7, `getBatchProgress` with `skipUnchanged` reported 1,000 skipped, 0 succeeded and 0 failed, with 10 queries and 191 ms of CPU.
+- In a browser, the bulk page with 20 of these Contacts selected, 10 of them renamed since their last letter, finished after 7 s with "Finished: 10 generated, 10 unchanged and skipped."
+
 ### Per-stage and throughput baselines (15 December 2026)
 
 Where the time goes in bulk, how far parallel jobs take it, and what was measured and found not to help, so the next optimisation targets the right stage.
@@ -558,6 +579,41 @@ The wait before the call is the fixed debounce. On the 1-line quote `previewDraf
 - **Batching `ContentVersion` inserts in one DML.** 276 ms a File for 20 in one statement against 290 ms one at a time, and 320 ms each for 100 in one statement: 1.0x. `ODBatchGenerate` already inserts a chunk's Files in one DML.
 - **Platform Cache for compiled templates.** Compiling the sample quote costs 16 to 20 ms of CPU once per transaction (under 0.1 ms a document in bulk). The org had no default Platform Cache partition (`Cache.Org.put` throws "A default partition was not found"), so the cache never hits; a packaged partition gets no capacity until an admin allocates some, and Developer and scratch orgs have none.
 - **A larger scope when jobs already run in parallel.** Scope 200 lifts one batch job from 186 to 241 a minute (1.3x), but with 5 jobs at once it gives 833 against 800 at scope 20, within the run-to-run spread.
+
+## Agent token budgets
+
+What an agent (Claude Code through `od mcp`, an Agentforce agent, or any HTTP client) has to read to write a template and generate it. Fewer bytes mean fewer tokens and cheaper, faster runs. These figures are the baseline, so a later change that bloats a response shows up here.
+
+**Method.** `node scripts/bench/bench-agent-tokens.mjs --org <alias> --record <opportunity Id>`, run on 19 December 2026 against a fresh Developer edition scratch org (API 68.0) with the demo data and the sample templates. The script uses the `od` CLI's `sf` session and never prints the token. It counts the UTF-8 bytes of each response body (and of each request body in the end-to-end task) and estimates tokens as **bytes / 4**, a rough rule for English and JSON. Real tokenizers differ by perhaps 20% either way, so compare rows with each other rather than reading them as exact. Local files are counted as committed.
+
+| What                                  |   Bytes | Tokens (bytes / 4) |
+| ------------------------------------- | ------: | -----------------: |
+| Opportunity: sObject describe         |  71,429 |             17,857 |
+| Opportunity: compact describe         |   2,404 |                601 |
+| Account: sObject describe             | 115,035 |             28,759 |
+| Account: compact describe             |   4,317 |              1,079 |
+| OpportunityLineItem: sObject describe |  29,218 |              7,305 |
+| OpportunityLineItem: compact describe |     535 |                134 |
+| `docs/contracts.md`                   | 369,714 |             92,429 |
+| `docs/agent-guide.md`                 |   8,179 |              2,045 |
+| `llms.txt`                            |   1,245 |                311 |
+| validate (`/lint?verbose=1`)          |     218 |                 55 |
+| lint (`/lint`, terse)                 |     120 |                 30 |
+
+- **Compact describe** is `GET /opendocs/v1/describe/<path>` (`od describe`, `od_describe`, and the Describe Fields for Template action uses the same list). It is 27 to 55 times smaller than `GET /services/data/vXX.X/sobjects/<object>/describe`, because it keeps only what a merge tag needs: API name and type, lookups by relationship name, and child relationships.
+- **The agent guide** is 2.2% of the contract (45 times smaller) and holds the whole tag grammar and every helper. `llms.txt` points agents to it first.
+- **Validate and lint** were measured on a 435-byte template with one misspelt field. The terse form saves about 45% here. The saving grows with the number of problems, because each verbose entry repeats key names.
+
+**End-to-end task.** The task is to write a short Opportunity quote (root fields, a lookup and a line item loop, with one misspelt field), check it, save it, publish it and generate it for one opportunity.
+
+| Way                                                                                                                                                 | Calls |   Bytes | Tokens (bytes / 4) |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ----: | ------: | -----------------: |
+| Compact: read `agent-guide.md`, compact describe of `Opportunity` and `Opportunity.OpportunityLineItems`, terse lint, save draft, publish, generate |     6 |  13,159 |              3,290 |
+| Full: read `contracts.md`, sObject describes of Opportunity and OpportunityLineItem, verbose validate, save draft, publish, generate                |     5 | 472,500 |            118,125 |
+
+The compact way costs **36 times fewer tokens**. The agent guide is 62% of the compact total, and the six calls add 4,980 bytes (sent and received): describe 2,404 and 535, lint 435 sent and 120 received, save 435 and 231, publish 44 and 148, generate 71 and 557. The generation succeeded. The template `OD Bench Agent Quote` stays in the org.
+
+**Limits that keep these numbers down.** `scripts/test/agent-guide.test.mjs` fails `npm run verify` when `docs/agent-guide.md` grows past 8 KB (8,192 bytes), and `scripts/test/llms-txt.test.mjs` fails it when `llms.txt` reaches 2 KB (2,048 bytes). Re-run the script after changing a describe, lint or REST response shape, and update this table.
 
 ## Salesforce limits that bound these numbers
 

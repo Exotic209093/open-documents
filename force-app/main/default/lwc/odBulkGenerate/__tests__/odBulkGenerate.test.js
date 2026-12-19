@@ -273,19 +273,22 @@ describe("c-od-bulk-generate", () => {
       templateId: TEMPLATES[0].id,
       recordIds: [OPP_1, OPP_2, OPP_3],
       zip: false,
-      combinedPdf: false
+      combinedPdf: false,
+      skipUnchanged: false
     });
     expect(getBatchProgress).toHaveBeenCalledWith({
       jobId: JOB_ID,
       templateId: TEMPLATES[0].id,
       recordIds: [OPP_1, OPP_2, OPP_3],
       zip: false,
-      combinedPdf: false
+      combinedPdf: false,
+      skipUnchanged: false
     });
     expect(q(el, ".od-template-picker")).toBeNull();
     expect(q(el, ".od-count-succeeded dd").textContent).toBe("1");
     expect(q(el, ".od-count-failed dd").textContent).toBe("0");
     expect(q(el, ".od-count-queued dd").textContent).toBe("2");
+    expect(q(el, ".od-count-skipped")).toBeNull();
     expect(q(el, "lightning-progress-bar").value).toBe(33);
     expect(q(el, ".od-status").textContent).toBe(
       "Generating 3 documents. You can leave this page; each file is saved to its record."
@@ -493,7 +496,8 @@ describe("c-od-bulk-generate", () => {
       templateId: TEMPLATES[0].id,
       recordIds: [OPP_1, OPP_2, OPP_3],
       zip: true,
-      combinedPdf: true
+      combinedPdf: true,
+      skipUnchanged: false
     });
     // Progress is asked for with the run's options, so it waits for those files.
     expect(getBatchProgress).toHaveBeenCalledWith({
@@ -501,7 +505,8 @@ describe("c-od-bulk-generate", () => {
       templateId: TEMPLATES[0].id,
       recordIds: [OPP_1, OPP_2, OPP_3],
       zip: true,
-      combinedPdf: true
+      combinedPdf: true,
+      skipUnchanged: false
     });
     // Every document is done, but the run is not: the files for the whole run come last.
     expect(q(el, ".od-status").textContent).toBe(
@@ -661,6 +666,92 @@ describe("c-od-bulk-generate", () => {
     await drain();
     expect(startBatch).toHaveBeenCalledWith(
       expect.objectContaining({ zip: true, combinedPdf: false })
+    );
+  });
+
+  it("skips unchanged records when asked and counts them at the end", async () => {
+    startBatch.mockResolvedValue(JOB_ID);
+    getBatchProgress
+      .mockResolvedValueOnce(progress({ succeeded: 1, queued: 2 }))
+      .mockResolvedValueOnce(
+        progress({
+          jobStatus: "Completed",
+          succeeded: 1,
+          skipped: 2,
+          queued: 0,
+          finished: true,
+          outputs: [
+            {
+              generationId: "a02000000000002AAA",
+              generationName: "GEN-0002",
+              recordId: OPP_1,
+              recordName: "Small deal",
+              contentDocumentId: "069000000000001AAA"
+            }
+          ]
+        })
+      );
+    const el = await mount(STATE, [TEMPLATES[0]]);
+    expect(q(el, ".od-skip").checked).toBe(false);
+    expect(q(el, ".od-skip-note").textContent).toContain(
+      "If that file was deleted, the document is generated again."
+    );
+    tick(el, ".od-skip");
+    await drain();
+    q(el, ".od-generate").click();
+    await drain();
+
+    expect(startBatch).toHaveBeenCalledWith(
+      expect.objectContaining({ skipUnchanged: true, zip: false })
+    );
+    expect(getBatchProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ skipUnchanged: true })
+    );
+    expect(q(el, ".od-count-skipped dd").textContent).toBe("0");
+    expect(q(el, ".od-count-skipped").className).toContain("slds-size_1-of-4");
+    expect(q(el, ".od-status").textContent).toBe(
+      "Checking 3 records and generating the documents that changed. You can leave this page; each file is saved to its record. Unchanged records are counted when the run ends."
+    );
+
+    jest.advanceTimersByTime(POLL_MS);
+    await drain();
+    expect(q(el, ".od-count-succeeded dd").textContent).toBe("1");
+    expect(q(el, ".od-count-skipped dd").textContent).toBe("2");
+    expect(q(el, ".od-count-queued dd").textContent).toBe("0");
+    expect(q(el, "lightning-progress-bar").value).toBe(100);
+    expect(q(el, ".od-status").textContent).toBe(
+      "Finished: 1 generated, 2 unchanged and skipped."
+    );
+    expect(el.shadowRoot.querySelectorAll(".od-output-record")).toHaveLength(1);
+  });
+
+  it("names the failures of a run that skipped records", async () => {
+    startBatch.mockResolvedValue(JOB_ID);
+    getBatchProgress.mockResolvedValue(
+      progress({
+        jobStatus: "Completed",
+        succeeded: 0,
+        skipped: 2,
+        failed: 1,
+        queued: 0,
+        finished: true,
+        failures: [
+          {
+            generationId: "a02000000000001AAA",
+            generationName: "GEN-0001",
+            recordId: OPP_3,
+            recordName: "Big deal",
+            error: "Field X is not accessible"
+          }
+        ]
+      })
+    );
+    const el = await mount(STATE, [TEMPLATES[0]]);
+    tick(el, ".od-skip");
+    q(el, ".od-generate").click();
+    await drain();
+    expect(q(el, ".od-status").textContent).toBe(
+      "Finished: 0 generated, 2 unchanged and skipped, 1 failed."
     );
   });
 

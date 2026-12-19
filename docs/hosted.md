@@ -36,7 +36,7 @@ ghcr.io/exotic209093/open-documents-hosted:<version>-<Docify commit>
 
 | Tag             | Meaning                                                                                                                        |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `1.1.0-9829e47` | Service version from `hosted/package.json`, then the Docify engine commit from `vendor/docify/VERSION`. Never moved or reused. |
+| `1.2.0-9829e47` | Service version from `hosted/package.json`, then the Docify engine commit from `vendor/docify/VERSION`. Never moved or reused. |
 | `latest`        | The most recent release. Use it to try the renderer, not in production.                                                        |
 
 Pin a version tag in production so every instance runs the same engine, and so you can roll back. The image starts as the non-root `node` user, listens on port 8080 and has a Docker `HEALTHCHECK` that calls `/v1/health` with the first configured key.
@@ -46,7 +46,7 @@ Run it with Docker, setting `OD_API_KEYS` first (see [Run locally](#run-locally)
 ```sh
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
   -p 127.0.0.1:8080:8080 -e OD_API_KEYS -e OD_WORKERS=2 \
-  ghcr.io/exotic209093/open-documents-hosted:1.1.0-9829e47
+  ghcr.io/exotic209093/open-documents-hosted:1.2.0-9829e47
 ```
 
 Or with Compose from the repository root: `docker compose -f hosted/docker-compose.example.yml up`. The Compose example pulls the pinned image, or builds it from source if it can't be pulled, publishes port 8080 to host loopback only and runs with a read-only filesystem. On a server, put a TLS-terminating proxy in front, or use one of the [managed platforms](#deploy) below.
@@ -56,14 +56,15 @@ Or with Compose from the repository root: `docker compose -f hosted/docker-compo
 ```json
 {
   "ok": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "engine": "docify 9829e47",
-  "image": "1.1.0-9829e47",
-  "revision": "<source commit>"
+  "image": "1.2.0-9829e47",
+  "revision": "<source commit>",
+  "features": ["charts"]
 }
 ```
 
-`image` is the image tag of this build. `revision` is the repository commit the published image was built from, or `null` for an image or checkout built without it. **Test connection** in the setup wizard shows `version` and `engine`.
+`image` is the image tag of this build. `revision` is the repository commit the published image was built from, or `null` for an image or checkout built without it. `features` lists what this version can do that older ones can't; Salesforce reads it before sending charts (see [Charts](#charts)). **Test connection** in the setup wizard shows `version` and `engine`.
 
 ### Upgrade and roll back
 
@@ -120,7 +121,11 @@ GitHub Actions can't run on this account, so releases are built locally with `ho
 
 `watermark` (at most 50 characters, for example `DRAFT`) is drawn diagonally across every page, in PDF and DOCX output, and the response then carries `X-Watermark: applied`. Salesforce warns when a watermark was asked for and that header is missing, which happens with service versions from before watermarks.
 
-The response includes `X-Page-Count` and `X-Render-Ms`. When images are skipped, `X-Warnings` counts them by reason. Errors return JSON with an `error` field. Rate limiting returns `429` with `Retry-After` in seconds. A full queue returns `503`, and a render deadline returns `504`.
+### Charts
+
+From version 1.2.0 the service draws `{{chart}}` charts. Each inline `svg.od-chart-svg` is drawn to a PNG at twice its size with [resvg](https://github.com/linebender/resvg) (`@resvg/resvg-wasm`, MPL-2.0), labels in DejaVu Sans, and placed as an image with the chart's description as alt text, as the in-browser renderer does. A chart that can't be drawn shows its data table instead, and `X-Warnings` says so. Salesforce sends charts as SVG only when `GET /v1/health` lists `charts` in `features`; for older versions, or when health can't be read, it sends the tables and warns.
+
+The response includes `X-Page-Count` and `X-Render-Ms`. When images are skipped or a chart can't be drawn, `X-Warnings` says why. Errors return JSON with an `error` field. Rate limiting returns `429` with `Retry-After` in seconds. A full queue returns `503`, and a render deadline returns `504`.
 
 ## Connect Salesforce
 
@@ -182,7 +187,7 @@ The **Named Credential URL** is the service's HTTPS base URL with no path, such 
 Create a key in your shell for the commands below, and keep it for the External Credential:
 
 ```sh
-TAG=1.1.0-9829e47
+TAG=1.2.0-9829e47
 OD_API_KEYS="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
 ```
 

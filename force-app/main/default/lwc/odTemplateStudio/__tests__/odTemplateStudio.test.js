@@ -750,6 +750,43 @@ describe("c-od-template-studio", () => {
     );
   });
 
+  it("tells the publish review about the last test run", async () => {
+    const el = await mountOpen();
+    $(el, "c-od-studio-header").dispatchEvent(
+      new CustomEvent("mode", { detail: { mode: "test" } })
+    );
+    await drain();
+    $(el, "c-od-studio-test").dispatchEvent(
+      new CustomEvent("testrun", {
+        detail: {
+          total: 2,
+          ok: 1,
+          warn: 0,
+          failed: 1,
+          bodyHtml: "<p>Hello {{Name}}</p>",
+          css: "p { margin: 0 }"
+        }
+      })
+    );
+    $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+    await drain(30);
+    expect(OdStudioPublish.open.mock.calls[0][0].testRun).toEqual({
+      failed: true,
+      warn: false,
+      stale: false,
+      text: "1 of 2 test records failed in the last test run."
+    });
+    // A failed run warns but doesn't block: the publish went ahead.
+    expect(publishReviewed).toHaveBeenCalled();
+  });
+
+  it("passes no test run to the publish review before any test", async () => {
+    const el = await mountOpen();
+    $(el, ".od-publish").dispatchEvent(new CustomEvent("click"));
+    await drain(30);
+    expect(OdStudioPublish.open.mock.calls[0][0].testRun).toBeNull();
+  });
+
   it("lists errors in the publish review and opens Problems from it", async () => {
     const toast = jest.fn();
     const el = await mountOpen();
@@ -1019,6 +1056,53 @@ describe("c-od-template-studio", () => {
       );
       await drain();
       expect(tabValue(el)).toBe("visual");
+    });
+
+    it("opens test mode from the header, keeping it mounted while editing", async () => {
+      const el = await mountOpen();
+      header(el).dispatchEvent(
+        new CustomEvent("mode", { detail: { mode: "test" } })
+      );
+      await drain();
+      expect(tabValue(el)).toBe("test");
+      expect(header(el).mode).toBe("test");
+      expect($(el, ".od-body").classList).toContain("od-body_test");
+      expect($(el, "c-od-studio-preview")).toBeNull();
+      const test = $(el, "c-od-studio-test");
+      expect(test.templateId).toBe(TEMPLATE_ID);
+      expect(test.rootObject).toBe("Opportunity");
+      expect(test.bodyHtml).toBe("<p>Hello {{Name}}</p>");
+      expect(test.marginMm).toBe(18);
+      expect(mockNavigate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          state: expect.objectContaining({ c__mode: "test" })
+        }),
+        true
+      );
+      // A block in the coverage list opens the HTML at its line.
+      test.dispatchEvent(
+        new CustomEvent("jump", { detail: { line: 1, column: 4 } })
+      );
+      await drain();
+      expect(tabValue(el)).toBe("code");
+      expect($(el, ".od-body").classList).not.toContain("od-body_test");
+      expect($(el, ".od-test-view").classList).toContain("od-view_hidden");
+      expect($(el, "c-od-studio-test")).toBe(test);
+    });
+
+    it("leaves test mode for the preview from the Preview button", async () => {
+      const el = await mountOpen();
+      header(el).dispatchEvent(
+        new CustomEvent("mode", { detail: { mode: "test" } })
+      );
+      await drain();
+      header(el).dispatchEvent(
+        new CustomEvent("preview", { detail: { open: false } })
+      );
+      await drain();
+      expect(tabValue(el)).toBe("visual");
+      expect(panelOnScreen(el)).toBe(true);
+      expect($(el, "c-od-studio-preview")).not.toBeNull();
     });
 
     it("opens Details and History in the side panel from the header", async () => {
@@ -3024,6 +3108,7 @@ describe("c-od-template-studio", () => {
         "visual",
         "html",
         "css",
+        "test",
         "undo",
         "redo",
         "save",
@@ -3078,6 +3163,23 @@ describe("c-od-template-studio", () => {
       expect(getVersion).toHaveBeenCalledWith({
         versionId: DETAIL.versions[0].id
       });
+    });
+
+    it("switches to test mode and leaves it for a panel command", async () => {
+      const el = await mountOpen();
+      OdStudioCommands.open.mockResolvedValue("test");
+      ctrlK($(el, ".od-studio"));
+      await drain();
+      expect($(el, ".od-body").classList).toContain("od-body_test");
+      expect($(el, "c-od-studio-test")).not.toBeNull();
+
+      OdStudioCommands.open.mockClear();
+      OdStudioCommands.open.mockResolvedValue("history");
+      ctrlK($(el, ".od-studio"));
+      await drain();
+      expect(byId("refresh").label).toBe("Run tests");
+      expect($(el, ".od-body").classList).not.toContain("od-body_test");
+      expect($(el, "c-od-studio-right-panel").panel).toBe("history");
     });
 
     it("never runs a disabled command", async () => {

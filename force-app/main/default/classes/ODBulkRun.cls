@@ -78,6 +78,7 @@ public with sharing class ODBulkRun {
         r.templateId = templateId;
         r.templateName = templateId == null ? templateName : null;
         r.recordId = rid;
+        r.skipUnchanged = o != null && o.skipUnchanged == true;
         reqs.add(r);
       }
       Id jobId = System.enqueueJob(new ODGenerationJob(reqs));

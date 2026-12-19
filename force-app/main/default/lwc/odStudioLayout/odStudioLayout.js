@@ -74,7 +74,12 @@ export function watchWorkspace(element, onChange, win = globalThis.window) {
 export const PANELS = ["preview", "details", "history"];
 
 /** Editor views ("code" is the HTML) and their c__mode URL values; the first is the default. */
-const VIEW_PARAMS = { visual: "visual", code: "html", css: "css" };
+const VIEW_PARAMS = {
+  visual: "visual",
+  code: "html",
+  css: "css",
+  test: "test"
+};
 
 /**
  * The panel and editor view a page reference's state asks for (c__panel, c__mode),
