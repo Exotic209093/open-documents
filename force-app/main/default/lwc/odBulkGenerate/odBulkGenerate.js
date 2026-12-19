@@ -3,6 +3,7 @@ import { CurrentPageReference, NavigationMixin } from "lightning/navigation";
 import getTemplatesForObject from "@salesforce/apex/ODGenerateController.getTemplatesForObject";
 import startBatch from "@salesforce/apex/ODGenerateController.startBatch";
 import getBatchProgress from "@salesforce/apex/ODGenerateController.getBatchProgress";
+import GENERATION_OBJECT from "@salesforce/schema/Document_Generation__c";
 import { reduceError } from "c/odUtils";
 
 /** How often the progress view asks Apex for counts. */
@@ -11,6 +12,8 @@ export const POLL_MS = 3000;
 export const MAX_RECORDS = 2000;
 /** Consecutive progress errors before polling stops. */
 export const MAX_POLL_ERRORS = 5;
+/** Document_Generation__c list view that "View in generation log" opens. */
+export const LOG_LIST_VIEW = "Created_Today";
 
 const ID_PATTERN = /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/;
 
@@ -40,6 +43,10 @@ export function parseIds(value) {
 
 function recordUrl(id) {
   return id ? `/lightning/r/${id}/view` : null;
+}
+
+function plural(n, word) {
+  return `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 }
 
 /**
@@ -237,10 +244,44 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
         ? `Finished: ${this.succeeded} succeeded, ${this.failed} failed.`
         : `Finished: all ${this.succeeded} documents were generated.`;
     }
-    const job = this.progress && this.progress.jobStatus;
-    return job
-      ? `Generating in the background (job ${job}). You can leave this page; the documents are saved to each record's Files.`
-      : "Generating in the background. You can leave this page; the documents are saved to each record's Files.";
+    const total = this.progress ? this.progress.total : this.count;
+    return `Generating ${plural(total, "document")}. You can leave this page; each file is saved to its record.`;
+  }
+
+  get outputs() {
+    const list =
+      (this.finished && this.progress && this.progress.outputs) || [];
+    return list.map((o, i) => {
+      const recordLabel = o.recordName || o.recordId;
+      return {
+        key: o.generationId || `${o.recordId}-${i}`,
+        recordUrl: recordUrl(o.recordId),
+        recordLabel,
+        fileUrl: o.contentDocumentId
+          ? `/lightning/r/ContentDocument/${o.contentDocumentId}/view`
+          : null,
+        fileLabel: `Open file for ${recordLabel}`
+      };
+    });
+  }
+
+  get hasOutputs() {
+    return this.outputs.length > 0;
+  }
+
+  get outputsSummary() {
+    return `Generated files (${this.outputs.length.toLocaleString()})`;
+  }
+
+  get moreOutputs() {
+    const shown = this.outputs.length;
+    return this.succeeded > shown
+      ? `Showing the first ${shown} of ${this.succeeded} files. See the generation log for the rest.`
+      : null;
+  }
+
+  get showHeaderBack() {
+    return this.canGoBack && !this.finished;
   }
 
   get hasFailures() {
@@ -363,5 +404,18 @@ export default class OdBulkGenerate extends NavigationMixin(LightningElement) {
 
   get canGoBack() {
     return Boolean(this.objectName);
+  }
+
+  handleViewLog() {
+    this[NavigationMixin.Navigate]({
+      type: "standard__objectPage",
+      attributes: {
+        objectApiName:
+          (GENERATION_OBJECT && GENERATION_OBJECT.objectApiName) ||
+          "Document_Generation__c",
+        actionName: "list"
+      },
+      state: { filterName: LOG_LIST_VIEW }
+    });
   }
 }

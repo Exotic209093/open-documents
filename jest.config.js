@@ -2,6 +2,18 @@ const { jestConfig } = require("@salesforce/sfdx-lwc-jest/config");
 
 module.exports = {
   ...jestConfig,
+  // The stock LWC transformer's cache key ignores coverage, so a coverage run
+  // after a plain run got uninstrumented components. See scripts/jest/lwcTransformer.js.
+  transform: {
+    ...jestConfig.transform,
+    "^.+\\.(js|ts|html|css)$": "<rootDir>/scripts/jest/lwcTransformer.js"
+  },
+  // Component sources only: no tests, mocks or the generated Docify bindings.
+  collectCoverageFrom: [
+    "force-app/**/lwc/**/*.js",
+    "!**/__tests__/**",
+    "!**/lwc/odDocify/docifyGlue.js"
+  ],
   // @lwc/engine-dom 9.x points "main" at an ES module build, which Jest's CommonJS
   // runtime can't load. sfdx-lwc-jest 8.0.0 resolves "lwc" to that file, so map it
   // to the CommonJS build the package also ships.

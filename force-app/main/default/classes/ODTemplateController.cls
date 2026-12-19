@@ -66,17 +66,23 @@ public with sharing class ODTemplateController {
     public Boolean hasDraft;
     @AuraEnabled
     public Integer draftVersionNumber;
-    /** The later of the template's and its latest version's LastModifiedDate. */
+    /** The later of the template's and its latest version's LastModifiedDate; saveThumbnail changes neither. */
     @AuraEnabled
     public Datetime lastEdited;
     @AuraEnabled
     public String lastEditedByName;
+    /** The user who made the lastEdited change. */
+    @AuraEnabled
+    public Id lastEditedById;
     @AuraEnabled
     public String outputFormat;
     @AuraEnabled
     public String pageSize;
     @AuraEnabled
     public String orientation;
+    /** ContentVersion Id of the image of the first page (saveThumbnail), or null. */
+    @AuraEnabled
+    public String thumbnailVersionId;
   }
 
   public class TemplateInfo {
@@ -125,6 +131,9 @@ public with sharing class ODTemplateController {
     /** True when the user can lock and unlock templates and edit locked ones. */
     @AuraEnabled
     public Boolean canManageLocked;
+    /** ContentVersion Id of the gallery thumbnail (saveThumbnail), or null. */
+    @AuraEnabled
+    public String thumbnailVersionId;
   }
 
   public class DraftInfo {
@@ -252,7 +261,8 @@ public with sharing class ODTemplateController {
     Document_Template__c.Required_Permission__c,
     Document_Template__c.Output_Format__c,
     Document_Template__c.Page_Size__c,
-    Document_Template__c.Orientation__c
+    Document_Template__c.Orientation__c,
+    Document_Template__c.Thumbnail_Version_Id__c
   };
 
   /**
@@ -268,6 +278,7 @@ public with sharing class ODTemplateController {
         'Id',
         'Name',
         'LastModifiedDate',
+        'LastModifiedById',
         'LastModifiedBy.Name'
       };
       for (Schema.SObjectField f : TEMPLATE_ROW_FIELDS) {
@@ -288,10 +299,20 @@ public with sharing class ODTemplateController {
       }
       if (versions) {
         fields.add(
-          '(SELECT Version_Number__c, Status__c, LastModifiedDate, LastModifiedBy.Name' +
+          '(SELECT Version_Number__c, Status__c, LastModifiedDate, LastModifiedById, LastModifiedBy.Name' +
           ' FROM Versions__r ORDER BY Version_Number__c DESC LIMIT 1)'
         );
       }
+      // The thumbnail File comes from the same query, so listing stays one query round.
+      fields.add(
+        '(SELECT ContentDocument.LatestPublishedVersionId FROM ContentDocumentLinks' +
+          ' WHERE ContentDocument.Title = \'' +
+          THUMBNAIL_TITLE +
+          '\' AND ContentDocument.FileExtension IN (\'' +
+          String.join(THUMBNAIL_EXTENSIONS, '\', \'') +
+          '\')' +
+          ' ORDER BY ContentDocument.ContentModifiedDate DESC, ContentDocumentId DESC LIMIT 1)'
+      );
       String soql =
         'SELECT ' +
         String.join(fields, ', ') +
@@ -309,6 +330,7 @@ public with sharing class ODTemplateController {
         r.lastModified = t.LastModifiedDate;
         r.lastEdited = t.LastModifiedDate;
         r.lastEditedByName = t.LastModifiedBy?.Name;
+        r.lastEditedById = t.LastModifiedById;
         r.rootObject = readable.contains(Document_Template__c.Root_Object__c)
           ? t.Root_Object__c
           : null;
@@ -337,6 +359,14 @@ public with sharing class ODTemplateController {
         r.orientation = readable.contains(Document_Template__c.Orientation__c)
           ? t.Orientation__c
           : null;
+        r.thumbnailVersionId = readable.contains(
+            Document_Template__c.Thumbnail_Version_Id__c
+          )
+          ? t.Thumbnail_Version_Id__c
+          : null;
+        for (ContentDocumentLink l : t.ContentDocumentLinks) {
+          r.thumbnailVersionId = l.ContentDocument.LatestPublishedVersionId;
+        }
         r.hasDraft = false;
         if (activeNumber) {
           r.activeVersionNumber = t.Active_Version__r
@@ -353,6 +383,7 @@ public with sharing class ODTemplateController {
             if (v.LastModifiedDate >= r.lastEdited) {
               r.lastEdited = v.LastModifiedDate;
               r.lastEditedByName = v.LastModifiedBy?.Name;
+              r.lastEditedById = v.LastModifiedById;
             }
           }
         }
@@ -386,7 +417,8 @@ public with sharing class ODTemplateController {
           Email_Body__c,
           Email_From_Address__c,
           Locked__c,
-          Required_Permission__c
+          Required_Permission__c,
+          Thumbnail_Version_Id__c
         FROM Document_Template__c
         WHERE Id = :templateId
         WITH USER_MODE
@@ -420,6 +452,14 @@ public with sharing class ODTemplateController {
       i.requiredPermission = t.Required_Permission__c;
       i.canEdit = ODTemplateAccess.canEdit(t);
       i.canManageLocked = ODTemplateAccess.canManageLocked();
+      ContentDocument thumb = thumbnailDocuments(new Set<Id>{ t.Id }).get(t.Id);
+      // The field is only a fallback for older thumbnails, and only while its File still exists, so
+      // the Studio captures a new thumbnail when that File was deleted.
+      i.thumbnailVersionId = thumb != null
+        ? thumb.LatestPublishedVersionId
+        : thumbnailDocument(t.Thumbnail_Version_Id__c) != null
+            ? t.Thumbnail_Version_Id__c
+            : null;
       d.template = i;
       // List versions without their bodies (up to 128 KB each), then load one body.
       Id draftId;
@@ -488,6 +528,111 @@ public with sharing class ODTemplateController {
       Database.insert(v, AccessLevel.USER_MODE);
       return t.Id;
     } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /**
+   * Copies a template: its settings (the copy is inactive and unlocked) and one Draft version
+   * from the source's draft, otherwise its live version, otherwise its latest version. A source
+   * with no versions gives a copy with none. Runs in user mode. Returns the new template Id.
+   */
+  @AuraEnabled
+  public static Id duplicateTemplate(Id templateId, String name) {
+    Savepoint sp = Database.setSavepoint();
+    try {
+      List<Document_Template__c> ts = [
+        SELECT
+          Name,
+          Root_Object__c,
+          Description__c,
+          Page_Size__c,
+          Orientation__c,
+          Margin_mm__c,
+          File_Name_Pattern__c,
+          Preferred_Renderer__c,
+          Output_Format__c,
+          Email_Subject__c,
+          Email_Body__c,
+          Email_From_Address__c,
+          Required_Permission__c,
+          Active_Version__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (ts.isEmpty()) {
+        throw new ODException(
+          'Template not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template__c s = ts[0];
+      String copyName = String.isBlank(name)
+        ? 'Copy of ' + s.Name
+        : name.trim();
+      Document_Template__c t = new Document_Template__c(
+        Name = copyName.left(80),
+        Root_Object__c = s.Root_Object__c,
+        Description__c = s.Description__c,
+        Page_Size__c = s.Page_Size__c,
+        Orientation__c = s.Orientation__c,
+        Margin_mm__c = s.Margin_mm__c,
+        File_Name_Pattern__c = s.File_Name_Pattern__c,
+        Preferred_Renderer__c = s.Preferred_Renderer__c,
+        Output_Format__c = s.Output_Format__c,
+        Email_Subject__c = s.Email_Subject__c,
+        Email_Body__c = s.Email_Body__c,
+        Email_From_Address__c = s.Email_From_Address__c,
+        Required_Permission__c = s.Required_Permission__c,
+        Active__c = false,
+        Locked__c = false
+      );
+      Database.insert(t, AccessLevel.USER_MODE);
+      // Pick the version without loading every body (up to 128 KB each), then load one.
+      Id draftId;
+      Id liveId;
+      Id latestId;
+      for (Document_Template_Version__c v : [
+        SELECT Id, Status__c
+        FROM Document_Template_Version__c
+        WHERE Template__c = :templateId
+        WITH USER_MODE
+        ORDER BY Version_Number__c DESC
+        LIMIT 500
+      ]) {
+        latestId = latestId == null ? v.Id : latestId;
+        if (v.Status__c == 'Draft' && draftId == null) {
+          draftId = v.Id;
+        }
+        if (v.Id == s.Active_Version__c) {
+          liveId = v.Id;
+        }
+      }
+      Id sourceVersionId = draftId != null
+        ? draftId
+        : (liveId != null ? liveId : latestId);
+      if (sourceVersionId != null) {
+        Document_Template_Version__c sv = [
+          SELECT Body_Html__c, Css__c
+          FROM Document_Template_Version__c
+          WHERE Id = :sourceVersionId
+          WITH USER_MODE
+        ];
+        Database.insert(
+          new Document_Template_Version__c(
+            Template__c = t.Id,
+            Version_Number__c = 1,
+            Status__c = 'Draft',
+            Body_Html__c = sv.Body_Html__c,
+            Css__c = sv.Css__c
+          ),
+          AccessLevel.USER_MODE
+        );
+      }
+      return t.Id;
+    } catch (Exception e) {
+      Database.rollback(sp);
       throw ODGenerateController.auraError(e);
     }
   }
@@ -1038,35 +1183,9 @@ public with sharing class ODTemplateController {
         );
       }
       Document_Template__c t = ts[0];
-      if (!canEditRecord(t.Id)) {
-        throw new ODException(
-          'You don\'t have permission to change template "' + t.Name + '".'
-        );
-      }
-      ODTemplateAccess.checkEditable(t);
-      if (String.isBlank(base64)) {
-        throw new ODException('The image is empty.');
-      }
-      // Refuse oversized images before decoding them, to keep heap use down.
-      String data = base64.deleteWhitespace();
-      Integer padding = data.endsWith('==') ? 2 : (data.endsWith('=') ? 1 : 0);
-      Long approxBytes = ((Long) data.length() * 3) / 4 - padding;
-      if (approxBytes > maxImageBytes) {
-        throw new ODException('The image is larger than 3 MB.');
-      }
-      String ext = imageExtension(data);
-      if (ext == null) {
-        throw new ODException(
-          'The image type is not supported. Use PNG, JPEG, GIF, BMP or WebP.'
-        );
-      }
-      Blob bytes = EncodingUtil.base64Decode(data);
-      if (bytes.size() == 0) {
-        throw new ODException('The image is empty.');
-      }
-      if (bytes.size() > maxImageBytes) {
-        throw new ODException('The image is larger than 3 MB.');
-      }
+      checkCanChange(t);
+      Blob bytes = decodeImage(base64, maxImageBytes, '3 MB');
+      String ext = imageExtension(base64.deleteWhitespace());
       String name = String.isBlank(fileName) ? 'image' : fileName.trim();
       name = name.replaceAll('[\\\\/:*?"<>|\\u0000-\\u001F]', '-')
         .replaceAll('(?i)\\.(png|jpe?g|gif|bmp|webp|emf|wmf|tiff?|svg)$', '')
@@ -1090,6 +1209,165 @@ public with sharing class ODTemplateController {
   /** Images above this size are refused by saveTemplateImage (the native renderer's limit). */
   @TestVisible
   private static Integer maxImageBytes = 3 * 1024 * 1024;
+
+  /**
+   * Stores the image of the template's first page for the template gallery and returns its
+   * ContentVersion Id. The first save creates a File named Thumbnail linked to the template; later
+   * saves add a version to that File while the user can see it. The template record is not
+   * updated, so saving a thumbnail doesn't change its last-edited date. Thumbnail_Version_Id__c is
+   * only read, for thumbnails saved before this. The type and access checks of saveTemplateImage
+   * apply; images over 500 KB are refused.
+   */
+  @AuraEnabled
+  public static Id saveThumbnail(Id templateId, String base64Png) {
+    try {
+      List<Document_Template__c> ts = [
+        SELECT Id, Name, Locked__c, Thumbnail_Version_Id__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (ts.isEmpty()) {
+        throw new ODException(
+          'Template not found, or you don\'t have access to it.'
+        );
+      }
+      Document_Template__c t = ts[0];
+      checkCanChange(t);
+      Blob bytes = decodeImage(base64Png, maxThumbnailBytes, '500 KB');
+      ContentVersion cv = new ContentVersion(
+        Title = THUMBNAIL_TITLE,
+        PathOnClient = 'Thumbnail.' +
+          imageExtension(base64Png.deleteWhitespace()),
+        VersionData = bytes
+      );
+      ContentDocument linked = thumbnailDocuments(new Set<Id>{ t.Id })
+        .get(t.Id);
+      Id existing = linked != null
+        ? linked.Id
+        : thumbnailDocument(t.Thumbnail_Version_Id__c);
+      if (existing != null) {
+        cv.ContentDocumentId = existing;
+      } else {
+        cv.FirstPublishLocationId = t.Id;
+      }
+      // The template record is not updated, so its last-edited date and user stay as they were.
+      Database.insert(cv, AccessLevel.USER_MODE);
+      return cv.Id;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** Thumbnails above this size are refused by saveThumbnail. */
+  @TestVisible
+  private static Integer maxThumbnailBytes = 500 * 1024;
+
+  /**
+   * The thumbnail File (an image File titled THUMBNAIL_TITLE) linked to each template the user
+   * can see, by template Id, in one query in user mode. Where a template has more than one, the
+   * most recently changed wins, as in listTemplates.
+   */
+  private static Map<Id, ContentDocument> thumbnailDocuments(
+    Set<Id> templateIds
+  ) {
+    Map<Id, ContentDocument> out = new Map<Id, ContentDocument>();
+    if (templateIds.isEmpty()) {
+      return out;
+    }
+    for (ContentDocumentLink l : [
+      SELECT
+        LinkedEntityId,
+        ContentDocument.Id,
+        ContentDocument.LatestPublishedVersionId
+      FROM ContentDocumentLink
+      WHERE
+        LinkedEntityId IN :templateIds
+        AND ContentDocument.Title = :THUMBNAIL_TITLE
+        AND ContentDocument.FileExtension IN :THUMBNAIL_EXTENSIONS
+      WITH USER_MODE
+      ORDER BY ContentDocument.ContentModifiedDate ASC, ContentDocumentId ASC
+    ]) {
+      out.put(l.LinkedEntityId, l.ContentDocument);
+    }
+    return out;
+  }
+
+  private static final String THUMBNAIL_TITLE = 'Thumbnail';
+  /** The extensions saveThumbnail writes (imageExtension), so other Files named Thumbnail are ignored. */
+  private static final List<String> THUMBNAIL_EXTENSIONS = new List<String>{
+    'png',
+    'jpg',
+    'gif',
+    'bmp',
+    'webp'
+  };
+
+  /** The ContentDocument Id of a ContentVersion Id that is valid and visible to the user, else null. */
+  private static Id thumbnailDocument(String versionId) {
+    Id vid;
+    try {
+      vid = Id.valueOf(versionId);
+    } catch (Exception e) {
+      return null;
+    }
+    if (vid.getSObjectType() != ContentVersion.SObjectType) {
+      return null;
+    }
+    List<ContentVersion> versions = [
+      SELECT ContentDocumentId
+      FROM ContentVersion
+      WHERE Id = :vid
+      WITH USER_MODE
+      LIMIT 1
+    ];
+    return versions.isEmpty() ? null : versions[0].ContentDocumentId;
+  }
+
+  /** Throws when the user can't edit the template record, or it is locked and they can't change it. */
+  private static void checkCanChange(Document_Template__c t) {
+    if (!canEditRecord(t.Id)) {
+      throw new ODException(
+        'You don\'t have permission to change template "' + t.Name + '".'
+      );
+    }
+    ODTemplateAccess.checkEditable(t);
+  }
+
+  /**
+   * Decodes base64 image data. Refuses empty data, types other than PNG, JPEG, GIF, BMP and
+   * WebP, and images over maxBytes (sizeText, such as "3 MB", names the limit in the error).
+   */
+  private static Blob decodeImage(
+    String base64,
+    Integer maxBytes,
+    String sizeText
+  ) {
+    if (String.isBlank(base64)) {
+      throw new ODException('The image is empty.');
+    }
+    // Refuse oversized images before decoding them, to keep heap use down.
+    String data = base64.deleteWhitespace();
+    Integer padding = data.endsWith('==') ? 2 : (data.endsWith('=') ? 1 : 0);
+    Long approxBytes = ((Long) data.length() * 3) / 4 - padding;
+    if (approxBytes > maxBytes) {
+      throw new ODException('The image is larger than ' + sizeText + '.');
+    }
+    if (imageExtension(data) == null) {
+      throw new ODException(
+        'The image type is not supported. Use PNG, JPEG, GIF, BMP or WebP.'
+      );
+    }
+    Blob bytes = EncodingUtil.base64Decode(data);
+    if (bytes.size() == 0) {
+      throw new ODException('The image is empty.');
+    }
+    if (bytes.size() > maxBytes) {
+      throw new ODException('The image is larger than ' + sizeText + '.');
+    }
+    return bytes;
+  }
 
   /** True when the running user can edit the record (object permission and sharing). */
   private static Boolean canEditRecord(Id recordId) {
@@ -1263,15 +1541,26 @@ public with sharing class ODTemplateController {
     return ts.isEmpty() ? null : ts[0];
   }
 
+  /**
+   * Merges an unsaved draft for the preview. `plan` is MergeResult.plan from the previous preview
+   * (or null): it is reused while it covers the draft's field paths, which skips planning.
+   */
   @AuraEnabled
   public static ODMergeService.MergeResult previewDraft(
     String bodyHtml,
     String css,
     String rootObject,
-    Id recordId
+    Id recordId,
+    String plan
   ) {
     try {
-      return ODMergeService.mergeDraft(bodyHtml, css, rootObject, recordId);
+      return ODMergeService.mergeDraft(
+        bodyHtml,
+        css,
+        rootObject,
+        recordId,
+        plan
+      );
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
@@ -1419,7 +1708,11 @@ public with sharing class ODTemplateController {
 
   /**
    * Up to 20 records of the object whose name matches `term` (most recently changed first).
+   * A blank `term` lists the records the user most recently viewed first (RecentlyViewed, for
+   * objects with LastViewedDate), then the most recently changed, so the preview defaults to a
+   * record the author has just looked at.
    * An encrypted name field (Shield Platform Encryption) is searched with SOSL and sorted in Apex.
+   * A `term` that is a record Id of the object returns that record, if the user can read it.
    */
   @AuraEnabled(cacheable=true)
   public static List<RecordOption> searchRecords(
@@ -1431,9 +1724,11 @@ public with sharing class ODTemplateController {
       ODQueryPlanner.ObjectInfo info = ODQueryPlanner.info(objectName);
       String nameField = nameFieldOf(info);
       Boolean sorted = info.field('LastModifiedDate') != null;
+      Id recordId = recordIdOf(term, info);
       List<SObject> rows;
       if (
         String.isNotBlank(term) &&
+        recordId == null &&
         ODRecordSearch.isEncrypted(info.field(nameField))
       ) {
         List<String> fields = new List<String>{ 'Id', nameField };
@@ -1453,15 +1748,33 @@ public with sharing class ODTemplateController {
       } else {
         String soql = 'SELECT Id, ' + nameField + ' FROM ' + info.name;
         Map<String, Object> binds = new Map<String, Object>();
-        if (String.isNotBlank(term)) {
+        // A blank term starts with the user's recently viewed records (from RecentlyViewed, a
+        // short per-user list, so large objects are not sorted by LastViewedDate).
+        List<SObject> recent = String.isBlank(term) &&
+          info.field('LastViewedDate') != null
+          ? recentlyViewed(info.name, nameField)
+          : new List<SObject>();
+        if (!recent.isEmpty()) {
+          soql += ' WHERE Id NOT IN :recent';
+          binds.put('recent', recent);
+        }
+        if (recordId != null) {
+          soql += ' WHERE Id = :recordId';
+          binds.put('recordId', recordId);
+        } else if (String.isNotBlank(term)) {
           soql += ' WHERE ' + nameField + ' LIKE :term';
           binds.put('term', '%' + term.trim() + '%');
         }
         if (sorted) {
           soql += ' ORDER BY LastModifiedDate DESC';
         }
-        soql += ' LIMIT 20';
-        rows = Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE);
+        rows = recent;
+        if (recent.size() < 20) {
+          soql += ' LIMIT ' + (20 - recent.size());
+          rows.addAll(
+            Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE)
+          );
+        }
       }
       List<RecordOption> out = new List<RecordOption>();
       for (SObject s : rows) {
@@ -1475,6 +1788,44 @@ public with sharing class ODTemplateController {
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
+  }
+
+  /**
+   * Up to 20 records of the object the user viewed most recently, latest first, read in user mode
+   * (records the user can no longer read are left out).
+   */
+  private static List<SObject> recentlyViewed(
+    String objectName,
+    String nameField
+  ) {
+    List<Id> ids = new List<Id>();
+    for (RecentlyViewed r : [
+      SELECT Id
+      FROM RecentlyViewed
+      WHERE Type = :objectName
+      WITH USER_MODE
+      ORDER BY LastViewedDate DESC
+      LIMIT 20
+    ]) {
+      ids.add(r.Id);
+    }
+    if (ids.isEmpty()) {
+      return new List<SObject>();
+    }
+    Map<Id, SObject> byId = new Map<Id, SObject>(
+      Database.queryWithBinds(
+        'SELECT Id, ' + nameField + ' FROM ' + objectName + ' WHERE Id IN :ids',
+        new Map<String, Object>{ 'ids' => ids },
+        AccessLevel.USER_MODE
+      )
+    );
+    List<SObject> out = new List<SObject>();
+    for (Id i : ids) {
+      if (byId.containsKey(i)) {
+        out.add(byId.get(i));
+      }
+    }
+    return out;
   }
 
   /** Queryable, non-setup objects the user can read, sorted by label. */
@@ -1601,6 +1952,23 @@ public with sharing class ODTemplateController {
       );
     }
     return info.name;
+  }
+
+  /** `term` as an Id when it is a record Id of the object, otherwise null. */
+  private static Id recordIdOf(String term, ODQueryPlanner.ObjectInfo info) {
+    String t = term == null ? '' : term.trim();
+    if (t.length() != 15 && t.length() != 18) {
+      return null;
+    }
+    try {
+      Id candidate = Id.valueOf(t);
+      return candidate.getSObjectType() == info.describe.getSObjectType()
+        ? candidate
+        : null;
+    } catch (Exception e) {
+      // Not an Id, or a key prefix no object uses: search it as a name.
+      return null;
+    }
   }
 
   private static String nameFieldOf(ODQueryPlanner.ObjectInfo info) {

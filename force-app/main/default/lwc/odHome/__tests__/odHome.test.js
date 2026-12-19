@@ -1,8 +1,8 @@
 import { createElement } from "lwc";
-import OdHome from "c/odHome";
+import OdHome, { recentTemplates } from "c/odHome";
+import { getObjectInfo } from "lightning/uiObjectInfoApi";
 import getMetrics from "@salesforce/apex/ODGenerateController.getMetrics";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
-import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import getStatus from "@salesforce/apex/ODSetupController.getStatus";
 import { loadEngine, engineInfo } from "c/odDocify";
 
@@ -23,19 +23,15 @@ jest.mock("lightning/navigation", () => {
   NavigationMixin.GenerateUrl = GenerateUrl;
   return { NavigationMixin };
 });
-jest.mock(
-  "c/odDocify",
-  () => ({
-    loadEngine: jest.fn(),
-    renderPdf: jest.fn(),
-    renderSvgPages: jest.fn(),
-    renderPngPages: jest.fn(),
-    engineInfo: jest.fn(),
-    uploadPdf: jest.fn(),
-    toBase64: jest.fn()
-  }),
-  { virtual: true }
-);
+jest.mock("c/odDocify", () => ({
+  loadEngine: jest.fn(),
+  renderPdf: jest.fn(),
+  renderSvgPages: jest.fn(),
+  renderPngPages: jest.fn(),
+  engineInfo: jest.fn(),
+  uploadPdf: jest.fn(),
+  toBase64: jest.fn()
+}));
 jest.mock(
   "@salesforce/apex/ODGenerateController.getMetrics",
   () => ({ default: jest.fn() }),
@@ -46,6 +42,9 @@ jest.mock(
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
+jest.mock("@salesforce/user/Id", () => ({ default: "005000000000001AAA" }), {
+  virtual: true
+});
 jest.mock(
   "@salesforce/apex/ODSampleInstaller.installSamples",
   () => ({ default: jest.fn() }),
@@ -81,6 +80,11 @@ jest.mock(
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
+jest.mock(
+  "@salesforce/apex/ODSetupController.scheduleMaintenance",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
 
 const METRICS = {
   orgName: "Northwind Traders",
@@ -107,7 +111,44 @@ const METRICS = {
   ]
 };
 
-const TOAST = "lightning__showtoast";
+// ODSetupController.getStatus for an org where every required step is done.
+const DONE_STATUS = {
+  adminCount: 2,
+  userCount: 5,
+  templateCount: 6,
+  hasSamples: true,
+  hasGenerated: true,
+  settings: { warnOnNativeFallback: true, publishEvents: true },
+  branding: {},
+  emailDeliverability: true,
+  maintenance: { scheduled: true, nextRun: null, state: "WAITING" }
+};
+const ME = "005000000000001AAA";
+const OTHER = "005000000000002AAA";
+const FULL_ACCESS = {
+  apiName: "Document_Template__c",
+  createable: true,
+  updateable: true
+};
+// Six templates the user edited (T1 oldest) and a newer one someone else edited.
+const TEMPLATES = [
+  ...[1, 2, 3, 4, 5, 6].map((n) => ({
+    id: `a0000000000000${n}AAA`,
+    name: `T${n}`,
+    rootObject: n === 6 ? "Opportunity" : null,
+    hasDraft: n === 5,
+    lastEdited: `2026-12-0${n}T10:00:00.000Z`,
+    // A 15-character Id matches its 18-character form.
+    lastEditedById: n === 4 ? ME.slice(0, 15) : ME
+  })),
+  {
+    id: "a00000000000009AAA",
+    name: "Someone else's",
+    lastEdited: "2026-12-14T10:00:00.000Z",
+    lastEditedById: OTHER
+  }
+];
+
 // eslint-disable-next-line @lwc/lwc/no-async-operation
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -117,19 +158,19 @@ function mount() {
   return el;
 }
 
-const check = (el, key) => el.shadowRoot.querySelector(`[data-check="${key}"]`);
+const $ = (el, sel) => el.shadowRoot.querySelector(sel);
+const $$ = (el, sel) => el.shadowRoot.querySelectorAll(sel);
+const wizard = (el) => $(el, "c-od-setup-wizard");
+const inWizard = (el, sel) => wizard(el).shadowRoot.querySelector(sel);
+const inWizardAll = (el, sel) => wizard(el).shadowRoot.querySelectorAll(sel);
 
 describe("c-od-home", () => {
   beforeEach(() => {
     loadEngine.mockResolvedValue(undefined);
     engineInfo.mockReturnValue({ loaded: true, loadMs: 412, version: "1.2.0" });
     getMetrics.mockResolvedValue(METRICS);
-    listTemplates.mockResolvedValue([{ id: "a00000000000001AAA" }]);
-    installSamples.mockResolvedValue({
-      created: 3,
-      createdNames: ["Quote", "Invoice", "Letter"],
-      skipped: []
-    });
+    getStatus.mockResolvedValue(DONE_STATUS);
+    listTemplates.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -139,23 +180,62 @@ describe("c-od-home", () => {
     jest.clearAllMocks();
   });
 
-  it("uses the org name and passes every check", async () => {
+  it("has one setup card with one progress count and no second checklist", async () => {
     const el = mount();
     await flush();
 
-    expect(el.shadowRoot.querySelector("lightning-card.od-usage").title).toBe(
+    expect($(el, "lightning-card.od-usage").title).toBe(
       "Usage in Northwind Traders"
     );
     // The app page draws the page header; the component adds no second one.
-    expect(el.shadowRoot.querySelector(".slds-page-header")).toBeNull();
-    ["access", "engine", "templates", "generated"].forEach((key) => {
-      expect(check(el, key).dataset.status).toBe("done");
+    expect($(el, ".slds-page-header")).toBeNull();
+    // No Getting started card, no second progress label, no toolbar refresh.
+    expect($$(el, "lightning-card")).toHaveLength(1);
+    expect($(el, ".od-progress-label")).toBeNull();
+    expect($(el, ".od-install")).toBeNull();
+    expect($(el, ".od-refresh")).toBeNull();
+    expect(inWizardAll(el, ".od-setup-progress")).toHaveLength(1);
+  });
+
+  it("shows a completed org a one-line setup summary", async () => {
+    const el = mount();
+    await flush();
+
+    expect(inWizard(el, ".od-setup-progress").textContent).toBe(
+      "Setup complete, 1 to check by hand"
+    );
+    expect(inWizard(el, ".od-engine-status").textContent).toContain("412 ms");
+    expect(inWizard(el, "lightning-button.od-setup-review")).not.toBeNull();
+    expect(inWizard(el, "lightning-vertical-navigation")).toBeNull();
+  });
+
+  it("offers Install sample templates once, in the setup card", async () => {
+    getStatus.mockResolvedValue({
+      ...DONE_STATUS,
+      templateCount: 0,
+      hasSamples: false
     });
-    expect(check(el, "engine").textContent).toContain("412 ms");
-    expect(
-      el.shadowRoot.querySelector(".od-progress-label").textContent
-    ).toContain("4 of 4 done");
-    expect(el.shadowRoot.querySelector(".od-install")).toBeNull();
+    const el = mount();
+    await flush();
+
+    expect($(el, ".od-install")).toBeNull();
+    const installs = Array.from(
+      inWizardAll(el, "lightning-button.od-setup-install")
+    );
+    expect(installs).toHaveLength(1);
+    expect(installs[0].label).toBe("Install sample templates");
+  });
+
+  it("reloads usage when the setup card checks again", async () => {
+    const el = mount();
+    await flush();
+    expect(getMetrics).toHaveBeenCalledTimes(1);
+    inWizard(el, "lightning-button-icon.od-setup-refresh").dispatchEvent(
+      new CustomEvent("click")
+    );
+    await flush();
+    expect(getMetrics).toHaveBeenCalledTimes(2);
+    expect(getStatus).toHaveBeenCalledTimes(2);
   });
 
   it("shows usage metrics, breakdowns and the slowest documents", async () => {
@@ -191,54 +271,20 @@ describe("c-od-home", () => {
     });
   });
 
-  it("offers sample templates when there are none and installs them", async () => {
-    listTemplates.mockResolvedValueOnce([]);
-    const el = mount();
-    await flush();
-
-    expect(check(el, "templates").dataset.status).toBe("todo");
-    const toast = jest.fn();
-    el.addEventListener(TOAST, toast);
-    el.shadowRoot
-      .querySelector(".od-install")
-      .dispatchEvent(new CustomEvent("click"));
-    await flush();
-
-    expect(installSamples).toHaveBeenCalled();
-    expect(toast.mock.calls[0][0].detail.title).toBe(
-      "Sample templates installed"
-    );
-    expect(listTemplates).toHaveBeenCalledTimes(2);
-    expect(check(el, "templates").dataset.status).toBe("done");
-  });
-
-  it("reports an install failure", async () => {
-    listTemplates.mockResolvedValue([]);
-    installSamples.mockRejectedValue({ body: { message: "No create access" } });
-    const el = mount();
-    await flush();
-    const toast = jest.fn();
-    el.addEventListener(TOAST, toast);
-    el.shadowRoot
-      .querySelector(".od-install")
-      .dispatchEvent(new CustomEvent("click"));
-    await flush();
-    expect(toast.mock.calls[0][0].detail.variant).toBe("error");
-    expect(toast.mock.calls[0][0].detail.message).toBe("No create access");
-  });
-
-  it("flags missing access when the controllers refuse the user", async () => {
+  it("explains missing access when the controllers refuse the user", async () => {
     getMetrics.mockRejectedValue({
       body: {
         message:
           "You do not have access to the Apex class named 'ODGenerateController'."
       }
     });
+    getStatus.mockRejectedValue({
+      body: { message: "You do not have access to ODSetupController." }
+    });
     const el = mount();
     await flush();
 
-    expect(check(el, "access").dataset.status).toBe("error");
-    expect(check(el, "access").textContent).toContain(
+    expect(inWizard(el, ".od-setup-error").textContent).toContain(
       "Open Documents User or Open Documents Admin permission set"
     );
     expect(el.shadowRoot.querySelector(".od-metrics-error")).not.toBeNull();
@@ -247,16 +293,28 @@ describe("c-od-home", () => {
     );
   });
 
-  it("explains when the engine does not load", async () => {
-    loadEngine.mockRejectedValue(new Error("blocked by CSP"));
+  it("tells an Open Documents User that setup is for admins and shows an engine failure", async () => {
+    getStatus.mockRejectedValue({
+      body: {
+        message:
+          "You do not have access to the Apex class named 'ODSetupController'."
+      }
+    });
+    loadEngine.mockRejectedValue(new Error("WebAssembly is blocked"));
     const el = mount();
     await flush();
-    expect(check(el, "engine").dataset.status).toBe("error");
-    expect(check(el, "engine").textContent).toContain("blocked by CSP");
-    expect(check(el, "engine").textContent).toContain("basic server renderer");
+
+    const message = inWizard(el, ".od-setup-error").textContent;
+    expect(message).toContain("Setup is for Open Documents admins.");
+    expect(message).toContain("You can generate documents");
+    expect(message).not.toContain("permission set");
+    expect(inWizard(el, ".od-engine-error").textContent).toContain(
+      "The in-browser engine did not load: WebAssembly is blocked."
+    );
+    expect(el.shadowRoot.querySelector(".od-stats")).not.toBeNull();
   });
 
-  it("shows a to-do when nothing has been generated", async () => {
+  it("shows an empty usage card when nothing has been generated", async () => {
     getMetrics.mockResolvedValue({
       ...METRICS,
       total: 0,
@@ -268,12 +326,91 @@ describe("c-od-home", () => {
     });
     const el = mount();
     await flush();
-    expect(check(el, "generated").dataset.status).toBe("todo");
     expect(el.shadowRoot.querySelector(".od-no-usage")).not.toBeNull();
     expect(
       el.shadowRoot.querySelector('[data-stat="avg"] .od-stat-value')
         .textContent
     ).toBe("–");
+  });
+
+  it("opens the New template dialog in one click for users who can create templates", async () => {
+    const el = mount();
+    getObjectInfo.emit(FULL_ACCESS);
+    await flush();
+
+    const button = $(el, "lightning-button.od-new-template");
+    expect(button.label).toBe("New template");
+    expect(button.variant).toBe("brand");
+    button.dispatchEvent(new CustomEvent("click"));
+    expect(mockNavigate.mock.calls[0][0]).toEqual({
+      type: "standard__navItemPage",
+      attributes: { apiName: "OD_Template_Studio" },
+      state: { c__new: "1" }
+    });
+  });
+
+  it("lists the user's five most recently edited templates under Continue editing", async () => {
+    listTemplates.mockResolvedValue(TEMPLATES);
+    const el = mount();
+    getObjectInfo.emit(FULL_ACCESS);
+    await flush();
+
+    expect($(el, "lightning-card.od-recent").title).toBe("Continue editing");
+    const names = Array.from($$(el, ".od-open-template")).map((b) =>
+      b.textContent.trim()
+    );
+    expect(names).toEqual(["T6", "T5", "T4", "T3", "T2"]);
+    expect($$(el, ".od-recent-draft")).toHaveLength(1);
+    // Words keep their spaces (the relative date renders nothing in Jest).
+    const meta = Array.from($$(el, ".od-recent-meta")).map(
+      (p) => p.textContent
+    );
+    expect(meta[0]).toBe("Opportunity, edited ");
+    expect(meta[1]).toBe("Edited ");
+
+    $$(el, ".od-open-template")[1].click();
+    expect(mockNavigate.mock.calls[0][0]).toEqual({
+      type: "standard__navItemPage",
+      attributes: { apiName: "OD_Template_Studio" },
+      state: { c__templateId: "a00000000000005AAA" }
+    });
+    expect(listTemplates).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows neither entry point to users without template access", async () => {
+    listTemplates.mockResolvedValue(TEMPLATES);
+    const el = mount();
+    getObjectInfo.emit({
+      ...FULL_ACCESS,
+      createable: false,
+      updateable: false
+    });
+    await flush();
+
+    expect($(el, ".od-new-template")).toBeNull();
+    expect($(el, ".od-recent")).toBeNull();
+    expect(listTemplates).not.toHaveBeenCalled();
+    // The Studio stays reachable.
+    expect($(el, "lightning-button.od-open-studio").label).toBe(
+      "Open Template Studio"
+    );
+  });
+
+  it("shows neither entry point when the object info can't load", async () => {
+    const el = mount();
+    getObjectInfo.error();
+    await flush();
+    expect($(el, ".od-new-template")).toBeNull();
+    expect($(el, ".od-recent")).toBeNull();
+  });
+
+  it("leaves Continue editing out when the template list fails", async () => {
+    listTemplates.mockRejectedValue({ body: { message: "No access" } });
+    const el = mount();
+    getObjectInfo.emit(FULL_ACCESS);
+    await flush();
+    expect($(el, ".od-recent")).toBeNull();
+    expect($(el, ".od-new-template")).not.toBeNull();
   });
 
   it("links to Template Studio and the docs", async () => {
@@ -290,21 +427,16 @@ describe("c-od-home", () => {
       "github.com"
     );
   });
+});
 
-  it("shows the setup wizard and refreshes templates after it installs samples", async () => {
-    getStatus.mockResolvedValue({
-      adminCount: 1,
-      userCount: 0,
-      templateCount: 0
-    });
-    const el = createElement("c-od-home", { is: OdHome });
-    document.body.appendChild(el);
-    await Promise.resolve();
-    await Promise.resolve();
-    const wizard = el.shadowRoot.querySelector("c-od-setup-wizard");
-    expect(wizard).not.toBeNull();
-    const before = listTemplates.mock.calls.length;
-    wizard.dispatchEvent(new CustomEvent("samplesinstalled"));
-    expect(listTemplates.mock.calls.length).toBe(before + 1);
+describe("recentTemplates", () => {
+  it("keeps the user's rows, newest first, up to the limit", () => {
+    const rows = recentTemplates(TEMPLATES, ME, 2);
+    expect(rows.map((r) => r.name)).toEqual(["T6", "T5"]);
+  });
+
+  it("returns nothing without rows or a user", () => {
+    expect(recentTemplates(null, ME)).toEqual([]);
+    expect(recentTemplates(TEMPLATES, "")).toEqual([]);
   });
 });

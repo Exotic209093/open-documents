@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { WasmLaidOut } from "../engine/docifyGlue.mjs";
 import { readConfig } from "../src/config.mjs";
 import { createService } from "../src/server.mjs";
+import { wordFile } from "./word-file.mjs";
 
 const key = "test-token-a";
 const version = "test-version";
@@ -52,8 +53,14 @@ async function launch(t, env = {}, workerUrl) {
       headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify(body)
     });
+  const convert = (body, headers = auth) =>
+    fetch(url + "/v1/convert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body)
+    });
   await ready();
-  return { url, render, health, ready, lines };
+  return { url, render, convert, health, ready, lines };
 }
 
 async function assertError(response, status) {
@@ -150,6 +157,41 @@ test("renders the Apex request shape and returns PDF and page headers", async (t
   assert.match(pdf.toString("latin1"), /\/MediaBox\s*\[0 0 792 612\]/);
 });
 
+test("draws a watermark on every page and says so in a header", async (t) => {
+  const { render } = await launch(t);
+  const twoPages = {
+    ...sample,
+    html: '<p>One</p><p style="break-before: page">Two</p>'
+  };
+  const plain = await render(twoPages);
+  assert.equal(plain.headers.get("x-watermark"), null);
+  const plainPdf = await assertPdf(plain, 2);
+
+  twoPages.watermark = " DRAFT ";
+  const marked = await render(twoPages);
+  assert.equal(marked.headers.get("x-watermark"), "applied");
+  const markedPdf = await assertPdf(marked, 2);
+  assert.ok(markedPdf.length > plainPdf.length);
+
+  const docx = await render({ ...twoPages, format: "docx" });
+  if (typeof WasmLaidOut.prototype.toDocx === "function") {
+    assert.equal(docx.headers.get("x-watermark"), "applied");
+    await docx.arrayBuffer();
+  } else {
+    await assertError(docx, 501);
+  }
+
+  const blank = await render({ ...sample, watermark: "  " });
+  assert.equal(blank.headers.get("x-watermark"), null);
+  await assertPdf(blank);
+
+  await assertError(await render({ ...sample, watermark: 7 }), 400);
+  await assertError(
+    await render({ ...sample, watermark: "x".repeat(51) }),
+    400
+  );
+});
+
 test("returns the DOCX MIME type or an explicit 501 for the bundled engine", async (t) => {
   const { render } = await launch(t);
   const response = await render({ ...sample, format: "docx" });
@@ -236,4 +278,50 @@ test("replaces a crashed worker and a timed-out worker", async (t) => {
   await assertError(await render({ html: "hang" }), 504);
   await ready();
   await assertPdf(await render());
+});
+
+test("converts a Word file to PDF with its page setup, footer and picture", async (t) => {
+  const { convert, lines } = await launch(t);
+  const docxBase64 = Buffer.from(wordFile("Secret {{Name}} text")).toString(
+    "base64"
+  );
+  const response = await convert({ docxBase64, fileName: "Letter.docx" });
+  const pdf = (await assertPdf(response)).toString("latin1");
+  assert.match(pdf, /\/MediaBox\s*\[0 0 792 612\]/);
+  assert.match(pdf, /\/Subtype\s*\/Image/);
+  assert.equal(response.headers.get("x-warnings"), null);
+  assert.ok(lines.every((line) => !line.includes("Secret")));
+  assert.equal(JSON.parse(lines.at(-1)).path, "/v1/convert");
+});
+
+test("rejects a convert body that is not a Word package", async (t) => {
+  const { convert, lines } = await launch(t);
+  for (const body of [
+    {},
+    { docxBase64: 42 },
+    { docxBase64: "not base64!" },
+    { docxBase64: Buffer.from("plain text").toString("base64") },
+    { docxBase64: Buffer.from(wordFile("x")).toString("base64"), fileName: 7 }
+  ]) {
+    await assertError(await convert(body), 400);
+  }
+  const zipWithoutDocument = Buffer.from(
+    wordFile("Hidden content", { document: false })
+  ).toString("base64");
+  const response = await convert({ docxBase64: zipWithoutDocument });
+  assert.equal(response.status, 400);
+  assert.doesNotMatch(JSON.stringify(await response.json()), /Hidden/);
+  assert.ok(lines.every((line) => !line.includes("Hidden")));
+});
+
+test("applies the body limit and rate limit to convert", async (t) => {
+  const docxBase64 = Buffer.from(wordFile("x".repeat(4096))).toString("base64");
+  const { convert } = await launch(t, {
+    OD_MAX_BODY_BYTES: String(docxBase64.length),
+    OD_RATE_PER_MINUTE: "2"
+  });
+  await assertError(await convert({ docxBase64 }), 413);
+  const small = Buffer.from(wordFile("Hello")).toString("base64");
+  await assertPdf(await convert({ docxBase64: small }));
+  await assertError(await convert({ docxBase64: small }), 429);
 });
