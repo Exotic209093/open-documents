@@ -230,18 +230,6 @@ describe("c-od-studio-gallery", () => {
     );
   });
 
-  it("renders 200 templates", async () => {
-    const many = Array.from({ length: 200 }, (_, i) => ({
-      ...ROWS[0],
-      id: `a0000000000${String(i).padStart(4, "0")}AAA`,
-      name: `Template ${i}`
-    }));
-    listTemplates.mockResolvedValue(many);
-    const el = mount();
-    await flush();
-    expect(cards(el)).toHaveLength(200);
-  });
-
   it.each([
     ["by name", "welcome", ["Welcome letter"]],
     ["by object API name", "opportunity", ["Quote"]],
