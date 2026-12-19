@@ -552,11 +552,33 @@ public with sharing class ODMergeService {
     }
     ODQueryPlanner.Plan fn = ODQueryPlanner.plan(rootObject, fnPaths);
     return known.containsAll(lowerSet(fn.invalidPaths)) &&
-      coversFields(stored.fields, stored.children, fn.fields, fn.children);
+      coversFields(
+        stored.fields,
+        stored.children,
+        stored.reroots,
+        fn.fields,
+        fn.children,
+        fn.reroots
+      );
   }
 
   private static final Pattern PLAN_NAME = Pattern.compile(
     '[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*){0,5}'
+  );
+  /** A re-root's path: exactly ODQueryPlanner.SOQL_HOPS relationship names. */
+  private static final Pattern REROOT_PATH = Pattern.compile(
+    '[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*){4}'
+  );
+  /**
+   * A node's first re-root path: SOQL_HOPS relationship names, or one fewer on a node fetched as
+   * a subquery.
+   */
+  private static final Pattern FIRST_REROOT_PATH = Pattern.compile(
+    '[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*){3,4}'
+  );
+  /** The lookups before a list: at most ODQueryPlanner.MAX_PARENT_HOPS relationship names. */
+  private static final Pattern VIA_NAME = Pattern.compile(
+    '[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*){0,49}'
   );
 
   /**
@@ -580,7 +602,7 @@ public with sharing class ODMergeService {
       !p.objectName.equalsIgnoreCase(rootObject) ||
       (p.warnings != null && !p.warnings.isEmpty()) ||
       (p.pathWarnings != null && !p.pathWarnings.isEmpty()) ||
-      !plainNames(p.fields, p.children, 0)
+      !plainNames(p.fields, p.children, p.reroots, 0)
     ) {
       return false;
     }
@@ -615,15 +637,11 @@ public with sharing class ODMergeService {
   private static Boolean plainNames(
     List<String> fields,
     List<ODQueryPlanner.ChildPlan> children,
+    List<ODQueryPlanner.RerootPlan> reroots,
     Integer level
   ) {
-    if (fields == null || fields.isEmpty()) {
+    if (!plainFields(fields) || !plainReroots(reroots, 0, '')) {
       return false;
-    }
-    for (String f : fields) {
-      if (f == null || !PLAN_NAME.matcher(f).matches()) {
-        return false;
-      }
     }
     if (children == null) {
       return false;
@@ -638,7 +656,7 @@ public with sharing class ODMergeService {
       if (
         c == null ||
         c.relationshipName == null ||
-        (c.via != null && !PLAN_NAME.matcher(c.via).matches()) ||
+        (c.via != null && !VIA_NAME.matcher(c.via).matches()) ||
         !((c.via == null ? '' : c.via + '.') + c.relationshipName)
           .toLowerCase()
           .equals(c.key) ||
@@ -647,7 +665,83 @@ public with sharing class ODMergeService {
         !PLAN_NAME.matcher(c.objectName).matches() ||
         c.parentField == null ||
         !PLAN_NAME.matcher(c.parentField).matches() ||
-        !plainNames(c.fields, c.children, level + 1)
+        !plainNames(c.fields, c.children, c.reroots, level + 1)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static Boolean plainFields(List<String> fields) {
+    if (fields == null || fields.isEmpty()) {
+      return false;
+    }
+    for (String f : fields) {
+      if (f == null || !PLAN_NAME.matcher(f).matches()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * True when every re-root (and those below it) is one ODQueryGraph.compile gives a step: at
+   * most ODQueryGraph.MAX_REROOT_DEPTH deep and in range (rerootInRange of the lookups to its
+   * records, `prefix` being the lowercase path to the re-root above), with a plain path of
+   * SOQL_HOPS relationship names (a node's first re-root may have one fewer, as on a node fetched
+   * as a subquery), a matching key, a plain object name and fields. A null list is an empty one
+   * (plans stored before re-roots).
+   */
+  private static Boolean plainReroots(
+    List<ODQueryPlanner.RerootPlan> reroots,
+    Integer depth,
+    String prefix
+  ) {
+    if (reroots == null || reroots.isEmpty()) {
+      return true;
+    }
+    if (depth >= ODQueryGraph.MAX_REROOT_DEPTH) {
+      return false;
+    }
+    Pattern plainPath = depth == 0 ? FIRST_REROOT_PATH : REROOT_PATH;
+    for (ODQueryPlanner.RerootPlan r : reroots) {
+      if (
+        r == null ||
+        r.path == null ||
+        !plainPath.matcher(r.path).matches() ||
+        !r.path.toLowerCase().equals(r.key) ||
+        !ODQueryGraph.rerootInRange(prefix + r.key) ||
+        r.objectName == null ||
+        !PLAN_NAME.matcher(r.objectName).matches() ||
+        !plainFields(r.fields) ||
+        !plainReroots(r.reroots, depth + 1, prefix + r.key + '.')
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static Boolean coversReroots(
+    List<ODQueryPlanner.RerootPlan> have,
+    List<ODQueryPlanner.RerootPlan> need
+  ) {
+    if (need == null || need.isEmpty()) {
+      return true;
+    }
+    Map<String, ODQueryPlanner.RerootPlan> byKey = new Map<String, ODQueryPlanner.RerootPlan>();
+    if (have != null) {
+      for (ODQueryPlanner.RerootPlan r : have) {
+        byKey.put(r.key, r);
+      }
+    }
+    for (ODQueryPlanner.RerootPlan n : need) {
+      ODQueryPlanner.RerootPlan h = byKey.get(n.key);
+      if (
+        h == null ||
+        !lowerSet(h.fields).containsAll(lowerSet(n.fields)) ||
+        !coversReroots(h.reroots, n.reroots)
       ) {
         return false;
       }
@@ -658,10 +752,15 @@ public with sharing class ODMergeService {
   private static Boolean coversFields(
     List<String> haveFields,
     List<ODQueryPlanner.ChildPlan> haveChildren,
+    List<ODQueryPlanner.RerootPlan> haveReroots,
     List<String> needFields,
-    List<ODQueryPlanner.ChildPlan> needChildren
+    List<ODQueryPlanner.ChildPlan> needChildren,
+    List<ODQueryPlanner.RerootPlan> needReroots
   ) {
-    if (!lowerSet(haveFields).containsAll(lowerSet(needFields))) {
+    if (
+      !lowerSet(haveFields).containsAll(lowerSet(needFields)) ||
+      !coversReroots(haveReroots, needReroots)
+    ) {
       return false;
     }
     Map<String, ODQueryPlanner.ChildPlan> byKey = new Map<String, ODQueryPlanner.ChildPlan>();
@@ -674,7 +773,14 @@ public with sharing class ODMergeService {
       ODQueryPlanner.ChildPlan have = byKey.get(need.key);
       if (
         have == null ||
-        !coversFields(have.fields, have.children, need.fields, need.children)
+        !coversFields(
+          have.fields,
+          have.children,
+          have.reroots,
+          need.fields,
+          need.children,
+          need.reroots
+        )
       ) {
         return false;
       }

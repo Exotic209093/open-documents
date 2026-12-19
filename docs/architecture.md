@@ -226,7 +226,7 @@ Two permission sets: **Open Documents Admin** (manage templates, see every gener
 
 ## Data Models
 
-Status: design accepted 19 December 2026. PR 1, the level-by-level engine ([Query steps](contracts.md#query-steps)), PR 3, loops nested to 10 levels, and PR 4, lists on looked-up records, are built, and the resolver's costs are measured ([Data resolution costs](#data-resolution-costs)); the rest is in progress. Contract text, marked upcoming until it is built, is in [contracts.md](contracts.md#upcoming-deeper-data-and-data-models).
+Status: design accepted 19 December 2026. PR 1, the level-by-level engine ([Query steps](contracts.md#query-steps)), PR 3, loops nested to 10 levels, PR 4, lists on looked-up records, and PR 5, lookup paths to 50 hops, are built, and the resolver's costs are measured ([Data resolution costs](#data-resolution-costs)); the rest is in progress. Contract text, marked upcoming until it is built, is in [contracts.md](contracts.md#upcoming-deeper-data-and-data-models).
 
 **Problem.** A template's data comes only from the field paths in its tags. Before this work the planner followed at most 5 lookups in a path and 2 levels of loops. It can't put a list on a looked-up record (`Account.Contacts` from an Opportunity), it gives only Name fields through polymorphic lookups, and it can't fetch records that aren't related to the root. Each template also works out its data again from scratch, so nothing is shared between templates.
 

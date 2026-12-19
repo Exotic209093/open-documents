@@ -8,6 +8,7 @@ Read these before the README or the large design docs.
 
 - [Agent guide](docs/agent-guide.md): one page with the tag grammar, helpers, rules and the template authoring workflow.
 - [Automation entry points](docs/contracts.md#automation-entry-points): invocable actions (Generate Document, Email, Find Templates, Find Records, Bulk) and the REST resources under /opendocs/v1, with inputs, outputs and error codes.
+- [MCP server](docs/mcp.md): connect an MCP client such as Claude Code with `od mcp`; the tools, what `--allow-write` enables and sample prompts.
 - [Agentforce](docs/agentforce.md): the invocable actions an agent calls and the optional Document Assistant agent kit.
 - [Hosted renderer](docs/hosted.md): the Node render service for Flow, batch, Agentforce and API generation, and how to run and connect it.
 

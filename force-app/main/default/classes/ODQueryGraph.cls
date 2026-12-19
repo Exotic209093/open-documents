@@ -3,8 +3,9 @@
  * tree at a time. Each step is one SOQL statement that runs once for every record in the run:
  * the root step (root fields, parent paths and one subquery per first-level child list), then
  * keyed steps, each keyed by the Ids loaded for its parent node (or for the record a lookup on it
- * leads to, for a list on a looked-up record). A keyed step carries the next
- * level of child lists as subqueries, so two levels cost one query. Steps name nodes only; the
+ * leads to, for a list on a looked-up record). A keyed step carries the next level of child lists
+ * as subqueries, so two levels cost one query. Re-root steps continue lookup paths longer than
+ * SOQL's five hops from the hop-5 records' Ids, one query per five hops. Steps name nodes only; the
  * SOQL is built from the node tree when a step runs, so a stored plan's steps can't change what
  * is queried (docs/contracts.md, Data resolution).
  */
@@ -13,6 +14,25 @@ public with sharing class ODQueryGraph {
   public static final Integer PLAN_FORMAT = 2;
   public static final String KIND_ROOT = 'root';
   public static final String KIND_KEYED = 'keyed';
+  public static final String KIND_REROOT = 'reroot';
+  /**
+   * Re-roots chained from one node, at most: MAX_PARENT_HOPS ÷ SOQL_HOPS. A path of
+   * MAX_PARENT_HOPS lookups needs one fewer on the root or a keyed node (re-roots at 5, 10, … 45
+   * lookups) and all of them on a node fetched as a subquery, where the first starts one lookup
+   * earlier (4, 9, … 49). See rerootInRange.
+   */
+  public static final Integer MAX_REROOT_DEPTH =
+    ODQueryPlanner.MAX_PARENT_HOPS / ODQueryPlanner.SOQL_HOPS;
+
+  /**
+   * True when a re-root whose records are `via` (a dotted lookup path from its node) away may be
+   * queried: fewer than MAX_PARENT_HOPS lookups. The planner never plans one further away, so a
+   * stored plan can't start a query past the lookups the planner allows.
+   */
+  public static Boolean rerootInRange(String via) {
+    return String.isNotBlank(via) &&
+      via.countMatches('.') + 1 < ODQueryPlanner.MAX_PARENT_HOPS;
+  }
   /**
    * Deepest data level the resolver loads: ODQueryPlanner.MAX_LOOP_DEPTH. A stored plan with
    * deeper nodes (for example an edited Query_Tree__c) is not queried below this level.
@@ -24,22 +44,31 @@ public with sharing class ODQueryGraph {
   @TestVisible
   private static Integer subqueryLimit = MAX_SUBQUERIES;
 
+  /** Child lists fetched as subqueries in one query (MAX_SUBQUERIES outside tests). */
+  public static Integer subqueryLimit() {
+    return subqueryLimit;
+  }
+
   /** One query step. */
   public class Step {
     /** Position in the plan, from 0. */
     public Integer id;
     /** Level of the data tree the step loads: 0 for the root, 2 for a list inside a list. */
     public Integer level;
-    /** KIND_ROOT or KIND_KEYED. */
+    /** KIND_ROOT, KIND_KEYED or KIND_REROOT. */
     public String kind;
-    /** Node path: '' for the root, otherwise lowercase relationship keys joined by '.'. */
+    /**
+     * Node path: '' for the root, otherwise lowercase relationship keys joined by '.'. For a
+     * re-root step, the node whose lookup path it continues.
+     */
     public String node;
-    /** Keyed steps: the node whose loaded Ids are the bind keys. */
+    /** Keyed and re-root steps: the node whose loaded maps give the bind keys. */
     public String keyNode;
     /**
      * Keyed steps for a list on a looked-up record: the lowercase lookup path from each map of
      * `keyNode` to the record that owns the list (account), whose Ids are the bind keys. Null
-     * when the list hangs off `keyNode` itself.
+     * when the list hangs off `keyNode` itself. Re-root steps: the lowercase lookup path (5, 10,
+     * … hops) to the records queried again, whose Ids are the bind keys.
      */
     public String via;
     /**
@@ -53,6 +82,7 @@ public with sharing class ODQueryGraph {
   private class Loaded {
     String path;
     List<ODQueryPlanner.ChildPlan> children;
+    List<ODQueryPlanner.RerootPlan> reroots;
     Integer level;
     // Child node paths already fetched as subqueries by the step that loaded this node.
     Set<String> fetched;
@@ -60,11 +90,13 @@ public with sharing class ODQueryGraph {
     Loaded(
       String path,
       List<ODQueryPlanner.ChildPlan> children,
+      List<ODQueryPlanner.RerootPlan> reroots,
       Integer level,
       List<String> fetched
     ) {
       this.path = path;
       this.children = children(children);
+      this.reroots = reroots;
       this.level = level;
       this.fetched = new Set<String>(fetched);
     }
@@ -84,7 +116,9 @@ public with sharing class ODQueryGraph {
    * list; every node fetched by a keyed step has its own child lists fetched as subqueries of
    * that step. So a chain of n levels costs 1 + ⌊n ÷ 2⌋ steps. Steps follow the order nodes are
    * loaded in (breadth first, then tree order), so a step's key node is always loaded by an
-   * earlier step. Child lists beyond MAX_SUBQUERIES of one node get keyed steps of their own.
+   * earlier step. Child lists beyond MAX_SUBQUERIES of one node get keyed steps of their own. A
+   * node's re-root steps (each five lookups past the last) come right after the step that loads
+   * it and before its children's steps, which may be keyed by a looked-up record past hop five.
    */
   public static List<Step> compile(ODQueryPlanner.Plan plan, Integer maxLevel) {
     List<Step> steps = new List<Step>();
@@ -96,10 +130,11 @@ public with sharing class ODQueryGraph {
     root.subqueries = subqueryPaths('', plan.children, 1, maxLevel);
     steps.add(root);
     List<Loaded> queue = new List<Loaded>{
-      new Loaded('', plan.children, 0, root.subqueries)
+      new Loaded('', plan.children, plan.reroots, 0, root.subqueries)
     };
     for (Integer qi = 0; qi < queue.size(); qi++) {
       Loaded parent = queue[qi];
+      addReroots(steps, parent.path, parent.level, parent.reroots, '', 0);
       Integer level = parent.level + 1;
       if (level > maxLevel) {
         continue;
@@ -108,7 +143,9 @@ public with sharing class ODQueryGraph {
         String path = join(parent.path, c.key);
         if (parent.fetched.contains(path)) {
           // Fetched as a subquery: its own children need keyed steps.
-          queue.add(new Loaded(path, c.children, level, new List<String>()));
+          queue.add(
+            new Loaded(path, c.children, c.reroots, level, new List<String>())
+          );
           continue;
         }
         Step s = new Step();
@@ -120,10 +157,83 @@ public with sharing class ODQueryGraph {
         s.via = String.isBlank(c.via) ? null : c.via.toLowerCase();
         s.subqueries = subqueryPaths(path, c.children, level + 1, maxLevel);
         steps.add(s);
-        queue.add(new Loaded(path, c.children, level, s.subqueries));
+        queue.add(new Loaded(path, c.children, c.reroots, level, s.subqueries));
       }
     }
     return steps;
+  }
+
+  /**
+   * Re-root steps for `node`, each before the re-roots that continue from it. A re-root past
+   * MAX_REROOT_DEPTH or out of range (rerootInRange) gets no step, nor do those below it.
+   */
+  private static void addReroots(
+    List<Step> steps,
+    String node,
+    Integer level,
+    List<ODQueryPlanner.RerootPlan> reroots,
+    String prefix,
+    Integer depth
+  ) {
+    if (reroots == null || depth >= MAX_REROOT_DEPTH) {
+      return;
+    }
+    for (ODQueryPlanner.RerootPlan r : reroots) {
+      String via = r == null || r.key == null ? null : join(prefix, r.key);
+      if (!rerootInRange(via)) {
+        continue;
+      }
+      Step s = new Step();
+      s.id = steps.size();
+      s.level = level;
+      s.kind = KIND_REROOT;
+      s.node = node;
+      s.keyNode = node;
+      s.via = via;
+      steps.add(s);
+      addReroots(steps, node, level, r.reroots, s.via, depth + 1);
+    }
+  }
+
+  /**
+   * Every re-root of the plan that compile gives a step, by rerootKey(node, via) of that step:
+   * at most MAX_REROOT_DEPTH deep and in range (rerootInRange).
+   */
+  public static Map<String, ODQueryPlanner.RerootPlan> reroots(
+    ODQueryPlanner.Plan plan
+  ) {
+    Map<String, ODQueryPlanner.RerootPlan> out = new Map<String, ODQueryPlanner.RerootPlan>();
+    addRerootNodes(out, '', '', plan.reroots, 0);
+    Map<String, ODQueryPlanner.ChildPlan> all = nodes(plan);
+    for (String path : all.keySet()) {
+      addRerootNodes(out, path, '', all.get(path).reroots, 0);
+    }
+    return out;
+  }
+
+  /** The key of a re-root step in reroots(plan). */
+  public static String rerootKey(String node, String via) {
+    return node + '|' + via;
+  }
+
+  private static void addRerootNodes(
+    Map<String, ODQueryPlanner.RerootPlan> out,
+    String node,
+    String prefix,
+    List<ODQueryPlanner.RerootPlan> reroots,
+    Integer depth
+  ) {
+    if (reroots == null || depth >= MAX_REROOT_DEPTH) {
+      return;
+    }
+    for (ODQueryPlanner.RerootPlan r : reroots) {
+      String via = r == null || r.key == null ? null : join(prefix, r.key);
+      if (!rerootInRange(via)) {
+        continue;
+      }
+      out.put(rerootKey(node, via), r);
+      addRerootNodes(out, node, via, r.reroots, depth + 1);
+    }
   }
 
   /**

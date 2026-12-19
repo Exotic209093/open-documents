@@ -1,0 +1,18 @@
+{{!-- Content block for Opportunity templates. A template includes it by name with the partial tag.
+     The styles are inline, so the block looks the same in every template that includes it. --}}
+<div class="project-terms" style="page-break-inside: avoid; margin-top: 8mm; padding: 5mm 6mm; background-color: #f1f4f7; border-left: 3px solid {{$Brand.PrimaryColor}}">
+  <div style="font-size: 11pt; font-weight: bold">Review and changes</div>
+  <p style="margin: 2mm 0 0 0">Please return one set of comments within five working days of delivery. The fee covers one revision. We will confirm the cost and timing of any further work in writing before it begins.</p>
+  <table style="width: 100%; border-collapse: collapse; margin-top: 3mm">
+    {{#if NextStep}}
+    <tr>
+      <td style="width: 34mm; padding: 1.5mm 0; border-top: 1px solid #d3dbe3; vertical-align: middle; font-size: 8pt; letter-spacing: 1pt; color: #50627a">NEXT STEP</td>
+      <td style="padding: 1.5mm 0; border-top: 1px solid #d3dbe3; vertical-align: middle">{{NextStep}}</td>
+    </tr>
+    {{/if}}
+    <tr>
+      <td style="width: 34mm; padding: 1.5mm 0; border-top: 1px solid #d3dbe3; vertical-align: middle; font-size: 8pt; letter-spacing: 1pt; color: #50627a">PROJECT CONTACT</td>
+      <td style="padding: 1.5mm 0; border-top: 1px solid #d3dbe3; vertical-align: middle">{{Owner.Name}}{{#if Owner.Email}} &nbsp; / &nbsp; {{Owner.Email}}{{/if}}</td>
+    </tr>
+  </table>
+</div>
