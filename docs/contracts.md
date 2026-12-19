@@ -180,29 +180,29 @@ public class Expansion {
 The query plan is derived from the template's tags automatically. Authors never write SOQL.
 
 1. `ODTemplateCompiler` parses the template and collects every field path used at each context level (root, each child relationship, nested child relationships), including the quoted field names of `sum`, `where`, `sortBy` and `groupBy`.
-2. `ODQueryPlanner` turns those paths into SOQL: root fields plus parent paths in one query; one subquery per first-level child relationship; second-level children (`#each` inside `#each`) as one extra query keyed by parent Ids. Invalid paths become warnings, not errors. `Plan.pathWarnings` records each warning's context key (lowercase, `''` for the root, `contacts.cases` for a nested loop), path (lowercase, relative to that context) and whether it is about the loop itself (`isLoop`: not a child relationship, or nested more than two levels), so `ODTemplateLint` can point at the tags (see [Field warnings](#field-warnings)).
-3. `ODDataResolver` runs the queries `WITH USER_MODE`. If user mode throws for field access, it retries with `Security.stripInaccessible(AccessType.READABLE, …)` and warns for each removed field.
+2. `ODQueryPlanner` turns those paths into a plan (see [Query steps](#query-steps)): root fields plus parent paths in one query; one subquery per first-level child relationship; second-level children (`#each` inside `#each`) as one extra query keyed by parent Ids. Invalid paths become warnings, not errors. `Plan.pathWarnings` records each warning's context key (lowercase, `''` for the root, `contacts.cases` for a nested loop), path (lowercase, relative to that context) and whether it is about the loop itself (`isLoop`: not a child relationship, or nested more than two levels), so `ODTemplateLint` can point at the tags (see [Field warnings](#field-warnings)).
+3. `ODDataResolver` runs the plan's steps level by level, `WITH USER_MODE`. If user mode throws for field access, it retries with `Security.stripInaccessible(AccessType.READABLE, …)` and warns for each removed field.
 4. Results become `Map<String, Object>` trees (field API names and relationship names as keys, child relationships as `List<Object>`).
 
 Limits: child lists are capped per relationship at `Document_Settings__mdt.Max_Child_Rows__c` (default 5,000; warning if truncated). Loops nest at most two levels deep. The plan is cached on `Document_Template_Version__c.Query_Tree__c` (JSON) at publish, from the body and the file name pattern of that moment.
 
 The file name pattern lives on `Document_Template__c` and can be edited after publish. `ODMergeService.mergeShared` uses the stored plan only while it covers every field the current pattern uses (or already reported it as invalid); otherwise it plans the body and pattern again for that merge. Plain root fields are checked by name without describes, so a template whose pattern has not changed stays on the stored plan. A stored plan that fails to query (schema changed since publish) is also planned again.
 
-### Upcoming: deeper data and data models
+### Query steps
 
-Draft contracts for the [Data Models](architecture.md#data-models) work. **Nothing in this section is built yet.** Each part names the pull request in the architecture's phased plan that builds it, and its text moves into the sections above when that pull request lands. Until then, [Data resolution](#data-resolution) above describes what runs.
-
-#### Query steps (PR 1)
-
-- **Plan v2.** `ODQueryPlanner.Plan` gains `v` (`2`) and `steps`. The node tree stays as it is: `objectName` and `fields` for the root, and `children` (`ChildPlan`: `relationshipName`, `key`, `objectName`, `parentField`, `fields`, `children`) for each child list. So a plan stored in `Query_Tree__c` before this change (no `v`) still reads as the same tree.
+- **Plan v2.** `ODQueryPlanner.Plan` has `v` (`ODQueryGraph.PLAN_FORMAT`, `2`) and `steps`. The node tree stays as it is: `objectName` and `fields` for the root, and `children` (`ChildPlan`: `relationshipName`, `key`, `objectName`, `parentField`, `fields`, `children`) for each child list. A plan stored in `Query_Tree__c` before Plan v2 (no `v`, no `steps`) reads as the same tree and runs the same queries.
 - **Steps.** `ODQueryGraph.compile(plan)` turns the tree into an ordered list of steps. Each step is one SOQL statement that runs once for every record in the run: `Step { id, level, kind, node, keyNode, subqueries }`.
   - `kind` is `root` (level 0) or `keyed`.
   - `node` is the step's node path: `''` for the root, otherwise lowercase relationship keys joined with `.` (`contacts.cases`).
   - `keyNode` (keyed steps) is the node whose loaded Ids are the bind keys.
   - `subqueries` (root step) lists the first-level child nodes fetched as subqueries.
   - Steps name nodes only; they hold no SOQL text and no field names. The resolver always compiles the steps again from the tree, so stored steps are for inspection only and can't change what is queried. A plan without `v` gives the same steps.
-- **Execution.** `ODDataResolver.resolve(plan, ids)` runs the steps level by level. The root step runs today's root query: fields, parent paths and one subquery per first-level child list, `LIMIT` of the row cap + 1 per parent row. Each keyed step runs `SELECT … FROM <child> WHERE <parentField> IN :keys LIMIT :lim`. Its keys are the Ids of every row loaded for `keyNode`, across all records in the run. `:lim` is the rows left in the transaction, at most row cap × keys + 1. Rows are attached to their parent maps in query order, and the row cap is applied per parent. A step with no keys runs no query; its parents get empty lists.
-- **No behaviour change.** The limits (2 loop levels, 5 lookups), the data trees, the warnings (text and order) and user mode with the `stripInaccessible` retry are all the same as before. The number of queries is equal or lower for every template: 1 for the root, plus 1 per second-level child list that has parent rows. It never grows with the number of records.
+- **Execution.** `ODDataResolver.resolve(plan, ids)` runs the steps level by level. The root step runs the root query: fields, parent paths and one subquery per first-level child list, `LIMIT` of the row cap + 1 per parent row. Each keyed step runs `SELECT … FROM <child> WHERE <parentField> IN :keys LIMIT :lim`. Its keys are the Ids of every row loaded for `keyNode`, across all records in the run. `:lim` is the rows left in the transaction, at most row cap × keys + 1. Rows are attached to their parent maps in query order, and the row cap is applied per parent. A step with no keys runs no query; its parents get empty lists.
+- **Queries.** 1 for the root, plus 1 per second-level child list that has parent rows. The count never grows with the number of records. Plan v2 changed no output: the data trees, warnings (text and order), limits and query counts are the same as the resolver it replaced, which `ODQueryStepsParityTest` keeps as its reference.
+
+### Upcoming: deeper data and data models
+
+Draft contracts for the [Data Models](architecture.md#data-models) work. **Nothing in this section is built yet.** Each part names the pull request in the architecture's phased plan that builds it, and its text moves into the sections above when that pull request lands. Until then, [Data resolution](#data-resolution) above describes what runs.
 
 #### Deeper paths (PRs 3–5)
 
