@@ -1,5 +1,6 @@
 import { createElement } from "lwc";
-import OdHome, { activityRow, recentTemplates } from "c/odHome";
+import OdHome, { activityRow, recentTemplates, tabName } from "c/odHome";
+import { CurrentPageReference } from "lightning/navigation";
 import { getObjectInfo } from "lightning/uiObjectInfoApi";
 import getMetrics from "@salesforce/apex/ODGenerateController.getMetrics";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
@@ -8,6 +9,9 @@ import { loadEngine, engineInfo } from "c/odDocify";
 
 const mockNavigate = jest.fn();
 jest.mock("lightning/navigation", () => {
+  const {
+    createTestWireAdapter
+  } = require("@salesforce/wire-service-jest-util");
   const Navigate = Symbol("Navigate");
   const GenerateUrl = Symbol("GenerateUrl");
   const NavigationMixin = (Base) =>
@@ -21,7 +25,10 @@ jest.mock("lightning/navigation", () => {
     };
   NavigationMixin.Navigate = Navigate;
   NavigationMixin.GenerateUrl = GenerateUrl;
-  return { NavigationMixin };
+  return {
+    NavigationMixin,
+    CurrentPageReference: createTestWireAdapter(jest.fn())
+  };
 });
 jest.mock("c/odDocify", () => ({
   loadEngine: jest.fn(),
@@ -259,6 +266,99 @@ describe("c-od-home", () => {
     await flush();
     expect(getMetrics).toHaveBeenCalledTimes(2);
     expect(getStatus).toHaveBeenCalledTimes(2);
+  });
+
+  describe("tabs", () => {
+    const tabs = (el) => $(el, "lightning-tabset");
+    const settings = (el) => $(el, "c-od-settings");
+    const openTab = (el, value) =>
+      $(el, `lightning-tab[data-tab="${value}"]`).dispatchEvent(
+        new CustomEvent("active")
+      );
+
+    it("opens on Overview and loads Settings only when its tab is opened", async () => {
+      const el = mount();
+      await flush();
+      expect(
+        Array.from($$(el, "lightning-tab")).map((t) => `${t.value}:${t.label}`)
+      ).toEqual(["overview:Overview", "settings:Settings"]);
+      expect(tabs(el).activeTabValue).toBe("overview");
+      expect(settings(el)).toBeNull();
+      // The setup card asked for the status once; Settings has not.
+      expect(getStatus).toHaveBeenCalledTimes(1);
+
+      openTab(el, "settings");
+      await flush();
+      expect(tabs(el).activeTabValue).toBe("settings");
+      expect(settings(el)).not.toBeNull();
+      expect(settings(el).section).toBe("branding");
+      expect(getStatus).toHaveBeenCalledTimes(2);
+
+      // Going back keeps Settings as it was.
+      openTab(el, "overview");
+      await flush();
+      expect(tabs(el).activeTabValue).toBe("overview");
+      expect(settings(el)).not.toBeNull();
+    });
+
+    it("opens the Settings tab and section named in the page state", async () => {
+      const el = mount();
+      CurrentPageReference.emit({
+        type: "standard__navItemPage",
+        attributes: { apiName: "OD_Home" },
+        state: { c__tab: "settings", c__section: "email" }
+      });
+      await flush();
+      expect(tabs(el).activeTabValue).toBe("settings");
+      expect(settings(el).section).toBe("email");
+      expect(
+        settings(el).shadowRoot.querySelector(".od-settings-section").dataset
+          .section
+      ).toBe("email");
+    });
+
+    it("stays on Overview for any other page state", async () => {
+      const el = mount();
+      CurrentPageReference.emit({ state: { c__tab: "nope" } });
+      await flush();
+      expect(tabs(el).activeTabValue).toBe("overview");
+      expect(settings(el)).toBeNull();
+      expect(tabName("SETTINGS")).toBe("settings");
+      expect(tabName(undefined)).toBe("overview");
+    });
+
+    it("opens the matching Settings section from a link on the setup card", async () => {
+      getStatus.mockResolvedValue({ ...DONE_STATUS, hasGenerated: false });
+      const el = mount();
+      await flush();
+      inWizard(el, '.od-setting-link[data-section="rendering"]').click();
+      await flush();
+      expect(tabs(el).activeTabValue).toBe("settings");
+      expect(settings(el).section).toBe("rendering");
+
+      // The user moves to Email, goes back, and the same link opens Rendering again.
+      settings(el).dispatchEvent(
+        new CustomEvent("sectionchange", { detail: { section: "email" } })
+      );
+      openTab(el, "overview");
+      await flush();
+      inWizard(el, '.od-setting-link[data-section="rendering"]').click();
+      await flush();
+      expect(settings(el).section).toBe("rendering");
+    });
+
+    it("checks the setup card again after a setting is saved", async () => {
+      const el = mount();
+      await flush();
+      openTab(el, "settings");
+      await flush();
+      const calls = getStatus.mock.calls.length;
+      settings(el).dispatchEvent(new CustomEvent("saved"));
+      await flush();
+      expect(getStatus.mock.calls.length).toBe(calls + 1);
+      // Only the setup card reloads; the activity is unchanged.
+      expect(getMetrics).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("shows Documents, Failed and Median time tiles", async () => {
