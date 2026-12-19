@@ -1,7 +1,8 @@
+import { mcp } from "./mcp.mjs";
 // The od command. main() takes its dependencies so tests can stub sf and fetch.
 import { stat, writeFile } from "node:fs/promises";
 import { pull, push, publish } from "./sync.mjs";
-import { authoring, templatePath } from "./authoring.mjs";
+import { authoring, templatePath, describePath } from "./authoring.mjs";
 export { API } from "./authoring.mjs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -32,6 +33,7 @@ export const HELP = `od: the Open Documents command-line tool
 Usage: od <command> [options]
 
 Commands:
+  mcp                  Serve read-only MCP tools on stdio
   whoami               Show the org ID and username of the target org
   init <dir>           Write a starter template folder (needs --object)
   pull <name>          Fetch a template into an empty folder (--dir <dir>)
@@ -123,22 +125,12 @@ async function orgRequest(values, deps, secrets, apiPath, body) {
   return call(apiPath, body);
 }
 
-// An object API name, optionally followed by relationship names: Opportunity.Account.
-const DESCRIBE_PATH = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$/;
-
 async function describe(values, deps, secrets, { args: [objectPath] }) {
-  if (!DESCRIBE_PATH.test(objectPath)) {
-    throw new OdError(
-      `${objectPath} is not an object or path; use API names such as Opportunity or Opportunity.Account`,
-      2
-    );
-  }
-  const query = values.q ? `?q=${encodeURIComponent(values.q)}` : "";
   const result = await orgRequest(
     values,
     deps,
     secrets,
-    `/describe/${objectPath}${query}`
+    describePath(objectPath, values.q)
   );
   return values.json ? JSON.stringify(result) + "\n" : formatDescribe(result);
 }
@@ -217,6 +209,7 @@ async function grammar(values, deps, secrets) {
 // missing (a command without usage checks its own arguments); options: the OPTIONS it
 // accepts besides target-org, json and help.
 const COMMANDS = {
+  mcp: { run: mcp, args: 0, options: [] },
   whoami: { run: whoami, args: 0, options: [] },
   init: {
     run: init,

@@ -79,6 +79,10 @@ quote/
 
 `--target-org` is required for every command that talks to an org. There is no default org, so a command never runs against the wrong one by accident.
 
+## MCP server
+
+Start `od mcp --target-org my-org` as a stdio server from an MCP client. It exposes six read-only tools by default. `od_grammar` shows the tag language, `od_describe` searches a field path, `od_templates` and `od_template_get` find and read templates, and `od_lint` and `od_preview` check source and merge records without saving. Use a trusted client because preview results can include record data.
+
 ## Security
 
 - The CLI asks `sf` for the instance URL and access token once per run and keeps the token in memory only.

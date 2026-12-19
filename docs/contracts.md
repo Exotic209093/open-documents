@@ -1343,6 +1343,8 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 
 - `preview <dir or name> --record <id> [--html [--out <file>]]` merges the local folder if it exists, otherwise looks up the named template and previews the published version by Id. Text goes to stdout. HTML goes to a new file (default `preview.html`). Warnings go to stderr. `--json` prints the preview result, replacing `out` with `file` for HTML.
 
+- `mcp --target-org <alias>` serves newline-delimited JSON-RPC 2.0 on stdio. `initialize` negotiates MCP, `tools/list` advertises `od_grammar`, `od_describe`, `od_templates`, `od_template_get`, `od_lint` and `od_preview`. `tools/call` takes named arguments and returns the REST result as JSON text. Tool failures have `isError: true`. The server uses one sf session, opened on first use.
+
 #### Template folder format
 
 A template as files, for git and for agents. `cli/src/format.mjs` reads and writes it (`readTemplateFolder`, `writeTemplateFolder`, `validateSettings`).
