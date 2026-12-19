@@ -332,7 +332,7 @@ The UI never calls `ODBranding`; it inherits the theme through SLDS. Templates u
 
 ## Apex API
 
-All `@AuraEnabled` methods are `with sharing`, check object and field access, and throw `AuraHandledException` with a readable message.
+All `@AuraEnabled` methods are `with sharing`, check object and field access, and throw `AuraHandledException` with a readable message. Apex can raise that type only for Lightning and Visualforce: creating one in an Apex REST request ends it with an uncatchable `LimitException` (500 `APEX_ERROR`). The REST resources call the same controller methods, so in a REST request (`RestContext.request` is set) `ODGenerateController.auraError(Exception)` returns an `ODException` with the same message instead, which the resource catches and answers with its own status and `errorCode`.
 
 ### `ODMergeService`
 
@@ -672,7 +672,7 @@ The package ships reports and a dashboard over the generation log. Folders are n
 Two authors (or two browser tabs) editing one template must not silently overwrite each other.
 
 - `stamp` is the `SystemModstamp` of the latest version of the template: the Draft when there is one, otherwise the version whose content the editor opened. `getTemplate` returns it with `lastModifiedByName` (the `LastModifiedBy` user's name) on `draft`.
-- `saveDraft(templateId, bodyHtml, css, expectedStamp)`: when `expectedStamp` is not null and the latest version's `SystemModstamp` differs (someone saved the draft, started a new one, or published it), nothing is saved and it throws an `AuraHandledException` whose message starts with `DRAFT_CONFLICT: ` (`ODTemplateController.DRAFT_CONFLICT`), followed by `<name> changed this draft at <time>.`. A null `expectedStamp` saves unconditionally, as before.
+- `saveDraft(templateId, bodyHtml, css, expectedStamp)`: when `expectedStamp` is not null and the latest version's `SystemModstamp` differs (someone saved the draft, started a new one, or published it), nothing is saved and it throws an `AuraHandledException` (in a REST request an `ODException`, see [Apex API](#apex-api)) whose message starts with `DRAFT_CONFLICT: ` (`ODTemplateController.DRAFT_CONFLICT`), followed by `<name> changed this draft at <time>.`. A null `expectedStamp` saves unconditionally, as before.
 - `publish(versionId, expectedStamp)` and `publishVersion(versionId, expectedStamp)`: when `expectedStamp` is not null and the version's `SystemModstamp` differs, it refuses with the same `DRAFT_CONFLICT: ` error. Null publishes unconditionally.
 - `SystemModstamp` has one-second precision, so two saves within the same second are not told apart.
 - Template Studio sends the stamp with every save and publish and keeps the one each save returns. On a conflict it stops autosaving, reloads the template in the background and shows a banner: "<name> changed this draft at <time>" (or "published", when there is no longer a draft), with **Load their version** (replaces the editor with theirs) and **Keep mine** (saves the editor's content with their stamp, overwriting theirs). After the Studio stores the original Word file on the draft (`saveSourceDocx` changes the version), it reloads the stamp.
