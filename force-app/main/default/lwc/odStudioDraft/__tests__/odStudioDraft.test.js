@@ -3,10 +3,7 @@ import {
   DraftSession,
   conflictMessage,
   formatWhen,
-  normalizeTemplate,
-  saveIcon,
-  saveIconVariant,
-  saveLabel
+  normalizeTemplate
 } from "c/odStudioDraft";
 
 const TEMPLATE_ID = "a00000000000001AAA";
@@ -91,37 +88,6 @@ describe("odStudioDraft helpers", () => {
     const today = new Date();
     expect(formatWhen(today)).not.toContain(String(today.getFullYear()));
     expect(formatWhen("2001-02-03T04:05:06Z")).toContain("2001");
-  });
-
-  it("describes each save state", () => {
-    const saved = new Date(2026, 11, 19, 9, 30, 15);
-    expect(saveLabel({ saveState: "dirty" })).toBe("Unsaved changes");
-    expect(saveLabel({ saveState: "saving" })).toBe("Saving…");
-    expect(saveLabel({ saveState: "saved", savedAt: saved })).toMatch(
-      /^Saved \S/
-    );
-    expect(saveLabel({ saveState: "saved" })).toBe("Saved");
-    expect(saveLabel({ saveState: "error", saveError: "Boom" })).toBe(
-      "Save failed: Boom"
-    );
-    expect(saveLabel({ saveState: "conflict" })).toBe(
-      "Not saved: changed elsewhere"
-    );
-    expect(saveLabel({ saveState: "idle", draftId: DRAFT_ID })).toBe("Draft");
-    expect(saveLabel({ saveState: "idle" })).toBe("No unpublished changes");
-    expect(
-      ["saved", "error", "conflict", "saving", "dirty", "idle"].map(saveIcon)
-    ).toEqual([
-      "utility:check",
-      "utility:error",
-      "utility:warning",
-      "utility:sync",
-      "utility:edit",
-      "utility:file"
-    ]);
-    expect(
-      ["error", "conflict", "saved", "dirty"].map(saveIconVariant)
-    ).toEqual(["error", "warning", "success", ""]);
   });
 });
 

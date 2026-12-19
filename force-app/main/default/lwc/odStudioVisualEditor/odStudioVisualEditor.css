@@ -1,13 +1,17 @@
 @import "c/odStudioStyles";
 
+/* The Studio canvas scrolls as one region; the formatting buttons stay in view. */
 .od-toolbar {
   border-bottom: 1px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--od-paper);
 }
 
 .od-surface {
   min-height: 28rem;
-  max-height: 70vh;
-  overflow: auto;
+  overflow-x: auto;
   outline: none;
 }
 

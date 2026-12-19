@@ -1785,8 +1785,9 @@ public with sharing class ODTemplateController {
    * Fields, lookups and child relationships for the field picker. `objectApiName` is an object
    * (Opportunity) or an object followed by a relationship path (Opportunity.Account,
    * Opportunity.OpportunityLineItems.Product2). `path` on each node is the merge path to insert:
-   * lookups add a prefix (Account.Name); a child relationship starts a new loop context, so the
-   * paths of its fields are relative to the loop (Quantity).
+   * lookups add a prefix (Account.Name, and Account.Contacts for a list on the looked-up record);
+   * a child relationship starts a new loop context, so the paths of its fields are relative to the
+   * loop (Quantity).
    */
   @AuraEnabled(cacheable=true)
   public static List<FieldNode> describeFields(String objectApiName) {
@@ -1894,7 +1895,8 @@ public with sharing class ODTemplateController {
       n.apiName = cr.getRelationshipName();
       n.label = cd.getLabelPlural() + ' (' + cr.getRelationshipName() + ')';
       n.type = 'child';
-      n.path = cr.getRelationshipName();
+      // Under a lookup the list is on the looked-up record: {{#each Account.Contacts}}.
+      n.path = prefix + cr.getRelationshipName();
       n.referenceTo = cd.getName();
       n.relationshipName = cr.getRelationshipName();
       n.isChild = true;

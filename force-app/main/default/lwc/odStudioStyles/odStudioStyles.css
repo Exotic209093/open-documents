@@ -40,6 +40,29 @@
   );
   /* Page sheets only; nothing else in the Studio has a shadow */
   --od-shadow-page: var(--slds-g-shadow-2, var(--lwc-shadowDrag));
+  /*
+   * Workspace chrome (docs/design/README.md, Tokens). Recessed controls such
+   * as the mode switch and the state chip sit on --od-soft; control borders
+   * use --od-border; hover is a light wash of the action colour.
+   */
+  --od-soft: var(
+    --slds-g-color-surface-container-1,
+    var(--lwc-colorBackground)
+  );
+  --od-border: var(--slds-g-color-border-2, var(--lwc-colorBorder));
+  --od-hover: color-mix(in srgb, var(--od-action) 9%, var(--od-paper));
+  --od-focus: var(--od-action);
+  /*
+   * Status text: live and conditions, warnings, errors. SLDS 1 has no global
+   * success or warning text token, so those fall back to --od-ink; the chip
+   * and status texts also carry an icon and words.
+   */
+  --od-condition: var(--slds-g-color-success-1, var(--od-ink));
+  --od-warning-text: var(--slds-g-color-warning-1, var(--od-ink));
+  --od-error-text: var(--slds-g-color-error-1, var(--lwc-colorTextError));
+  --od-radius: var(--slds-g-radius-border-2, 0.25rem);
+  /* Smallest pointer target (WCAG 2.5.8) */
+  --od-target-size: 1.5rem;
 }
 
 @media (prefers-reduced-motion: reduce) {
