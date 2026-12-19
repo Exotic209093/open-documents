@@ -585,7 +585,7 @@ describe("c-od-bulk-generate", () => {
     );
   });
 
-  it("disables both options above the cap and says why", async () => {
+  it("disables the ZIP above its cap, says why and keeps the combined PDF", async () => {
     startBatch.mockResolvedValue(JOB_ID);
     getBatchProgress.mockResolvedValue(progress());
     const ids = Array.from(
@@ -597,18 +597,35 @@ describe("c-od-bulk-generate", () => {
       [TEMPLATES[0]]
     );
     expect(q(el, ".od-zip").disabled).toBe(true);
-    expect(q(el, ".od-combined").disabled).toBe(true);
+    expect(q(el, ".od-combined").disabled).toBe(false);
     expect(q(el, ".od-extras-note").textContent).toBe(
-      "One ZIP or combined PDF holds at most 500 records, and you selected 501. Select fewer records to use these options."
+      "One ZIP holds at most 500 records, and you selected 501. Select fewer records to make a ZIP."
     );
-    // A tick made some other way is not sent either.
+    // A ZIP tick made some other way is not sent; the combined PDF is.
     tick(el, ".od-zip");
     tick(el, ".od-combined");
     await drain();
     q(el, ".od-generate").click();
     await drain();
     expect(startBatch).toHaveBeenCalledWith(
-      expect.objectContaining({ zip: false, combinedPdf: false })
+      expect.objectContaining({ zip: false, combinedPdf: true })
+    );
+  });
+
+  it("offers neither file for a Word template above the ZIP cap", async () => {
+    getBatchProgress.mockResolvedValue(progress());
+    const ids = Array.from(
+      { length: MAX_CONSOLIDATED_RECORDS + 1 },
+      (_, i) => `006${String(i).padStart(12, "0")}AAA`
+    );
+    const el = await mount(
+      { c__objectApiName: "Opportunity", c__recordIds: ids.join(",") },
+      [{ ...TEMPLATES[0], outputFormat: "DOCX", templateType: "Word" }]
+    );
+    expect(q(el, ".od-zip").disabled).toBe(true);
+    expect(q(el, ".od-combined").disabled).toBe(true);
+    expect(q(el, ".od-extras-note").textContent).toBe(
+      "One ZIP holds at most 500 records, and you selected 501. Select fewer records to make a ZIP. A combined PDF needs an HTML template, and this is a Word template."
     );
   });
 
