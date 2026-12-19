@@ -447,7 +447,11 @@ private class ODQueryStepsParityTest {
     ];
     List<Map<String, Object>> out = new List<Map<String, Object>>();
     for (Object s : (List<Object>) JSON.deserializeUntyped(r.Body.toString())) {
-      out.add((Map<String, Object>) s);
+      Map<String, Object> sample = (Map<String, Object>) s;
+      // A content block has no root object and no query plan of its own.
+      if (!ODContentBlocks.isBlock((String) sample.get('templateType'))) {
+        out.add(sample);
+      }
     }
     return out;
   }

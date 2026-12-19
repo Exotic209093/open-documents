@@ -1,0 +1,116 @@
+/* Project brief. CSS 2.1 only: table layout, no flex, no grid, no border-radius.
+   The brand colour comes from {{$Brand.PrimaryColor}} in inline styles in the HTML. */
+body {
+  margin: 0;
+  font-family: Arial, Helvetica, sans-serif;
+  color: #1d2c3a;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+td,
+th {
+  text-align: left;
+  vertical-align: top;
+  padding: 0;
+}
+.chrome {
+  font-size: 8pt;
+  color: #50627a;
+}
+.brand {
+  font-size: 11pt;
+  font-weight: bold;
+}
+.right {
+  text-align: right;
+  white-space: nowrap;
+}
+.brief {
+  font-size: 10pt;
+  line-height: 1.45;
+}
+.label {
+  font-size: 8pt;
+  letter-spacing: 1pt;
+  color: #50627a;
+}
+.cover {
+  padding: 8mm 8mm 9mm;
+  background-color: #1d2c3a;
+  color: #fff;
+}
+.cover .label {
+  color: #b7c4d1;
+}
+h1 {
+  margin: 2mm 0 2mm;
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: normal;
+  font-size: 26pt;
+  line-height: 1.15;
+}
+.client {
+  font-size: 11pt;
+  color: #dbe3ea;
+}
+.facts td {
+  width: 33%;
+  padding: 4.5mm 5mm;
+  background-color: #eef2f5;
+}
+.facts .divided {
+  border-left: 1px solid #d3dbe3;
+}
+.facts .label {
+  margin-bottom: 1mm;
+}
+.value {
+  font-size: 12pt;
+  font-weight: bold;
+}
+h2 {
+  margin: 8mm 0 2.5mm;
+  font-size: 13pt;
+  page-break-after: avoid;
+}
+p {
+  margin: 0;
+}
+.plan {
+  border-top: 1px solid #b4c0cb;
+}
+.plan tr {
+  page-break-inside: avoid;
+}
+.plan th,
+.plan td {
+  padding: 3.5mm 3mm 3.5mm 0;
+  border-bottom: 1px solid #d3dbe3;
+}
+.plan th {
+  width: 9%;
+  font-size: 14pt;
+  line-height: 1.1;
+}
+.stage {
+  width: 22%;
+  font-weight: bold;
+}
+.scope {
+  page-break-inside: avoid;
+}
+.scope td {
+  width: 47%;
+}
+.scope .gap {
+  width: 6%;
+}
+.scope ul {
+  margin: 0;
+  padding-left: 5mm;
+}
+.scope li {
+  margin-bottom: 1mm;
+}
