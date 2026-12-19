@@ -58,7 +58,7 @@ subagent documents:
             target: "apex://ODFindRecordsAction"
 
         find_templates:
-            description: "Lists the active Open Documents templates for a record's object, with names, Ids and descriptions."
+            description: "Lists the active Open Documents templates for a record's object, with names, Ids, types (HTML or Word), default formats (PDF or DOCX) and descriptions."
             inputs:
                 recordId: string
                     description: "The 15 or 18 character Salesforce Id of the record the user is asking about. It starts with a key prefix such as 006 for an Opportunity or 001 for an Account. Never pass a record name here."
@@ -68,13 +68,13 @@ subagent documents:
                     is_required: False
             outputs:
                 summary: string
-                    description: "One line per template: name, then description."
+                    description: "One line per template: name, its type and default format in brackets, then description, for example 'Quote [HTML, PDF]: Customer quote'."
                 count: number
                     description: "Number of matching templates."
             target: "apex://ODFindTemplatesAction"
 
         generate_document:
-            description: "Generates a PDF from an Open Documents template for a record and saves it to the record's Files."
+            description: "Generates a PDF or Word file from an Open Documents template for a record and saves it to the record's Files."
             inputs:
                 recordId: string
                     description: "The 15 or 18 character Salesforce Id of the record to generate the document for. It must be a record of the template's object. Never pass a record name here."
@@ -83,7 +83,10 @@ subagent documents:
                     description: "Exact name of the template to use, as returned by Find Templates, for example 'Opportunity Quote'."
                     is_required: True
                 fileName: string
-                    description: "Optional file name for the PDF. Leave empty to use the template's file name pattern."
+                    description: "Optional file name. Leave empty to use the template's file name pattern."
+                    is_required: False
+                format: string
+                    description: "Optional: 'PDF' or 'DOCX'. Leave empty for the template's default format. For a Word template ask for 'DOCX': a PDF from a Word template needs the hosted renderer and otherwise fails with PDF_NEEDS_RENDERER."
                     is_required: False
             outputs:
                 success: boolean
@@ -91,7 +94,7 @@ subagent documents:
                 message: string
                     description: "What happened: the file name, or why generation failed."
                 downloadUrl: string
-                    description: "Link that downloads the generated PDF."
+                    description: "Link that downloads the generated file."
                 generationId: string
                     description: "Id of the Document Generation record that logs this run."
             target: "apex://ODGenerateDocumentAction"

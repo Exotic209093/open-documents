@@ -25,13 +25,13 @@ public with sharing class ODGenerateDocumentAction {
 
     @InvocableVariable(
       label='File Name'
-      description='Optional file name for the PDF, without the folder. Leave blank to use the template\'s file name pattern. ".pdf" is added if missing.'
+      description='Optional file name, without the folder. Leave blank to use the template\'s file name pattern. ".pdf" or ".docx" is added to match the format.'
     )
     public String fileName;
 
     @InvocableVariable(
       label='Attach To Record'
-      description='True (default) saves the PDF to the record\'s Files. False saves it only to the running user\'s files.'
+      description='True (default) saves the file to the record\'s Files. False saves it only to the running user\'s files.'
     )
     public Boolean attachToRecord;
 
@@ -82,6 +82,12 @@ public with sharing class ODGenerateDocumentAction {
       description='Optional text drawn diagonally across every page, for example "DRAFT" for a document that is not approved yet. At most 50 characters. Leave blank for no watermark.'
     )
     public String watermark;
+
+    @InvocableVariable(
+      label='Format'
+      description='Optional output format: "PDF" or "DOCX" (a Word file). Leave blank to use the template\'s output format. A Word template makes DOCX with no renderer; a PDF from a Word template needs the hosted renderer and otherwise fails with Error Code PDF_NEEDS_RENDERER. An HTML template makes DOCX only with the hosted renderer, otherwise a PDF with a warning. Find a template\'s type and format with Find Document Templates.'
+    )
+    public String format;
   }
 
   public class Output {
@@ -99,7 +105,7 @@ public with sharing class ODGenerateDocumentAction {
 
     @InvocableVariable(
       label='Error Code'
-      description='Why generation failed, as a fixed code, blank unless Status is "Failed". Fix the request: INVALID_REQUEST, INVALID_LOCALE, TEMPLATE_NOT_FOUND, WRONG_OBJECT, RECORD_NOT_FOUND. Fix the setup or access: TEMPLATE_NO_ACCESS, TEMPLATE_INACTIVE, NO_PUBLISHED_VERSION, HOSTED_NOT_CONFIGURED, MERGE_FAILED (the template has errors). Try again later: RENDER_FAILED, SAVE_FAILED, QUEUE_FAILED.'
+      description='Why generation failed, as a fixed code, blank unless Status is "Failed". Fix the request: INVALID_REQUEST, INVALID_LOCALE, TEMPLATE_NOT_FOUND, WRONG_OBJECT, RECORD_NOT_FOUND, PDF_NEEDS_RENDERER (a PDF was asked for from a Word template: ask for DOCX). Fix the setup or access: TEMPLATE_NO_ACCESS, TEMPLATE_INACTIVE, NO_PUBLISHED_VERSION, HOSTED_NOT_CONFIGURED, MERGE_FAILED (the template has errors). Try again later: RENDER_FAILED, SAVE_FAILED, QUEUE_FAILED.'
     )
     public String errorCode;
 
@@ -123,7 +129,7 @@ public with sharing class ODGenerateDocumentAction {
 
     @InvocableVariable(
       label='Download URL'
-      description='Link that downloads the generated PDF for a signed-in user.'
+      description='Link that downloads the generated file for a signed-in user.'
     )
     public String downloadUrl;
 
@@ -148,7 +154,7 @@ public with sharing class ODGenerateDocumentAction {
 
   @InvocableMethod(
     label='Generate Document'
-    description='Generates a document (PDF, or Word when the template and renderer allow) from an Open Documents template for a record and saves it to the record\'s Files. Can also email it. Returns the file Id and a download link.'
+    description='Generates a document (PDF, or a Word file: always from a Word template, and from an HTML template with the hosted renderer) from an Open Documents template for a record and saves it to the record\'s Files. Can also email it. Returns the file Id and a download link.'
     category='Open Documents'
   )
   public static List<Output> generate(List<Input> inputs) {
@@ -168,6 +174,7 @@ public with sharing class ODGenerateDocumentAction {
       r.locale = i.locale;
       r.language = i.language;
       r.watermark = i.watermark;
+      r.format = i.format;
       reqs.add(r);
     }
     List<Output> outs = new List<Output>();
