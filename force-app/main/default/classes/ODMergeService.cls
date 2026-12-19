@@ -61,6 +61,12 @@ public with sharing class ODMergeService {
     /** Text the renderer draws diagonally on every page (set by ODGenerationService), or null. */
     @AuraEnabled
     public String watermark;
+    /** Document property: the running user's name (the author of the generated file). */
+    @AuraEnabled
+    public String author;
+    /** Document property: the document's language as a BCP 47 tag (de, en-GB); see documentLanguage. */
+    @AuraEnabled
+    public String language;
   }
 
   /** Everything needed to merge: template source plus page options. */
@@ -391,6 +397,8 @@ public with sharing class ODMergeService {
     Integer share = n * parts;
 
     Map<String, Object> globals = ODMergeEngine.defaultGlobals(used, locale);
+    String author = UserInfo.getName();
+    String language = documentLanguage(locale);
     ODMergeEngine.Options htmlOpts = new ODMergeEngine.Options();
     ODMergeEngine.Options plainOpts = new ODMergeEngine.Options();
     plainOpts.escape = false;
@@ -428,6 +436,8 @@ public with sharing class ODMergeService {
         r.outputFormat = c.src.outputFormat;
         r.fileName = safeFileName(fn.html, c.src.outputFormat);
         r.templateName = c.src.templateName;
+        r.author = author;
+        r.language = language;
         r.timeBased = c.timeBased;
         r.pageHead = c.pageHead;
         r.pageSize = c.src.pageSize;
@@ -1100,6 +1110,69 @@ public with sharing class ODMergeService {
   /** Makes a merged file name safe for file systems; keeps a .docx extension, otherwise appends .pdf. */
   public static String safeFileName(String merged) {
     return safeFileName(merged, formatOf(merged));
+  }
+
+  /**
+   * The document's language as a BCP 47 tag: {{$Language}} for `locale` (null: the running
+   * user's), with the locale's region when the locale is in that language (en_GB and en give
+   * en-GB; de_CH with language fr gives fr). Null when neither is known.
+   */
+  public static String documentLanguage(ODLocale locale) {
+    String language = locale != null
+      ? locale.language
+      : ODLocale.userLanguage();
+    if (String.isBlank(language)) {
+      return null;
+    }
+    String code = locale != null ? locale.code : ODLocale.userLocale();
+    List<String> parts = String.isBlank(code)
+      ? new List<String>()
+      : code.split('[_-]');
+    return parts.size() > 1 &&
+      parts[0].equalsIgnoreCase(language) &&
+      parts[1].length() == 2
+      ? language.toLowerCase() + '-' + parts[1].toUpperCase()
+      : language.toLowerCase();
+  }
+
+  /**
+   * Document properties for a renderer: title (the file name without its extension), author,
+   * subject (the template name) and lang (BCP 47). Blank values are left out; author and lang
+   * fall back to the running user's when the result has none.
+   */
+  public static Map<String, String> documentProperties(MergeResult merged) {
+    Map<String, String> props = new Map<String, String>();
+    if (merged == null) {
+      return props;
+    }
+    String title = merged.fileName == null
+      ? null
+      : merged.fileName.trim()
+          .removeEndIgnoreCase('.pdf')
+          .removeEndIgnoreCase('.docx');
+    putIfNotBlank(props, 'title', title);
+    putIfNotBlank(
+      props,
+      'author',
+      String.isBlank(merged.author) ? UserInfo.getName() : merged.author
+    );
+    putIfNotBlank(props, 'subject', merged.templateName);
+    putIfNotBlank(
+      props,
+      'lang',
+      String.isBlank(merged.language) ? documentLanguage(null) : merged.language
+    );
+    return props;
+  }
+
+  private static void putIfNotBlank(
+    Map<String, String> props,
+    String key,
+    String value
+  ) {
+    if (String.isNotBlank(value)) {
+      props.put(key, value.trim());
+    }
   }
 
   /** PDF or DOCX, from a file name's extension (anything but .docx is PDF). */

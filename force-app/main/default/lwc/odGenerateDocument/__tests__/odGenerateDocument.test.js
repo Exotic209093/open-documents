@@ -139,6 +139,9 @@ const PREPARED = {
   merge: {
     html: "<!doctype html><html><body>Hi</body></html>",
     fileName: "Quote-Acme.pdf",
+    templateName: "Quote",
+    author: "Zoë Example",
+    language: "en-GB",
     pageSize: "A4",
     orientation: "Portrait",
     marginMm: 15,
@@ -309,11 +312,17 @@ describe("c-od-generate-document", () => {
     expect(start).toHaveBeenCalledTimes(1);
     expect(start).toHaveBeenCalledWith({ generationId: PREPARED.generationId });
 
+    // The page options, and the document properties: the file name without its extension, the
+    // person generating, the template and the language.
     expect(renderPdf).toHaveBeenCalledWith(PREPARED.merge.html, {
       pageSize: "A4",
       orientation: "Portrait",
       marginMm: 15,
-      watermark: ""
+      watermark: "",
+      title: "Quote-Acme",
+      author: "Zoë Example",
+      subject: "Quote",
+      lang: "en-GB"
     });
     expect(complete).toHaveBeenCalledWith({
       generationId: PREPARED.generationId,
@@ -713,7 +722,11 @@ describe("c-od-generate-document", () => {
         pageSize: "A4",
         orientation: "Portrait",
         marginMm: 15,
-        watermark: ""
+        watermark: "",
+        title: "Quote-Acme",
+        author: "Zoë Example",
+        subject: "Quote",
+        lang: "en-GB"
       });
       expect(renderPdf).not.toHaveBeenCalled();
       expect(complete).toHaveBeenCalledWith({
@@ -881,9 +894,18 @@ describe("c-od-generate-document", () => {
         new Uint8Array([2])
       ]);
       expect(mergePdfs.mock.calls[0][1]).toBeTruthy();
-      // One bookmark per part, named like the part.
+      // One bookmark per part, named like the part; the pack's file name is the title.
       expect(mergePdfs.mock.calls[0][2]).toEqual({
-        titles: ["Part-1", "Part-2"]
+        titles: ["Part-1", "Part-2"],
+        properties: {
+          title: "Onboarding-Acme",
+          author: "Zoë Example",
+          lang: "en-GB"
+        }
+      });
+      expect(renderPdf.mock.calls[1][1]).toMatchObject({
+        title: "Part-2",
+        subject: "Quote"
       });
       expect(complete).toHaveBeenCalledWith({
         generationId: PACK_PREPARED.generationId,

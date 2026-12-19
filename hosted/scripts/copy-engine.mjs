@@ -41,6 +41,11 @@ await copyFile(
   new URL("force-app/main/default/lwc/odDocify/docifyGlue.js", root),
   new URL("docifyGlue.mjs", engineDir)
 );
+// Shared with odDocify so both renderers write the same Word document properties.
+await copyFile(
+  new URL("force-app/main/default/lwc/odDocify/docxProperties.js", root),
+  new URL("docxProperties.mjs", engineDir)
+);
 await copyFile(
   new URL("vendor/docify/VERSION", root),
   new URL("version.txt", engineDir)

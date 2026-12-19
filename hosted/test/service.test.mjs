@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
+import { strFromU8, unzipSync } from "fflate";
 import { WasmLaidOut } from "../engine/docifyGlue.mjs";
 import { readBuildInfo } from "../src/build-info.mjs";
 import { readConfig } from "../src/config.mjs";
@@ -120,7 +121,7 @@ test("returns the service, engine and image versions from authenticated health",
     engine,
     image,
     revision,
-    features: ["charts"]
+    features: ["charts", "properties"]
   });
 });
 
@@ -227,6 +228,46 @@ test("draws a watermark on every page and says so in a header", async (t) => {
     await render({ ...sample, watermark: "x".repeat(51) }),
     400
   );
+});
+
+test("writes the title, author, subject and language into PDF and DOCX", async (t) => {
+  const { render } = await launch(t);
+  const props = {
+    title: "Quote Q-0042",
+    author: "Zo\u00eb Example",
+    subject: "Quote & terms",
+    lang: "en_GB"
+  };
+  const pdf = (await assertPdf(await render({ ...sample, ...props }))).toString(
+    "latin1"
+  );
+  assert.match(pdf, /\/Title\s*\(Quote Q-0042\)/);
+  assert.match(pdf, /\/Subject\s*\(Quote & terms\)/);
+  assert.match(pdf, /\/Lang\s*\(en-GB\)/);
+  assert.match(pdf, /\/Author/);
+  // Without properties the PDF has no title, as before.
+  assert.doesNotMatch(
+    (await assertPdf(await render())).toString("latin1"),
+    /\/Title/
+  );
+
+  const docx = await render({ ...sample, ...props, format: "docx" });
+  if (typeof WasmLaidOut.prototype.toDocx !== "function") {
+    await assertError(docx, 501);
+  } else {
+    assert.equal(docx.status, 200);
+    const files = unzipSync(new Uint8Array(await docx.arrayBuffer()));
+    const core = strFromU8(files["docProps/core.xml"]);
+    assert.match(core, /<dc:title>Quote Q-0042<\/dc:title>/);
+    assert.match(core, /<dc:creator>Zo\u00eb Example<\/dc:creator>/);
+    assert.match(core, /<dc:subject>Quote &amp; terms<\/dc:subject>/);
+    assert.match(core, /<dc:language>en-GB<\/dc:language>/);
+    assert.match(core, /<dcterms:created xsi:type="dcterms:W3CDTF">\d{4}-/);
+    assert.ok(files["word/document.xml"].length > 0);
+  }
+
+  await assertError(await render({ ...sample, title: 7 }), 400);
+  await assertError(await render({ ...sample, lang: ["en"] }), 400);
 });
 
 test("returns the DOCX MIME type or an explicit 501 for the bundled engine", async (t) => {

@@ -137,6 +137,11 @@ function localFileUrl(bytes, format) {
   }
 }
 
+/** A file name without its .pdf or .docx extension. */
+function withoutExtension(fileName) {
+  return String(fileName || "").replace(/\.(pdf|docx)$/i, "");
+}
+
 export default class OdGenerateDocument extends NavigationMixin(
   LightningElement
 ) {
@@ -793,6 +798,21 @@ export default class OdGenerateDocument extends NavigationMixin(
     };
   }
 
+  /**
+   * Options for the file itself: the page options and the document properties (the file name,
+   * the person generating, the template and the document's language).
+   */
+  outputOptionsFor(mergeResult) {
+    const merge = mergeResult || {};
+    return {
+      ...this.optionsFor(merge),
+      title: withoutExtension(merge.fileName),
+      author: merge.author,
+      subject: merge.templateName,
+      lang: merge.language
+    };
+  }
+
   async renderPreview() {
     const prepared = this.prepared;
     if (!prepared || prepared.word || prepared.background) {
@@ -887,7 +907,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.discardAhead();
     const ahead = { prepared, format, watermark };
     const merge = prepared.merge || {};
-    const options = this.optionsFor(merge);
+    const options = this.outputOptionsFor(merge);
     const run = () => {
       ahead.idle = undefined;
       ahead.timer = undefined;
@@ -1046,8 +1066,8 @@ export default class OdGenerateDocument extends NavigationMixin(
       const started = now();
       try {
         out = isDocx
-          ? await renderDocx(merge.html, this.renderOptions)
-          : await renderPdf(merge.html, this.renderOptions);
+          ? await renderDocx(merge.html, this.outputOptionsFor(merge))
+          : await renderPdf(merge.html, this.outputOptionsFor(merge));
         renderMs = Math.round(
           out && out.ms !== undefined ? out.ms : now() - started
         );
@@ -1121,7 +1141,7 @@ export default class OdGenerateDocument extends NavigationMixin(
         // eslint-disable-next-line no-await-in-loop
         const out = await renderPdf(
           sources[i].html,
-          this.optionsFor(sources[i])
+          this.outputOptionsFor(sources[i])
         );
         if (!out || !out.bytes || !out.bytes.length) {
           throw new Error("the engine returned an empty PDF");
@@ -1144,8 +1164,14 @@ export default class OdGenerateDocument extends NavigationMixin(
     const joinStarted = now();
     try {
       // One bookmark per part, titled like its timeline row.
+      const first = sources[0] || {};
       bytes = await mergePdfs(outputs, this, {
-        titles: this.parts.map((p) => p.label)
+        titles: this.parts.map((p) => p.label),
+        properties: {
+          title: withoutExtension(prepared.pack.fileName),
+          author: first.author,
+          lang: first.language
+        }
       });
       if (!bytes || !bytes.length) {
         throw new Error("the joined PDF is empty");
@@ -1169,11 +1195,7 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   partLabel(part, index) {
-    const name = String((part && part.fileName) || "").replace(
-      /\.(pdf|docx)$/i,
-      ""
-    );
-    return name || `Part ${index + 1}`;
+    return withoutExtension(part && part.fileName) || `Part ${index + 1}`;
   }
 
   setPart(index, changes) {

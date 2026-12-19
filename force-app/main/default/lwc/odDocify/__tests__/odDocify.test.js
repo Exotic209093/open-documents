@@ -54,6 +54,13 @@ jest.mock(
       setFontFamily: jest.fn(),
       free: jest.fn()
     };
+    const pdfOptions = {
+      setTitle: jest.fn(),
+      addAuthor: jest.fn(),
+      setSubject: jest.fn(),
+      setLang: jest.fn(),
+      free: jest.fn()
+    };
     const page = {
       setSize: jest.fn(),
       setLandscape: jest.fn(),
@@ -100,9 +107,9 @@ jest.mock(
       WasmFont: jest.fn(() => ({})),
       WasmPageOptions: jest.fn(() => page),
       WasmRenderOptions: jest.fn(() => options),
-      WasmPdfOptions: jest.fn(() => ({ setTitle: jest.fn(), free: jest.fn() })),
+      WasmPdfOptions: jest.fn(() => pdfOptions),
       WasmWatermarkOptions: jest.fn(() => mark),
-      __mocks: { laid, doc, options, page, mark }
+      __mocks: { laid, doc, options, page, mark, pdfOptions }
     };
   },
   { virtual: true }
@@ -272,6 +279,31 @@ describe("c-od-docify", () => {
     const result = await renderPdf(MERGED, { title: "Quote Q-1" });
     expect(__mocks.laid.toPdfWithOptions).toHaveBeenCalled();
     expect(result.bytes.length).toBe(5);
+  });
+
+  it("writes the document properties into the PDF and frees the options", async () => {
+    const { pdfOptions, laid } = __mocks;
+    [pdfOptions.setTitle, pdfOptions.addAuthor, pdfOptions.setSubject]
+      .concat([pdfOptions.setLang, pdfOptions.free, laid.toPdf])
+      .forEach((fn) => fn.mockClear());
+    await renderPdf(MERGED, {
+      title: "  Quote Q-1 ",
+      author: "Zoë Example",
+      subject: "Quote",
+      lang: "en_GB"
+    });
+    expect(pdfOptions.setTitle).toHaveBeenCalledWith("Quote Q-1");
+    expect(pdfOptions.addAuthor).toHaveBeenCalledWith("Zoë Example");
+    expect(pdfOptions.setSubject).toHaveBeenCalledWith("Quote");
+    expect(pdfOptions.setLang).toHaveBeenCalledWith("en-GB");
+    expect(pdfOptions.free).toHaveBeenCalled();
+    expect(laid.toPdf).not.toHaveBeenCalled();
+
+    // Blank values and a malformed language are left out; nothing left: a plain PDF.
+    pdfOptions.setLang.mockClear();
+    await renderPdf(MERGED, { title: " ", author: null, lang: "not a tag" });
+    expect(pdfOptions.setLang).not.toHaveBeenCalled();
+    expect(laid.toPdf).toHaveBeenCalledTimes(1);
   });
 
   describe("watermark", () => {
@@ -527,7 +559,11 @@ describe("c-od-docify", () => {
 
   it("renders Word output with the same layout", async () => {
     const result = await renderDocx(MERGED, { pageSize: "A4" });
+    // No properties: the engine's file as it is. (With them, docxProperties rewrites
+    // docProps/core.xml; a file it can't read, like this stub, is also returned as it is.)
     expect(result.bytes).toEqual(new Uint8Array([80, 75, 3, 4]));
+    const titled = await renderDocx(MERGED, { title: "Quote" });
+    expect(titled.bytes).toEqual(new Uint8Array([80, 75, 3, 4]));
     expect(result.pageCount).toBe(3);
     expect(__mocks.laid.toDocx).toHaveBeenCalled();
   });
@@ -833,6 +869,30 @@ describe("c-od-docify", () => {
         count: 2,
         pageMode: "/UseOutlines"
       });
+    });
+
+    it("sets the joined PDF's document properties", async () => {
+      const doc = await PDFLib.PDFDocument.load(
+        await mergePdfs(
+          [await pdfWithPages(1), await pdfWithPages(1)],
+          {},
+          {
+            properties: {
+              title: "Pack - Acme",
+              author: "Zoë Example",
+              subject: "Onboarding pack",
+              lang: "de_CH"
+            }
+          }
+        ),
+        { updateMetadata: false }
+      );
+      expect(doc.getTitle()).toBe("Pack - Acme");
+      expect(doc.getAuthor()).toBe("Zoë Example");
+      expect(doc.getSubject()).toBe("Onboarding pack");
+      expect(String(doc.catalog.get(PDFLib.PDFName.of("Lang")))).toContain(
+        "de-CH"
+      );
     });
 
     it("names untitled parts and adds no outline without titles", async () => {

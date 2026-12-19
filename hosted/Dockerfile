@@ -11,7 +11,7 @@ COPY hosted/package.json hosted/package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY hosted/scripts/copy-engine.mjs scripts/
 COPY force-app/main/default/staticresources/odDocify.resource force-app/main/default/staticresources/odDocifyFonts.resource force-app/main/default/staticresources/odDocifyFontsCjk.resource ../force-app/main/default/staticresources/
-COPY force-app/main/default/lwc/odDocify/docifyGlue.js ../force-app/main/default/lwc/odDocify/
+COPY force-app/main/default/lwc/odDocify/docifyGlue.js force-app/main/default/lwc/odDocify/docxProperties.js ../force-app/main/default/lwc/odDocify/
 COPY vendor/docify/VERSION ../vendor/docify/
 # The source commit, reported by GET /v1/health. Empty when building by hand.
 ARG OD_REVISION=

@@ -16,6 +16,7 @@ export const IMAGE_SOURCES = [
   "force-app/main/default/staticresources/odDocifyFonts.resource",
   "force-app/main/default/staticresources/odDocifyFontsCjk.resource",
   "force-app/main/default/lwc/odDocify/docifyGlue.js",
+  "force-app/main/default/lwc/odDocify/docxProperties.js",
   "vendor/docify/VERSION"
 ];
 

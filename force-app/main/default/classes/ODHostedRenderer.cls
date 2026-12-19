@@ -3,7 +3,8 @@
  * through the Named Credential in Document_Settings__mdt, and receives PDF or DOCX bytes.
  *
  * Request:  POST callout:<NamedCredential>/v1/render
- *           { "html", "pageSize", "orientation", "marginMm", "fileName", "format", "watermark"? }
+ *           { "html", "pageSize", "orientation", "marginMm", "fileName", "format", "watermark"?,
+ *             "title"?, "author"?, "subject"?, "lang"? } (document properties, when known)
  *           format is "pdf" or "docx" (from MergeResult.outputFormat); watermark is sent when set
  * Response: 200 with the document bytes (optional headers X-Page-Count, and X-Watermark: applied
  *           when it drew the watermark), or an error status with a JSON body { "error": "..." }.
@@ -103,6 +104,11 @@ public with sharing class ODHostedRenderer implements ODRenderer {
       'fileName' => merged.fileName,
       'format' => docx ? 'docx' : 'pdf'
     };
+    // title, author, subject, lang: services without the "properties" feature ignore them.
+    Map<String, String> props = ODMergeService.documentProperties(merged);
+    for (String key : props.keySet()) {
+      body.put(key, props.get(key));
+    }
     Boolean watermark = String.isNotBlank(merged.watermark);
     if (watermark) {
       body.put('watermark', merged.watermark);

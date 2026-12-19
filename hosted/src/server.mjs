@@ -96,12 +96,18 @@ function renderRequest(body) {
   }
   const { html, pageSize, orientation, marginMm, fileName, format, watermark } =
     body;
+  // Document properties; documentProperties trims them and cuts them to 500 characters.
+  const { title, author, subject, lang } = body;
   for (const [name, value] of Object.entries({
     pageSize,
     orientation,
     fileName,
     format,
-    watermark
+    watermark,
+    title,
+    author,
+    subject,
+    lang
   })) {
     if (value != null && typeof value !== "string") {
       throw new HttpError(400, `${name} must be a string`);
@@ -129,13 +135,14 @@ function renderRequest(body) {
     orientation,
     marginMm,
     format: output,
-    watermark: watermark?.trim() || undefined
+    watermark: watermark?.trim() || undefined,
+    properties: { title, author, subject, lang }
   };
 }
 
 // What this service version can do beyond rendering, for clients that adapt to older versions
 // (ODHostedRenderer checks "charts" before sending inline SVG charts).
-export const FEATURES = Object.freeze(["charts"]);
+export const FEATURES = Object.freeze(["charts", "properties"]);
 
 export function createService(
   config,
