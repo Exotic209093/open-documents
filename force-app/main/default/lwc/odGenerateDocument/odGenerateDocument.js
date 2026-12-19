@@ -2,6 +2,7 @@ import { LightningElement, api } from "lwc";
 import { NavigationMixin } from "lightning/navigation";
 import { CloseActionScreenEvent } from "lightning/actions";
 import { RefreshEvent } from "lightning/refresh";
+import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import getTemplates from "@salesforce/apex/ODGenerateController.getTemplates";
 import prepare from "@salesforce/apex/ODGenerateController.prepare";
 import complete from "@salesforce/apex/ODGenerateController.complete";
@@ -120,6 +121,10 @@ export default class OdGenerateDocument extends NavigationMixin(
   parts = [];
   emailOpen = false;
   emailSent = false;
+  /** Who the last e-mail went to, for the marker on the file row. */
+  emailedTo = [];
+  /** Where focus goes after the next render: "composer" or "email" (the Email button). */
+  pendingFocus;
   joinMs = 0;
 
   prepared;
@@ -492,6 +497,8 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.parts = [];
     this.emailOpen = false;
     this.emailSent = false;
+    this.emailedTo = [];
+    this.pendingFocus = null;
   }
 
   // ---------- preview ----------
@@ -956,16 +963,49 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.warningsOpen = !this.warningsOpen;
   }
 
+  // The composer takes the place of the preview and status area, so the card stays about the
+  // same height. Focus moves into it on open and back to the Email button when it closes.
   handleOpenEmail() {
     this.emailOpen = true;
+    this.pendingFocus = "composer";
   }
 
   handleEmailCancel() {
-    this.emailOpen = false;
+    this.closeEmail();
   }
 
-  handleEmailSent() {
+  handleEmailSent(event) {
+    const detail = (event && event.detail) || {};
     this.emailSent = true;
+    this.emailedTo = [...(detail.to || []), ...(detail.cc || [])];
+    this.closeEmail();
+    this.dispatchEvent(
+      new ShowToastEvent({
+        title: "Email sent",
+        message: this.emailSentLabel,
+        variant: "success"
+      })
+    );
+  }
+
+  closeEmail() {
+    this.emailOpen = false;
+    this.pendingFocus = "email";
+  }
+
+  renderedCallback() {
+    if (!this.pendingFocus) {
+      return;
+    }
+    const selector =
+      this.pendingFocus === "composer"
+        ? "c-od-email-composer"
+        : "lightning-button.od-email";
+    const target = this.template.querySelector(selector);
+    if (target) {
+      this.pendingFocus = null;
+      target.focus();
+    }
   }
 
   // ---------- view getters ----------
@@ -1095,6 +1135,11 @@ export default class OdGenerateDocument extends NavigationMixin(
     return this.isAction
       ? "od-footer od-footer_action slds-m-top_medium slds-p-top_small slds-text-align_right"
       : "od-footer slds-card__footer slds-text-align_right";
+  }
+
+  /** Preview, status, details and notes; hidden while the e-mail composer takes their place. */
+  get workAreaClass() {
+    return this.emailOpen ? "od-work-area slds-hide" : "od-work-area";
   }
 
   get previewSectionClass() {
@@ -1381,6 +1426,19 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   get canEmail() {
     return this.hasFile && !!this.result.generationId && !this.emailOpen;
+  }
+
+  get showFileActions() {
+    return this.hasFile && !this.emailOpen;
+  }
+
+  get emailSentLabel() {
+    if (!this.emailSent) {
+      return "";
+    }
+    return this.emailedTo.length
+      ? `Emailed to ${this.emailedTo.join(", ")}`
+      : "Emailed";
   }
 
   get emailButtonLabel() {

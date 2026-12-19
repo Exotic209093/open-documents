@@ -901,44 +901,89 @@ describe("c-od-generate-document", () => {
   });
 
   describe("email", () => {
-    it("opens the composer after generating and shows the sent state", async () => {
-      const el = mount();
-      await settle();
-      expect($(el, "lightning-button.od-email")).toBeNull();
+    async function openComposer(el) {
       clickGenerate(el);
       await settle();
-
       $(el, "lightning-button.od-email").dispatchEvent(
         new CustomEvent("click")
       );
       await settle(1);
-      const composer = $(el, "c-od-email-composer");
+      return $(el, "c-od-email-composer");
+    }
+
+    it("puts the composer in place of the preview and status area", async () => {
+      const el = mount();
+      await settle();
+      expect($(el, "lightning-button.od-email")).toBeNull();
+      expect($(el, ".od-work-area").classList).not.toContain("slds-hide");
+
+      const composer = await openComposer(el);
       expect(composer).not.toBeNull();
       expect(composer.generationId).toBe(COMPLETE.generationId);
       expect(composer.fileName).toBe("Quote-Acme.pdf");
       expect($(el, ".od-root").dataset.email).toBe("open");
+      // The file row stays on top; preview, status and details make way.
+      expect($(el, ".od-file-name").textContent).toContain("Quote-Acme.pdf");
+      expect($(el, ".od-work-area").classList).toContain("slds-hide");
       expect($(el, "lightning-button.od-email")).toBeNull();
+      expect($(el, "lightning-button.od-again")).toBeNull();
+      // Bench attributes stay in the DOM while hidden.
+      expect($(el, '[data-step="total"]')).not.toBeNull();
+    });
 
+    it("moves focus into the composer on open", async () => {
+      const el = mount();
+      await settle();
+      const composer = await openComposer(el);
+      const toInput = composer.shadowRoot.querySelector("input.od-to-input");
+      expect(composer.shadowRoot.activeElement).toBe(toInput);
+    });
+
+    it("returns to the done state with focus on Email after cancel", async () => {
+      const focus = jest.spyOn(HTMLElement.prototype, "focus");
+      const el = mount();
+      await settle();
+      const composer = await openComposer(el);
+      focus.mockClear();
+      composer.dispatchEvent(new CustomEvent("cancel"));
+      await settle(1);
+      expect($(el, "c-od-email-composer")).toBeNull();
+      expect($(el, ".od-work-area").classList).not.toContain("slds-hide");
+      const emailButton = $(el, "lightning-button.od-email");
+      expect(emailButton.label).toBe("Email");
+      expect(focus.mock.contexts).toContain(emailButton);
+      expect($(el, ".od-email-sent")).toBeNull();
+      focus.mockRestore();
+    });
+
+    it("closes after sending, marks the file row and shows a toast", async () => {
+      const focus = jest.spyOn(HTMLElement.prototype, "focus");
+      const toast = jest.fn();
+      const el = mount();
+      el.addEventListener("lightning__showtoast", toast);
+      await settle();
+      const composer = await openComposer(el);
+      focus.mockClear();
       composer.dispatchEvent(
-        new CustomEvent("sent", { detail: { to: ["a@b.co"], cc: [] } })
+        new CustomEvent("sent", { detail: { to: ["a@b.co"], cc: ["c@d.co"] } })
       );
       await settle(1);
       expect($(el, ".od-root").dataset.email).toBe("sent");
-    });
-
-    it("closes the composer on cancel", async () => {
-      const el = mount();
-      await settle();
-      clickGenerate(el);
-      await settle();
-      $(el, "lightning-button.od-email").dispatchEvent(
-        new CustomEvent("click")
-      );
-      await settle(1);
-      $(el, "c-od-email-composer").dispatchEvent(new CustomEvent("cancel"));
-      await settle(1);
       expect($(el, "c-od-email-composer")).toBeNull();
-      expect($(el, "lightning-button.od-email")).not.toBeNull();
+      expect($(el, ".od-work-area").classList).not.toContain("slds-hide");
+      expect($(el, ".od-email-sent").textContent).toContain(
+        "Emailed to a@b.co, c@d.co"
+      );
+      const emailButton = $(el, "lightning-button.od-email");
+      expect(emailButton.label).toBe("Email again");
+      expect(focus.mock.contexts).toContain(emailButton);
+      expect(toast).toHaveBeenCalledTimes(1);
+      expect(toast.mock.calls[0][0].detail).toMatchObject({
+        title: "Email sent",
+        message: "Emailed to a@b.co, c@d.co",
+        variant: "success"
+      });
+      focus.mockRestore();
     });
   });
 
