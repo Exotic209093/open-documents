@@ -1,6 +1,7 @@
 // The od command. main() takes its dependencies so tests can stub sf and fetch.
+import { stat, writeFile } from "node:fs/promises";
 import { pull, push, publish } from "./sync.mjs";
-import { authoring } from "./authoring.mjs";
+import { authoring, templatePath } from "./authoring.mjs";
 export { API } from "./authoring.mjs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -24,7 +25,7 @@ import {
   formatLint,
   lintProblems
 } from "./report.mjs";
-import { DEFAULT_TIMEOUT_SECONDS, generate } from "./generate.mjs";
+import { DEFAULT_TIMEOUT_SECONDS, generate, SF_ID } from "./generate.mjs";
 
 export const HELP = `od: the Open Documents command-line tool
 
@@ -36,6 +37,8 @@ Commands:
   pull <name>          Fetch a template into an empty folder (--dir <dir>)
   push <dir>           Lint and save the draft (--force ignores conflicts)
   publish <dir>        Publish the saved draft and show field warnings
+  preview <dir|name>   Merge for --record <id> without saving in Salesforce.
+                       --html writes preview.html (or --out <file>)
   generate <template>  Generate a document from a template (by name) for a
                        record, wait for it if it is queued, and download it
   describe <path>      List the fields and relationships of an object or path,
@@ -70,6 +73,7 @@ never printed or saved.
 
 const OPTIONS = {
   "target-org": { type: "string", short: "o" },
+  html: { type: "boolean" },
   dir: { type: "string" },
   force: { type: "boolean" },
   object: { type: "string" },
@@ -159,6 +163,51 @@ async function lint(values, deps, secrets, { args: [dir] }) {
   };
 }
 
+async function preview(values, deps, secrets, { args: [source] }) {
+  checkTargetOrg(values["target-org"]);
+  if (!SF_ID.test(values.record ?? ""))
+    throw new OdError(
+      "--record must be a 15- or 18-character Salesforce Id.",
+      2
+    );
+  if (values.out !== undefined && !values.html)
+    throw new OdError("Use --html with --out.", 2);
+  const cwd = deps.cwd || process.cwd();
+  const target = path.resolve(cwd, source);
+  const info = await stat(target).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  const folder = info?.isDirectory() ? await readTemplateFolder(target) : null;
+  const call = await authoring(values, deps, secrets);
+  const body = folder
+    ? {
+        html: folder.html,
+        css: folder.css,
+        rootObject: folder.settings.rootObject
+      }
+    : { templateId: (await call(templatePath(source))).id };
+  const { out, ...result } = await call("/preview", {
+    ...body,
+    recordId: values.record,
+    as: values.html ? "html" : "text"
+  });
+  let stdout = out + "\n";
+  if (values.html) {
+    result.file = values.out ?? "preview.html";
+    await writeFile(path.resolve(cwd, result.file), redact(out, secrets), {
+      flag: "wx"
+    });
+    stdout = "Saved: " + result.file + "\n";
+  } else result.out = out;
+  return {
+    code: 0,
+    stdout: values.json ? JSON.stringify(result) + "\n" : stdout,
+    stderr: values.json
+      ? ""
+      : (result.w || []).map((w) => "Warning: " + w + "\n").join("")
+  };
+}
+
 async function grammar(values, deps, secrets) {
   const result = await orgRequest(values, deps, secrets, "/grammar");
   return values.json ? JSON.stringify(result) + "\n" : formatGrammar(result);
@@ -192,6 +241,13 @@ const COMMANDS = {
     args: 1,
     usage: "od publish <dir> --target-org <alias>",
     options: []
+  },
+  preview: {
+    run: preview,
+    args: 1,
+    usage:
+      "od preview <dir or name> --record <id> --target-org <alias> [--html [--out <file>]]",
+    options: ["record", "html", "out"]
   },
   generate: {
     run: generate,
