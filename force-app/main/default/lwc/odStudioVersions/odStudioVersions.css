@@ -36,6 +36,12 @@
   font-size: 0.75rem;
 }
 
+.od-version-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
 .od-version-actions {
   display: flex;
   flex-wrap: wrap;

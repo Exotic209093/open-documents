@@ -3,7 +3,7 @@
     <fullName>Published_Version_Read_Only</fullName>
     <active>true</active>
     <description
-  >A published or archived version is the record of what was generated: its content, query plan, source Word file and publish details can't change, and it can't go back to Draft. Published By can be set once, to the running user.</description>
+  >A published or archived version is the record of what was generated: its content, query plan, source Word file, publish details and publish note can't change, and it can't go back to Draft. Published By can be set once, to the running user.</description>
     <errorConditionFormula>AND(
   NOT(ISNEW()),
   OR(
@@ -16,7 +16,8 @@
         ISCHANGED(Version_Number__c),
         ISCHANGED(Template__c),
         ISCHANGED(Published_Date__c),
-        ISCHANGED(Source_Docx_Id__c)
+        ISCHANGED(Source_Docx_Id__c),
+        ISCHANGED(Publish_Note__c)
       )
     ),
     AND(ISCHANGED(Status__c), ISPICKVAL(Status__c, &apos;Draft&apos;)),

@@ -440,6 +440,17 @@ describe("DraftSession", () => {
       });
     });
 
+    it("passes the publish review's note and switch", async () => {
+      const { draft, mocks } = session();
+      await draft.publish({ note: "Fixed totals", makeActive: true });
+      expect(mocks.publishVersion).toHaveBeenCalledWith({
+        versionId: DRAFT_ID,
+        expectedStamp: STAMP,
+        note: "Fixed totals",
+        makeActive: true
+      });
+    });
+
     it("reports a conflict when the draft changed elsewhere", async () => {
       const { draft } = session({
         publishVersion: jest.fn().mockRejectedValue(conflictError("Bo did.")),

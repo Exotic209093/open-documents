@@ -11,6 +11,12 @@ public with sharing class ODTemplateController {
   /** A Word template version without a readable Word file (validateWord, publish). */
   public static final String NO_WORD_FILE = 'This version has no Word file. Upload the Word template first.';
   public static final String NOT_WORD_TEMPLATE = 'This is not a Word template.';
+  /** Document_Template_Version__c.Publish_Note__c length. */
+  public static final Integer MAX_PUBLISH_NOTE = 4000;
+  public static final String PUBLISH_NOTE_TOO_LONG =
+    'The publish note is longer than ' +
+    MAX_PUBLISH_NOTE +
+    ' characters. Shorten it and publish again.';
   /** ODNativeCompat.Warning.source of the publish warnings of a Word template. */
   public static final String WORD_SOURCE = 'docx';
   private static final Integer MAX_BODY = 131072;
@@ -199,6 +205,9 @@ public with sharing class ODTemplateController {
     public String status;
     @AuraEnabled
     public Datetime publishedDate;
+    /** Publish_Note__c, or null when the user can't read the field. */
+    @AuraEnabled
+    public String publishNote;
   }
 
   public class TemplateDetail {
@@ -406,6 +415,31 @@ public with sharing class ODTemplateController {
     }
   }
 
+  /**
+   * Publish notes of a template's versions (user mode), by version Id. Empty when the user can't
+   * read Publish_Note__c, so getTemplate still works without it.
+   */
+  private static Map<Id, String> publishNotes(Id templateId) {
+    Map<Id, String> notes = new Map<Id, String>();
+    if (
+      !Schema.sObjectType.Document_Template_Version__c.fields.Publish_Note__c.isAccessible()
+    ) {
+      return notes;
+    }
+    for (Document_Template_Version__c v : [
+      SELECT Id, Publish_Note__c
+      FROM Document_Template_Version__c
+      WHERE Template__c = :templateId AND Status__c != 'Draft'
+      WITH USER_MODE
+      LIMIT 500
+    ]) {
+      if (String.isNotBlank(v.Publish_Note__c)) {
+        notes.put(v.Id, v.Publish_Note__c);
+      }
+    }
+    return notes;
+  }
+
   @AuraEnabled
   public static TemplateDetail getTemplate(Id templateId) {
     try {
@@ -494,6 +528,10 @@ public with sharing class ODTemplateController {
         vr.status = v.Status__c;
         vr.publishedDate = v.Published_Date__c;
         d.versions.add(vr);
+      }
+      Map<Id, String> notes = publishNotes(templateId);
+      for (VersionRow vr : d.versions) {
+        vr.publishNote = notes.get(vr.id);
       }
       d.draft = draftInfo(
         draftId != null ? draftId : latestId,
@@ -764,14 +802,36 @@ public with sharing class ODTemplateController {
 
   /**
    * As publish(versionId, expectedStamp), and also returns the field warnings of the published
-   * version (they never block). Template Studio uses this one.
+   * version (they never block). The REST API uses this one.
    */
   @AuraEnabled
   public static PublishResult publishVersion(
     Id versionId,
     Datetime expectedStamp
   ) {
+    return publishReviewed(versionId, expectedStamp, null, false);
+  }
+
+  /**
+   * As publishVersion, and also stores the publish note (trimmed; blank leaves Publish_Note__c
+   * empty; over MAX_PUBLISH_NOTE characters is refused) and, when makeActive is true, sets the
+   * template's Active__c, in the same user-mode updates. Template Studio's publish review uses this.
+   */
+  @AuraEnabled
+  public static PublishResult publishReviewed(
+    Id versionId,
+    Datetime expectedStamp,
+    String note,
+    Boolean makeActive
+  ) {
     try {
+      String trimmed = String.isBlank(note) ? null : note.trim();
+      if (trimmed != null && trimmed.length() > MAX_PUBLISH_NOTE) {
+        throw new ODException(PUBLISH_NOTE_TOO_LONG);
+      }
+      PublishOptions options = new PublishOptions();
+      options.note = trimmed;
+      options.makeActive = makeActive == true;
       List<Document_Template_Version__c> vs = [
         SELECT
           Id,
@@ -802,7 +862,7 @@ public with sharing class ODTemplateController {
         throw conflict(v);
       }
       if (isWord(v.Template__r)) {
-        return publishWord(v);
+        return publishWord(v, options);
       }
       ODTemplateCompiler.Template body = ODTemplateCompiler.compile(
         v.Body_Html__c
@@ -832,7 +892,7 @@ public with sharing class ODTemplateController {
         ? null
         : ODQueryPlanner.plan(v.Template__r.Root_Object__c, paths);
 
-      markPublished(v, plan);
+      markPublished(v, plan, options);
       PublishResult result = new PublishResult();
       result.versionId = v.Id;
       result.warnings = ODTemplateLint.fieldWarnings(
@@ -872,13 +932,21 @@ public with sharing class ODTemplateController {
     }
   }
 
+  /** The publish review's choices: the note (trimmed, or null) and whether to make the template active. */
+  private class PublishOptions {
+    String note;
+    Boolean makeActive = false;
+  }
+
   /**
-   * Archives the template's other published versions, publishes `v` with the query plan, records the
-   * publisher and makes `v` the template's active version (user mode).
+   * Archives the template's other published versions, publishes `v` with the query plan and the
+   * note, records the publisher and makes `v` the template's active version, activating the
+   * template when asked (user mode).
    */
   private static void markPublished(
     Document_Template_Version__c v,
-    ODQueryPlanner.Plan plan
+    ODQueryPlanner.Plan plan,
+    PublishOptions options
   ) {
     List<Document_Template_Version__c> changes = new List<Document_Template_Version__c>();
     for (Document_Template_Version__c old : [
@@ -894,20 +962,27 @@ public with sharing class ODTemplateController {
         new Document_Template_Version__c(Id = old.Id, Status__c = 'Archived')
       );
     }
-    changes.add(
-      new Document_Template_Version__c(
-        Id = v.Id,
-        Status__c = 'Published',
-        Published_Date__c = Datetime.now(),
-        Query_Tree__c = plan == null ? null : JSON.serialize(plan)
-      )
+    Document_Template_Version__c published = new Document_Template_Version__c(
+      Id = v.Id,
+      Status__c = 'Published',
+      Published_Date__c = Datetime.now(),
+      Query_Tree__c = plan == null ? null : JSON.serialize(plan)
     );
+    // Only set when given, so publishing without a note needs no access to the field.
+    if (options.note != null) {
+      published.Publish_Note__c = options.note;
+    }
+    changes.add(published);
     Database.update(changes, AccessLevel.USER_MODE);
     recordPublisher(new Set<Id>{ v.Id });
-    Database.update(
-      new Document_Template__c(Id = v.Template__c, Active_Version__c = v.Id),
-      AccessLevel.USER_MODE
+    Document_Template__c template = new Document_Template__c(
+      Id = v.Template__c,
+      Active_Version__c = v.Id
     );
+    if (options.makeActive) {
+      template.Active__c = true;
+    }
+    Database.update(template, AccessLevel.USER_MODE);
   }
 
   /** True for a Word template (Template_Type__c Word). */
@@ -937,7 +1012,10 @@ public with sharing class ODTemplateController {
    * finding (ODDocxLint.validateFile), and stores the query plan of the file's tags and the file name
    * pattern. The warning findings are returned as the publish warnings.
    */
-  private static PublishResult publishWord(Document_Template_Version__c v) {
+  private static PublishResult publishWord(
+    Document_Template_Version__c v,
+    PublishOptions options
+  ) {
     String root = v.Template__r.Root_Object__c;
     Blob docx = wordFile(v);
     List<ODDocxLint.Finding> findings = ODDocxLint.validateFile(docx, root);
@@ -955,7 +1033,7 @@ public with sharing class ODTemplateController {
     ODQueryPlanner.Plan plan = String.isBlank(root)
       ? null
       : ODQueryPlanner.plan(root, paths);
-    markPublished(v, plan);
+    markPublished(v, plan, options);
     PublishResult result = new PublishResult();
     result.versionId = v.Id;
     for (ODDocxLint.Finding f : findings) {

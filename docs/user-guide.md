@@ -48,9 +48,9 @@ Template authors work in **Template Studio** (the Open Documents app, **Template
 1. In the gallery, press **New template**. Give it a **Name**, choose the **Object** it is built from (the "root object": Opportunity, Account, a custom object), a **Page size** (A4, Letter, Legal) and an **Orientation**.
 2. Edit the content (below). The preview refreshes as you type; the pages stay on screen with a thin bar above them while it updates. Press **Refresh preview** or Ctrl+Enter to force it. If the template has an error, the preview keeps the last pages that worked, says **Showing the last good preview** with the error, and **Go to line** takes you to it.
 3. Pick a **Preview record** above the preview so you see real data: type to search by name, or open the list with the Down arrow. Studio remembers your choice for each object and uses it for that object's other templates.
-4. Press **Publish**. Publishing checks the template, makes it the active version and archives the previous one. Until you publish, users keep generating with the last published version. Edits are saved as a **Draft**.
+4. Press **Publish** (or Ctrl+Shift+Enter, Cmd+Shift+Enter on a Mac). The publish review shows how many lines of HTML and CSS change against the live version and any problems; write a short note on what changed (History shows it), then press **Publish version N**. If the template is inactive, **Make available for generation** activates it as it publishes. Publishing checks the template, makes it the active version and archives the previous one. Until you publish, users keep generating with the last published version. Edits are saved as a **Draft**.
 
-If the template has a mistake (an unknown helper, a missing `{{/each}}`), Publish stops and opens **Problems** with the line and column.
+If the template has a mistake (an unknown helper, a missing `{{/each}}`), the publish review lists it and offers only **Review problems**, which opens **Problems** with the line and column.
 
 ### Visual mode
 
@@ -95,7 +95,7 @@ The **Details** tab in the side panel (also **Template settings** in the templat
 
 ### History
 
-**History**, in the side panel (also **Version history** at the top), lists the draft and every published version. Each publish creates a new numbered version and records who published it (**Published By**). Old versions stay for the record: a published or archived version can't be edited, from Template Studio or anywhere else, so edit the draft and publish again. Import a Word file into the draft, not into a published version. Each row has:
+**History**, in the side panel (also **Version history** at the top), lists the draft and every published version. Each publish creates a new numbered version and records who published it (**Published By**) and the publish note, shown under the version's date. Old versions stay for the record: a published or archived version can't be edited, from Template Studio or anywhere else, so edit the draft and publish again. Import a Word file into the draft, not into a published version. Each row has:
 
 - **View**: the version's HTML and CSS, read-only, over the editor. **Back to editing** returns to the document.
 - **Compare**: a line-by-line comparison **With the current draft** (what is in the editor now) or **With the live version**. Lines marked − are only in the version you chose; lines marked + are only in the one you compare it with. Long unchanged stretches are folded.

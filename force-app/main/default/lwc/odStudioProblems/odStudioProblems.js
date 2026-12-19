@@ -6,7 +6,6 @@
 export const VALIDATE_MS = 500;
 /** ValidationResult warning features about fields and relationships (ODTemplateLint). */
 export const FIELD_FEATURES = new Set(["field", "relationship"]);
-const CONFIRM_LIST_MAX = 5;
 
 /**
  * ValidationResult.warnings as objects ({ message, line, column, source, feature, severity,
@@ -40,26 +39,7 @@ export function warningText(w) {
   return `${where}${w.message}${more}`;
 }
 
-/**
- * Text of the confirm dialog shown before publishing a template with field warnings.
- * @param {object[]} list normalised field warnings
- */
-export function fieldWarningPrompt(list) {
-  const n = list.length;
-  const lines = list
-    .slice(0, CONFIRM_LIST_MAX)
-    .map((w) => `• ${warningText(w)}`);
-  if (n > CONFIRM_LIST_MAX) {
-    lines.push(`…and ${n - CONFIRM_LIST_MAX} more.`);
-  }
-  return [
-    `${n} field warning${n === 1 ? "" : "s"}: these tags will print blank.`,
-    ...lines,
-    "Publish anyway?"
-  ].join("\n");
-}
-
-/** Field and relationship warnings: they print blank, so publishing asks first. */
+/** Field and relationship warnings: they print blank, so the publish review lists them. */
 export function fieldWarningsOf(list) {
   return list.filter((w) => FIELD_FEATURES.has(w.feature));
 }

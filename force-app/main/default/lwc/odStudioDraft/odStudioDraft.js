@@ -132,7 +132,8 @@ export class DraftSession {
    * @param {Function} options.saveDraft ({ templateId, bodyHtml, css, expectedStamp }) => DraftSaveResult
    * @param {Function} options.getTemplate ({ templateId }) => TemplateDetail
    * @param {Function} options.getVersion ({ versionId }) => VersionDetail
-   * @param {Function} [options.publishVersion] ({ versionId, expectedStamp }) => PublishResult
+   * @param {Function} [options.publishVersion] ({ versionId, expectedStamp, note?, makeActive? })
+   *   => PublishResult (ODTemplateController.publishReviewed in the Studio)
    * @param {Function} options.getContent returns the editor's { bodyHtml, css }
    * @param {Function} [options.onChange] receives the new state after every change
    * @param {Function} [options.onSaved] called after every successful save
@@ -488,13 +489,15 @@ export class DraftSession {
 
   /**
    * Publishes the saved draft with the stamp check. A conflict shows in the status bar and throws.
+   * @param {{note?: string, makeActive?: boolean}} [choices] the publish review's note and switch
    * @returns {Promise<object>} PublishResult
    */
-  async publish() {
+  async publish(choices) {
     try {
       return await this._publishVersion({
         versionId: this.state.draftId,
-        expectedStamp: this.state.draftStamp || null
+        expectedStamp: this.state.draftStamp || null,
+        ...(choices || {})
       });
     } catch (error) {
       const conflict = conflictMessage(error);
