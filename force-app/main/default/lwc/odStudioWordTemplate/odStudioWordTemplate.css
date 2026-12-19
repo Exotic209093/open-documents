@@ -1,0 +1,162 @@
+@import "c/odStudioStyles";
+
+:host {
+  display: block;
+  height: 100%;
+  overflow: auto;
+  background: var(--od-desk);
+  color: var(--od-ink);
+}
+
+/* The file and its check, then the tags to copy: side by side when there is room. */
+.od-word {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 2rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.od-word-main {
+  flex: 3 1 26rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.od-word-fields {
+  flex: 1 1 16rem;
+  min-width: 0;
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.od-word-card,
+.od-word-check,
+.od-word-fields {
+  background: var(--od-paper);
+  border: 1px solid var(--od-line);
+  border-radius: 0.25rem;
+  padding: 1rem;
+}
+
+.od-word-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.od-word-file {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+
+.od-word-file-text {
+  min-width: 0;
+}
+
+.od-word-file-name {
+  font-weight: 700;
+}
+
+.od-word-file-size,
+.od-word-no-file {
+  color: var(--od-ink-weak);
+  font-size: 0.8125rem;
+}
+
+.od-word-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.od-word-input {
+  display: none;
+}
+
+.od-word-file-error,
+.od-word-error {
+  flex-basis: 100%;
+  color: var(--od-error-text);
+}
+
+.od-word-check-title {
+  font-size: 1rem;
+  font-weight: 700;
+  margin-bottom: 0.25rem;
+}
+
+.od-word-summary {
+  color: var(--od-ink-weak);
+  margin-bottom: 0.75rem;
+}
+
+.od-word-loading {
+  min-height: 4rem;
+}
+
+.od-word-list {
+  border-top: 1px solid var(--od-line);
+}
+
+.od-word-row {
+  display: flex;
+  gap: 0.625rem;
+  align-items: flex-start;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--od-line);
+}
+
+.od-word-row-icon {
+  margin-top: 0.125rem;
+  flex: none;
+}
+
+.od-word-row_error .od-word-row-icon {
+  --slds-c-icon-color-foreground-default: var(--od-error-text);
+}
+
+.od-word-row_warning .od-word-row-icon {
+  --slds-c-icon-color-foreground-default: var(--od-warning-text);
+}
+
+.od-word-row_ok .od-word-row-icon {
+  --slds-c-icon-color-foreground-default: var(--od-condition);
+}
+
+.od-word-row-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.od-word-row-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+}
+
+.od-word-tag {
+  font-family: var(--slds-g-font-family-monospace, Consolas, Menlo, monospace);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.od-word-part,
+.od-word-near {
+  color: var(--od-ink-weak);
+  font-size: 0.8125rem;
+}
+
+.od-word-near {
+  overflow-wrap: anywhere;
+}

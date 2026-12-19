@@ -1,0 +1,148 @@
+<template>
+  <div class="od-word">
+    <div class="od-word-main">
+      <section class="od-word-card" aria-label="Word file">
+        <div class="od-word-file">
+          <lightning-icon
+            icon-name="doctype:word"
+            size="medium"
+            alternative-text="Word document"
+          ></lightning-icon>
+          <div class="od-word-file-text">
+            <template lwc:if={hasFile}>
+              <p class="od-word-file-name slds-truncate" title={fileName}>
+                {fileName}
+              </p>
+              <p class="od-word-file-size">{fileSize}</p>
+            </template>
+            <template lwc:elseif={noFile}>
+              <p class="od-word-file-name">No Word file yet</p>
+              <p class="od-word-no-file">
+                Replace file uploads the .docx this template fills.
+              </p>
+            </template>
+            <template lwc:else>
+              <p class="od-word-file-name">Word file</p>
+            </template>
+          </div>
+        </div>
+        <div class="od-word-actions">
+          <input
+            lwc:ref="fileInput"
+            class="od-word-input"
+            type="file"
+            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            tabindex="-1"
+            aria-hidden="true"
+            onchange={handleFileChange}
+          />
+          <lightning-button
+            class="od-word-replace"
+            label={replaceLabel}
+            icon-name="utility:upload"
+            disabled={replaceDisabled}
+            onclick={handleReplaceClick}
+          ></lightning-button>
+          <template lwc:if={downloadHref}>
+            <a
+              class="od-word-download slds-button slds-button_neutral"
+              href={downloadHref}
+              target="_blank"
+              rel="noopener"
+            >
+              <lightning-icon
+                class="slds-button__icon slds-button__icon_left"
+                icon-name="utility:download"
+                size="x-small"
+                alternative-text=""
+              ></lightning-icon>
+              Download file
+            </a>
+          </template>
+          <template lwc:else>
+            <lightning-button
+              class="od-word-download"
+              label="Download file"
+              icon-name="utility:download"
+              disabled
+            ></lightning-button>
+          </template>
+          <lightning-button
+            class="od-word-publish"
+            variant="brand"
+            label={publishLabel}
+            icon-name="utility:upload"
+            title={publishTitle}
+            disabled={publishDisabled}
+            onclick={handlePublish}
+          ></lightning-button>
+        </div>
+        <template lwc:if={fileError}>
+          <p class="od-word-file-error" role="alert">{fileError}</p>
+        </template>
+      </section>
+
+      <section class="od-word-check" aria-labelledby="od-word-check-title">
+        <h3 id="od-word-check-title" class="od-word-check-title">
+          Tags in this document
+        </h3>
+        <template lwc:if={loading}>
+          <div class="od-word-loading slds-is-relative">
+            <lightning-spinner
+              alternative-text="Checking the Word file"
+              size="small"
+            ></lightning-spinner>
+          </div>
+        </template>
+        <template lwc:elseif={error}>
+          <p class="od-word-error" role="alert">
+            The Word file could not be checked: {error}
+          </p>
+          <lightning-button
+            class="od-word-retry"
+            label="Check again"
+            icon-name="utility:refresh"
+            onclick={handleRetry}
+          ></lightning-button>
+        </template>
+        <template lwc:else>
+          <p class="od-word-summary" aria-live="polite">{summary}</p>
+          <template lwc:if={hasRows}>
+            <ul class="od-word-list" role="list">
+              <template for:each={rows} for:item="row">
+                <li key={row.key} class={row.className} data-state={row.state}>
+                  <lightning-icon
+                    class="od-word-row-icon"
+                    icon-name={row.icon}
+                    size="x-small"
+                    alternative-text={row.stateLabel}
+                  ></lightning-icon>
+                  <div class="od-word-row-body">
+                    <div class="od-word-row-line">
+                      <code class="od-word-tag">{row.tag}</code>
+                      <span class="od-word-part">{row.part}</span>
+                    </div>
+                    <template lwc:if={row.message}>
+                      <p class="od-word-message">{row.message}</p>
+                    </template>
+                    <template lwc:if={row.near}>
+                      <p class="od-word-near">{row.near}</p>
+                    </template>
+                  </div>
+                </li>
+              </template>
+            </ul>
+          </template>
+        </template>
+      </section>
+    </div>
+
+    <section class="od-word-fields" aria-labelledby="od-word-fields-title">
+      <h3 id="od-word-fields-title" class="od-word-check-title">Copy tags</h3>
+      <c-od-studio-field-picker
+        mode="copy"
+        root-object={rootObject}
+      ></c-od-studio-field-picker>
+    </section>
+  </div>
+</template>

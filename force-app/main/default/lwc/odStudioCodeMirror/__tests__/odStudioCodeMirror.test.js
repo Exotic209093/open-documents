@@ -48,6 +48,21 @@ const OPPORTUNITY = [
 // eslint-disable-next-line @lwc/lwc/no-async-operation
 const wait = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Waits until `check()` is true, for up to `ms`; a busy test run can be slow to settle. */
+async function waitUntil(check, ms = 3000) {
+  const end = Date.now() + ms;
+  while (!check() && Date.now() < end) {
+    // eslint-disable-next-line no-await-in-loop
+    await wait(20);
+  }
+}
+
+/**
+ * CodeMirror ignores Enter on the completion list for `interactionDelay` (75 ms) after the list
+ * opens or its results change, so a test waits a little longer than that before accepting.
+ */
+const COMPLETION_SETTLE_MS = 120;
+
 const cmApi = () => window.ODCodeMirror;
 const editorDom = (el) => el.shadowRoot.querySelector(".cm-editor");
 const viewOf = (el) => cmApi().EditorView.findFromDOM(editorDom(el));
@@ -369,10 +384,11 @@ describe("c-od-studio-code-mirror", () => {
     });
     select(el, 3);
     type(el, "{{am");
-    await wait(250);
-    const options = [
-      ...el.shadowRoot.querySelectorAll(".cm-tooltip-autocomplete li")
-    ];
+    const items = () =>
+      el.shadowRoot.querySelectorAll(".cm-tooltip-autocomplete li");
+    await waitUntil(() => items().length === 2);
+    await wait(COMPLETION_SETTLE_MS);
+    const options = [...items()];
     // "am" matches Amount and Name; the child list is left out.
     expect(options.map((o) => o.textContent)).toEqual(["Amount", "Name"]);
     expect(describeFields).toHaveBeenCalledTimes(1);

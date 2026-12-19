@@ -4,8 +4,16 @@ import listObjects from "@salesforce/apex/ODTemplateController.listObjects";
 import createTemplate from "@salesforce/apex/ODTemplateController.createTemplate";
 import createWordTemplate from "@salesforce/apex/ODTemplateController.createWordTemplate";
 import duplicateTemplate from "@salesforce/apex/ODTemplateController.duplicateTemplate";
-import { BASE64_LIMIT_BYTES, formatBytes, reduceError } from "c/odUtils";
+import { formatBytes, reduceError } from "c/odUtils";
+import {
+  WORD_TEMPLATE_LIMIT,
+  readBase64,
+  wordTemplateFileError
+} from "c/odStudioWordTemplate";
+
 import { RECOGNISED_STYLES, docxFileError } from "c/odStudioWordImport";
+
+export { readBase64, wordTemplateFileError };
 
 export const MAX_OBJECT_OPTIONS = 200;
 const COMMON_OBJECTS = [
@@ -21,8 +29,6 @@ const NAME_REQUIRED = "Give the template a name.";
 const OBJECT_REQUIRED = "Choose the object the template is for.";
 const FILE_REQUIRED = "Choose a Word document (.docx).";
 const MAX_NAME_LENGTH = 80;
-/** BASE64_LIMIT_BYTES in words. */
-const WORD_TEMPLATE_LIMIT = "3 MB";
 /** The two kinds of template, each with its one line (issue #162). */
 export const TEMPLATE_KINDS = [
   {
@@ -38,34 +44,6 @@ export const TEMPLATE_KINDS = [
       "Design it here. Best for precise layouts, automation and templates written by agents."
   }
 ];
-
-/**
- * Why `file` can't be a Word template, or "" when it can: a .docx of at most 3 MB, the size
- * ODTemplateController.saveSourceDocx accepts.
- */
-export function wordTemplateFileError(file) {
-  if (!/\.docx$/i.test((file && file.name) || "")) {
-    return "Choose a Word document (.docx). Older .doc files need to be saved as .docx first.";
-  }
-  if (file.size > BASE64_LIMIT_BYTES) {
-    return `${file.name} is ${formatBytes(file.size)}. A Word template can be up to ${WORD_TEMPLATE_LIMIT}.`;
-  }
-  return "";
-}
-
-/** The file's contents as base64, without the data: URL prefix. */
-export function readBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result || "");
-      resolve(url.slice(url.indexOf(",") + 1));
-    };
-    reader.onerror = () =>
-      reject(reader.error || new Error(`${file.name} could not be read.`));
-    reader.readAsDataURL(file);
-  });
-}
 
 /** Template name suggested by a Word file's name: without the extension, at most 80 characters. */
 export function nameFromFileName(fileName) {

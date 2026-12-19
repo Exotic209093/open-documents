@@ -73,6 +73,8 @@ public with sharing class ODMergeEngine {
     '(?i)((?:\\s+|(?<=[/"\']))(href|src|action|xlink:href|background|poster|data|cite|longdesc|usemap|srcset|style)\\s*=\\s*)("[^"]*"|\'[^\']*\'|[^\\s>]+)'
   );
   private static final Integer SANITIZE_PASSES = 8;
+  // Most distinct values one per-render number format cache keeps (Renderer.numberText and others).
+  private static final Integer FORMAT_CACHE_MAX = 2000;
   // Attribute names that run script; 'on' covers every event attribute.
   private static final List<String> SCRIPT_ATTRS = new List<String>{
     'on',
@@ -193,11 +195,18 @@ public with sharing class ODMergeEngine {
 
   private class Frame {
     Object data;
+    // `data` as a map (a record), or null when it isn't one: one instanceof per frame, not per tag.
+    Map<String, Object> rec;
     Frame parent;
     Integer index;
     Integer count;
+    // The currency this frame's data (or the nearest frame above with one) is in; see frameCurrency.
+    String isoCode;
     Frame(Object data, Frame parent, Integer index, Integer count) {
       this.data = data;
+      if (data instanceof Map<String, Object>) {
+        this.rec = (Map<String, Object>) data;
+      }
       this.parent = parent;
       this.index = index;
       this.count = count;
@@ -379,7 +388,9 @@ public with sharing class ODMergeEngine {
 
   /** Escapes & < > " ' for HTML text and attribute values. */
   public static String escapeHtml(String s) {
-    if (String.isEmpty(s)) {
+    // Hot path (once per merged value): a null check is cheaper than String.isEmpty, and an
+    // empty string passes through containsAny unchanged.
+    if (s == null) {
       return '';
     }
     if (!s.containsAny('&<>"\'')) {
@@ -718,6 +729,28 @@ public with sharing class ODMergeEngine {
     );
   }
 
+  /** A currency code in upper case, with its decimal places and symbol (null: none known). */
+  private class CurrencyCode {
+    String iso;
+    Integer places;
+    String symbol;
+  }
+
+  // Currency code as given => CurrencyCode, worked out once per transaction instead of per value.
+  private static Map<String, CurrencyCode> currencyCodes = new Map<String, CurrencyCode>();
+
+  private static CurrencyCode currencyCode(String isoCode) {
+    CurrencyCode cc = currencyCodes.get(isoCode);
+    if (cc == null) {
+      cc = new CurrencyCode();
+      cc.iso = isoCode.toUpperCase();
+      cc.places = ZERO_DECIMAL_CURRENCIES.contains(cc.iso) ? 0 : 2;
+      cc.symbol = CURRENCY_SYMBOLS.get(cc.iso);
+      currencyCodes.put(isoCode, cc);
+    }
+    return cc;
+  }
+
   // loc null: the user's locale (separator `sep`); otherwise the locale's layout.
   private static String currencyText(
     Decimal d,
@@ -728,12 +761,13 @@ public with sharing class ODMergeEngine {
     if (d == null) {
       return '';
     }
-    String iso = isoCode.toUpperCase();
-    Integer places = ZERO_DECIMAL_CURRENCIES.contains(iso) ? 0 : 2;
+    CurrencyCode cc = currencyCode(isoCode);
+    String iso = cc.iso;
+    Integer places = cc.places;
     String num = loc == null
       ? fixed(d.abs(), places, sep)
       : loc.fixed(d.abs(), places);
-    String sym = CURRENCY_SYMBOLS.get(iso);
+    String sym = cc.symbol;
     String s;
     if (sym == null) {
       s = iso + ' ' + num;
@@ -860,11 +894,12 @@ public with sharing class ODMergeEngine {
     if (v == null) {
       return false;
     }
-    if (v instanceof Boolean) {
-      return (Boolean) v;
-    }
+    // String first: the commonest value in an {{#if}}.
     if (v instanceof String) {
       return String.isNotBlank((String) v);
+    }
+    if (v instanceof Boolean) {
+      return (Boolean) v;
     }
     if (v instanceof List<Object>) {
       return !((List<Object>) v).isEmpty();
@@ -902,6 +937,13 @@ public with sharing class ODMergeEngine {
     String sep;
     String defaultCurrency;
     Map<String, Map<Object, String>> dateCache = new Map<String, Map<Object, String>>();
+    // Per-render caches of formatted numbers (#276): the locale and separator are fixed for the
+    // render, so the text depends only on the value. Keys are the values themselves, which Apex
+    // compares by type and scale (10.5 and 10.50 are different keys), so a hit is always exact.
+    // Each map stops growing at FORMAT_CACHE_MAX entries to bound the heap.
+    Map<Object, String> numberText = new Map<Object, String>();
+    Map<String, Map<Object, String>> currencyCache = new Map<String, Map<Object, String>>();
+    Map<Integer, Map<Object, String>> fixedCache = new Map<Integer, Map<Object, String>>();
     // Requested locale with its own formats; null formats in the running user's locale.
     ODLocale loc;
     // The checked attribute value (or style element) being rendered, as rendered so far: template
@@ -933,6 +975,62 @@ public with sharing class ODMergeEngine {
       return s;
     }
 
+    /**
+     * Currency text for `d` (not null) in `iso` (blank: the default currency), cached per render,
+     * so the blank check runs once per code, not once per value.
+     */
+    String currencyCached(Decimal d, String iso) {
+      String key = iso == null ? '' : iso;
+      Map<Object, String> byValue = currencyCache.get(key);
+      if (byValue == null) {
+        byValue = new Map<Object, String>();
+        currencyCache.put(key, byValue);
+      }
+      String s = byValue.get(d);
+      if (s == null) {
+        s = currencyText(
+          d,
+          String.isBlank(iso) ? defaultCurrency : iso,
+          sep,
+          loc
+        );
+        if (byValue.size() < FORMAT_CACHE_MAX) {
+          byValue.put(d, s);
+        }
+      }
+      return s;
+    }
+
+    /** `d` (not null) with `scale` decimals, cached per render. */
+    String fixedCached(Decimal d, Integer scale) {
+      Map<Object, String> byValue = fixedCache.get(scale);
+      if (byValue == null) {
+        byValue = new Map<Object, String>();
+        fixedCache.put(scale, byValue);
+      }
+      String s = byValue.get(d);
+      if (s == null) {
+        s = loc != null ? loc.fixed(d, scale) : fixed(d, scale, sep);
+        if (byValue.size() < FORMAT_CACHE_MAX) {
+          byValue.put(d, s);
+        }
+      }
+      return s;
+    }
+
+    /** A number (Decimal, Integer, Long or Double) as text, cached per render. */
+    String numberCached(Object v) {
+      String s = numberText.get(v);
+      if (s == null) {
+        Decimal d = v instanceof Decimal ? (Decimal) v : toDecimal(v);
+        s = loc == null ? d.format() : loc.number(d);
+        if (numberText.size() < FORMAT_CACHE_MAX) {
+          numberText.put(v, s);
+        }
+      }
+      return s;
+    }
+
     void run(List<ODTemplateCompiler.Node> nodes, Frame f) {
       if (nodes == null) {
         return;
@@ -941,7 +1039,8 @@ public with sharing class ODMergeEngine {
         Integer k = n.kind;
         if (k == ODTemplateCompiler.NODE_TEXT) {
           out.add(n.text);
-          if (!checksValue(n.attr)) {
+          String at = n.attr;
+          if (at == null || !checksValue(at)) {
             attrSoFar = '';
           } else if (n.attrReset == true) {
             attrSoFar = n.attrText;
@@ -962,8 +1061,11 @@ public with sharing class ODMergeEngine {
             out.add(xmlValue(n, s));
           } else if (lastSafe || !opts.escape) {
             out.add(s);
+          } else if (n.attr != null) {
+            out.add(inTag(n, s));
           } else {
-            out.add(n.attr == null ? escapeHtml(s) : inTag(n, s));
+            // display never returns null; most values need no escaping, so skip the call.
+            out.add(s.containsAny('&<>"\'') ? escapeHtml(s) : s);
           }
         } else if (k == ODTemplateCompiler.NODE_RAW) {
           String s = display(n.expr, f);
@@ -982,7 +1084,10 @@ public with sharing class ODMergeEngine {
         } else if (k == ODTemplateCompiler.NODE_EACH) {
           renderEach(n, f);
         } else {
-          Boolean t = truthy(eval(n.expr, f));
+          ODTemplateCompiler.Expr e = n.expr;
+          Boolean t = truthy(
+            e.kind == ODTemplateCompiler.EXPR_PATH ? evalPath(e, f) : eval(e, f)
+          );
           if (k == ODTemplateCompiler.NODE_UNLESS) {
             t = !t;
           }
@@ -1129,13 +1234,13 @@ public with sharing class ODMergeEngine {
       lastContainer = null;
       Integer pt = e.pathType;
       // Fast path: a one-segment field on the current record.
+      Map<String, Object> m = f.rec;
       if (
+        m != null &&
         pt == ODTemplateCompiler.PATH_DATA &&
         e.up == 0 &&
-        e.segs.size() == 1 &&
-        f.data instanceof Map<String, Object>
+        e.segs.size() == 1
       ) {
-        Map<String, Object> m = (Map<String, Object>) f.data;
         String seg = e.segs[0];
         Object v = m.get(seg);
         if (v != null) {
@@ -1200,6 +1305,12 @@ public with sharing class ODMergeEngine {
         Map<String, Object> m = (Map<String, Object>) cur;
         String seg = segs[i];
         Object next = m.get(seg);
+        if (next == null && m.containsKey('@type')) {
+          // An SObject-derived map: keys are lower case (so the raw spelling can't match) and
+          // null fields are left out, so a missing key is a blank value, never a gap.
+          lastContainer = m;
+          return null;
+        }
         if (next == null && !m.containsKey(seg)) {
           String raw = rawSegs[i];
           next = m.get(raw);
@@ -1222,53 +1333,48 @@ public with sharing class ODMergeEngine {
     }
 
     String display(ODTemplateCompiler.Expr e, Frame f) {
-      Object v = eval(e, f);
+      Boolean isPath = e.kind == ODTemplateCompiler.EXPR_PATH;
+      Object v = isPath ? evalPath(e, f) : eval(e, f);
       lastSafe = false;
       if (v == null) {
         return '';
       }
       if (v instanceof String) {
-        return e.kind == ODTemplateCompiler.EXPR_PATH &&
-          lastContainer != null
+        return isPath && lastContainer != null
           ? labelFor(e, (String) v)
           : (String) v;
       }
-      if (v instanceof SafeHtml) {
-        lastSafe = true;
-        return ((SafeHtml) v).html;
-      }
+      // Decimal first: it is the type of every number and currency field.
       Boolean numeric =
         v instanceof Decimal ||
         v instanceof Integer ||
         v instanceof Long ||
         v instanceof Double;
-      if (
-        numeric &&
-        e.kind == ODTemplateCompiler.EXPR_PATH &&
-        lastContainer != null
-      ) {
-        lastType = (String) lastContainer.get('@type');
-      } else {
+      if (!numeric) {
         lastType = null;
+        if (v instanceof SafeHtml) {
+          lastSafe = true;
+          return ((SafeHtml) v).html;
+        }
+        return toText(v);
       }
+      lastType = isPath && lastContainer != null
+        ? (String) lastContainer.get('@type')
+        : null;
       if (lastType != null) {
         if (e.cachedType != lastType) {
           e.cachedType = lastType;
           e.cachedKind = ODQueryPlanner.fieldKind(lastType, lastField);
         }
-        if (e.cachedKind == 'currency') {
-          return currencyText(
-            toDecimal(v),
-            currencyFor(lastContainer, f),
-            sep,
-            loc
-          );
+        String kind = e.cachedKind;
+        if (kind == 'currency') {
+          return currencyCached(toDecimal(v), currencyFor(lastContainer, f));
         }
-        if (e.cachedKind == 'percent') {
+        if (kind == 'percent') {
           return percentText(toDecimal(v), null, sep, loc);
         }
       }
-      return toText(v);
+      return numberCached(v);
     }
 
     /**
@@ -1319,21 +1425,29 @@ public with sharing class ODMergeEngine {
     String currencyFor(Map<String, Object> container, Frame f) {
       if (container != null) {
         Object c = container.get('currencyisocode');
-        if (c instanceof String) {
+        if (c != null && c instanceof String) {
           return (String) c;
         }
       }
-      Frame t = f;
-      while (t != null) {
-        if (t.data instanceof Map<String, Object>) {
-          Object c = ((Map<String, Object>) t.data).get('currencyisocode');
-          if (c instanceof String) {
-            return (String) c;
-          }
-        }
-        t = t.parent;
+      // The container is usually the current row, already checked.
+      return frameCurrency(
+        container != null && f.rec === container ? f.parent : f
+      );
+    }
+
+    /**
+     * The currency of the nearest frame from `t` up whose data has one, else the default. Kept on
+     * each frame, so the rows of a list look up their parents once, not once per value.
+     */
+    String frameCurrency(Frame t) {
+      if (t == null) {
+        return defaultCurrency;
       }
-      return defaultCurrency;
+      if (t.isoCode == null) {
+        Object c = t.rec == null ? null : t.rec.get('currencyisocode');
+        t.isoCode = c instanceof String ? (String) c : frameCurrency(t.parent);
+      }
+      return t.isoCode;
     }
 
     String toText(Object v) {
@@ -1343,11 +1457,13 @@ public with sharing class ODMergeEngine {
       if (v instanceof String) {
         return (String) v;
       }
-      if (v instanceof Decimal) {
-        return loc == null ? ((Decimal) v).format() : loc.number((Decimal) v);
-      }
-      if (v instanceof Integer || v instanceof Long || v instanceof Double) {
-        return loc == null ? toDecimal(v).format() : loc.number(toDecimal(v));
+      if (
+        v instanceof Decimal ||
+        v instanceof Integer ||
+        v instanceof Long ||
+        v instanceof Double
+      ) {
+        return numberCached(v);
       }
       if (v instanceof Date) {
         return loc == null ? ((Date) v).format() : dateText(v, null);
@@ -1436,12 +1552,9 @@ public with sharing class ODMergeEngine {
             return '';
           }
           Decimal places = a.size() > 1 ? toDecimal(eval(a[1], f)) : null;
-          if (loc != null) {
-            return places == null
-              ? loc.number(d)
-              : loc.fixed(d, places.intValue());
-          }
-          return places == null ? d.format() : fixed(d, places.intValue(), sep);
+          return places == null
+            ? numberCached(d)
+            : fixedCached(d, places.intValue());
         }
         when 12 {
           Decimal d = toDecimal(eval(a[0], f));
@@ -1452,12 +1565,7 @@ public with sharing class ODMergeEngine {
           String iso = a.size() > 1
             ? toText(eval(a[1], f))
             : currencyFor(container, f);
-          return currencyText(
-            d,
-            String.isBlank(iso) ? defaultCurrency : iso,
-            sep,
-            loc
-          );
+          return currencyCached(d, iso);
         }
         when 13 {
           Decimal d = toDecimal(eval(a[0], f));

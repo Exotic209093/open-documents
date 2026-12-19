@@ -28,6 +28,8 @@
           preview-open={previewOpen}
           publishing={publishing}
           import-disabled={importDisabled}
+          word-template={isWordTemplate}
+          publish-blocked={wordPublishBlocked}
           onback={handleBack}
           onmode={handleModeChange}
           onpreview={handlePreviewToggle}
@@ -56,7 +58,11 @@
         </div>
 
         <div class={bodyClass}>
-          <aside class={railClass} aria-label="Template resources">
+          <aside
+            lwc:if={showRail}
+            class={railClass}
+            aria-label="Template resources"
+          >
             <c-od-studio-rail
               lwc:ref="rail"
               open={rail.open}
@@ -114,7 +120,21 @@
                   ></lightning-button>
                 </div>
               </template>
-              <template lwc:if={hasTemplate}>
+              <template lwc:if={showWordView}>
+                <c-od-studio-word-template
+                  lwc:ref="word"
+                  version-id={wordVersionId}
+                  root-object={rootObject}
+                  read-only={readOnly}
+                  publishing={publishing}
+                  replacing={wordReplacing}
+                  has-draft={hasDraft}
+                  onchecked={handleWordChecked}
+                  onreplace={handleWordReplace}
+                  onpublish={handlePublish}
+                ></c-od-studio-word-template>
+              </template>
+              <template lwc:elseif={hasTemplate}>
                 <div class={viewClass.visual}>
                   <c-od-studio-visual-editor
                     lwc:ref="visual"
@@ -227,7 +247,15 @@
                 onhide={handlePanelHide}
               >
                 <template lwc:if={hasTemplate}>
-                  <template lwc:if={panelShown.preview}>
+                  <template lwc:if={wordPreviewNote}>
+                    <p
+                      class="od-word-preview-note slds-p-around_small slds-text-body_small slds-text-color_weak"
+                    >
+                      Word templates have no preview here yet. Generate one on a
+                      record to see the filled Word file.
+                    </p>
+                  </template>
+                  <template lwc:elseif={panelShown.preview}>
                     <c-od-studio-preview
                       lwc:ref="preview"
                       root-object={rootObject}
