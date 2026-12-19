@@ -178,6 +178,16 @@ public with sharing class ODDocxMerge {
     Map<String, Object> rec = recordId == null
       ? null
       : data.records.get(recordId);
+    ODDataResolver.Failure failure = recordId == null
+      ? null
+      : data.failures.get(recordId);
+    if (failure != null) {
+      ODDataResolver.DataException e = new ODDataResolver.DataException(
+        failure.message
+      );
+      e.code = failure.code;
+      throw e;
+    }
     if (rec == null) {
       throw new ODException(ERR_NO_RECORD);
     }
@@ -185,6 +195,12 @@ public with sharing class ODDocxMerge {
       p.globals,
       locale
     );
+    if (p.globals.contains(ODTemplateCompiler.DATA_GLOBAL)) {
+      globals.put(
+        ODTemplateCompiler.DATA_GLOBAL,
+        ODMergeService.dataGlobal(data, recordId)
+      );
+    }
     if (p.globals.contains('record')) {
       globals.put(
         'record',

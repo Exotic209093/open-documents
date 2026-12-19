@@ -171,8 +171,13 @@ public with sharing class ODTemplateCompiler {
     'Now',
     'Record',
     'Locale',
-    'Language'
+    'Language',
+    'Data'
   };
+  /** The global of records a data model finds by criteria ($Data.<name>), in lower case. */
+  public static final String DATA_GLOBAL = 'data';
+  /** Start of the context key of a $Data name (`$Data.Terms`); see collectFieldPaths. */
+  public static final String DATA_CONTEXT = '$Data.';
   private static final Set<String> GLOBAL_ROOTS = new Set<String>(
     String.join(GLOBAL_NAMES, ',').toLowerCase().split(',')
   );
@@ -329,8 +334,10 @@ public with sharing class ODTemplateCompiler {
 
     /**
      * Field paths used at each context level. Key '' is the root record, 'Contacts' a first-level
-     * loop, 'Contacts.Cases' a second-level loop. Values are paths relative to that context.
-     * `../` references and helper arguments are included at the level they resolve to.
+     * loop, 'Contacts.Cases' a second-level loop, '$Data.Terms' the records of a data model's
+     * $Data name (fields as `{{$Data.Terms.Body__c}}` or inside `{{#each $Data.Terms}}`). Values
+     * are paths relative to that context. `../` references and helper arguments are included at
+     * the level they resolve to.
      */
     public Map<String, Set<String>> collectFieldPaths() {
       Map<String, Set<String>> out = new Map<String, Set<String>>{
@@ -599,6 +606,19 @@ public with sharing class ODTemplateCompiler {
       }
       return;
     }
+    if (isDataPath(e)) {
+      // {{$Data.Terms.Body__c}}: field Body__c of the $Data.Terms records; {{$Data.Terms}} alone
+      // (as in {{#if $Data.Terms}}) still loads them.
+      String key = DATA_CONTEXT + e.rawSegs[0];
+      ensure(out, key);
+      addUse(uses, key, null, e.offset);
+      if (e.rawSegs.size() > 1) {
+        String path = String.join(tail(e.rawSegs, 1), '.');
+        out.get(key).add(path);
+        addUse(uses, key, path, e.offset);
+      }
+      return;
+    }
     if (e.kind != EXPR_CALL) {
       return;
     }
@@ -654,6 +674,13 @@ public with sharing class ODTemplateCompiler {
       addUse(uses, key, null, e.offset);
       return new Ctx(key, false);
     }
+    if (isDataPath(e)) {
+      // {{#each $Data.Promotions}}: the rows of a $Data name, wherever the loop is written.
+      String key = DATA_CONTEXT + String.join(e.rawSegs, '.');
+      ensure(out, key);
+      addUse(uses, key, null, e.offset);
+      return new Ctx(key, false);
+    }
     if (e.kind != EXPR_CALL || !LIST_HELPERS.contains(e.helper)) {
       collectExpr(e, ctx, out, uses);
       return null;
@@ -692,6 +719,23 @@ public with sharing class ODTemplateCompiler {
         addUse(uses, src.key, (String) a.literal, a.offset);
       }
     }
+  }
+
+  /** True for a $Data path with a name ({{$Data.Terms}}, {{$Data.Terms.Body__c}}). */
+  private static Boolean isDataPath(Expr e) {
+    return e.kind == EXPR_PATH &&
+      e.pathType == PATH_GLOBAL &&
+      e.globalName == DATA_GLOBAL &&
+      e.rawSegs != null &&
+      !e.rawSegs.isEmpty();
+  }
+
+  private static List<String> tail(List<String> items, Integer start) {
+    List<String> out = new List<String>();
+    for (Integer i = start; i < items.size(); i++) {
+      out.add(items[i]);
+    }
+    return out;
   }
 
   private static Ctx targetCtx(List<Ctx> ctx, Integer up) {
@@ -1673,9 +1717,14 @@ public with sharing class ODTemplateCompiler {
       return call;
     }
 
-    /** A child relationship path, or a list helper call (Rows inside groupBy is a path). */
+    /**
+     * A child relationship path, a $Data name, or a list helper call (Rows inside groupBy is a
+     * path).
+     */
     private Boolean isListExpr(Expr e) {
-      return (e.kind == EXPR_PATH && e.pathType == PATH_DATA) ||
+      return (e.kind == EXPR_PATH &&
+        e.pathType == PATH_DATA) ||
+        isDataPath(e) ||
         (e.kind == EXPR_CALL && LIST_HELPERS.contains(e.helper));
     }
 
@@ -1849,7 +1898,7 @@ public with sharing class ODTemplateCompiler {
           throw new ParseException(
             'Unknown variable ' +
               w +
-              '. Use $Org, $User, $Brand, $Record, $Today, $Now, $Locale or $Language.'
+              '. Use $Org, $User, $Brand, $Record, $Today, $Now, $Locale, $Language or $Data.'
           );
         }
         e.pathType = PATH_GLOBAL;

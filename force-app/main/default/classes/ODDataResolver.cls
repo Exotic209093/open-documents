@@ -12,11 +12,45 @@
 public with sharing class ODDataResolver {
   private static Map<Schema.SObjectType, String> typeNames = new Map<Schema.SObjectType, String>();
 
+  /** A required data model node can't be read (docs/contracts.md, ODGenerationService). */
+  public static final String DATA_NO_ACCESS = 'DATA_NO_ACCESS';
+  /** A required `single` $Data record wasn't found for a record. */
+  public static final String DATA_REQUIRED_MISSING = 'DATA_REQUIRED_MISSING';
+
   /** Resolved data for a set of records. */
   public class Result {
     public Map<Id, Map<String, Object>> records = new Map<Id, Map<String, Object>>();
     public List<String> warnings = new List<String>();
     public Integer queryMs = 0;
+    /**
+     * The `$Data` value of each record in `records`: its data model's $Data names (lowercase
+     * alias) with the record found (a map, or null) or the records found (a list). Empty when the
+     * plan has no $Data names.
+     */
+    public Map<Id, Map<String, Object>> dataGlobal = new Map<Id, Map<String, Object>>();
+    /** Records left out of `records` because a required node failed for them, with why. */
+    public Map<Id, Failure> failures = new Map<Id, Failure>();
+  }
+
+  /** Why one record's data can't be used: `code` (DATA_REQUIRED_MISSING) and a message. */
+  public class Failure {
+    public String code;
+    public String message;
+    public Failure(String code, String message) {
+      this.code = code;
+      this.message = message;
+    }
+  }
+
+  /** The data can't be resolved for any record: `code` is DATA_NO_ACCESS. */
+  public class DataException extends ODException {
+    public String code;
+  }
+
+  private static DataException dataException(String code, String message) {
+    DataException e = new DataException(message);
+    e.code = code;
+    return e;
   }
 
   /** State of one resolve: the maps loaded so far, indexed by node path and Id. */
@@ -29,6 +63,7 @@ public with sharing class ODDataResolver {
     Integer attached = 0;
     Map<String, ODQueryPlanner.ChildPlan> nodes;
     Map<String, ODQueryPlanner.RerootPlan> reroots;
+    Map<String, ODQueryPlanner.QueryPlan> queries;
     // Node path => Id => every map loaded for that record under the node. Only nodes that key a
     // later step are indexed.
     Map<String, Map<Id, List<Map<String, Object>>>> index = new Map<String, Map<Id, List<Map<String, Object>>>>();
@@ -45,6 +80,7 @@ public with sharing class ODDataResolver {
     Run run = new Run();
     run.nodes = ODQueryGraph.nodes(plan);
     run.reroots = ODQueryGraph.reroots(plan);
+    run.queries = ODQueryGraph.queries(plan);
     for (ODQueryGraph.Step s : steps) {
       if (s.keyNode != null) {
         run.index.put(s.keyNode, new Map<Id, List<Map<String, Object>>>());
@@ -55,13 +91,290 @@ public with sharing class ODDataResolver {
         runRoot(plan, s, recordIds, run);
       } else if (s.kind == ODQueryGraph.KIND_REROOT) {
         runReroot(s, run);
+      } else if (s.kind == ODQueryGraph.KIND_QUERY) {
+        runQuery(plan, s, run);
       } else {
         runKeyed(s, run);
       }
       run.guard.check(s.node, what(s, run));
     }
+    for (Id rid : run.res.failures.keySet()) {
+      run.res.records.remove(rid);
+      run.res.dataGlobal.remove(rid);
+    }
     run.res.queryMs = (Integer) (System.currentTimeMillis() - t0);
     return run.res;
+  }
+
+  /**
+   * A $Data name's step: one query for every record in the run (user mode), filtered, sorted and
+   * limited as its data model node says. Without a `ref`, every record gets the same first rows
+   * (`limit` of them, or the row cap); with one, the query binds the distinct values the records
+   * have there and each record keeps, in query order, the rows that match its own values. A node
+   * whose object the user can't read is empty with a warning, or fails every record when it is
+   * `required` (DATA_NO_ACCESS). A required `single` node that finds nothing for a record fails
+   * that record (DATA_REQUIRED_MISSING).
+   */
+  private static void runQuery(
+    ODQueryPlanner.Plan plan,
+    ODQueryGraph.Step step,
+    Run run
+  ) {
+    ODQueryPlanner.QueryPlan q = run.queries.get(step.node);
+    Map<Id, Map<String, Object>> records = run.res.records;
+    if (q == null || records.isEmpty()) {
+      return;
+    }
+    String label = '$Data.' + q.alias;
+    Boolean single = q.single == true;
+    for (Id rid : records.keySet()) {
+      dataOf(run, rid).put(q.key, single ? null : (Object) new List<Object>());
+    }
+    if (!readable(q.objectName)) {
+      if (q.required == true) {
+        throw dataException(
+          DATA_NO_ACCESS,
+          'You don\'t have access to ' +
+            q.objectName +
+            ' records, which ' +
+            label +
+            ' needs.'
+        );
+      }
+      addWarning(
+        run.res,
+        run.warned,
+        'You don\'t have access to ' +
+          q.objectName +
+          ' records, so ' +
+          label +
+          ' is empty.'
+      );
+      return;
+    }
+    Map<String, List<String>> refKeys = ODQueryPlanner.refKeys(
+      q,
+      plan.objectName
+    );
+    Map<String, List<Object>> refValues = new Map<String, List<Object>>();
+    for (String ref : refKeys.keySet()) {
+      List<Object> values = new List<Object>();
+      Set<String> seen = new Set<String>();
+      for (Map<String, Object> rec : records.values()) {
+        Object v = valueAt(rec, refKeys.get(ref));
+        if (v != null && seen.add(String.valueOf(v).toLowerCase())) {
+          values.add(v);
+        }
+      }
+      refValues.put(ref, values);
+    }
+    Integer cap = run.cap;
+    Integer perRecord = single
+      ? 1
+      : (q.rowLimit != null &&
+          q.rowLimit >= 1 &&
+          q.rowLimit < cap
+          ? q.rowLimit
+          : cap);
+    Map<String, Object> binds = new Map<String, Object>();
+    ODQueryPlanner.QueryBuild build = ODQueryPlanner.querySoql(
+      q,
+      binds,
+      refValues
+    );
+    addProblems(run);
+    String what = what(step, run);
+    run.guard.beforeQuery(step.node, what);
+    Integer remaining = Limits.getLimitQueryRows() - Limits.getQueryRows();
+    // Without a ref every record keeps the same first rows; with one, rows per value can't be
+    // limited in SOQL, so the query takes the rows that fit.
+    Integer want = build.refs.isEmpty()
+      ? perRecord + 1
+      : Math.min(50000, cap * records.size() + 1);
+    Integer lim = Math.max(1, Math.min(remaining, want));
+    Integer fieldCount = q.fields == null ? 1 : q.fields.size();
+    Integer fit = run.guard.rowsThatFit(fieldCount);
+    Boolean budgetBound = fit < lim - 1;
+    if (budgetBound) {
+      if (fit < 1) {
+        throw ODBudget.over(
+          run.guard.bindingReason(fieldCount),
+          step.node,
+          what
+        );
+      }
+      lim = fit + 1;
+    }
+    binds.put('lim', lim);
+    List<SObject> rows = query(
+      build.soql,
+      binds,
+      q.objectName,
+      run.res,
+      run.warned
+    );
+    if (budgetBound && rows.size() > fit) {
+      throw ODBudget.over(run.guard.bindingReason(fieldCount), step.node, what);
+    }
+    if (!build.refs.isEmpty() && rows.size() >= lim) {
+      addWarning(
+        run.res,
+        run.warned,
+        'Some ' + label + ' rows were left out because of query limits.'
+      );
+    } else if (
+      build.refs.isEmpty() &&
+      !single &&
+      perRecord == cap &&
+      rows.size() > cap
+    ) {
+      addWarning(
+        run.res,
+        run.warned,
+        'Only the first ' + cap.format() + ' ' + label + ' rows are included.'
+      );
+    }
+    List<Map<String, Object>> maps = new List<Map<String, Object>>();
+    for (SObject row : rows) {
+      Map<String, Object> m = toMap(row);
+      copyNames(m, q.polys);
+      maps.add(m);
+    }
+    List<Object> shared = new List<Object>();
+    if (build.refs.isEmpty()) {
+      for (Integer i = 0; i < maps.size() && i < perRecord; i++) {
+        shared.add(maps[i]);
+      }
+    }
+    Map<Id, List<Map<String, Object>>> index = run.index.get(step.node);
+    Set<Id> indexed = new Set<Id>();
+    for (Id rid : records.keySet()) {
+      List<Object> picked = shared;
+      if (!build.refs.isEmpty()) {
+        picked = new List<Object>();
+        Map<String, Object> rec = records.get(rid);
+        for (Map<String, Object> m : maps) {
+          if (matches(m, rec, build.refs, refKeys)) {
+            picked.add(m);
+            if (picked.size() >= perRecord) {
+              break;
+            }
+          }
+        }
+      }
+      if (index != null) {
+        for (Object o : picked) {
+          Map<String, Object> m = (Map<String, Object>) o;
+          // A row shared by many records is one map, indexed once.
+          if (indexed.add((Id) m.get('id'))) {
+            indexMap(index, (Id) m.get('id'), m);
+          }
+        }
+      }
+      dataOf(run, rid)
+        .put(
+          q.key,
+          single ? (picked.isEmpty() ? null : picked[0]) : (Object) picked
+        );
+      if (single && q.required == true && picked.isEmpty()) {
+        run.res.failures.put(
+          rid,
+          new Failure(
+            DATA_REQUIRED_MISSING,
+            'No record was found for ' + label + ', which this document needs.'
+          )
+        );
+      }
+    }
+  }
+
+  /** The $Data map of record `rid`, created when missing. */
+  private static Map<String, Object> dataOf(Run run, Id rid) {
+    Map<String, Object> d = run.res.dataGlobal.get(rid);
+    if (d == null) {
+      d = new Map<String, Object>();
+      run.res.dataGlobal.put(rid, d);
+    }
+    return d;
+  }
+
+  /** True when the running user can read and query `objectName` (a fresh describe). */
+  private static Boolean readable(String objectName) {
+    List<Schema.DescribeSObjectResult> d;
+    try {
+      d = Schema.describeSObjects(
+        new List<String>{ objectName },
+        SObjectDescribeOptions.DEFERRED
+      );
+    } catch (Exception e) {
+      return false;
+    }
+    return !d.isEmpty() && d[0].isAccessible() && d[0].isQueryable();
+  }
+
+  /** The value at `keys` (lookups, then a field) in a resolved map, or null. */
+  private static Object valueAt(Map<String, Object> m, List<String> keys) {
+    Object cur = m;
+    for (String k : keys) {
+      if (!(cur instanceof Map<String, Object>)) {
+        return null;
+      }
+      cur = ((Map<String, Object>) cur).get(k);
+    }
+    return cur instanceof Map<String, Object> ? null : cur;
+  }
+
+  /** True when row `m` has, for every ref condition, the value record `rec` has at its ref. */
+  private static Boolean matches(
+    Map<String, Object> m,
+    Map<String, Object> rec,
+    List<ODQueryPlanner.RefMatch> refs,
+    Map<String, List<String>> refKeys
+  ) {
+    for (ODQueryPlanner.RefMatch r : refs) {
+      List<String> keys = refKeys.get(r.ref);
+      if (keys == null || !sameValue(valueAt(m, r.field), valueAt(rec, keys))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Whether two field values are equal as SOQL compares them: Ids as Ids (15 or 18 characters),
+   * numbers as numbers, text ignoring case. Blank never matches.
+   */
+  @TestVisible
+  private static Boolean sameValue(Object a, Object b) {
+    if (a == null || b == null) {
+      return false;
+    }
+    if (a instanceof Id || b instanceof Id) {
+      try {
+        return Id.valueOf(String.valueOf(a)) == Id.valueOf(String.valueOf(b));
+      } catch (Exception e) {
+        return false;
+      }
+    }
+    if (isNumber(a) || isNumber(b)) {
+      try {
+        return Decimal.valueOf(String.valueOf(a)) ==
+          Decimal.valueOf(String.valueOf(b));
+      } catch (Exception e) {
+        return false;
+      }
+    }
+    if (a instanceof String || b instanceof String) {
+      return String.valueOf(a).equalsIgnoreCase(String.valueOf(b));
+    }
+    return a == b;
+  }
+
+  private static Boolean isNumber(Object v) {
+    return v instanceof Decimal ||
+      v instanceof Integer ||
+      v instanceof Long ||
+      v instanceof Double;
   }
 
   /** The root step: root fields, parent paths and the first-level child lists as subqueries. */
@@ -104,6 +417,10 @@ public with sharing class ODDataResolver {
     }
     if (step.kind == ODQueryGraph.KIND_REROOT) {
       return 'the lookups past ' + step.via;
+    }
+    if (step.kind == ODQueryGraph.KIND_QUERY) {
+      ODQueryPlanner.QueryPlan q = run.queries.get(step.node);
+      return '$Data.' + (q == null ? step.node : q.alias);
     }
     ODQueryPlanner.ChildPlan c = run.nodes.get(step.node);
     return 'the ' + (c == null ? step.node : c.relationshipName) + ' list';
