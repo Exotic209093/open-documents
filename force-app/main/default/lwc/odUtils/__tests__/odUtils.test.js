@@ -196,6 +196,15 @@ describe("templateStudioPageRef", () => {
 });
 
 describe("samplesInstalledToast", () => {
+  it("counts newly installed blocks separately from document templates", () => {
+    expect(
+      samplesInstalledToast({ created: 11, createdBlocks: 1 }).message
+    ).toBe("Installed 10 sample templates and 1 content block.");
+    expect(
+      samplesInstalledToast({ created: 1, createdBlocks: 1 }).message
+    ).toBe("Installed 1 content block.");
+  });
+
   it("counts the templates it created", () => {
     expect(samplesInstalledToast({ created: 5 })).toEqual({
       title: "Sample templates installed",

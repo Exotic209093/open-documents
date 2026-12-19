@@ -176,6 +176,120 @@ private class ODSampleInstallerTest {
   }
 
   @IsTest
+  static void installsProjectTermsBeforeMergingTheBrief() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSampleInstaller.InstallResult result = ODSampleInstaller.installSamples();
+      Assert.areEqual(1, result.createdBlocks, String.valueOf(result.skipped));
+      Assert.areEqual('Project Terms', result.createdNames[0]);
+      Document_Template__c terms = [
+        SELECT
+          Template_Type__c,
+          Root_Object__c,
+          Active_Version__r.Status__c,
+          Active_Version__r.Query_Tree__c,
+          Active_Version__r.Published_By__c
+        FROM Document_Template__c
+        WHERE Name = 'Project Terms'
+        WITH USER_MODE
+      ];
+      Assert.areEqual('Block', terms.Template_Type__c);
+      Assert.isNull(terms.Root_Object__c);
+      Assert.areEqual('Published', terms.Active_Version__r.Status__c);
+      Assert.isNull(terms.Active_Version__r.Query_Tree__c);
+      Assert.areEqual(
+        UserInfo.getUserId(),
+        terms.Active_Version__r.Published_By__c
+      );
+      Document_Template__c brief = [
+        SELECT Active_Version__c, Active_Version__r.Body_Html__c
+        FROM Document_Template__c
+        WHERE Name = 'Project Brief'
+        WITH USER_MODE
+      ];
+      Assert.isTrue(
+        brief.Active_Version__r.Body_Html__c.contains('{{> Project_Terms}}')
+      );
+      Opportunity project = new Opportunity(
+        Name = 'Museum fit-out',
+        StageName = 'Prospecting',
+        CloseDate = Date.today(),
+        NextStep = 'Book the site visit'
+      );
+      insert as user project;
+      ODMergeService.MergeResult doc = ODMergeService.mergeVersion(
+        brief.Active_Version__c,
+        project.Id
+      );
+      Assert.isTrue(doc.warnings.isEmpty(), String.valueOf(doc.warnings));
+      Assert.isTrue(doc.html.contains('Museum fit-out'));
+      Assert.isTrue(doc.html.contains('Review and changes'));
+      Assert.isTrue(doc.html.contains('Book the site visit'));
+      Assert.isFalse(doc.html.contains('{{>'));
+      Assert.areEqual(0, ODSampleInstaller.installSamples().created);
+    }
+  }
+
+  private static final String WITH_BLOCK =
+    '[{"name":"Card","rootObject":"Account","bodyHtml":"Card {{> My_Terms}}"},' +
+    '{"name":"My Terms","templateType":"Block","bodyHtml":"Terms for {{Name}}"}]';
+
+  @IsTest
+  static void samplePickerCreatesDraftWithOnlyItsPublishedDependency() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSampleInstaller.overrideJson = WITH_BLOCK;
+      Assert.areEqual(
+        new Set<String>{ 'Card' },
+        ODSampleInstaller.sampleNames()
+      );
+      Assert.areEqual(1, ODSampleInstaller.listSamples().size());
+      Id card = ODSampleInstaller.createFromSample('Card', 'Draft card');
+      Document_Template__c draft = [
+        SELECT Active_Version__c, (SELECT Status__c FROM Versions__r)
+        FROM Document_Template__c
+        WHERE Id = :card
+        WITH USER_MODE
+      ];
+      Assert.isNull(draft.Active_Version__c);
+      Assert.areEqual('Draft', draft.Versions__r[0].Status__c);
+      Assert.areEqual(
+        1,
+        [
+          SELECT COUNT()
+          FROM Document_Template__c
+          WHERE Template_Type__c = 'Block' AND Active_Version__c != NULL
+          WITH USER_MODE
+        ]
+      );
+      Assert.areEqual(
+        new List<String>{ 'Card' },
+        ODSampleInstaller.installSamples().createdNames
+      );
+    }
+  }
+
+  @IsTest
+  static void existingDraftBlockDoesNotLeaveAnUnresolvableSample() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSampleInstaller.overrideJson = WITH_BLOCK;
+      insert as user new Document_Template__c(
+        Name = 'My_Terms',
+        Template_Type__c = 'Block'
+      );
+      ODSampleInstaller.InstallResult result = ODSampleInstaller.installSamples();
+      Assert.areEqual(0, result.created);
+      Assert.isTrue(
+        String.join(result.skipped, ' ')
+          .contains('No published block is named "My_Terms"'),
+        String.valueOf(result.skipped)
+      );
+      Assert.areEqual(
+        1,
+        [SELECT COUNT() FROM Document_Template__c WITH USER_MODE]
+      );
+    }
+  }
+
+  @IsTest
   static void listsSampleNames() {
     System.runAs(ODTestFactory.adminUser()) {
       ODSampleInstaller.overrideJson = '[{"name":"A"},{"name":" "},{"name":"B"}]';

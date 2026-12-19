@@ -99,7 +99,7 @@ The folders are not shared when you install the package. Share them (Reports or 
 
 Reports have no percentile, so the **Generation Duration (p95)** report groups durations into bands with a cumulative share: p95 is in the first band where **Cumulative %** reaches 95%. The **Usage** card on Home shows the exact figure.
 
-**Install sample templates.** Press the button in the setup card's **Templates** step to create nine ready-made templates (Opportunity Quote, Opportunity Proposal, Order Confirmation, Opportunity Invoice, Account Statement, Contact Letter, Certificate of Completion, Mutual NDA, Case Summary) and publish them. Running it again creates only the ones that are missing. Delete or edit them freely.
+**Install sample templates.** Press the button in the setup card's **Templates** step to create ten ready-made templates (Opportunity Quote, Opportunity Proposal, Order Confirmation, Opportunity Invoice, Account Statement, Contact Letter, Certificate of Completion, Mutual NDA, Project Brief, Case Summary) and publish them. The installer publishes the **Project Terms** content block first so Project Brief can include it. Running it again creates only the ones that are missing. Delete or edit them freely.
 
 ## Add the Generate Document action to your layouts
 

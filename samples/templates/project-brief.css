@@ -1,0 +1,99 @@
+body {
+  margin: 0;
+  font-family: Arial, Helvetica, sans-serif;
+  color: #21354a;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+td,
+th {
+  text-align: left;
+  vertical-align: top;
+  padding: 0;
+}
+.chrome {
+  font-size: 8pt;
+  color: #50627a;
+}
+.brand {
+  font-size: 11pt;
+  font-weight: bold;
+}
+.right {
+  text-align: right;
+}
+.brief {
+  font-size: 10.5pt;
+  line-height: 1.4;
+}
+.cover {
+  padding: 8mm;
+  background-color: #1f344b;
+  color: #fff;
+  border-top: 4px solid #e2a54b;
+}
+.label {
+  font-size: 8pt;
+  letter-spacing: 1pt;
+}
+h1 {
+  margin: 2mm 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: normal;
+  font-size: 26pt;
+  line-height: 1.15;
+}
+.facts td {
+  width: 33%;
+  padding: 5mm;
+  background-color: #edf2f6;
+}
+.value {
+  margin-top: 1mm;
+  font-size: 12pt;
+  font-weight: bold;
+}
+h2 {
+  margin: 7mm 0 2mm;
+  font-size: 15pt;
+  page-break-after: avoid;
+}
+p {
+  margin: 0;
+}
+.plan {
+  border-top: 1px solid #aebdca;
+}
+.plan tr {
+  page-break-inside: avoid;
+}
+.plan th,
+.plan td {
+  padding: 4mm 2mm 4mm 0;
+  border-bottom: 1px solid #cbd5de;
+}
+.plan th {
+  color: #8c531c;
+  width: 9%;
+  font-size: 14pt;
+}
+.stage {
+  width: 23%;
+  font-weight: bold;
+}
+.project-terms {
+  page-break-inside: avoid;
+  margin-top: 8mm;
+  padding: 5mm 6mm;
+  border-left: 3px solid #d8973f;
+  background-color: #fcf6e9;
+}
+.project-terms h2 {
+  font-size: 12pt;
+  margin: 0;
+}
+.project-terms p {
+  margin-top: 2mm;
+}

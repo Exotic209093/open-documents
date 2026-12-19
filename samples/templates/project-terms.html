@@ -1,0 +1,7 @@
+{{!-- Shared by Opportunity documents. The including template supplies the styles. --}}
+<div class="project-terms">
+  <h2>Review and changes</h2>
+  <p>Please return one set of comments within five working days of delivery. The fee covers one revision. We will confirm the cost and timing of additional work in writing before it begins.</p>
+  {{#if NextStep}}<p><strong>Next step</strong> &nbsp; {{NextStep}}</p>{{/if}}
+  <p><strong>Project contact</strong> &nbsp; {{Owner.Name}}{{#if Owner.Email}} &nbsp; / &nbsp; {{Owner.Email}}{{/if}}</p>
+</div>
