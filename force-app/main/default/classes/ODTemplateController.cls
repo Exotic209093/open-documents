@@ -6,6 +6,8 @@ public with sharing class ODTemplateController {
   public static final String STARTER_BODY = '<h1>{{Name}}</h1>\n<p>Generated on {{date $Today}}.</p>';
   /** Start of the error message when a draft changed since the stamp the caller sent (docs/contracts.md, Concurrent edits). */
   public static final String DRAFT_CONFLICT = 'DRAFT_CONFLICT';
+  /** How publishVersion's error starts when the template has errors (ODTemplatesRest answers 422). */
+  public static final String PUBLISH_ERRORS = 'Fix the template errors before publishing.';
   private static final Integer MAX_BODY = 131072;
   /** Word files above this size can't be sent through a Lightning request. */
   @TestVisible
@@ -66,11 +68,14 @@ public with sharing class ODTemplateController {
     public Boolean hasDraft;
     @AuraEnabled
     public Integer draftVersionNumber;
-    /** The later of the template's and its latest version's LastModifiedDate. */
+    /** The later of the template's and its latest version's LastModifiedDate; saveThumbnail changes neither. */
     @AuraEnabled
     public Datetime lastEdited;
     @AuraEnabled
     public String lastEditedByName;
+    /** The user who made the lastEdited change. */
+    @AuraEnabled
+    public Id lastEditedById;
     @AuraEnabled
     public String outputFormat;
     @AuraEnabled
@@ -128,6 +133,9 @@ public with sharing class ODTemplateController {
     /** True when the user can lock and unlock templates and edit locked ones. */
     @AuraEnabled
     public Boolean canManageLocked;
+    /** ContentVersion Id of the gallery thumbnail (saveThumbnail), or null. */
+    @AuraEnabled
+    public String thumbnailVersionId;
   }
 
   public class DraftInfo {
@@ -272,6 +280,7 @@ public with sharing class ODTemplateController {
         'Id',
         'Name',
         'LastModifiedDate',
+        'LastModifiedById',
         'LastModifiedBy.Name'
       };
       for (Schema.SObjectField f : TEMPLATE_ROW_FIELDS) {
@@ -292,10 +301,20 @@ public with sharing class ODTemplateController {
       }
       if (versions) {
         fields.add(
-          '(SELECT Version_Number__c, Status__c, LastModifiedDate, LastModifiedBy.Name' +
+          '(SELECT Version_Number__c, Status__c, LastModifiedDate, LastModifiedById, LastModifiedBy.Name' +
           ' FROM Versions__r ORDER BY Version_Number__c DESC LIMIT 1)'
         );
       }
+      // The thumbnail File comes from the same query, so listing stays one query round.
+      fields.add(
+        '(SELECT ContentDocument.LatestPublishedVersionId FROM ContentDocumentLinks' +
+          ' WHERE ContentDocument.Title = \'' +
+          THUMBNAIL_TITLE +
+          '\' AND ContentDocument.FileExtension IN (\'' +
+          String.join(THUMBNAIL_EXTENSIONS, '\', \'') +
+          '\')' +
+          ' ORDER BY ContentDocument.ContentModifiedDate DESC, ContentDocumentId DESC LIMIT 1)'
+      );
       String soql =
         'SELECT ' +
         String.join(fields, ', ') +
@@ -313,6 +332,7 @@ public with sharing class ODTemplateController {
         r.lastModified = t.LastModifiedDate;
         r.lastEdited = t.LastModifiedDate;
         r.lastEditedByName = t.LastModifiedBy?.Name;
+        r.lastEditedById = t.LastModifiedById;
         r.rootObject = readable.contains(Document_Template__c.Root_Object__c)
           ? t.Root_Object__c
           : null;
@@ -346,6 +366,9 @@ public with sharing class ODTemplateController {
           )
           ? t.Thumbnail_Version_Id__c
           : null;
+        for (ContentDocumentLink l : t.ContentDocumentLinks) {
+          r.thumbnailVersionId = l.ContentDocument.LatestPublishedVersionId;
+        }
         r.hasDraft = false;
         if (activeNumber) {
           r.activeVersionNumber = t.Active_Version__r
@@ -362,6 +385,7 @@ public with sharing class ODTemplateController {
             if (v.LastModifiedDate >= r.lastEdited) {
               r.lastEdited = v.LastModifiedDate;
               r.lastEditedByName = v.LastModifiedBy?.Name;
+              r.lastEditedById = v.LastModifiedById;
             }
           }
         }
@@ -395,7 +419,8 @@ public with sharing class ODTemplateController {
           Email_Body__c,
           Email_From_Address__c,
           Locked__c,
-          Required_Permission__c
+          Required_Permission__c,
+          Thumbnail_Version_Id__c
         FROM Document_Template__c
         WHERE Id = :templateId
         WITH USER_MODE
@@ -429,6 +454,14 @@ public with sharing class ODTemplateController {
       i.requiredPermission = t.Required_Permission__c;
       i.canEdit = ODTemplateAccess.canEdit(t);
       i.canManageLocked = ODTemplateAccess.canManageLocked();
+      ContentDocument thumb = thumbnailDocuments(new Set<Id>{ t.Id }).get(t.Id);
+      // The field is only a fallback for older thumbnails, and only while its File still exists, so
+      // the Studio captures a new thumbnail when that File was deleted.
+      i.thumbnailVersionId = thumb != null
+        ? thumb.LatestPublishedVersionId
+        : thumbnailDocument(t.Thumbnail_Version_Id__c) != null
+            ? t.Thumbnail_Version_Id__c
+            : null;
       d.template = i;
       // List versions without their bodies (up to 128 KB each), then load one body.
       Id draftId;
@@ -525,6 +558,7 @@ public with sharing class ODTemplateController {
           Email_Body__c,
           Email_From_Address__c,
           Required_Permission__c,
+          Template_Type__c,
           Active_Version__c
         FROM Document_Template__c
         WHERE Id = :templateId
@@ -557,6 +591,10 @@ public with sharing class ODTemplateController {
         Active__c = false,
         Locked__c = false
       );
+      // The type can't change after insert, so a copy of a content block is a block too.
+      if (ODContentBlocks.isBlock(s.Template_Type__c)) {
+        t.Template_Type__c = s.Template_Type__c;
+      }
       Database.insert(t, AccessLevel.USER_MODE);
       // Pick the version without loading every body (up to 128 KB each), then load one.
       Id draftId;
@@ -730,6 +768,7 @@ public with sharing class ODTemplateController {
           Template__r.Name,
           Template__r.Locked__c,
           Template__r.Root_Object__c,
+          Template__r.Template_Type__c,
           Template__r.File_Name_Pattern__c
         FROM Document_Template_Version__c
         WHERE Id = :versionId
@@ -754,14 +793,18 @@ public with sharing class ODTemplateController {
         body.errors
       );
       problems.addAll(body.lint);
+      ODContentBlocks.Expansion ex = ODContentBlocks.expand(
+        v.Body_Html__c,
+        body,
+        blockName(v.Template__r)
+      );
+      problems.addAll(ex.errors);
       if (!problems.isEmpty()) {
         List<String> msgs = new List<String>();
         for (Integer i = 0; i < Math.min(5, problems.size()); i++) {
           msgs.add(problems[i].toString());
         }
-        throw new ODException(
-          'Fix the template errors before publishing. ' + String.join(msgs, ' ')
-        );
+        throw new ODException(PUBLISH_ERRORS + ' ' + String.join(msgs, ' '));
       }
       Map<String, Set<String>> paths = body.collectFieldPaths();
       String pattern = v.Template__r.File_Name_Pattern__c;
@@ -773,10 +816,10 @@ public with sharing class ODTemplateController {
       if (fileTpl.isValid()) {
         paths.get('').addAll(fileTpl.collectFieldPaths().get(''));
       }
-      ODQueryPlanner.Plan plan = ODQueryPlanner.plan(
-        v.Template__r.Root_Object__c,
-        paths
-      );
+      // A content block has no root object and no query plan of its own.
+      ODQueryPlanner.Plan plan = String.isBlank(v.Template__r.Root_Object__c)
+        ? null
+        : ODQueryPlanner.plan(v.Template__r.Root_Object__c, paths);
 
       List<Document_Template_Version__c> changes = new List<Document_Template_Version__c>();
       for (Document_Template_Version__c old : [
@@ -797,7 +840,7 @@ public with sharing class ODTemplateController {
           Id = v.Id,
           Status__c = 'Published',
           Published_Date__c = Datetime.now(),
-          Query_Tree__c = JSON.serialize(plan)
+          Query_Tree__c = plan == null ? null : JSON.serialize(plan)
         )
       );
       Database.update(changes, AccessLevel.USER_MODE);
@@ -813,6 +856,14 @@ public with sharing class ODTemplateController {
         body,
         plan
       );
+      if (!ex.versions.isEmpty()) {
+        result.warnings.addAll(
+          onlyInBlocks(
+            ODTemplateLint.fieldWarnings(ex.body, v.Template__r.Root_Object__c),
+            result.warnings
+          )
+        );
+      }
       return result;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
@@ -1180,10 +1231,12 @@ public with sharing class ODTemplateController {
   private static Integer maxImageBytes = 3 * 1024 * 1024;
 
   /**
-   * Stores the image of the template's first page for the template gallery and sets
-   * Thumbnail_Version_Id__c to its ContentVersion Id, which it returns. The first save creates a
-   * File linked to the template; later saves add a version to that File while the user can see
-   * it. The type and access checks of saveTemplateImage apply; images over 500 KB are refused.
+   * Stores the image of the template's first page for the template gallery and returns its
+   * ContentVersion Id. The first save creates a File named Thumbnail linked to the template; later
+   * saves add a version to that File while the user can see it. The template record is not
+   * updated, so saving a thumbnail doesn't change its last-edited date. Thumbnail_Version_Id__c is
+   * only read, for thumbnails saved before this. The type and access checks of saveTemplateImage
+   * apply; images over 500 KB are refused.
    */
   @AuraEnabled
   public static Id saveThumbnail(Id templateId, String base64Png) {
@@ -1204,22 +1257,23 @@ public with sharing class ODTemplateController {
       checkCanChange(t);
       Blob bytes = decodeImage(base64Png, maxThumbnailBytes, '500 KB');
       ContentVersion cv = new ContentVersion(
-        Title = 'Thumbnail',
+        Title = THUMBNAIL_TITLE,
         PathOnClient = 'Thumbnail.' +
           imageExtension(base64Png.deleteWhitespace()),
         VersionData = bytes
       );
-      Id existing = thumbnailDocument(t.Thumbnail_Version_Id__c);
+      ContentDocument linked = thumbnailDocuments(new Set<Id>{ t.Id })
+        .get(t.Id);
+      Id existing = linked != null
+        ? linked.Id
+        : thumbnailDocument(t.Thumbnail_Version_Id__c);
       if (existing != null) {
         cv.ContentDocumentId = existing;
       } else {
         cv.FirstPublishLocationId = t.Id;
       }
+      // The template record is not updated, so its last-edited date and user stay as they were.
       Database.insert(cv, AccessLevel.USER_MODE);
-      Database.update(
-        new Document_Template__c(Id = t.Id, Thumbnail_Version_Id__c = cv.Id),
-        AccessLevel.USER_MODE
-      );
       return cv.Id;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
@@ -1229,6 +1283,46 @@ public with sharing class ODTemplateController {
   /** Thumbnails above this size are refused by saveThumbnail. */
   @TestVisible
   private static Integer maxThumbnailBytes = 500 * 1024;
+
+  /**
+   * The thumbnail File (an image File titled THUMBNAIL_TITLE) linked to each template the user
+   * can see, by template Id, in one query in user mode. Where a template has more than one, the
+   * most recently changed wins, as in listTemplates.
+   */
+  private static Map<Id, ContentDocument> thumbnailDocuments(
+    Set<Id> templateIds
+  ) {
+    Map<Id, ContentDocument> out = new Map<Id, ContentDocument>();
+    if (templateIds.isEmpty()) {
+      return out;
+    }
+    for (ContentDocumentLink l : [
+      SELECT
+        LinkedEntityId,
+        ContentDocument.Id,
+        ContentDocument.LatestPublishedVersionId
+      FROM ContentDocumentLink
+      WHERE
+        LinkedEntityId IN :templateIds
+        AND ContentDocument.Title = :THUMBNAIL_TITLE
+        AND ContentDocument.FileExtension IN :THUMBNAIL_EXTENSIONS
+      WITH USER_MODE
+      ORDER BY ContentDocument.ContentModifiedDate ASC, ContentDocumentId ASC
+    ]) {
+      out.put(l.LinkedEntityId, l.ContentDocument);
+    }
+    return out;
+  }
+
+  private static final String THUMBNAIL_TITLE = 'Thumbnail';
+  /** The extensions saveThumbnail writes (imageExtension), so other Files named Thumbnail are ignored. */
+  private static final List<String> THUMBNAIL_EXTENSIONS = new List<String>{
+    'png',
+    'jpg',
+    'gif',
+    'bmp',
+    'webp'
+  };
 
   /** The ContentDocument Id of a ContentVersion Id that is valid and visible to the user, else null. */
   private static Id thumbnailDocument(String versionId) {
@@ -1403,23 +1497,32 @@ public with sharing class ODTemplateController {
     ValidationResult r = new ValidationResult();
     r.errors = new List<ODTemplateCompiler.TemplateError>(t.errors);
     r.errors.addAll(t.lint);
+    ODContentBlocks.Expansion ex = ODContentBlocks.expand(
+      bodyHtml,
+      t,
+      blockName(tpl)
+    );
+    r.errors.addAll(ex.errors);
     r.valid = r.errors.isEmpty();
     if (String.isBlank(rootObject) && tpl != null) {
       rootObject = tpl.Root_Object__c;
     }
+    String severity = ODNativeCompat.severityFor(
+      tpl == null ? null : tpl.Preferred_Renderer__c
+    );
     r.warnings = withoutErrorPositions(
       ODTemplateLint.fieldWarnings(bodyHtml, t, rootObject),
       r.errors
     );
-    r.warnings.addAll(
-      ODNativeCompat.check(
-        bodyHtml,
-        css,
-        ODNativeCompat.severityFor(
-          tpl == null ? null : tpl.Preferred_Renderer__c
-        )
-      )
-    );
+    r.warnings.addAll(ODNativeCompat.check(bodyHtml, css, severity));
+    if (ex.errors.isEmpty() && !ex.versions.isEmpty()) {
+      List<ODNativeCompat.Warning> expanded = ODTemplateLint.fieldWarnings(
+        ex.body,
+        rootObject
+      );
+      expanded.addAll(ODNativeCompat.check(ex.body, null, severity));
+      r.warnings.addAll(onlyInBlocks(expanded, r.warnings));
+    }
     if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
       r.valid = false;
       r.warnings.add(
@@ -1432,6 +1535,37 @@ public with sharing class ODTemplateController {
       );
     }
     return r;
+  }
+
+  /**
+   * The warnings of a body with its content blocks in place that the template's own warnings
+   * don't have. They have no line or column (the cause is inside a block) and say so.
+   */
+  private static List<ODNativeCompat.Warning> onlyInBlocks(
+    List<ODNativeCompat.Warning> expanded,
+    List<ODNativeCompat.Warning> own
+  ) {
+    Set<String> seen = new Set<String>();
+    for (ODNativeCompat.Warning w : own) {
+      seen.add(w.feature + '\n' + w.message);
+    }
+    List<ODNativeCompat.Warning> out = new List<ODNativeCompat.Warning>();
+    for (ODNativeCompat.Warning w : expanded) {
+      if (seen.add(w.feature + '\n' + w.message)) {
+        w.message = 'In a content block: ' + w.message;
+        w.line = null;
+        w.column = null;
+        out.add(w);
+      }
+    }
+    return out;
+  }
+
+  /** The template's name when it is a content block, else null (ODContentBlocks.expand). */
+  private static String blockName(Document_Template__c tpl) {
+    return tpl != null && ODContentBlocks.isBlock(tpl.Template_Type__c)
+      ? tpl.Name
+      : null;
   }
 
   /** Drops warnings at the position of an error: the error already explains that tag. */
@@ -1452,13 +1586,13 @@ public with sharing class ODTemplateController {
     return out;
   }
 
-  /** The template's Preferred_Renderer__c and Root_Object__c in user mode; null when not found. */
+  /** The template's Name, type, Preferred_Renderer__c and Root_Object__c in user mode; null when not found. */
   public static Document_Template__c templateFor(Id templateId) {
     if (templateId == null) {
       return null;
     }
     List<Document_Template__c> ts = [
-      SELECT Preferred_Renderer__c, Root_Object__c
+      SELECT Name, Template_Type__c, Preferred_Renderer__c, Root_Object__c
       FROM Document_Template__c
       WHERE Id = :templateId
       WITH USER_MODE
@@ -1634,6 +1768,9 @@ public with sharing class ODTemplateController {
 
   /**
    * Up to 20 records of the object whose name matches `term` (most recently changed first).
+   * A blank `term` lists the records the user most recently viewed first (RecentlyViewed, for
+   * objects with LastViewedDate), then the most recently changed, so the preview defaults to a
+   * record the author has just looked at.
    * An encrypted name field (Shield Platform Encryption) is searched with SOSL and sorted in Apex.
    * A `term` that is a record Id of the object returns that record, if the user can read it.
    */
@@ -1671,6 +1808,16 @@ public with sharing class ODTemplateController {
       } else {
         String soql = 'SELECT Id, ' + nameField + ' FROM ' + info.name;
         Map<String, Object> binds = new Map<String, Object>();
+        // A blank term starts with the user's recently viewed records (from RecentlyViewed, a
+        // short per-user list, so large objects are not sorted by LastViewedDate).
+        List<SObject> recent = String.isBlank(term) &&
+          info.field('LastViewedDate') != null
+          ? recentlyViewed(info.name, nameField)
+          : new List<SObject>();
+        if (!recent.isEmpty()) {
+          soql += ' WHERE Id NOT IN :recent';
+          binds.put('recent', recent);
+        }
         if (recordId != null) {
           soql += ' WHERE Id = :recordId';
           binds.put('recordId', recordId);
@@ -1681,8 +1828,13 @@ public with sharing class ODTemplateController {
         if (sorted) {
           soql += ' ORDER BY LastModifiedDate DESC';
         }
-        soql += ' LIMIT 20';
-        rows = Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE);
+        rows = recent;
+        if (recent.size() < 20) {
+          soql += ' LIMIT ' + (20 - recent.size());
+          rows.addAll(
+            Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE)
+          );
+        }
       }
       List<RecordOption> out = new List<RecordOption>();
       for (SObject s : rows) {
@@ -1696,6 +1848,44 @@ public with sharing class ODTemplateController {
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
+  }
+
+  /**
+   * Up to 20 records of the object the user viewed most recently, latest first, read in user mode
+   * (records the user can no longer read are left out).
+   */
+  private static List<SObject> recentlyViewed(
+    String objectName,
+    String nameField
+  ) {
+    List<Id> ids = new List<Id>();
+    for (RecentlyViewed r : [
+      SELECT Id
+      FROM RecentlyViewed
+      WHERE Type = :objectName
+      WITH USER_MODE
+      ORDER BY LastViewedDate DESC
+      LIMIT 20
+    ]) {
+      ids.add(r.Id);
+    }
+    if (ids.isEmpty()) {
+      return new List<SObject>();
+    }
+    Map<Id, SObject> byId = new Map<Id, SObject>(
+      Database.queryWithBinds(
+        'SELECT Id, ' + nameField + ' FROM ' + objectName + ' WHERE Id IN :ids',
+        new Map<String, Object>{ 'ids' => ids },
+        AccessLevel.USER_MODE
+      )
+    );
+    List<SObject> out = new List<SObject>();
+    for (Id i : ids) {
+      if (byId.containsKey(i)) {
+        out.add(byId.get(i));
+      }
+    }
+    return out;
   }
 
   /** Queryable, non-setup objects the user can read, sorted by label. */

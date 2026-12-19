@@ -275,6 +275,23 @@ export function templateStudioPageRef(templateId, options = {}) {
   return ref;
 }
 
+/**
+ * Success toast for `ODSampleInstaller.installSamples`, so Home and the Studio
+ * say the same thing.
+ * @param {{created?: number}} result
+ * @returns {{title: string, message: string, variant: string}}
+ */
+export function samplesInstalledToast(result) {
+  const n = Number(result && result.created) || 0;
+  return {
+    title: n ? "Sample templates installed" : "Samples already installed",
+    message: n
+      ? `${n} sample template${n === 1 ? " is" : "s are"} ready in Template Studio.`
+      : "Every sample template already exists.",
+    variant: "success"
+  };
+}
+
 /** Above this many line pairs in the changed middle, diffLines reports a plain replacement. */
 export const MAX_DIFF_CELLS = 4000000;
 

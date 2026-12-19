@@ -3,10 +3,10 @@
  * through the Named Credential in Document_Settings__mdt, and receives PDF or DOCX bytes.
  *
  * Request:  POST callout:<NamedCredential>/v1/render
- *           { "html", "pageSize", "orientation", "marginMm", "fileName", "format" }
- *           format is "pdf" or "docx" (from MergeResult.outputFormat)
- * Response: 200 with the document bytes (optional header X-Page-Count), or an error status with a
- *           JSON body { "error": "..." }.
+ *           { "html", "pageSize", "orientation", "marginMm", "fileName", "format", "watermark"? }
+ *           format is "pdf" or "docx" (from MergeResult.outputFormat); watermark is sent when set
+ * Response: 200 with the document bytes (optional headers X-Page-Count, and X-Watermark: applied
+ *           when it drew the watermark), or an error status with a JSON body { "error": "..." }.
  *
  * Salesforce Files images are inlined as data URIs first (ODFileImages): the service has no
  * Salesforce session. 429, 503 and 504 raise RetryableException, as does a callout Salesforce
@@ -28,6 +28,7 @@ public with sharing class ODHostedRenderer implements ODRenderer {
     504
   };
   private static final String DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  public static final String WATERMARK_MISSING_WARNING = 'The hosted renderer did not draw the watermark. Update the hosted service.';
 
   /** Total Files image bytes to inline, for tests. Null: derived from the body size limits. */
   @TestVisible
@@ -59,8 +60,16 @@ public with sharing class ODHostedRenderer implements ODRenderer {
     if (merged.warnings == null) {
       merged.warnings = new List<String>();
     }
-    String html = ODFileImages.inline(
-      merged.html,
+    String html = merged.html;
+    // The hosted service's engine does not draw SVG (docs/contracts.md, Charts).
+    if (ODChart.hasCharts(html)) {
+      html = ODChart.asTables(html);
+      merged.warnings.add(
+        'Charts are drawn by the in-browser renderer only, so the hosted renderer shows them as tables.'
+      );
+    }
+    html = ODFileImages.inline(
+      html,
       merged.warnings,
       maxImageBytes(merged.html)
     );
@@ -73,18 +82,20 @@ public with sharing class ODHostedRenderer implements ODRenderer {
       merged.outputFormat
     );
     req.setHeader('Accept', docx ? DOCX_TYPE : 'application/pdf');
-    req.setBody(
-      JSON.serialize(
-        new Map<String, Object>{
-          'html' => html,
-          'pageSize' => merged.pageSize,
-          'orientation' => merged.orientation,
-          'marginMm' => merged.marginMm,
-          'fileName' => merged.fileName,
-          'format' => docx ? 'docx' : 'pdf'
-        }
-      )
-    );
+    Map<String, Object> body = new Map<String, Object>{
+      'html' => html,
+      'pageSize' => merged.pageSize,
+      'orientation' => merged.orientation,
+      'marginMm' => merged.marginMm,
+      'fileName' => merged.fileName,
+      'format' => docx ? 'docx' : 'pdf'
+    };
+    Boolean watermark = String.isNotBlank(merged.watermark);
+    if (watermark) {
+      body.put('watermark', merged.watermark);
+    }
+    req.setBody(JSON.serialize(body));
+    body = null;
     html = null;
     HttpResponse res;
     try {
@@ -129,6 +140,9 @@ public with sharing class ODHostedRenderer implements ODRenderer {
     lastPageCount = String.isNotBlank(pages) && pages.isNumeric()
       ? Integer.valueOf(pages)
       : null;
+    if (watermark && header(res, 'X-Watermark') != 'applied') {
+      merged.warnings.add(WATERMARK_MISSING_WARNING);
+    }
     return res.getBodyAsBlob();
   }
 

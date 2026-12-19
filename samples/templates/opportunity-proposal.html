@@ -125,6 +125,11 @@
   </table>
   <div class="muted">All prices exclude applicable taxes.</div>
 
+  {{#if OpportunityLineItems}}
+  <h2 class="chart-title">Investment by product</h2>
+  {{chart (limit (sortBy OpportunityLineItems "TotalPrice" "desc") 8) "bar" "Product2.Name" "TotalPrice"}}
+  {{/if}}
+
   <h1 style="color: {{$Brand.PrimaryColor}}">4. Next steps</h1>
   <ol class="steps">
     <li>Review this proposal and send us your questions.</li>

@@ -1,6 +1,33 @@
 @IsTest
 private class ODGenerateControllerTest {
   @IsTest
+  static void authoringInfoFollowsTemplateCreateAccess() {
+    Id accountId = ODTestFactory.fakeId(Account.SObjectType);
+    System.runAs(ODTestFactory.adminUser()) {
+      ODGenerateController.AuthoringInfo info = ODGenerateController.getAuthoringInfo(
+        accountId
+      );
+      Assert.isTrue(info.canCreateTemplates, 'admins can author templates');
+      Assert.areEqual('Account', info.objectApiName);
+      Assert.areEqual(
+        Account.SObjectType.getDescribe().getLabel(),
+        info.objectLabel
+      );
+    }
+    System.runAs(ODTestFactory.basicUser()) {
+      ODGenerateController.AuthoringInfo info = ODGenerateController.getAuthoringInfo(
+        accountId
+      );
+      Assert.isFalse(info.canCreateTemplates, 'users cannot author templates');
+      Assert.areEqual('Account', info.objectApiName);
+    }
+    ODGenerateController.AuthoringInfo none = ODGenerateController.getAuthoringInfo(
+      null
+    );
+    Assert.isNull(none.objectApiName);
+  }
+
+  @IsTest
   static void browserFlowPrepareCompleteAndHistory() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'Browser Co');
@@ -32,7 +59,7 @@ private class ODGenerateControllerTest {
         FROM Document_Generation__c
         WHERE Id = :genId
       ];
-      Assert.areEqual('Running', g.Status__c);
+      Assert.areEqual('Prepared', g.Status__c);
       Assert.areEqual('In_Browser', g.Renderer__c);
 
       ODGenerateController.CompleteResult done = ODGenerateController.complete(
@@ -76,6 +103,8 @@ private class ODGenerateControllerTest {
       Assert.areEqual('Browser', rows[0].templateName);
       Assert.areEqual('In_Browser', rows[0].renderer);
       Assert.areEqual(done.contentDocumentId, rows[0].contentDocumentId);
+      Assert.isTrue(m.fileName.endsWithIgnoreCase('.pdf'), m.fileName);
+      Assert.areEqual(m.fileName, rows[0].fileTitle);
       Assert.areEqual(UserInfo.getName(), rows[0].createdByName);
       Assert.areEqual(1, ODGenerateController.getHistory(a.Id, null).size());
     }
@@ -119,6 +148,10 @@ private class ODGenerateControllerTest {
           FROM ContentDocumentLink
           WHERE ContentDocumentId = :docId AND LinkedEntityId = :a.Id
         ]
+      );
+      Assert.areEqual(
+        'big.pdf',
+        ODGenerateController.getHistory(a.Id, 5)[0].fileTitle
       );
       // Calling again doesn't duplicate the link.
       ODGenerateController.completeUploaded(genId, cv.Id, 900, 40);
@@ -318,11 +351,210 @@ private class ODGenerateControllerTest {
       Assert.areEqual(2000, m.slowest[0].durationMs);
       Assert.areEqual('Metrics', m.slowest[0].templateName);
       Assert.isFalse(m.sampled);
+      Assert.areEqual(1, m.failedCount);
+      Assert.areEqual(10, m.recent.size());
       Assert.areEqual(UserInfo.getOrganizationName(), m.orgName);
+      List<Dashboard> dashboards = [
+        SELECT Id
+        FROM Dashboard
+        WHERE DeveloperName = :ODGenerateController.DASHBOARD_NAME
+      ];
+      Assert.areEqual(
+        dashboards.isEmpty() ? null : dashboards[0].Id,
+        m.dashboardId,
+        'an administrator sees the packaged dashboard when the org has it'
+      );
       Assert.areEqual(
         0,
         ODGenerateController.percentile(new List<Decimal>{ 0 }, 95)
       );
+    }
+  }
+
+  @IsTest
+  static void unsavedPreparedGenerationsStayOutOfMetricsAndHistory() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Closed Tab Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Closed tab',
+        'Account',
+        '{{Name}}'
+      );
+      // The Generate card prepares as soon as it opens; the tab then closes without a click.
+      Id unsaved = (Id) ODGenerateController.prepare(t.Id, a.Id)
+        .get('generationId');
+      Document_Pack__c pack = new Document_Pack__c(
+        Name = 'Closed tab pack',
+        Root_Object__c = 'Account',
+        Active__c = true
+      );
+      insert pack;
+      insert new Document_Pack_Item__c(
+        Pack__c = pack.Id,
+        Template__c = t.Id,
+        Order__c = 1
+      );
+      Id unsavedPack = (Id) ODGenerateController.preparePack(pack.Id, a.Id)
+        .get('generationId');
+      Assert.areEqual(
+        0,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Status__c = :ODGenerationService.STATUS_RUNNING
+        ],
+        'no Running row before Generate'
+      );
+      Assert.areEqual(
+        2,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE
+            Id IN :new List<Id>{ unsaved, unsavedPack }
+            AND Status__c = :ODGenerationService.STATUS_PREPARED
+        ]
+      );
+      Assert.areEqual(0, ODGenerateController.getHistory(a.Id, 10).size());
+      ODGenerateController.Metrics m = ODGenerateController.getMetrics();
+      Assert.areEqual(0, m.total);
+      Assert.areEqual(0, m.counts.size());
+
+      // Generate marks the row Running, so a generation lost after the click is not hidden.
+      ODGenerateController.start(unsaved);
+      Assert.areEqual(
+        ODGenerationService.STATUS_RUNNING,
+        [SELECT Status__c FROM Document_Generation__c WHERE Id = :unsaved]
+        .Status__c
+      );
+      Assert.areEqual(1, ODGenerateController.getHistory(a.Id, 10).size());
+      ODGenerateController.complete(
+        unsaved,
+        'Closed tab.pdf',
+        EncodingUtil.base64Encode(Blob.valueOf('%PDF-1.7 saved')),
+        10,
+        1
+      );
+      Assert.areEqual(1, ODGenerateController.getHistory(a.Id, 10).size());
+      Assert.areEqual(1, ODGenerateController.getMetrics().total);
+      // A late start (it is not awaited) leaves a finished row as it is.
+      ODGenerateController.start(unsaved);
+      Assert.areEqual(
+        ODGenerationService.STATUS_SUCCEEDED,
+        [SELECT Status__c FROM Document_Generation__c WHERE Id = :unsaved]
+        .Status__c
+      );
+      // complete also finishes a row that start never reached.
+      ODGenerateController.complete(
+        unsavedPack,
+        'Closed tab pack.pdf',
+        EncodingUtil.base64Encode(Blob.valueOf('%PDF-1.7 pack')),
+        10,
+        1
+      );
+      Assert.areEqual(
+        ODGenerationService.STATUS_SUCCEEDED,
+        [SELECT Status__c FROM Document_Generation__c WHERE Id = :unsavedPack]
+        .Status__c
+      );
+    }
+  }
+
+  @IsTest
+  static void metricsRecentGenerationsWithRecordNames() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Acme');
+      insert a;
+      Contact c = new Contact(FirstName = 'Jane', LastName = 'Doe');
+      insert c;
+      List<String> recordIds = new List<String>{
+        null, // cancelled: left out
+        c.Id,
+        'not-an-id',
+        null
+      };
+      for (Integer i = 0; i < 10; i++) {
+        recordIds.add(a.Id);
+      }
+      List<Document_Generation__c> gs = new List<Document_Generation__c>();
+      for (Integer i = 0; i < recordIds.size(); i++) {
+        gs.add(
+          new Document_Generation__c(
+            Renderer__c = 'Native',
+            Status__c = i == 0 ? 'Cancelled' : i == 1 ? 'Failed' : 'Succeeded',
+            Record_Id__c = recordIds[i]
+          )
+        );
+      }
+      // Failed, but before the 30-day window: not in failedCount or recent.
+      gs.add(
+        new Document_Generation__c(
+          Renderer__c = 'Hosted',
+          Status__c = 'Failed',
+          Record_Id__c = a.Id
+        )
+      );
+      insert gs;
+      Datetime now = Datetime.now();
+      for (Integer i = 0; i < recordIds.size(); i++) {
+        Test.setCreatedDate(gs[i].Id, now.addMinutes(-i));
+      }
+      Test.setCreatedDate(gs[gs.size() - 1].Id, now.addDays(-40));
+      // Merged but never saved (the page closed before Generate): left out of recent too.
+      Document_Generation__c prepared = new Document_Generation__c(
+        Renderer__c = 'Native',
+        Status__c = ODGenerationService.STATUS_PREPARED,
+        Record_Id__c = a.Id
+      );
+      insert prepared;
+      Test.setCreatedDate(prepared.Id, now.addMinutes(1));
+
+      ODGenerateController.Metrics m = ODGenerateController.getMetrics();
+      Assert.areEqual(13, m.total);
+      Assert.areEqual(1, m.failedCount);
+      Assert.areEqual(10, m.recent.size());
+      Assert.areEqual(gs[1].Id, m.recent[0].id);
+      Assert.areEqual('Failed', m.recent[0].status);
+      Assert.areEqual(c.Id, m.recent[0].recordId);
+      Assert.areEqual('Jane Doe', m.recent[0].recordName);
+      Assert.isNull(m.recent[1].recordId, 'not an Id');
+      Assert.isNull(m.recent[1].recordName);
+      Assert.isNull(m.recent[2].recordId, 'blank');
+      for (Integer i = 3; i < 10; i++) {
+        Assert.areEqual(a.Id, m.recent[i].recordId);
+        Assert.areEqual('Acme', m.recent[i].recordName);
+      }
+    }
+  }
+
+  @IsTest
+  static void metricsRecordNameBlankWithoutRecordAccess() {
+    // Open Documents User, but no access to Accounts.
+    User u = ODTestFactory.user(
+      new List<String>{ 'Open_Documents_User' },
+      null,
+      null
+    );
+    Account a;
+    System.runAs(ODTestFactory.adminUser()) {
+      a = new Account(Name = 'Hidden Co');
+      insert a;
+      insert new Document_Generation__c(
+        Renderer__c = 'Native',
+        Status__c = 'Failed',
+        Error__c = 'x',
+        Record_Id__c = a.Id,
+        OwnerId = u.Id
+      );
+    }
+    System.runAs(u) {
+      ODGenerateController.Metrics m = ODGenerateController.getMetrics();
+      Assert.areEqual(1, m.failedCount);
+      Assert.areEqual(1, m.recent.size());
+      Assert.areEqual(a.Id, m.recent[0].recordId);
+      Assert.isNull(m.recent[0].recordName);
+      Assert.areEqual('x', m.recent[0].error);
     }
   }
 
@@ -365,7 +597,11 @@ private class ODGenerateControllerTest {
         a.Id
       );
       Assert.isNotNull(r.contentDocumentId);
-      Assert.areEqual(2, ODGenerateController.getHistory(a.Id, 5).size());
+      Assert.areEqual(
+        1,
+        ODGenerateController.getHistory(a.Id, 5).size(),
+        'the native file; the unsaved Prepared generation is left out'
+      );
     }
   }
 

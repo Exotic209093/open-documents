@@ -4,19 +4,15 @@ import previewDraft from "@salesforce/apex/ODTemplateController.previewDraft";
 import searchRecords from "@salesforce/apex/ODTemplateController.searchRecords";
 import { loadEngine, renderPngPages, renderPdf, engineInfo } from "c/odDocify";
 
-jest.mock(
-  "c/odDocify",
-  () => ({
-    loadEngine: jest.fn(),
-    renderPdf: jest.fn(),
-    renderSvgPages: jest.fn(),
-    renderPngPages: jest.fn(),
-    engineInfo: jest.fn(),
-    uploadPdf: jest.fn(),
-    toBase64: jest.fn()
-  }),
-  { virtual: true }
-);
+jest.mock("c/odDocify", () => ({
+  loadEngine: jest.fn(),
+  renderPdf: jest.fn(),
+  renderSvgPages: jest.fn(),
+  renderPngPages: jest.fn(),
+  engineInfo: jest.fn(),
+  uploadPdf: jest.fn(),
+  toBase64: jest.fn()
+}));
 jest.mock(
   "@salesforce/apex/ODTemplateController.previewDraft",
   () => ({ default: jest.fn() }),
@@ -455,6 +451,57 @@ describe("c-od-studio-preview", () => {
     expect(
       el.shadowRoot.querySelector(".od-preview-panel").dataset.status
     ).toBe("ready");
+  });
+
+  it("exposes the first page of a current preview and says when it is shown", async () => {
+    const rendered = jest.fn();
+    const el = mount();
+    el.addEventListener("rendered", rendered);
+    expect(el.firstPage()).toBeNull();
+    await drain(20);
+    expect(rendered).toHaveBeenCalledTimes(1);
+    expect(el.firstPage()).toBe("data:image/png;base64,AAA");
+
+    // An edit makes the shown page out of date until its preview has run.
+    el.bodyHtml = "<p>changed</p>";
+    expect(el.firstPage()).toBeNull();
+    jest.advanceTimersByTime(600);
+    await drain(20);
+    expect(rendered).toHaveBeenCalledTimes(2);
+    expect(el.firstPage()).toBe("data:image/png;base64,AAA");
+  });
+
+  it("says which preview follows the author picking a record", async () => {
+    const rendered = jest.fn();
+    const el = mount();
+    el.addEventListener("rendered", rendered);
+    await drain(20);
+    // The record picked automatically is not the author's pick.
+    expect(rendered.mock.calls[0][0].detail).toEqual({ picked: false });
+
+    press(el, "ArrowDown");
+    await drain();
+    options(el)[1].dispatchEvent(new CustomEvent("click"));
+    await drain(20);
+    expect(rendered).toHaveBeenCalledTimes(2);
+    expect(rendered.mock.calls[1][0].detail).toEqual({ picked: true });
+
+    // Later previews of the same record are not.
+    el.bodyHtml = "<p>changed</p>";
+    jest.advanceTimersByTime(600);
+    await drain(20);
+    expect(rendered).toHaveBeenCalledTimes(3);
+    expect(rendered.mock.calls[2][0].detail).toEqual({ picked: false });
+  });
+
+  it("has no first page after a failed render", async () => {
+    const rendered = jest.fn();
+    renderPngPages.mockRejectedValue(new Error("boom"));
+    const el = mount();
+    el.addEventListener("rendered", rendered);
+    await drain(20);
+    expect(el.firstPage()).toBeNull();
+    expect(rendered).not.toHaveBeenCalled();
   });
 
   it("refreshes immediately on request", async () => {
