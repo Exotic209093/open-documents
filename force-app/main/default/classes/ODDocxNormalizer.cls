@@ -490,13 +490,51 @@ public with sharing class ODDocxNormalizer {
    */
   private String convertMergeFields(String para) {
     String out = para;
+    Integer before = findings.mergeFields.size();
     if (out.contains('<w:fldSimple')) {
       out = convertSimpleFields(out);
     }
+    Integer simple = findings.mergeFields.size() - before;
     if (out.contains('<w:fldChar')) {
       out = convertComplexFields(out);
     }
+    if (simple > 0 && findings.mergeFields.size() - before > simple) {
+      // Both forms in one paragraph: the simple fields were listed first. List the paragraph's
+      // tags as they stand in it.
+      inParagraphOrder(findings.mergeFields, before, out);
+    }
     return out;
+  }
+
+  // Reorders tags[from…] (the tags of the merge fields of one paragraph) by where their runs
+  // stand in `para`, the converted paragraph.
+  private static void inParagraphOrder(
+    List<String> tags,
+    Integer start,
+    String para
+  ) {
+    List<String> left = new List<String>();
+    while (tags.size() > start) {
+      left.add(tags.remove(start));
+    }
+    Integer pos = 0;
+    while (!left.isEmpty()) {
+      Integer next = -1;
+      Integer nextAt = -1;
+      for (Integer i = 0; i < left.size(); i++) {
+        Integer at = para.indexOf(T_OPEN + left[i] + T_CLOSE, pos);
+        if (at >= 0 && (nextAt < 0 || at < nextAt)) {
+          next = i;
+          nextAt = at;
+        }
+      }
+      if (next < 0) {
+        tags.addAll(left);
+        return;
+      }
+      tags.add(left.remove(next));
+      pos = nextAt + 1;
+    }
   }
 
   private String convertSimpleFields(String para) {

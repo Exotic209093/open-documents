@@ -201,6 +201,44 @@ private class ODDocxMergeFieldTest {
     Assert.areEqual('{{Phone}}', found[1].tag);
   }
 
+  /**
+   * A paragraph with both forms: the simple fields are converted first, but the tags are listed,
+   * and reported, in document order.
+   */
+  @IsTest
+  static void bothFormsInOneParagraphAreListedInDocumentOrder() {
+    String body = para(
+      run('', 'To ') +
+        complexField(
+          new List<String>{ ' MERGEFIELD Title ' },
+          run('', '«Title»')
+        ) +
+        run('', ' ') +
+        simpleField(' MERGEFIELD Name ', run('', '«Name»')) +
+        run('', ' at ') +
+        complexField(
+          new List<String>{ ' MERGEFIELD Phone ' },
+          run('', '«Phone»')
+        )
+    );
+
+    ODDocxNormalizer.Result r = normalise(body);
+    Assert.areEqual(
+      new List<String>{ '{{Title}}', '{{Name}}', '{{Phone}}' },
+      r.mergeFields
+    );
+
+    List<ODDocxLint.Finding> found;
+    System.runAs(ODTestFactory.adminUser()) {
+      found = ODDocxLint.validateFile(ODDocxTestData.docx(body), 'Contact');
+    }
+    Assert.areEqual(3, found.size(), JSON.serialize(found));
+    Assert.areEqual('{{Title}}', found[0].tag);
+    Assert.areEqual('To', found[0].near);
+    Assert.areEqual('{{Name}}', found[1].tag);
+    Assert.areEqual('{{Phone}}', found[2].tag);
+  }
+
   @IsTest
   static void convertedTemplateMerges() {
     String header =

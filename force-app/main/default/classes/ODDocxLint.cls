@@ -363,6 +363,9 @@ public with sharing class ODDocxLint {
         Integer at = xml.indexOf(tag, searchAt);
         if (at >= 0) {
           searchAt = at + tag.length();
+        } else {
+          // Not after the last one found: report it at its first place, not without a tag.
+          at = xml.indexOf(tag);
         }
         add(
           at,
