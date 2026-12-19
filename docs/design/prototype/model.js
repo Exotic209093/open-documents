@@ -586,8 +586,7 @@ function chip(expression) {
     "</span>"
   );
 }
-function fill(html, row = records[record]) {
-  let r = records[record];
+function fill(html, row = records[record], r = records[record], test) {
   return html
     .replace(
       /\{\{#each (.*?)\}\}([\s\S]*?)\{\{\/each\}\}/g,
@@ -601,20 +600,26 @@ function fill(html, row = records[record]) {
               numeric: true
             })
           );
-        return items
-          .slice(0, +limit || items.length)
-          .map((it) => fill(body, it))
-          .join("");
+        items = items.slice(0, +limit || items.length);
+        if (test) items = test.repeat(items);
+        return items.map((it) => fill(body, it, r, test)).join("");
       }
     )
     .replace(
       /\{\{#(if|unless) ([\w.$]+)\}\}([\s\S]*?)\{\{\/\1\}\}/g,
-      (_, op, k, body) =>
-        body.split("{{else}}")[Boolean(r[k]) === (op === "if") ? 0 : 1] || ""
+      (_, op, k, body) => {
+        const pass = Boolean(r[k]) === (op === "if");
+        return (
+          body.split("{{else}}")[
+            (test ? test.condition(pass) : pass) ? 0 : 1
+          ] || ""
+        );
+      }
     )
     .replace(/\{\{(.*?)\}\}/g, (_, exp) => {
       let k = fieldKey(exp),
         v = Object.hasOwn(row, k) ? row[k] : Object.hasOwn(r, k) ? r[k] : "";
+      test?.value(k, v);
       if (exp.startsWith("currency ") && typeof v === "number") v = money(v);
       if (exp.startsWith("upper ")) v = String(v).toUpperCase();
       if (exp.startsWith("lower ")) v = String(v).toLowerCase();
