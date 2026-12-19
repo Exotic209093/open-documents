@@ -290,6 +290,12 @@ To change the template's own text by language, test `$Language` (always lower ca
 
 `{{!-- This note is removed from the document --}}`
 
+### Content blocks **(next release)**
+
+`{{> Standard_Terms}}` puts the published content of the content block named `Standard Terms` (or `Standard_Terms`) here. Write standard terms, a header or a footer once as a block, and every template that includes it uses the block's latest published version, so publishing a change to the block changes them all. The block's tags use the record of the template that includes it: inside `{{#each Contacts}}` they read the contact.
+
+A block is a template with Template Type `Block` and no root object. For now, create it and its versions as records; Template Studio support is coming. A block that doesn't exist, two blocks with the same name, or a block that includes itself are errors when you check or publish the template.
+
 ### Images
 
 See the Images section below: `{{image …}}`.
@@ -302,6 +308,17 @@ See the Images section below: `{{image …}}`.
 | `{{barcode Name}}` **(next release)** | A Code 128 barcode of the value. Plain characters (ASCII) only. Other characters print nothing and add a warning. |
 
 Both are drawn by the in-browser and hosted renderers. The native renderer leaves them out and warns. Control the size with CSS: `img.od-qr { width: 30mm; height: 30mm; }` and `img.od-barcode { height: 12mm; }`.
+
+### Charts **(next release)**
+
+`{{chart OpportunityLineItems "bar" "Product2.Name" "TotalPrice"}}` draws a chart of a related list: the list, the type (`"bar"`, `"line"` or `"pie"`), then the field for the labels and the field for the values, all but the list in quotes. Bars, the line and the first slice use your brand colour.
+
+- Choose and order the rows first: `{{chart (limit (sortBy OpportunityLineItems "TotalPrice" "desc") 8) "bar" "Product2.Name" "TotalPrice"}}`. A bar or line chart shows at most 50 rows and a pie 12 slices; a pie leaves out values of 0 or less.
+- Count per value with `groupBy`: `{{chart (groupBy OpportunityLineItems "Product2.Family") "pie" "Key" "Count"}}`.
+- An empty list prints nothing, so wrap a heading in `{{#if OpportunityLineItems}}…{{/if}}`.
+- The in-browser renderer draws the chart. The native and hosted renderers show a table of the labels and values instead, and warn.
+
+![A bar chart of revenue by product, a line chart of monthly bookings and a pie chart of order lines per product family, each in the brand colour, as the in-browser renderer draws them.](images/charts-in-browser.png)
 
 ## Headers, footers and page breaks
 

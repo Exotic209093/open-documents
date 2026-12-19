@@ -4,6 +4,7 @@ function run(action, anchor) {
   if (anchor?.closest(".commands")) close(false);
   const b = block();
   if (!available(action)) return;
+  if (a.startsWith("test")) return studioTests.act(a, v);
   switch (a) {
     case "focus":
       focused = !focused;
@@ -53,7 +54,7 @@ function run(action, anchor) {
       $("[data-do=shared]").focus();
       break;
     case "wordTag":
-      if (preview()) {
+      if (preview() || testing()) {
         mode = "Visual";
         render();
       }
@@ -80,7 +81,7 @@ function run(action, anchor) {
       break;
     case "rightTab":
       if (v === "CSS") return run("mode:CSS");
-      if (preview()) mode = "Visual";
+      if (preview() || testing()) mode = "Visual";
       rightTab = v;
       panels[1] = true;
       if (v === "Properties" && part === "page") {
@@ -118,12 +119,15 @@ function run(action, anchor) {
       goPage(v);
       break;
     case "mode":
-      if (v === "Preview" && !preview()) previousMode = mode;
+      if (v === "Test" && focused) run("focus");
+      if (v === "Preview" && !preview() && !testing()) previousMode = mode;
+      if (v === "Test" && !preview() && !testing()) previousMode = mode;
       mode = v;
       rightTab = v === "CSS" ? "CSS" : "Properties";
       if (part === "field") part = block()?.kind || "page";
       render();
-      if (code()) $(".editor textarea").focus();
+      if (testing()) studioTests.search();
+      else if (code()) $(".editor textarea").focus();
       else (preview() ? $("[data-key=record]") : desk).focus();
       break;
     case "edit":
@@ -298,6 +302,7 @@ function run(action, anchor) {
       break;
     }
     case "search":
+      if (testing()) return studioTests.search();
       if (preview()) {
         mode = "Visual";
         render();
@@ -627,7 +632,15 @@ document.addEventListener("click", (e) => {
     run(btn.dataset.do, btn);
     return;
   }
-  if (dialog.open || s.word || preview() || code() || !desk.contains(t)) return;
+  if (
+    dialog.open ||
+    s.word ||
+    preview() ||
+    testing() ||
+    code() ||
+    !desk.contains(t)
+  )
+    return;
   let el = t.closest(".block"),
     c = t.closest(".chip");
   if (el) {
@@ -808,6 +821,8 @@ window.addEventListener("pagehide", () => {
 });
 function available(action) {
   const [name, value] = action.split(":");
+  if (testing() && ["add", "field", "rightTab", "undo", "redo"].includes(name))
+    return false;
   if (readOnly)
     return [
       "unlock",
@@ -831,10 +846,12 @@ function available(action) {
     ].includes(name);
   if (s.word)
     return name === "mode"
-      ? ["Visual", "Preview"].includes(value)
-      : !["search", "add", "field", "rightTab", "fix"].includes(name);
+      ? ["Visual", "Preview", "Test"].includes(value)
+      : (testing() && name === "search") ||
+          !["search", "add", "field", "rightTab", "fix"].includes(name);
   return true;
 }
+if (params.has("test")) mode = "Test";
 render();
 
 // Keep keyboard focus and the caret in source while suggesting merge paths.
