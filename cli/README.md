@@ -28,6 +28,7 @@ To get an `od` command on your PATH, run `npm link` in `cli/`.
 | `od export "Opportunity Quote" -o my-org --out templates.json`              | Writes templates to a template file for another org                                                         |
 | `od import templates.json -o my-org`                                        | Creates draft templates from a template file                                                                |
 | `od import Letter.docx --object Contact --dir letter`                       | Turns a Word file into a template folder, offline                                                           |
+| `od import quote.docx --from conga --object Opportunity -o my-org`          | Converts a Conga Composer Word template to an Open Documents Word template (a new file, nothing saved)      |
 
 ### Pull, edit, push and publish
 
@@ -64,6 +65,14 @@ This turns a Word file (`.docx`, `.dotx`, `.docm`, `.dotm`) into a template fold
 The command prints the merge fields it found and the tags it had to rename, such as `«Account Name» -> {{Account_Name}}`, so you can map them by hand, plus the importer's warnings. Pictures stay inline as `data:` URIs in `template.html`; upload them to Files before you publish a large template (uploading from the CLI is a follow-up). The folder must be new or empty. Field names are not checked offline: run `od lint <dir> -o <alias>` next, then `od push`.
 
 Like `od preview --pdf`, it uses the engine files the hosted renderer extracts. Build them once from the repository root with `cd hosted && npm ci && npm run build`.
+
+### Convert a Conga Composer template
+
+```sh
+od import quote.docx --from conga --object Opportunity --map map.json -o my-org
+```
+
+Writes `quote.open-documents.docx` (or `--out`; never over an existing file) with the Conga merge fields rewritten as Open Documents tags, and prints what was converted, what to check and what was not converted. With `-o` it reads the object's fields from the org to match field names; it saves nothing in Salesforce. Without `-o` only the names in the `--map` file are converted. Upload the result in Template Studio as a Word template. The mapping, the map file and the limits are in [Migrating from Conga Composer](../docs/migrating-from-conga.md).
 
 ### Preview a record
 

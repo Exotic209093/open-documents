@@ -2,6 +2,7 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { pull, push, publish } from "./sync.mjs";
 import { exportTemplates, importTemplates } from "./transfer.mjs";
+import { importFrom } from "./migrate/command.mjs";
 import { authoring, templatePath, describePath } from "./authoring.mjs";
 export { API } from "./authoring.mjs";
 import path from "node:path";
@@ -51,7 +52,10 @@ Commands:
                        (--out <file>, default templates.json)
   import <file>        Create draft templates from a template file, or turn a
                        Word file (.docx) into a template folder, offline
-                       (--object <name> --dir <dir>)
+                       (--object <name> --dir <dir>). With --from conga,
+                       convert a Conga Composer Word template (.docx) to an
+                       Open Documents Word template on this machine and
+                       list what was not converted
   preview <dir|name>   Merge for --record <id> without saving in Salesforce.
                        --html writes preview.html (or --out <file>);
                        --pdf <file> renders the PDF locally with the engine
@@ -71,6 +75,9 @@ Options:
       --object <name>       Root object API name for init, such as Opportunity
       --q <text>            describe: keep only names containing the text
       --out <file>          export: the file to write (never overwritten)
+      --from <product>      import: convert another product's template: conga
+      --map <file>          import --from: a JSON file of your own field and
+                            dataset mappings
       --json                Print the result as JSON
       --allow-write         mcp: also serve the tools that change data
   -h, --help                Show this help
@@ -97,6 +104,8 @@ const OPTIONS = {
   pdf: { type: "string" },
   "allow-write": { type: "boolean" },
   dir: { type: "string" },
+  from: { type: "string" },
+  map: { type: "string" },
   force: { type: "boolean" },
   object: { type: "string" },
   q: { type: "string" },
@@ -128,8 +137,15 @@ async function whoami(values, deps, secrets) {
 }
 
 // od import <file.docx> --object <name> --dir <dir>: a Word file becomes a template folder,
-// offline. Any other file is a template file for the org (transfer.mjs).
+// offline. Any other file is a template file for the org (transfer.mjs). With --from, the file
+// is another product's template.
 async function importFile(values, deps, secrets, context) {
+  // --from converts another product's template on this machine (migrate/command.mjs).
+  if (values.from !== undefined) {
+    if (values.dir !== undefined)
+      throw new OdError("--dir is not used with --from; use --out.", 2);
+    return importFrom(values, deps, secrets, context);
+  }
   const [file] = context.args;
   if (!isWordFile(file)) {
     if (values.object !== undefined || values.dir !== undefined)
@@ -353,8 +369,8 @@ const COMMANDS = {
     run: importFile,
     args: 1,
     usage:
-      "od import <file> --target-org <alias>\n       od import <file.docx> --object <name> --dir <dir>",
-    options: ["object", "dir"]
+      "od import <file> --target-org <alias>\n       od import <file.docx> --object <name> --dir <dir>\n       od import <file.docx> --from conga [--object <name>] [--map <file>] [--out <file>] [--target-org <alias>]",
+    options: ["from", "object", "dir", "map", "out"]
   },
   preview: {
     run: preview,
