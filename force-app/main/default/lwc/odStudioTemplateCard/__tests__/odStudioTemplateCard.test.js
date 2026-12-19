@@ -77,7 +77,15 @@ describe("c-od-studio-template-card", () => {
         ["Live v2", "utility:success"],
         ["Locked", "utility:lock"]
       ]
-    ]
+    ],
+    [
+      { templateType: "Word", activeVersionNumber: null },
+      [
+        ["Word", "utility:file"],
+        ["Not published", "utility:dash"]
+      ]
+    ],
+    [{ templateType: "HTML" }, [["Live v2", "utility:success"]]]
   ])("shows state %j in words with an icon", (change, expected) => {
     const el = mount({ ...BASE, ...change });
     expect(states(el)).toEqual(

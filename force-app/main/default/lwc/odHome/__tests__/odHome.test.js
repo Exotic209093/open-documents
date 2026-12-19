@@ -392,6 +392,28 @@ describe("c-od-home", () => {
     });
   });
 
+  it("is accessible loaded, with performance details open, empty and failed", async () => {
+    let el = mount();
+    await flush();
+    await expect(el).toBeAccessible();
+    $(el, ".od-performance-toggle").click();
+    await flush();
+    await expect(el).toBeAccessible();
+    document.body.removeChild(el);
+
+    getMetrics.mockResolvedValue({ ...METRICS, total: 0, recent: [] });
+    el = mount();
+    await flush();
+    await expect(el).toBeAccessible();
+    document.body.removeChild(el);
+
+    getMetrics.mockRejectedValue({ body: { message: "Boom" } });
+    getStatus.mockRejectedValue({ body: { message: "Boom" } });
+    el = mount();
+    await flush();
+    await expect(el).toBeAccessible();
+  });
+
   it("explains missing access when the controllers refuse the user", async () => {
     getMetrics.mockRejectedValue({
       body: {
