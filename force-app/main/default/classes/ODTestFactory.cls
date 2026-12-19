@@ -319,8 +319,11 @@ public class ODTestFactory {
   public class FakeRenderer implements ODRenderer {
     public Integer calls = 0;
     public Boolean fail = false;
+    /** MergeResult.watermark of each render, in order. */
+    public List<String> watermarks = new List<String>();
     public Blob render(ODMergeService.MergeResult merged) {
       calls++;
+      watermarks.add(merged.watermark);
       if (fail) {
         throw new ODException('Fake renderer failure');
       }
@@ -338,6 +341,8 @@ public class ODTestFactory {
     public HttpRequest lastRequest;
     /** Name the page count header is sent under (proxies may lower-case it). */
     public String pageCountHeader = 'X-Page-Count';
+    /** False acts as a service version that ignores the watermark. */
+    public Boolean drawsWatermark = true;
     public HTTPResponse respond(HttpRequest req) {
       lastRequest = req;
       HttpResponse res = new HttpResponse();
@@ -345,6 +350,9 @@ public class ODTestFactory {
       if (status == 200) {
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader(pageCountHeader, '3');
+        if (drawsWatermark && req.getBody().contains('"watermark"')) {
+          res.setHeader('X-Watermark', 'applied');
+        }
         res.setBodyAsBlob(Blob.valueOf('%PDF-1.7 hosted'));
       } else {
         res.setStatus('Error');

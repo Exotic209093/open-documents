@@ -157,6 +157,41 @@ test("renders the Apex request shape and returns PDF and page headers", async (t
   assert.match(pdf.toString("latin1"), /\/MediaBox\s*\[0 0 792 612\]/);
 });
 
+test("draws a watermark on every page and says so in a header", async (t) => {
+  const { render } = await launch(t);
+  const twoPages = {
+    ...sample,
+    html: '<p>One</p><p style="break-before: page">Two</p>'
+  };
+  const plain = await render(twoPages);
+  assert.equal(plain.headers.get("x-watermark"), null);
+  const plainPdf = await assertPdf(plain, 2);
+
+  twoPages.watermark = " DRAFT ";
+  const marked = await render(twoPages);
+  assert.equal(marked.headers.get("x-watermark"), "applied");
+  const markedPdf = await assertPdf(marked, 2);
+  assert.ok(markedPdf.length > plainPdf.length);
+
+  const docx = await render({ ...twoPages, format: "docx" });
+  if (typeof WasmLaidOut.prototype.toDocx === "function") {
+    assert.equal(docx.headers.get("x-watermark"), "applied");
+    await docx.arrayBuffer();
+  } else {
+    await assertError(docx, 501);
+  }
+
+  const blank = await render({ ...sample, watermark: "  " });
+  assert.equal(blank.headers.get("x-watermark"), null);
+  await assertPdf(blank);
+
+  await assertError(await render({ ...sample, watermark: 7 }), 400);
+  await assertError(
+    await render({ ...sample, watermark: "x".repeat(51) }),
+    400
+  );
+});
+
 test("returns the DOCX MIME type or an explicit 501 for the bundled engine", async (t) => {
   const { render } = await launch(t);
   const response = await render({ ...sample, format: "docx" });

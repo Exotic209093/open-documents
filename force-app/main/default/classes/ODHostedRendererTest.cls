@@ -107,6 +107,40 @@ private class ODHostedRendererTest {
   }
 
   @IsTest
+  static void sendsWatermarkAndWarnsWhenTheServiceIgnoresIt() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
+      Test.setMock(HttpCalloutMock.class, mock);
+      ODHostedRenderer r = new ODHostedRenderer();
+      Test.startTest();
+      ODMergeService.MergeResult none = merged();
+      r.render(none);
+      Assert.isFalse(mock.lastRequest.getBody().contains('watermark'));
+      Assert.isTrue(none.warnings.isEmpty(), String.valueOf(none.warnings));
+
+      ODMergeService.MergeResult drawn = merged();
+      drawn.watermark = 'DRAFT';
+      r.render(drawn);
+      Map<String, Object> body = (Map<String, Object>) JSON.deserializeUntyped(
+        mock.lastRequest.getBody()
+      );
+      Assert.areEqual('DRAFT', body.get('watermark'));
+      Assert.isTrue(drawn.warnings.isEmpty(), String.valueOf(drawn.warnings));
+
+      mock.drawsWatermark = false;
+      ODMergeService.MergeResult ignored = merged();
+      ignored.watermark = 'DRAFT';
+      r.render(ignored);
+      Test.stopTest();
+      Assert.areEqual(
+        new List<String>{ ODHostedRenderer.WATERMARK_MISSING_WARNING },
+        ignored.warnings
+      );
+    }
+  }
+
+  @IsTest
   static void readsLowerCasePageCountAndSendsDocxFormat() {
     System.runAs(ODTestFactory.adminUser()) {
       ODSettings.testOverride = ODTestFactory.hostedSettings();

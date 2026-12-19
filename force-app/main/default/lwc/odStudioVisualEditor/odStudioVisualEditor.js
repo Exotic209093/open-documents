@@ -1,11 +1,16 @@
 import { LightningElement, api } from "lwc";
-import { loadFields, searchFields, tagFor } from "c/odStudioFields";
+import { MAX_DEPTH, loadFields, searchFields, tagFor } from "c/odStudioFields";
 import {
   PAGE_BREAK_HTML,
+  decorateChips,
+  breakBlockLines,
   escapeHtml,
   fromVisual,
+  isBlockElement,
   isSafeImageUrl,
+  paragraphInWrapper,
   tableHtml,
+  tagWarnings,
   toVisualFragment
 } from "./visualHtml";
 
@@ -36,7 +41,18 @@ const FOOTER_HTML =
   '<div class="od-footer"><p>Page <span class="od-page"></span> of <span class="od-pages"></span></p></div><p><br></p>';
 
 /**
- * WYSIWYG editor for template HTML. Merge tags show as non-editable chips.
+ * Field warnings as a stable key, so a parent passing an equal new list changes nothing.
+ * @param {object[]} list
+ */
+function warningsKey(list) {
+  return (Array.isArray(list) ? list : [])
+    .map((w) => `${w.line}:${w.column}:${w.message}`)
+    .join("\n");
+}
+
+/**
+ * WYSIWYG editor for template HTML. Merge tags show as non-editable chips with the field's
+ * label (from the root object's fields) and the raw tag as their tooltip.
  * Fires `edit` with { value } (template HTML) on every edit. With a
  * `root-object`, typing `{{` opens a field menu at the caret.
  */
@@ -44,9 +60,6 @@ export default class OdStudioVisualEditor extends LightningElement {
   @api label = "Visual editor";
   /** Shows the document without letting it be changed (a locked template). */
   @api readOnly = false;
-  /** The template's object; its fields are offered when the author types `{{`. */
-  @api rootObject;
-
   showImageForm = false;
   imageUrl = "";
   imagePlaceholder = "https://…, /resource/… or {{Logo_Url__c}}";
@@ -59,6 +72,52 @@ export default class OdStudioVisualEditor extends LightningElement {
   _renderedValue;
   _savedRange;
   _rendered = false;
+  _rootObject;
+  /** Field labels by object path ("Opportunity.Account"): a Map of path to label, or null while loading. */
+  _labels = new Map();
+  _fieldWarnings = [];
+  _warningsKey = "";
+  /** Field warning text by raw tag. */
+  _warningsByTag = new Map();
+  _decorateQueued = false;
+
+  /**
+   * Root object API name: its field labels are shown on the chips once loaded, and its fields
+   * are offered when the author types `{{`.
+   */
+  @api
+  get rootObject() {
+    return this._rootObject;
+  }
+  set rootObject(v) {
+    if (v === this._rootObject) {
+      return;
+    }
+    this._rootObject = v;
+    this._labels = new Map();
+    this.decorate();
+  }
+
+  /**
+   * Located field warnings ({ message, line, column }) for the current value; the chips
+   * they point into get a dotted underline and the message in their tooltip.
+   */
+  @api
+  get fieldWarnings() {
+    return this._fieldWarnings;
+  }
+  set fieldWarnings(v) {
+    const key = warningsKey(v);
+    this._fieldWarnings = Array.isArray(v) ? v : [];
+    if (key !== this._warningsKey) {
+      this._warningsKey = key;
+      // Lines and columns refer to the value that was checked: map them to tags now.
+      this._warningsByTag = tagWarnings(this._value, this._fieldWarnings);
+      this.decorate();
+    }
+  }
+  /** The browser handled Enter; the next input puts the new block on its own line. */
+  _formatAfterEnter = false;
 
   /** The `{{` menu: open, where it is, and what it lists. */
   menuOpen = false;
@@ -124,6 +183,74 @@ export default class OdStudioVisualEditor extends LightningElement {
     return this.removedMarkup > 0;
   }
 
+  /**
+   * The label of a merge path in a loop context ("" at the root), or null when it is not
+   * known yet. Loads the field list of the object the path ends on, once per page.
+   * @param {string} path e.g. "Amount", "Account.BillingCity"
+   * @param {string} context child relationship path of the enclosing loops
+   */
+  labelFor(path, context) {
+    const root = this._rootObject;
+    const segments = String(path).split(".");
+    if (!root || /^[$@.]/.test(path) || segments.length - 1 > MAX_DEPTH) {
+      return null;
+    }
+    const objectPath = [root, context, ...segments.slice(0, -1)]
+      .filter((p) => p)
+      .join(".");
+    if (!this._labels.has(objectPath)) {
+      this.loadLabels(objectPath);
+    }
+    const labels = this._labels.get(objectPath);
+    const label = labels && labels.get(path);
+    if (!label || segments.length === 1) {
+      return label || null;
+    }
+    return `${segments.slice(0, -1).join(".")}: ${label}`;
+  }
+
+  loadLabels(objectPath) {
+    const labels = this._labels;
+    labels.set(objectPath, null);
+    loadFields(objectPath)
+      .then((fields) => {
+        const byPath = new Map();
+        fields.forEach((f) => {
+          if (f && !f.isChild && f.path && f.label) {
+            byPath.set(f.path, f.label);
+          }
+        });
+        labels.set(objectPath, byPath);
+        this.queueDecorate(labels);
+      })
+      .catch(() => {
+        // Without labels the chips keep showing their paths.
+        labels.set(objectPath, new Map());
+      });
+  }
+
+  /** Redecorates once after the field lists that load together have arrived. */
+  queueDecorate(labels) {
+    if (this._decorateQueued) {
+      return;
+    }
+    this._decorateQueued = true;
+    Promise.resolve().then(() => {
+      this._decorateQueued = false;
+      if (labels === this._labels) {
+        this.decorate();
+      }
+    });
+  }
+
+  /** Updates the chips' labels, tooltips and warning marks. */
+  decorate() {
+    decorateChips(this.surface, {
+      labelFor: (path, context) => this.labelFor(path, context),
+      warnings: this._warningsByTag
+    });
+  }
+
   load() {
     const surface = this.surface;
     if (!surface) {
@@ -137,12 +264,15 @@ export default class OdStudioVisualEditor extends LightningElement {
       surface.removeChild(surface.firstChild);
     }
     surface.appendChild(frag);
+    this.decorate();
     this._renderedValue = this._value;
     this._lastEmitted = this._value;
     this._savedRange = null;
   }
 
   emitChange() {
+    // Chips may have moved into or out of a loop.
+    this.decorate();
     const value = fromVisual(this.surface);
     this._value = value;
     this._renderedValue = value;
@@ -192,8 +322,11 @@ export default class OdStudioVisualEditor extends LightningElement {
     const report = { removed: 0 };
     const frag = toVisualFragment(html, surface.ownerDocument, report);
     this.removedMarkup += report.removed;
+    const inserted = Array.from(frag.childNodes);
     const last = frag.lastChild;
     range.insertNode(frag);
+    // Inserted blocks start on their own lines, so the Code tab stays readable.
+    inserted.forEach((node) => breakBlockLines(surface, node));
     if (last) {
       const after = surface.ownerDocument.createRange();
       after.setStartAfter(last);
@@ -207,6 +340,10 @@ export default class OdStudioVisualEditor extends LightningElement {
   // ---------- events ----------
 
   handleInput(event) {
+    if (this._formatAfterEnter) {
+      this._formatAfterEnter = false;
+      this.breakCaretBlockLines();
+    }
     this.saveSelection();
     this.emitChange();
     if (this.menuOpen) {
@@ -218,6 +355,57 @@ export default class OdStudioVisualEditor extends LightningElement {
     ) {
       this.openMenuAfterBraces();
     }
+  }
+
+  /** Puts the block the browser just made with Enter on its own line. */
+  breakCaretBlockLines() {
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || !sel.rangeCount) {
+      return;
+    }
+    // Walk up by parentNode: synthetic shadow's contains() misses nodes the browser just made.
+    let block = null;
+    for (let n = sel.getRangeAt(0).startContainer; n; n = n.parentNode) {
+      if (n === this.surface) {
+        if (block) {
+          breakBlockLines(this.surface, block);
+        }
+        return;
+      }
+      if (!block && isBlockElement(n)) {
+        block = n;
+      }
+    }
+  }
+
+  /**
+   * Enter inside a styled wrapper div (<div class="doc" style="...">) adds a paragraph inside
+   * it; browsers would split the div and copy its class and style.
+   */
+  handleEnter(event) {
+    if (
+      event.shiftKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.isComposing
+    ) {
+      return;
+    }
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || !sel.isCollapsed || !sel.rangeCount) {
+      return;
+    }
+    const caret = paragraphInWrapper(this.surface, sel.getRangeAt(0));
+    if (!caret) {
+      this._formatAfterEnter = true;
+      return;
+    }
+    event.preventDefault();
+    sel.removeAllRanges();
+    sel.addRange(caret);
+    this.saveSelection();
+    this.emitChange();
   }
 
   handleSelect() {
@@ -233,7 +421,13 @@ export default class OdStudioVisualEditor extends LightningElement {
   }
 
   handleSurfaceKeydown(event) {
+    // Only the input that follows the browser's own Enter is reformatted.
+    this._formatAfterEnter = false;
     if (this.menuOpen && this.handleMenuKey(event)) {
+      return;
+    }
+    if (event.key === "Enter") {
+      this.handleEnter(event);
       return;
     }
     // Chips are atomic: Backspace/Delete next to one removes the whole tag.

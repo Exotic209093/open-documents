@@ -240,6 +240,12 @@ public with sharing class ODTemplateCompiler {
     'style'
   };
   private static final Map<String, Template> STATIC_CACHE = new Map<String, Template>();
+  // Starts the static cache key of a template compiled without HTML tracking.
+  private static final String PLAIN_STATIC_PREFIX = '|plain|';
+  // Set after the first Cache.Org failure (no default partition or no capacity): later compiles in
+  // the transaction skip Platform Cache instead of throwing and catching again.
+  @TestVisible
+  private static Boolean orgCacheUnavailable = false;
 
   /** One compiled node. */
   public class Node {
@@ -393,7 +399,17 @@ public with sharing class ODTemplateCompiler {
   // ------------------------------------------------------------------ public API
 
   public static Template compile(String source) {
-    return new Parser(source == null ? '' : source).parse();
+    return compile(source, true);
+  }
+
+  /**
+   * `trackHtml` false compiles without following the source's HTML: nodes carry no attribute
+   * context, and every {{ }} and {{{ }}} is escaped as if in element text ({{{ }}} compiles as
+   * NODE_VAR, never sanitised as markup). For sources whose tags all sit in element text or quoted
+   * attributes, such as normalised Word parts (ODDocxMerge). Null tracks.
+   */
+  public static Template compile(String source, Boolean trackHtml) {
+    return new Parser(source == null ? '' : source, trackHtml != false).parse();
   }
 
   /** Errors only (empty list = valid). */
@@ -441,45 +457,66 @@ public with sharing class ODTemplateCompiler {
    * SystemModstamp); null skips the cache.
    */
   public static Template compileCached(String key, String source) {
+    return compileCached(key, source, true);
+  }
+
+  /** compileCached with `trackHtml` as in compile; each mode has its own cache entry. */
+  public static Template compileCached(
+    String key,
+    String source,
+    Boolean trackHtml
+  ) {
+    Boolean track = trackHtml != false;
     if (String.isBlank(key)) {
-      return compile(source);
+      return compile(source, track);
     }
-    Template t = STATIC_CACHE.get(key);
+    String staticKey = track ? key : PLAIN_STATIC_PREFIX + key;
+    Template t = STATIC_CACHE.get(staticKey);
     if (t != null) {
       return t;
     }
-    String cacheKey = orgCacheKey(key);
-    try {
-      Object cached = Cache.Org.get(cacheKey);
-      if (cached instanceof Template) {
-        t = (Template) cached;
+    String cacheKey = orgCacheKey(key, track);
+    if (!orgCacheUnavailable) {
+      try {
+        Object cached = Cache.Org.get(cacheKey);
+        if (cached instanceof Template) {
+          t = (Template) cached;
+        }
+      } catch (Exception e) {
+        // No default org partition or no capacity: static cache only.
+        orgCacheUnavailable = true;
       }
-    } catch (Exception e) {
-      // No default org partition or no capacity: static cache only.
-      t = null;
     }
     if (t == null) {
-      t = compile(source);
-      if (t.isValid()) {
+      t = compile(source, track);
+      if (t.isValid() && !orgCacheUnavailable) {
         try {
           Cache.Org.put(cacheKey, t);
         } catch (Exception e) {
           // Platform Cache is optional.
-          t.usesQr = t.usesQr;
+          orgCacheUnavailable = true;
         }
       }
     }
-    STATIC_CACHE.put(key, t);
+    STATIC_CACHE.put(staticKey, t);
     return t;
   }
 
   /**
    * Platform Cache key for a compile cache key: alphanumeric, and at most 50 characters for keys up
-   * to 44. odtpl3: nodes (text too) carry their HTML attribute context.
+   * to 44. odtpl3: nodes (text too) carry their HTML attribute context. odtxt3: compiled without
+   * HTML tracking.
    */
   @TestVisible
   private static String orgCacheKey(String key) {
-    return ('odtpl3' + key.replaceAll('[^A-Za-z0-9]', '')).left(250);
+    return orgCacheKey(key, true);
+  }
+
+  @TestVisible
+  private static String orgCacheKey(String key, Boolean trackHtml) {
+    return ((trackHtml ? 'odtpl3' : 'odtxt3') +
+      key.replaceAll('[^A-Za-z0-9]', ''))
+      .left(250);
   }
 
   @TestVisible
@@ -954,11 +991,15 @@ public with sharing class ODTemplateCompiler {
     private Integer ti;
     // Source offset of the expression text being parsed.
     private Integer exprBase = 0;
-    private HtmlContext html = new HtmlContext();
+    // Null when compiling without HTML tracking.
+    private HtmlContext html;
 
-    Parser(String src) {
+    Parser(String src, Boolean trackHtml) {
       this.src = src;
       this.len = src.length();
+      if (trackHtml) {
+        html = new HtmlContext();
+      }
     }
 
     Template parse() {
@@ -1047,8 +1088,10 @@ public with sharing class ODTemplateCompiler {
       n.kind = NODE_TEXT;
       n.text = text;
       current.add(n);
-      html.scan(text);
-      html.noteText(n);
+      if (html != null) {
+        html.scan(text);
+        html.noteText(n);
+      }
     }
 
     /** `offset` is the tag's opening braces; `start` is where `innerText` begins in the source. */
@@ -1085,10 +1128,13 @@ public with sharing class ODTemplateCompiler {
           throw new ParseException('Empty tag');
         }
         Node n = new Node();
-        n.kind = escape ? NODE_VAR : NODE_RAW;
+        // Without HTML tracking a {{{ }}} could sit in an attribute, so it is escaped like {{ }}.
+        n.kind = escape || html == null ? NODE_VAR : NODE_RAW;
         n.offset = offset;
         n.expr = parseExpr(innerText, start);
-        html.note(n);
+        if (html != null) {
+          html.note(n);
+        }
         current.add(n);
       } catch (ParseException e) {
         error(e.getMessage(), offset);

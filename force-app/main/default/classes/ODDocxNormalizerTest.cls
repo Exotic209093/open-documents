@@ -199,25 +199,244 @@ private class ODDocxNormalizerTest {
   }
 
   @IsTest
-  static void paragraphThatContainsAParagraphIsLeftUntouched() {
+  static void textBoxIsEscapedAndItsParagraphsOwnRunsAreJoined() {
     System.runAs(ODTestFactory.adminUser()) {
-      String textBox =
-        '<w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing><w:txbxContent>' +
+      String box =
+        '<w:txbxContent>' +
         para(run('', '{{Acc') + run(BOLD, 'ount.Name}}')) +
         '<w:p>' +
         run('', '{{Ow') +
         run(BOLD, 'ner}}') +
         '</w:p>' +
-        '</w:txbxContent></w:drawing></mc:Choice></mc:AlternateContent></w:r>' +
-        run('', ' after {{Clo') +
-        run(BOLD, 'seDate}}') +
+        '</w:txbxContent>';
+      String outerRuns = run('', ' after {{Clo') + run(BOLD, 'seDate}}');
+      String textBox =
+        '<w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing>' +
+        box +
+        '</w:drawing></mc:Choice></mc:AlternateContent></w:r>' +
+        outerRuns +
         '</w:p>';
       String after = para(run('', '{{Na') + run(BOLD, 'me}}'));
       String xml = body(textBox + after);
       String expected = body(
-        textBox + para(preserved('', '{{Name}}') + preserved(BOLD, ''))
+        '<w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing>' +
+          box.replace('{', '&#123;') +
+          '</w:drawing></mc:Choice></mc:AlternateContent></w:r>' +
+          preserved('', ' after {{CloseDate}}') +
+          preserved(BOLD, '') +
+          '</w:p>' +
+          para(preserved('', '{{Name}}') + preserved(BOLD, ''))
       );
       Assert.areEqual(expected, ODDocxNormalizer.joinTags(xml));
+    }
+  }
+
+  // ------------------------------------------------------------------ unsupported places
+
+  private static final String NS =
+    ' xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"' +
+    ' xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"' +
+    ' xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"' +
+    ' xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"' +
+    ' xmlns:v="urn:schemas-microsoft-com:vml"';
+
+  // A text box as Word writes it: the drawing, and a VML copy for older readers.
+  private static String textBoxRun(String paragraphs) {
+    String box = '<w:txbxContent>' + paragraphs + '</w:txbxContent>';
+    return '<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>' +
+      '<wps:wsp><wps:txbx>' +
+      box +
+      '</wps:txbx></wps:wsp></w:drawing></mc:Choice><mc:Fallback><w:pict>' +
+      '<v:shape><v:textbox>' +
+      box +
+      '</v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r>';
+  }
+
+  // The joined <w:t> text under node, in document order.
+  private static String textOf(Dom.XmlNode node) {
+    if (node.getNodeType() != Dom.XmlNodeType.ELEMENT) {
+      return '';
+    }
+    if (node.getName() == 't') {
+      return node.getText();
+    }
+    String text = '';
+    for (Dom.XmlNode child : node.getChildren()) {
+      text += textOf(child);
+    }
+    return text;
+  }
+
+  // The first element named name under node, depth first.
+  private static Dom.XmlNode find(Dom.XmlNode node, String name) {
+    if (node.getName() == name) {
+      return node;
+    }
+    for (Dom.XmlNode child : node.getChildElements()) {
+      Dom.XmlNode hit = find(child, name);
+      if (hit != null) {
+        return hit;
+      }
+    }
+    return null;
+  }
+
+  @IsTest
+  static void tagInATextBoxStaysAsTypedAndTheRestIsFilled() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String xml =
+        '<w:document' +
+        NS +
+        '><w:body>' +
+        para(
+          run('', 'Dear {{Na') +
+            run(BOLD, 'me}}') +
+            textBoxRun(
+              para(run('', 'Box: {{Na') + run(BOLD, 'me}} {{Owner.Name}}'))
+            )
+        ) +
+        para(run('', 'Signed {{Name}}')) +
+        '</w:body></w:document>';
+
+      ODDocxNormalizer.Result r = ODDocxNormalizer.normalise(
+        'word/document.xml',
+        xml
+      );
+
+      Assert.areEqual(1, r.findings.size(), JSON.serialize(r.findings));
+      ODDocxNormalizer.Finding f = r.findings[0];
+      Assert.areEqual(ODDocxNormalizer.PLACE_TEXT_BOX, f.place);
+      Assert.areEqual('word/document.xml', f.part);
+      Assert.areEqual(new List<String>{ '{{Name}}', '{{Owner.Name}}' }, f.tags);
+
+      String merged = fill(r.xml, new Map<String, Object>{ 'name' => 'Acme' });
+      Dom.Document d = new Dom.Document();
+      d.load(merged);
+      Dom.XmlNode docBody = d.getRootElement().getChildElements()[0];
+      List<Dom.XmlNode> paras = docBody.getChildElements();
+      Assert.areEqual('Signed Acme', textOf(paras[1]));
+      Assert.areEqual(
+        'Box: {{Name}} {{Owner.Name}}',
+        textOf(find(paras[0], 'txbxContent'))
+      );
+      Assert.areEqual(
+        'Box: {{Name}} {{Owner.Name}}',
+        textOf(find(find(paras[0], 'Fallback'), 'txbxContent'))
+      );
+      Assert.isTrue(textOf(paras[0]).startsWith('Dear Acme'), textOf(paras[0]));
+    }
+  }
+
+  @IsTest
+  static void deletedTagIsNotFilledAndInsertedTextIsJoined() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String deleted =
+        '<w:del w:id="1" w:author="A" w:date="2026-12-01T00:00:00Z"><w:r>' +
+        '<w:delText>{{Old</w:delText></w:r><w:r><w:delText xml:space="preserve">Name}} </w:delText>' +
+        '</w:r></w:del>';
+      String inserted =
+        '<w:ins w:id="2" w:author="A" w:date="2026-12-01T00:00:00Z">' +
+        run('', '{{Na') +
+        '</w:ins>' +
+        run(BOLD, 'me}}');
+      String xml =
+        '<w:document' +
+        NS +
+        '><w:body>' +
+        para(run('', 'To ') + deleted + inserted) +
+        '</w:body></w:document>';
+
+      ODDocxNormalizer.Result r = ODDocxNormalizer.normalise(
+        'word/header1.xml',
+        xml
+      );
+
+      Assert.areEqual(1, r.findings.size(), JSON.serialize(r.findings));
+      Assert.areEqual(ODDocxNormalizer.PLACE_DELETED_TEXT, r.findings[0].place);
+      Assert.areEqual('word/header1.xml', r.findings[0].part);
+      Assert.areEqual(new List<String>{ '{{OldName}}' }, r.findings[0].tags);
+      Assert.isTrue(
+        r.xml.contains('<w:delText>&#123;&#123;Old</w:delText>'),
+        r.xml
+      );
+      Assert.isTrue(
+        r.xml.contains(
+          '<w:ins w:id="2" w:author="A" w:date="2026-12-01T00:00:00Z">' +
+            preserved('', '{{Name}}') +
+            '</w:ins>'
+        ),
+        r.xml
+      );
+
+      String merged = fill(r.xml, new Map<String, Object>{ 'name' => 'Acme' });
+      Assert.isTrue(
+        merged.contains('<w:t xml:space="preserve">Acme</w:t>'),
+        merged
+      );
+      Dom.Document d = new Dom.Document();
+      d.load(merged);
+      Assert.areEqual('{{Old', find(d.getRootElement(), 'delText').getText());
+    }
+  }
+
+  @IsTest
+  static void tagsInNotesAndCommentsAreReportedOncePerPart() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String noteXml =
+        '<w:footnotes' +
+        NS +
+        '><w:footnote w:id="1">' +
+        para(run('', 'See {{Contr') + run(BOLD, 'act.Name}}')) +
+        para(run('', '{{Contract.Name}} and {{Term}}')) +
+        '</w:footnote></w:footnotes>';
+      String commentXml =
+        '<w:comments' +
+        NS +
+        '><w:comment w:id="0">' +
+        para(run('', 'Use {{Owner.Name}} here')) +
+        '</w:comment></w:comments>';
+      Compression.ZipWriter writer = new Compression.ZipWriter();
+      writer.addEntry(
+        'word/document.xml',
+        Blob.valueOf('<w:document' + NS + '><w:body/></w:document>')
+      );
+      writer.addEntry('word/footnotes.xml', Blob.valueOf(noteXml));
+      writer.addEntry(
+        'word/endnotes.xml',
+        Blob.valueOf('<w:endnotes' + NS + '>' + p('No tags') + '</w:endnotes>')
+      );
+      writer.addEntry('word/comments.xml', Blob.valueOf(commentXml));
+      ODDocxPackage pkg = ODDocxPackage.open(writer.getArchive());
+
+      List<ODDocxNormalizer.Finding> findings = ODDocxNormalizer.noteFindings(
+        pkg
+      );
+
+      Assert.areEqual(2, findings.size(), JSON.serialize(findings));
+      Assert.areEqual(ODDocxNormalizer.PLACE_FOOTNOTE, findings[0].place);
+      Assert.areEqual('word/footnotes.xml', findings[0].part);
+      Assert.areEqual(
+        new List<String>{ '{{Contract.Name}}', '{{Term}}' },
+        findings[0].tags
+      );
+      Assert.areEqual(ODDocxNormalizer.PLACE_COMMENT, findings[1].place);
+      Assert.areEqual('word/comments.xml', findings[1].part);
+      Assert.areEqual(new List<String>{ '{{Owner.Name}}' }, findings[1].tags);
+      // Read only for the check: the parts are unchanged.
+      Assert.areEqual(noteXml, pkg.readText('word/footnotes.xml'));
+    }
+  }
+
+  @IsTest
+  static void partWithoutUnsupportedPlacesHasNoFindings() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String xml = body(para(run('', '{{Na') + run(BOLD, 'me}}')));
+      ODDocxNormalizer.Result r = ODDocxNormalizer.normalise(
+        'word/document.xml',
+        xml
+      );
+      Assert.areEqual(ODDocxNormalizer.normalise(xml), r.xml);
+      Assert.isTrue(r.findings.isEmpty());
     }
   }
 

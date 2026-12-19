@@ -458,6 +458,7 @@ private class ODPermissionMatrixTest {
       Assert.areEqual(3, rows.size());
       for (ODGenerateController.GenerationRow r : rows) {
         Assert.areEqual(second.LastName, r.createdByName);
+        Assert.areEqual('Second.pdf', r.fileTitle);
       }
       ODGenerateController.Metrics m = ODGenerateController.getMetrics();
       Assert.areEqual(3, m.total);

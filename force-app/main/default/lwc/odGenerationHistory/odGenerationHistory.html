@@ -62,6 +62,28 @@
                   >{row.fileLabel}</a
                 >
               </template>
+              <template lwc:if={row.emailed}>
+                <p
+                  class="od-emailed slds-grid slds-grid_vertical-align-center slds-text-body_small"
+                >
+                  <lightning-icon
+                    class="slds-m-right_xx-small"
+                    icon-name="utility:email"
+                    alternative-text=""
+                    size="xx-small"
+                  ></lightning-icon>
+                  <span>Emailed</span>
+                  <template lwc:if={row.emailedDate}>
+                    <lightning-formatted-date-time
+                      class="slds-m-left_xx-small"
+                      value={row.emailedDate}
+                      month="short"
+                      day="numeric"
+                      year="numeric"
+                    ></lightning-formatted-date-time>
+                  </template>
+                </p>
+              </template>
               <p class="slds-text-body_small slds-text-color_weak">
                 {row.metaLine}
               </p>
