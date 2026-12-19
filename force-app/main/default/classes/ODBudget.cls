@@ -84,6 +84,28 @@ public with sharing class ODBudget {
     public String node;
   }
 
+  /** Query rows other code may have used before generation and leave the transaction unspent. */
+  public static final Decimal SPENT_ROWS_SHARE = 0.05;
+  /** Test override of spent(). */
+  @TestVisible
+  private static Boolean spentOverride;
+
+  /**
+   * True when the transaction has already used part of the data's share of its limits, as code
+   * that ran before generation leaves it: more than SPENT_ROWS_SHARE of the query rows, more
+   * queries than the guard reserves, or enough heap that the guard's share is smaller than in an
+   * untouched transaction. A record that doesn't fit what is left may still fit a transaction of
+   * its own.
+   */
+  public static Boolean spent() {
+    if (spentOverride != null) {
+      return spentOverride;
+    }
+    return Limits.getQueryRows() > currentRowLimit() * SPENT_ROWS_SHARE ||
+      Limits.getQueries() > RESERVED_QUERIES ||
+      Limits.getHeapSize() > currentHeapLimit() * (HEAP_CEILING - HEAP_SHARE);
+  }
+
   /** True in Queueable, batch, future and scheduled Apex. */
   public static Boolean isAsync() {
     if (asyncOverride != null) {

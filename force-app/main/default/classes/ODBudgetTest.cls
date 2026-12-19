@@ -291,7 +291,10 @@ private class ODBudgetTest {
       Assert.areEqual(ODGenerationService.STATUS_QUEUED, queued.status);
       Assert.areEqual(ODGenerationService.QUEUED_LARGE_MESSAGE, queued.message);
 
+      // The small heap limit stands for a record too large for any transaction, so the heap
+      // this test holds doesn't count as spent by earlier code.
       ODBudget.asyncOverride = true;
+      ODBudget.spentOverride = false;
       heapRoom(500);
       ODGenerationService.Result failed = ODGenerationService.generate(
         req(t.Id, a.Id)
@@ -303,6 +306,101 @@ private class ODBudgetTest {
         failed.message
       );
       Assert.isTrue(failed.message.contains('memory'), failed.message);
+    }
+  }
+
+  /**
+   * #516: in a background transaction whose limits other code already used, a record that
+   * doesn't fit what is left is queued for a transaction of its own, not failed as too large.
+   */
+  @IsTest
+  static void spentBackgroundTransactionQueuesInsteadOfFailing() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = ODTestFactory.accountWithContacts('Spent Co', 60);
+      Document_Template__c t = ODTestFactory.template(
+        'Budget spent before',
+        'Account',
+        '{{Name}}{{#each Contacts}}<p>{{LastName}}</p>{{/each}}'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      Test.startTest();
+      ODBudget.asyncOverride = true;
+      // The record needs 61 rows. Code before generate uses 60 of the 96 the data may use.
+      ODBudget.rowLimit = 120;
+      Assert.isFalse(ODBudget.spent());
+      List<Contact> before = [SELECT Id FROM Contact WHERE AccountId = :a.Id];
+      Assert.areEqual(60, before.size());
+      Assert.isTrue(ODBudget.spent());
+      ODGenerationService.Result queued = ODGenerationService.generate(
+        req(t.Id, a.Id)
+      );
+      Assert.isTrue(queued.success, queued.message);
+      Assert.areEqual(ODGenerationService.STATUS_QUEUED, queued.status);
+      Assert.areEqual(ODGenerationService.QUEUED_LARGE_MESSAGE, queued.message);
+      Document_Generation__c g = [
+        SELECT Status__c, Request_Json__c, Job_Id__c
+        FROM Document_Generation__c
+        WHERE Id = :queued.generationId
+      ];
+      Assert.areEqual('Queued', g.Status__c);
+      Assert.isNotNull(g.Job_Id__c);
+      Assert.isTrue(
+        g.Request_Json__c.contains('"startSmall":true'),
+        g.Request_Json__c
+      );
+
+      // The same record in a background transaction nothing else used: too large, so the
+      // queue can't loop.
+      ODBudget.rowLimit = ((Limits.getQueryRows() + 40) / 0.8).intValue();
+      ODBudget.spentOverride = false;
+      ODGenerationService.Result failed = ODGenerationService.generate(
+        req(t.Id, a.Id)
+      );
+      Assert.areEqual(ODGenerationService.ERR_DATA_TOO_LARGE, failed.errorCode);
+    }
+  }
+
+  /** #516: when the spent transaction can't start a background job either, the message says so. */
+  @IsTest
+  static void spentTransactionThatCantQueueSaysSo() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = ODTestFactory.accountWithContacts('Spent Co', 60);
+      Document_Template__c t = ODTestFactory.template(
+        'Budget spent no queue',
+        'Account',
+        '{{Name}}{{#each Contacts}}<p>{{LastName}}</p>{{/each}}'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      Test.startTest();
+      while (Limits.getQueueableJobs() < Limits.getLimitQueueableJobs()) {
+        System.enqueueJob(
+          new ODGenerationJob(new List<ODGenerationService.Request>())
+        );
+      }
+      ODBudget.asyncOverride = true;
+      ODBudget.spentOverride = true;
+      heapRoom(500);
+      ODGenerationService.Result r = ODGenerationService.generate(
+        req(t.Id, a.Id)
+      );
+      Assert.isFalse(r.success);
+      Assert.areEqual(ODGenerationService.ERR_QUEUE_FAILED, r.errorCode);
+      Assert.isTrue(
+        r.message.startsWith(ODGenerationService.QUEUE_FAILED_LARGE),
+        r.message
+      );
+      Assert.isTrue(
+        r.message.contains('cannot start another background job'),
+        r.message
+      );
+      // The request is kept, so the generation can be retried.
+      Document_Generation__c g = [
+        SELECT Status__c, Request_Json__c
+        FROM Document_Generation__c
+        WHERE Id = :r.generationId
+      ];
+      Assert.areEqual('Failed', g.Status__c);
+      Assert.isNotNull(g.Request_Json__c);
     }
   }
 
