@@ -26,4 +26,4 @@ The prototype models a subset of HTML, CSS and merge helpers, uses explicit page
 
 ## Salesforce metadata
 
-The publish note, shared preview record and presence event are described in the [LWC guide](../README.md). Derive the outline and inspector from existing HTML, CSS and describe results. Ship built-in blocks as static snippets. Keep zoom, theme and panel state local. Continue using the current template and version records for settings, drafts and releases.
+The publish note and save conflicts are described in the [LWC guide](../README.md). Derive the outline and inspector from existing HTML, CSS and describe results. Ship built-in blocks as static snippets. Keep zoom, theme and panel state local. Continue using the current template and version records for settings, drafts and releases.

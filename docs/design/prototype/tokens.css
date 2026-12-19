@@ -64,7 +64,7 @@ body {
   color: var(--ink);
   font: 13px/1.45 var(--sans);
   display: grid;
-  grid-template-rows: 62px auto minmax(0, 1fr) 33px;
+  grid-template-rows: 62px minmax(0, 1fr) minmax(33px, auto);
   --left: clamp(238px, 19.5vw, 294px);
   --right: clamp(260px, 21vw, 324px);
 }

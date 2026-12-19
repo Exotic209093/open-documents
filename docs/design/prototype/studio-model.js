@@ -165,7 +165,7 @@ const studioModel = (() => {
     );
   }
   function budget() {
-    if (!snapshot || testing() || readOnly) return "";
+    if (!snapshot || testing()) return "";
     return button(
       "modelBudget",
       "database",

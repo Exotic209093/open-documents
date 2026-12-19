@@ -12,18 +12,8 @@ const preview = () => mode === "Preview",
 const block = () => parse()[selected],
   pageCount = () => 1 + parse().filter((b) => b.kind === "break").length;
 const btnClose = ib("close", "x", "Close");
-let readOnly = false,
-  focused = false,
-  banner = key === 0;
+let focused = false;
 function topNav() {
-  $("#presence").innerHTML = banner
-    ? icon("users") +
-      "Sam is editing this template." +
-      (readOnly
-        ? " You’re viewing a read-only preview."
-        : button("lock", "lock", "Open read-only", "link") +
-          ib("dismiss", "x", "Dismiss editing notice"))
-    : "";
   document.title = s.name + " · Template Studio";
   topbar.innerHTML =
     '<div class="row identity">' +
@@ -47,41 +37,30 @@ function topNav() {
     '">' +
     (doc.live ? "Live" : "Draft") +
     "</span></div>" +
-    (readOnly
-      ? '<strong class="row">' + icon("lock") + "Read-only</strong>"
-      : '<div class="modes">' +
-        (s.word
-          ? button(
-              "mode:Visual",
-              "file-type-docx",
-              "Tags",
-              mode === "Visual" ? "on" : ""
-            )
-          : button(
-              "mode:Visual",
-              "pencil",
-              "Visual",
-              mode === "Visual" ? "on" : ""
-            ) + button("mode:HTML", "code", "Code", code() ? "on" : "")) +
-        button(
-          "mode:Test",
-          "checkup-list",
-          "Test",
-          testing() ? "on" : "",
-          "Test template",
-          'aria-pressed="' + testing() + '"'
-        ) +
-        "</div>") +
-    '<div class="row actions">' +
-    (key === 0
+    '<div class="modes">' +
+    (s.word
       ? button(
-          "people",
-          "",
-          "<span>SR</span><span>JL</span>",
-          "people",
-          "SRJL · Sam and Jo are editing this template"
+          "mode:Visual",
+          "file-type-docx",
+          "Tags",
+          mode === "Visual" ? "on" : ""
         )
-      : "") +
+      : button(
+          "mode:Visual",
+          "pencil",
+          "Visual",
+          mode === "Visual" ? "on" : ""
+        ) + button("mode:HTML", "code", "Code", code() ? "on" : "")) +
+    button(
+      "mode:Test",
+      "checkup-list",
+      "Test",
+      testing() ? "on" : "",
+      "Test template",
+      'aria-pressed="' + testing() + '"'
+    ) +
+    "</div>" +
+    '<div class="row actions">' +
     ib(
       "focus",
       focused ? "minimize" : "maximize",
@@ -95,22 +74,20 @@ function topNav() {
     ) +
     ib("history", "history", "Version history") +
     sep +
-    (readOnly
-      ? button("unlock", "pencil", "Resume editing", "outline")
-      : button(
-          preview() ? "edit" : "mode:Preview",
-          preview() ? "pencil" : "eye",
-          preview() ? (s.word ? "Tags" : "Edit") : "Preview",
-          "outline"
-        ) +
-        button(
-          "publish",
-          "upload",
-          doc.live ? "Published" : "Publish",
-          "primary",
-          doc.live ? "Published" : "Publish template",
-          doc.live ? "disabled" : ""
-        )) +
+    button(
+      preview() ? "edit" : "mode:Preview",
+      preview() ? "pencil" : "eye",
+      preview() ? (s.word ? "Tags" : "Edit") : "Preview",
+      "outline"
+    ) +
+    button(
+      "publish",
+      "upload",
+      doc.live ? "Published" : "Publish",
+      "primary",
+      doc.live ? "Published" : "Publish template",
+      doc.live || newerDraft ? "disabled" : ""
+    ) +
     "</div>";
 }
 function toolbar() {
@@ -123,15 +100,6 @@ function toolbar() {
         "record",
         records.map((r, i) => [i, r["Account.Name"] + " · " + r.Name]),
         record
-      ) +
-      button(
-        "shared",
-        "users",
-        "Everyone previews on: " +
-          esc(records[doc.shared ?? 0]["Account.Name"]),
-        "link",
-        "",
-        readOnly ? "disabled" : ""
       ) +
       ib("print", "printer", "Print or save as PDF");
   else if (s.word)
@@ -905,10 +873,19 @@ function status() {
       err ? "danger" : n ? "warn" : "ok"
     ) +
     sep +
-    '<span class="row save">' +
-    icon("cloud-check", 16) +
-    esc(saved) +
-    '</span><span class="grow"></span>' +
+    (newerDraft
+      ? '<span class="row conflict"><span role="status" class="row warn">' +
+        icon("cloud-off", 16) +
+        "Sam saved a newer draft 2 min ago. Autosave paused.</span>" +
+        button("reviewConflict", "file-diff", "Review changes", "link") +
+        button("keepMine", "", "Keep mine", "outline") +
+        button("loadTheirs", "", "Load theirs", "outline") +
+        "</span>"
+      : '<span class="row save">' +
+        icon("cloud-check", 16) +
+        esc(saved) +
+        "</span>") +
+    '<span class="grow"></span>' +
     studioModel.budget() +
     (testing()
       ? studioTests.pageStatus()
@@ -933,15 +910,13 @@ function status() {
                 icon(error ? "alert-circle" : "alert-triangle") +
                 esc(msg) +
                 '<span class="grow"></span>' +
-                (readOnly
-                  ? ""
-                  : button(
-                      "issue:" + i,
-                      "",
-                      "Jump to line " + s.html.slice(0, pos).split("\n").length,
-                      "link"
-                    )) +
-                (!s.word && !readOnly && (fix || close)
+                button(
+                  "issue:" + i,
+                  "",
+                  "Jump to line " + s.html.slice(0, pos).split("\n").length,
+                  "link"
+                ) +
+                (!s.word && (fix || close)
                   ? button(
                       "fix:" + i,
                       "",
