@@ -184,7 +184,9 @@ describe("c-od-setup-wizard", () => {
       "Rendering",
       "Email"
     ]);
-    expect($(el, ".od-setup-progress").textContent).toBe("4 steps to do");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "4 steps to do, 1 to check by hand"
+    );
     expect($(el, ".od-setup-step").dataset.step).toBe("permissions");
     // The engine loaded, so it is a header status line, not a step.
     expect($(el, ".od-engine-status").textContent).toBe(
@@ -201,7 +203,9 @@ describe("c-od-setup-wizard", () => {
   it("folds to one line with a Review button when the required steps are done", async () => {
     getStatus.mockResolvedValue(DONE_STATUS);
     const el = await mount();
-    expect($(el, ".od-setup-progress").textContent).toBe("Setup complete");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "Setup complete, 1 to check by hand"
+    );
     expect($(el, "lightning-vertical-navigation")).toBeNull();
     expect($(el, "lightning-button-icon.od-setup-toggle")).toBeNull();
     click(el, "lightning-button.od-setup-review");
@@ -223,7 +227,9 @@ describe("c-od-setup-wizard", () => {
     ]);
     await goTo(el, "action");
     expect($(el, ".od-step-state").textContent).toBe("Check by hand");
-    expect($(el, ".od-setup-progress").textContent).toBe("Setup complete");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "Setup complete, 1 to check by hand"
+    );
     await goTo(el, "generated");
     expect($(el, ".od-generated-summary").textContent).toBe(
       "Documents have been generated in this org."
@@ -239,7 +245,9 @@ describe("c-od-setup-wizard", () => {
   it("makes the first document the last required step", async () => {
     getStatus.mockResolvedValue({ ...DONE_STATUS, hasGenerated: false });
     const el = await mount();
-    expect($(el, ".od-setup-progress").textContent).toBe("1 step to do");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "1 step to do, 1 to check by hand"
+    );
     expect($(el, "lightning-button.od-setup-review")).toBeNull();
     expect($(el, ".od-setup-step").dataset.step).toBe("generated");
     expect($(el, ".od-generated-summary").textContent).toBe(
@@ -252,7 +260,9 @@ describe("c-od-setup-wizard", () => {
     loadEngine.mockRejectedValue(new Error("blocked by CSP"));
     const el = await mount();
     expect($(el, ".od-engine-status")).toBeNull();
-    expect($(el, ".od-setup-progress").textContent).toBe("1 step to do");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "1 step to do, 1 to check by hand"
+    );
     expect(states(el, ".od-nav-required")[0]).toBe("engine:error");
     expect($(el, ".od-setup-step").dataset.step).toBe("engine");
     expect($(el, ".od-step-state").textContent).toBe("Problem");
@@ -268,7 +278,9 @@ describe("c-od-setup-wizard", () => {
     await settle();
     expect(refresh).toHaveBeenCalled();
     expect(states(el, ".od-nav-required")).not.toContain("engine:error");
-    expect($(el, ".od-setup-progress").textContent).toBe("Setup complete");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "Setup complete, 1 to check by hand"
+    );
     expect($(el, ".od-engine-status").textContent).toContain("412 ms");
   });
 
@@ -279,7 +291,9 @@ describe("c-od-setup-wizard", () => {
     });
     // The steps stay open while one is left.
     const el = await mount();
-    expect($(el, ".od-setup-progress").textContent).toBe("1 step to do");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "1 step to do, 1 to check by hand"
+    );
     expect($(el, ".od-setup-step").dataset.step).toBe("maintenance");
   });
 
@@ -300,7 +314,9 @@ describe("c-od-setup-wizard", () => {
       "rendering:custom",
       "email:custom"
     ]);
-    expect($(el, ".od-setup-progress").textContent).toBe("4 steps to do");
+    expect($(el, ".od-setup-progress").textContent).toBe(
+      "4 steps to do, 1 to check by hand"
+    );
     await goTo(el, "rendering");
     expect($(el, ".od-step-state").textContent).toBe("Customised");
     expect($(el, ".od-setup-step h3").textContent).toBe("Rendering");

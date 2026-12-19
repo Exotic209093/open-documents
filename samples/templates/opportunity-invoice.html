@@ -1,0 +1,140 @@
+{{!-- Opportunity invoice. Root object: Opportunity. Table layout and plain block CSS only, so it renders the same in both engines. Tax is 20% of the line-item subtotal, worked out with mul, round and add: change 0.2 and the "Tax (20%)" label to your rate. Payment is due 30 days after the invoice date (addDays). --}}
+<div class="od-header">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-brand">
+        {{#if $Brand.LogoUrl}}{{image $Brand.LogoUrl}}{{else}}<span class="company" style="color: {{$Brand.PrimaryColor}}">{{$Brand.CompanyName}}</span>{{/if}}
+      </td>
+      <td class="chrome-right">Invoice {{Name}}</td>
+    </tr>
+  </table>
+</div>
+<div class="od-footer">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-left">{{$Org.Name}}{{#if $Org.Phone}} | {{$Org.Phone}}{{/if}}</td>
+      <td class="chrome-right">Page <span class="od-page"></span> of <span class="od-pages"></span></td>
+    </tr>
+  </table>
+</div>
+
+<div class="doc" style="color: {{$Brand.TextColor}}">
+  <table class="head">
+    <tr>
+      <td class="head-title">
+        <div class="doc-title" style="color: {{$Brand.PrimaryColor}}">Invoice</div>
+        <div class="muted">{{Name}}</div>
+      </td>
+      <td class="head-meta">
+        <table class="meta">
+          <tr>
+            <th>Invoice date</th>
+            <td>{{date $Today "d MMMM yyyy"}}</td>
+          </tr>
+          <tr>
+            <th>Due date</th>
+            <td>{{date (addDays $Today 30) "d MMMM yyyy"}}</td>
+          </tr>
+          {{#if Account.AccountNumber}}
+          <tr>
+            <th>Account no.</th>
+            <td>{{Account.AccountNumber}}</td>
+          </tr>
+          {{/if}}
+          <tr>
+            <th>Contact</th>
+            <td>{{Owner.Name}}</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <table class="parties" style="border-top: 2px solid {{$Brand.PrimaryColor}}">
+    <tr>
+      <td class="party">
+        <div class="label">Bill to</div>
+        <div class="strong">{{Account.Name}}</div>
+        {{#if Account.BillingStreet}}<div>{{lines Account.BillingStreet}}</div>{{/if}}
+        {{#if Account.BillingCity}}<div>{{Account.BillingCity}}{{#if Account.BillingState}}, {{Account.BillingState}}{{/if}} {{Account.BillingPostalCode}}</div>{{/if}}
+        {{#if Account.BillingCountry}}<div>{{Account.BillingCountry}}</div>{{/if}}
+      </td>
+      <td class="party">
+        <div class="label">From</div>
+        <div class="strong">{{$Org.Name}}</div>
+        {{#if $Org.Street}}<div>{{lines $Org.Street}}</div>{{/if}}
+        {{#if $Org.City}}<div>{{$Org.City}} {{$Org.PostalCode}}</div>{{/if}}
+        {{#if $Org.Country}}<div>{{$Org.Country}}</div>{{/if}}
+        {{#if Owner.Email}}<div>{{Owner.Email}}</div>{{/if}}
+      </td>
+    </tr>
+  </table>
+
+  <table class="items">
+    <thead>
+      <tr>
+        <th class="c-n" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">#</th>
+        <th style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Description</th>
+        <th class="c-num" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Qty</th>
+        <th class="c-num" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Unit price</th>
+        <th class="c-num" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each OpportunityLineItems}}
+      <tr>
+        <td class="c-n">{{@number}}</td>
+        <td>
+          <div class="strong">{{Product2.Name}}</div>
+          {{#if Product2.ProductCode}}<div class="muted">{{Product2.ProductCode}}</div>{{/if}}
+          {{#if Description}}<div class="muted">{{Description}}</div>{{/if}}
+        </td>
+        <td class="c-num">{{number Quantity 0}}</td>
+        <td class="c-num">{{currency UnitPrice}}</td>
+        <td class="c-num">{{currency TotalPrice}}</td>
+      </tr>
+      {{else}}
+      <tr>
+        <td colspan="5" class="empty">No products have been added to this opportunity yet.</td>
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
+
+  <table class="totals-wrap">
+    <tr>
+      <td class="totals-gap"></td>
+      <td>
+        <table class="totals">
+          <tr>
+            <td>Subtotal</td>
+            <td class="c-num">{{currency (sum OpportunityLineItems "TotalPrice")}}</td>
+          </tr>
+          <tr>
+            <td>Tax (20%)</td>
+            <td class="c-num">{{currency (round (mul (sum OpportunityLineItems "TotalPrice") 0.2) 2)}}</td>
+          </tr>
+          <tr class="grand">
+            <td style="border-top: 2px solid {{$Brand.PrimaryColor}}">Total due</td>
+            <td class="c-num" style="border-top: 2px solid {{$Brand.PrimaryColor}}">{{currency (add (sum OpportunityLineItems "TotalPrice") (round (mul (sum OpportunityLineItems "TotalPrice") 0.2) 2))}}</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <div class="pay" style="border-left: 3px solid {{$Brand.PrimaryColor}}">
+    <h2 style="color: {{$Brand.PrimaryColor}}">How to pay</h2>
+    <div>Please pay {{currency (add (sum OpportunityLineItems "TotalPrice") (round (mul (sum OpportunityLineItems "TotalPrice") 0.2) 2))}} by {{date (addDays $Today 30) "d MMMM yyyy"}}, quoting <span class="strong">{{Name}}</span> as the payment reference.</div>
+    <div class="muted">Questions about this invoice? Contact {{Owner.Name}}{{#if Owner.Email}} at {{Owner.Email}}{{/if}}{{#if Owner.Phone}} or {{Owner.Phone}}{{/if}}.</div>
+  </div>
+
+  <div class="terms">
+    <h2 style="color: {{$Brand.PrimaryColor}}">Terms</h2>
+    <ol>
+      <li>Payment is due within 30 days of the invoice date.</li>
+      <li>Late payments may incur interest as permitted by law.</li>
+      <li>Please tell us within 14 days if anything on this invoice looks wrong.</li>
+    </ol>
+  </div>
+</div>

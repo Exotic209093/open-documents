@@ -158,21 +158,92 @@ export function childTableHtml(relationshipName, columns) {
 }
 
 /**
- * Picks up to four useful columns for a child table: Name first, then data fields.
- * @param {object[]} fields describeFields result for the child object
+ * Known-good columns for standard line-item objects. A column is kept only when the user can
+ * read its field (`field`, or the API name), so the describe result decides what is offered.
  */
-export function pickColumns(fields) {
-  const usable = (fields || []).filter(
-    (f) =>
-      !f.isChild &&
-      !isSystemField(f) &&
-      SCAFFOLD_TYPES.has(String(f.type || "").toLowerCase())
+const KNOWN_COLUMNS = {
+  OpportunityLineItem: lineItemColumns(),
+  QuoteLineItem: lineItemColumns(),
+  OrderItem: lineItemColumns()
+};
+
+function lineItemColumns() {
+  return [
+    {
+      label: "Product",
+      apiName: "Product2.Name",
+      type: "string",
+      field: "Product2Id"
+    },
+    { label: "Quantity", apiName: "Quantity", type: "double" },
+    { label: "Unit Price", apiName: "UnitPrice", type: "currency" },
+    { label: "Total", apiName: "TotalPrice", type: "currency" }
+  ];
+}
+
+/** Audit and sync timestamps that make poor table columns (LastSyncTime, LastActivityDate…). */
+const AUDIT_FIELD = /^(Last\w*(Date|Time|Id)|\w*Modstamp)$/;
+
+const NUMBER_TYPES = new Set(["currency", "double", "integer", "percent"]);
+
+/** Lower is more useful: name, quantity, price, amount, other numbers, text, dates. */
+function columnRank(field) {
+  const apiName = String(field.apiName || "");
+  const type = String(field.type || "").toLowerCase();
+  if (apiName === "Name") {
+    return 0;
+  }
+  if (/quantity|qty/i.test(apiName)) {
+    return 1;
+  }
+  if (/price/i.test(apiName)) {
+    return 2;
+  }
+  if (type === "currency" || /amount|total/i.test(apiName)) {
+    return 3;
+  }
+  if (NUMBER_TYPES.has(type)) {
+    return 4;
+  }
+  if (type === "date") {
+    return 6;
+  }
+  return type === "datetime" ? 7 : 5;
+}
+
+/**
+ * Picks up to four useful columns for a child table. A standard line-item object
+ * (OpportunityLineItem, QuoteLineItem, OrderItem) starts with Product, Quantity, Unit Price
+ * and Total. Other columns are ranked: Name, then quantity, price and amount fields, other
+ * numbers, text, then dates; system, audit and sync fields are left out.
+ * @param {object[]} fields describeFields result for the child object
+ * @param {string} [objectApiName] the child object, e.g. "OpportunityLineItem"
+ */
+export function pickColumns(fields, objectApiName) {
+  const list = fields || [];
+  const has = new Set(list.map((f) => f.apiName));
+  const known = (KNOWN_COLUMNS[objectApiName] || []).filter((c) =>
+    has.has(c.field || c.apiName)
   );
-  const name = usable.find((f) => f.apiName === "Name");
-  const rest = usable.filter((f) => f !== name).slice(0, name ? 3 : 4);
-  return (name ? [name, ...rest] : rest).map((f) => ({
-    label: f.label,
-    apiName: f.path || f.apiName,
-    type: f.type
-  }));
+  const taken = new Set(known.map((c) => c.field || c.apiName));
+  const ranked = list
+    .map((field, index) => ({ field, index, rank: columnRank(field) }))
+    .filter(
+      ({ field: f }) =>
+        !f.isChild &&
+        !isSystemField(f) &&
+        !AUDIT_FIELD.test(f.apiName) &&
+        !taken.has(f.apiName) &&
+        SCAFFOLD_TYPES.has(String(f.type || "").toLowerCase())
+    )
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ field: f }) => ({
+      label: f.label,
+      apiName: f.path || f.apiName,
+      type: f.type
+    }));
+  return [
+    ...known.map(({ label, apiName, type }) => ({ label, apiName, type })),
+    ...ranked
+  ].slice(0, 4);
 }

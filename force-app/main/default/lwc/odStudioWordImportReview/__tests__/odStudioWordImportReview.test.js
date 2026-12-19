@@ -4,6 +4,7 @@ import OdStudioWordImportReview, {
   MAX_TEMPLATE_HTML,
   bodyOf,
   canStoreImage,
+  indefiniteArticle,
   matchField,
   projectedLength,
   renameTag,
@@ -212,6 +213,17 @@ describe("odStudioWordImport helpers", () => {
     ).toBe("Account.Region__c");
     expect(matchField("Foo_Bar", "Contact", withLookup, related)).toBeNull();
     expect(matchField("", "Contact", fields)).toBeNull();
+  });
+
+  it("picks a or an for the object name in the unmatched note", () => {
+    expect(indefiniteArticle("Opportunity")).toBe("an");
+    expect(indefiniteArticle("Account")).toBe("an");
+    expect(indefiniteArticle("Invoice__c")).toBe("an");
+    expect(indefiniteArticle("Upsell__c")).toBe("an");
+    expect(indefiniteArticle("Contact")).toBe("a");
+    expect(indefiniteArticle("User")).toBe("a");
+    expect(indefiniteArticle("record")).toBe("a");
+    expect(indefiniteArticle("")).toBe("a");
   });
 
   it("matches a lookup path only when the parent has the field", () => {
