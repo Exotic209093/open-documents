@@ -2,7 +2,7 @@
 
 For people who generate documents, and for template authors who design them. Admins: see the [admin guide](admin-guide.md).
 
-Some features below are marked **(next release)**. They are in the project's contracts and arrive with the version after `0.1.0`: Word output, barcodes, email, document packs and Word import. Everything else is in the current package.
+Some features below are marked **(next release)**: content blocks and charts. They are in the repository and arrive with the package version after `0.2.0-2`. Everything else is in the current package.
 
 ## Generate a document
 
@@ -29,13 +29,13 @@ The page shows how many documents have **succeeded**, **failed** and are still *
 
 Documents made this way are drawn on the server, by the hosted renderer if your admin turned it on, otherwise by Salesforce's own PDF engine. A template that uses modern CSS can look different from the button on a record page.
 
-### Email a document **(next release)**
+### Email a document
 
 After generating, press **Email**. The form suggests recipients from the record's own email fields and its Contact. The subject and body are filled in from the template, with the record's values already merged in. Edit anything, add addresses, and send. The file goes as an attachment. The send is logged on the generation (who it went to and when).
 
 If Salesforce blocks the email, the message tells you why. Usually the org's email deliverability is set to "System email only": ask your admin.
 
-### Document packs **(next release)**
+### Document packs
 
 A pack is several templates generated together, for example a cover letter, a quote and the terms. Choose a pack in the picker (packs are listed with templates). Open Documents renders each part in order and joins them into one PDF (in the browser), or saves one file per part when a Flow, the REST API or an Agentforce agent generates it: give the **Generate Document** action a **Pack Name** instead of a template. Server-side packs use the hosted renderer when your admin has set it up, like single templates.
 
@@ -96,8 +96,8 @@ The **Details** tab in the side panel (also **Template settings** in the templat
 | **Page size**, **Orientation**, **Margin (mm)** | Page set-up. The margin applies on every side.                                            |
 | **File name pattern**                           | The saved file's name. It takes tags: `Quote - {{Name}}`. The extension is added for you. |
 | **Active**                                      | Only active templates with a published version appear in the picker.                      |
-| **Output format** **(next release)**            | PDF (default) or Word (DOCX).                                                             |
-| **Email subject / body** **(next release)**     | Defaults for the Email form. Both accept tags.                                            |
+| **Output format**                               | PDF (default) or Word (DOCX).                                                             |
+| **Email subject / body**                        | Defaults for the Email form. Both accept tags.                                            |
 
 ### History
 
@@ -328,10 +328,10 @@ See the Images section below: `{{image …}}`.
 
 ### QR codes and barcodes
 
-| Tag                                   | Result                                                                                                            |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `{{qr Id}}`                           | A QR code of the value (here the record Id).                                                                      |
-| `{{barcode Name}}` **(next release)** | A Code 128 barcode of the value. Plain characters (ASCII) only. Other characters print nothing and add a warning. |
+| Tag                | Result                                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `{{qr Id}}`        | A QR code of the value (here the record Id).                                                                      |
+| `{{barcode Name}}` | A Code 128 barcode of the value. Plain characters (ASCII) only. Other characters print nothing and add a warning. |
 
 Both are drawn by the in-browser and hosted renderers. The native renderer leaves them out and warns. Control the size with CSS: `img.od-qr { width: 30mm; height: 30mm; }` and `img.od-barcode { height: 12mm; }`.
 
@@ -431,7 +431,7 @@ A picture you place in Word, such as a logo, stays as it is. To fill a picture f
 - Page numbers are Word's own fields (Insert > Page Number, or the PAGE and NUMPAGES fields). They stay as fields, and Word shows the right numbers when it opens the file.
 - A PDF from a Word template is not available yet. A request for one from Flow, the REST API or Agentforce fails with `PDF_NEEDS_RENDERER`. Ask for Word output instead. The Flow action **Generate Documents in Bulk** can't join the Word files into one combined PDF; ask it for a ZIP instead.
 
-## Word import **(next release)**
+## Word import
 
 You can start from a Word document. In Template Studio, click **New**, choose **A Word file** under **Start from**, pick your `.docx`, choose the object and click **Create**. The import review opens, and **Replace draft** fills the new template from the document. To replace the draft of a template you already have, use **Import Word** instead. The browser converts it to HTML and CSS. Open Documents finds merge fields in the Word file (Word MERGEFIELDs, and text like `«Name»` or `{{Name}}`) and rewrites them as tags such as `{{Name}}`. Any it cannot match to a field it lists, so you can map each one by hand.
 
