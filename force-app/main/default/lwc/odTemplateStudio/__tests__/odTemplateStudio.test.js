@@ -2347,6 +2347,119 @@ describe("c-od-template-studio", () => {
     });
   });
 
+  describe("preview layout (#200)", () => {
+    const splitter = (el) => $(el, "c-od-studio-splitter");
+    const backslash = () =>
+      new KeyboardEvent("keydown", {
+        key: "\\",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true
+      });
+
+    it("toggles the panel with Ctrl+\\ and calls no preview while hidden", async () => {
+      const el = await mountOpen();
+      expect($(el, "aside.od-panel")).not.toBeNull();
+      $(el, ".od-studio").dispatchEvent(backslash());
+      await drain();
+      expect($(el, "aside.od-panel")).toBeNull();
+      expect(splitter(el)).toBeNull();
+      previewDraft.mockClear();
+      jest.useFakeTimers();
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>Hidden</p>")
+      );
+      jest.advanceTimersByTime(5000);
+      await drain();
+      expect(previewDraft).not.toHaveBeenCalled();
+      jest.useRealTimers();
+      $(el, ".od-studio").dispatchEvent(backslash());
+      await drain(20);
+      expect($(el, "c-od-studio-preview")).not.toBeNull();
+    });
+
+    it("resizes the panel from the separator and remembers the width", async () => {
+      const el = await mountOpen();
+      const sep = splitter(el);
+      expect(sep.min).toBe(240);
+      expect(sep.value).toBeGreaterThan(0);
+      sep.dispatchEvent(
+        new CustomEvent("resize", { detail: { width: 400, done: false } })
+      );
+      await drain();
+      expect($(el, "aside.od-panel").getAttribute("style")).toContain(
+        "--od-panel-width: 400px"
+      );
+      expect(splitter(el).value).toBe(400);
+      expect(window.localStorage.getItem("od.studio.panel")).toBeNull();
+      sep.dispatchEvent(
+        new CustomEvent("resize", { detail: { width: 420, done: true } })
+      );
+      await drain();
+      expect(
+        JSON.parse(window.localStorage.getItem("od.studio.panel"))
+      ).toEqual({ open: true, width: 420 });
+      document.body.removeChild(el);
+      const again = await mountOpen();
+      expect(splitter(again).value).toBe(420);
+    });
+
+    it("sets preset widths from the layout menu", async () => {
+      const el = await mountOpen();
+      const panel = $(el, "c-od-studio-right-panel");
+      panel.dispatchEvent(
+        new CustomEvent("layout", { detail: { value: "narrow" } })
+      );
+      await drain();
+      expect(splitter(el).value).toBe(320);
+      panel.dispatchEvent(
+        new CustomEvent("layout", { detail: { value: "standard" } })
+      );
+      await drain();
+      expect($(el, "aside.od-panel").getAttribute("style") || "").toBe("");
+    });
+
+    it("focuses the panel alone, keeping the editors mounted, and goes back", async () => {
+      const el = await mountOpen();
+      const panel = $(el, "c-od-studio-right-panel");
+      panel.dispatchEvent(
+        new CustomEvent("layout", { detail: { value: "focus" } })
+      );
+      await drain();
+      expect($(el, ".od-body").classList).toContain("od-body_focus");
+      expect(panel.focused).toBe(true);
+      expect(splitter(el)).toBeNull();
+      expect($(el, "c-od-studio-code-editor")).not.toBeNull();
+      panel.dispatchEvent(
+        new CustomEvent("layout", { detail: { value: "split" } })
+      );
+      await drain();
+      expect($(el, ".od-body").classList).not.toContain("od-body_focus");
+      expect(splitter(el)).not.toBeNull();
+    });
+
+    it("leaves focus when the panel is hidden", async () => {
+      const el = await mountOpen();
+      $(el, "c-od-studio-right-panel").dispatchEvent(
+        new CustomEvent("layout", { detail: { value: "focus" } })
+      );
+      await drain();
+      $(el, "c-od-studio-header").dispatchEvent(
+        new CustomEvent("preview", { detail: { open: false } })
+      );
+      await drain();
+      expect($(el, ".od-body").classList).not.toContain("od-body_focus");
+      $(el, "c-od-studio-header").dispatchEvent(
+        new CustomEvent("preview", { detail: { open: true } })
+      );
+      await drain();
+      expect($(el, ".od-body").classList).not.toContain("od-body_focus");
+      expect(
+        JSON.parse(window.localStorage.getItem("od.studio.panel")).open
+      ).toBe(true);
+    });
+  });
+
   describe("left rail (#201)", () => {
     const rail = (el) => $(el, "c-od-studio-rail");
     const shown = (el, tag) =>

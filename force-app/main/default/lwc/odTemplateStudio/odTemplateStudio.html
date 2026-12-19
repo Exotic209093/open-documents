@@ -54,7 +54,7 @@
           </template>
         </div>
 
-        <div class="od-body">
+        <div class={bodyClass}>
           <aside class={railClass} aria-label="Template resources">
             <c-od-studio-rail
               lwc:ref="rail"
@@ -182,10 +182,26 @@
           </section>
 
           <template lwc:if={panelOpen}>
-            <aside class="od-panel od-region" aria-label="Side panel">
+            <template lwc:if={showSplitter}>
+              <c-od-studio-splitter
+                class="od-splitter"
+                label="Resize side panel"
+                value={panelPx}
+                min={panelBounds.min}
+                max={panelBounds.max}
+                onresize={handlePanelResize}
+              ></c-od-studio-splitter>
+            </template>
+            <aside
+              class="od-panel od-region"
+              aria-label="Side panel"
+              style={panelStyle}
+            >
               <c-od-studio-right-panel
                 lwc:ref="panel"
                 panel={panel}
+                focused={panelFocus}
+                onlayout={handlePanelLayout}
                 onselect={handlePanelSelect}
                 onhide={handlePanelHide}
               >

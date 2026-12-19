@@ -27,7 +27,13 @@ import {
   problemList
 } from "c/odStudioProblems";
 import {
+  PANEL_PRESETS,
+  clampPanelWidth,
+  defaultPanelWidth,
   fitWorkspace,
+  loadPanelLayout,
+  panelBounds,
+  savePanelLayout,
   viewFromUrl,
   viewUrlState,
   watchWorkspace
@@ -56,8 +62,16 @@ export default class OdTemplateStudio extends NavigationMixin(
   mode = "visual";
   /** Right panel tab: "preview", "details" or "history" (#142). */
   panel = "preview";
-  /** The right panel; a hidden or inactive preview is not rendered, so it calls no Apex. */
-  panelOpen = true;
+  /**
+   * The right panel (#200): hidden, split (with a width the separator sets, or null for the
+   * default) or focused (the panel alone). Open and width are remembered in this browser. A
+   * hidden or inactive preview is not rendered, so it calls no Apex.
+   */
+  _layout = loadPanelLayout();
+  panelOpen = this._layout.open;
+  panelWidth = this._layout.width;
+  panelFocus = false;
+  viewportWidth = window.innerWidth;
   /** Left rail (#201): open or the icon strip, and its tab, remembered in this browser. */
   rail = loadRailState();
 
@@ -210,7 +224,10 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   connectedCallback() {
-    this._onResize = () => this.fitWorkspace();
+    this._onResize = () => {
+      this.viewportWidth = window.innerWidth;
+      this.fitWorkspace();
+    };
     window.addEventListener("resize", this._onResize);
   }
 
@@ -705,8 +722,63 @@ export default class OdTemplateStudio extends NavigationMixin(
   /** Shows the right panel on a tab ("preview", "details" or "history"). */
   openPanel(panel) {
     this.panel = panelOf(panel);
-    this.panelOpen = true;
+    this.setPanelOpen(true);
     this.syncViewState();
+  }
+
+  /** Shows or hides the right panel and remembers it; hiding also leaves focus. */
+  setPanelOpen(open) {
+    this.panelOpen = open;
+    if (!open) {
+      this.panelFocus = false;
+    }
+    savePanelLayout({ open, width: this.panelWidth });
+  }
+
+  /** The layout menu: focus or split, or a preset width (narrow, standard, wide). */
+  handlePanelLayout(event) {
+    const value = event.detail.value;
+    if (value === "focus" || value === "split") {
+      this.panelFocus = value === "focus";
+      return;
+    }
+    this.setPanelWidth(PANEL_PRESETS[value] || null, true);
+  }
+
+  handlePanelResize(event) {
+    this.setPanelWidth(event.detail.width, event.detail.done);
+  }
+
+  setPanelWidth(width, remember) {
+    this.panelWidth = width && clampPanelWidth(width, this.panelBounds);
+    if (remember) {
+      savePanelLayout({ open: this.panelOpen, width: this.panelWidth });
+    }
+  }
+
+  get panelBounds() {
+    return panelBounds(this.viewportWidth);
+  }
+
+  /** The panel's width now, for the separator's value. */
+  get panelPx() {
+    return this.panelWidth
+      ? clampPanelWidth(this.panelWidth, this.panelBounds)
+      : defaultPanelWidth(this.viewportWidth);
+  }
+
+  get panelStyle() {
+    return this.panelWidth && !this.panelFocus
+      ? `--od-panel-width: ${this.panelPx}px`
+      : "";
+  }
+
+  get showSplitter() {
+    return this.panelOpen && !this.panelFocus;
+  }
+
+  get bodyClass() {
+    return `od-body${this.panelOpen && this.panelFocus ? " od-body_focus" : ""}`;
   }
 
   handlePanelSelect(event) {
@@ -714,7 +786,7 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   handlePanelHide() {
-    this.panelOpen = false;
+    this.setPanelOpen(false);
     const header = this.refs.header;
     if (header) {
       header.focusPreview();
@@ -734,7 +806,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     if (event.detail.open) {
       this.openPanel("preview");
     } else {
-      this.panelOpen = false;
+      this.setPanelOpen(false);
     }
   }
 
@@ -1088,6 +1160,14 @@ export default class OdTemplateStudio extends NavigationMixin(
     } else if (event.key === "Enter") {
       event.preventDefault();
       this.handleRefreshPreview();
+    } else if (event.key === "\\") {
+      // Ctrl/Cmd+\ shows or hides the right panel (#200).
+      event.preventDefault();
+      if (this.panelOpen) {
+        this.setPanelOpen(false);
+      } else {
+        this.openPanel(this.panel);
+      }
     }
   }
 

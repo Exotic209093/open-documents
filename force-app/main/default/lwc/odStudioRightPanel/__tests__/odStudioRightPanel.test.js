@@ -57,4 +57,29 @@ describe("c-od-studio-right-panel", () => {
     button.click();
     expect(hide).toHaveBeenCalledTimes(1);
   });
+
+  it("offers focus and preset widths in the layout menu", async () => {
+    const el = mount();
+    const menu = el.shadowRoot.querySelector(".od-panel-layout");
+    const items = Array.from(menu.querySelectorAll("lightning-menu-item"));
+    expect(items.map((i) => i.value)).toEqual([
+      "focus",
+      "narrow",
+      "standard",
+      "wide"
+    ]);
+    expect(items[0].label).toBe("Focus panel");
+    const layout = jest.fn();
+    el.addEventListener("layout", layout);
+    menu.dispatchEvent(
+      new CustomEvent("select", { detail: { value: "wide" } })
+    );
+    expect(layout.mock.calls[0][0].detail).toEqual({ value: "wide" });
+
+    el.focused = true;
+    await Promise.resolve();
+    const first = menu.querySelector("lightning-menu-item");
+    expect(first.value).toBe("split");
+    expect(first.label).toBe("Back to split view");
+  });
 });

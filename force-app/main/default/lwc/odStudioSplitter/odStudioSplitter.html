@@ -1,0 +1,21 @@
+<template>
+  <div
+    class={handleClass}
+    role="separator"
+    tabindex="0"
+    aria-orientation="vertical"
+    aria-label={label}
+    aria-valuenow={valueNow}
+    aria-valuemin={min}
+    aria-valuemax={max}
+    aria-valuetext={valueText}
+    title="Drag, or use the Left and Right arrow keys, to resize"
+    onkeydown={handleKeydown}
+    onpointerdown={handlePointerDown}
+    onpointermove={handlePointerMove}
+    onpointerup={handlePointerUp}
+    onpointercancel={handlePointerUp}
+  >
+    <span class="od-splitter-line" aria-hidden="true"></span>
+  </div>
+</template>
