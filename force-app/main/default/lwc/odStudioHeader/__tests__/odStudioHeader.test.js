@@ -193,9 +193,9 @@ describe("c-od-studio-header", () => {
     expect(toggle.title).toBe("Show the preview");
   });
 
-  it("fires back, refresh and history", () => {
+  it("fires back, refresh, history and commands", () => {
     const el = mount();
-    const events = ["back", "refresh", "history"].map((name) => {
+    const events = ["back", "refresh", "history", "commands"].map((name) => {
       const fn = jest.fn();
       el.addEventListener(name, fn);
       return fn;
@@ -203,7 +203,9 @@ describe("c-od-studio-header", () => {
     $(el, ".od-back").click();
     $(el, ".od-refresh-preview").click();
     $(el, ".od-history").click();
+    $(el, ".od-commands").click();
     events.forEach((fn) => expect(fn).toHaveBeenCalledTimes(1));
+    expect($(el, ".od-commands").title).toBe("Command palette (Ctrl+K)");
   });
 
   it("turns template menu choices into events", () => {

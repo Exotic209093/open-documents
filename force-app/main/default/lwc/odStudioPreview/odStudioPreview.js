@@ -709,6 +709,12 @@ export default class OdStudioPreview extends LightningElement {
     this.zoom = Number(event.detail.value) || 100;
   }
 
+  /** Downloads the test PDF, as the Download test PDF button does (the command palette). */
+  @api
+  downloadPdf() {
+    return this.handleDownload();
+  }
+
   async handleDownload() {
     if (!this._lastMerge || !this._lastMerge.html) {
       return;

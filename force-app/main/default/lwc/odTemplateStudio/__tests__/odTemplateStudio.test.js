@@ -10,6 +10,7 @@ import getTemplate from "@salesforce/apex/ODTemplateController.getTemplate";
 import saveDraft from "@salesforce/apex/ODTemplateController.saveDraft";
 import publishReviewed from "@salesforce/apex/ODTemplateController.publishReviewed";
 import OdStudioPublish from "c/odStudioPublish";
+import OdStudioCommands from "c/odStudioCommands";
 import validate from "@salesforce/apex/ODTemplateController.validate";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
 import describeFields from "@salesforce/apex/ODTemplateController.describeFields";
@@ -71,6 +72,12 @@ jest.mock(
 );
 jest.mock("c/odStudioNewTemplate", () => ({
   __esModule: true,
+  default: { open: jest.fn() }
+}));
+jest.mock("c/odStudioCommands", () => ({
+  __esModule: true,
+  // The list is real; only the dialog is replaced.
+  studioCommands: jest.requireActual("c/odStudioCommands").studioCommands,
   default: { open: jest.fn() }
 }));
 jest.mock("c/odStudioPublish", () => ({
@@ -2982,6 +2989,152 @@ describe("c-od-template-studio", () => {
       $(el, ".od-version").click();
       await drain();
       expect($(el, "c-od-studio-right-panel").panel).toBe("history");
+    });
+  });
+  describe("command palette (#210)", () => {
+    const ctrlK = (target) =>
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "k",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true
+        })
+      );
+    const offered = () => OdStudioCommands.open.mock.calls[0][0].commands;
+    const byId = (id) => offered().find((c) => c.id === id);
+
+    it("opens with Ctrl+K and offers every header action", async () => {
+      OdStudioCommands.open.mockResolvedValue(undefined);
+      const el = await mountOpen();
+      const event = new KeyboardEvent("keydown", {
+        key: "k",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true
+      });
+      $(el, ".od-studio").dispatchEvent(event);
+      await drain();
+      expect(event.defaultPrevented).toBe(true);
+      expect(OdStudioCommands.open).toHaveBeenCalledTimes(1);
+      expect(OdStudioCommands.open.mock.calls[0][0]).toEqual(
+        expect.objectContaining({ size: "small", label: "Command palette" })
+      );
+      expect(offered().map((c) => c.id)).toEqual([
+        "visual",
+        "html",
+        "css",
+        "undo",
+        "redo",
+        "save",
+        "refresh",
+        "panel",
+        "download",
+        "publish",
+        "compare",
+        "problems",
+        "details",
+        "history",
+        "word",
+        "back",
+        "new"
+      ]);
+      // The dialog gets plain data, not the functions that run the commands.
+      expect(offered().every((c) => !("run" in c))).toBe(true);
+      expect(byId("publish").shortcut).toBe("Ctrl+Shift+Enter");
+      expect(byId("panel").label).toBe("Hide side panel");
+      expect(byId("undo")).toEqual(
+        expect.objectContaining({ disabled: true, hint: "Nothing to undo." })
+      );
+      expect(byId("compare").disabled).toBe(false);
+    });
+
+    it("opens from the header's Command palette button and runs the choice", async () => {
+      OdStudioCommands.open.mockResolvedValue("history");
+      const el = await mountOpen();
+      $(el, ".od-commands").click();
+      await drain();
+      expect(OdStudioCommands.open).toHaveBeenCalledTimes(1);
+      expect($(el, "c-od-studio-right-panel").panel).toBe("history");
+    });
+
+    it("runs view, compare and editor commands", async () => {
+      const el = await mountOpen();
+      OdStudioCommands.open.mockResolvedValue("css");
+      ctrlK($(el, ".od-studio"));
+      await drain();
+      expect($(el, "c-od-studio-code-editor")).not.toBeNull();
+      expect($(el, ".od-code-views").value).toBe("css");
+
+      OdStudioCommands.open.mockResolvedValue("compare");
+      getVersion.mockResolvedValue({
+        id: DETAIL.versions[0].id,
+        versionNumber: 1,
+        bodyHtml: "<p>Old</p>",
+        css: ""
+      });
+      ctrlK($(el, ".od-studio"));
+      await drain(20);
+      expect(getVersion).toHaveBeenCalledWith({
+        versionId: DETAIL.versions[0].id
+      });
+    });
+
+    it("never runs a disabled command", async () => {
+      const el = await mountOpen();
+      OdStudioCommands.open.mockResolvedValue("undo");
+      const before = $(
+        el,
+        "c-od-studio-code-editor, c-od-studio-visual-editor"
+      );
+      ctrlK($(el, ".od-studio"));
+      await drain();
+      expect(byId("undo").disabled).toBe(true);
+      expect(saveDraft).not.toHaveBeenCalled();
+      expect($(el, "c-od-studio-code-editor, c-od-studio-visual-editor")).toBe(
+        before
+      );
+    });
+
+    it("does not open a second palette while one is open", async () => {
+      let answer;
+      OdStudioCommands.open.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+      );
+      const el = await mountOpen();
+      ctrlK($(el, ".od-studio"));
+      ctrlK($(el, ".od-studio"));
+      await drain();
+      expect(OdStudioCommands.open).toHaveBeenCalledTimes(1);
+      answer(undefined);
+      await drain();
+      OdStudioCommands.open.mockResolvedValue(undefined);
+      ctrlK($(el, ".od-studio"));
+      await drain();
+      expect(OdStudioCommands.open).toHaveBeenCalledTimes(2);
+    });
+
+    it("offers New template in the gallery", async () => {
+      OdStudioCommands.open.mockResolvedValue("new");
+      OdStudioNewTemplate.open.mockResolvedValue(undefined);
+      const el = createElement("c-od-template-studio", {
+        is: OdTemplateStudio
+      });
+      document.body.appendChild(el);
+      CurrentPageReference.emit({
+        type: "standard__navItemPage",
+        attributes: { apiName: "OD_Template_Studio" },
+        state: {}
+      });
+      await drain();
+      ctrlK($(el, ".od-studio"));
+      await drain();
+      expect(offered().map((c) => c.id)).toEqual(["new"]);
+      expect(OdStudioNewTemplate.open).toHaveBeenCalledWith(
+        expect.objectContaining({ label: "New template" })
+      );
     });
   });
 });
