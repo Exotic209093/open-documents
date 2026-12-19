@@ -118,4 +118,121 @@ private class ODSampleInstallerTest {
       );
     }
   }
+
+  @IsTest
+  static void listsSamplesWithAvailability() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSampleInstaller.overrideJson = SAMPLES;
+      List<ODSampleInstaller.SampleInfo> rows = ODSampleInstaller.listSamples();
+      Assert.areEqual(5, rows.size(), 'the sample without a name is left out');
+      ODSampleInstaller.SampleInfo card = rows[0];
+      Assert.areEqual('Account Card', card.name);
+      Assert.areEqual('Account', card.rootObject);
+      Assert.areEqual('Card', card.description);
+      Assert.areEqual('Letter', card.pageSize);
+      Assert.areEqual('Landscape', card.orientation);
+      Assert.isTrue(card.available);
+      Assert.areEqual('A4', rows[1].pageSize);
+      Assert.areEqual('Portrait', rows[1].orientation);
+      Assert.areEqual('Alien', rows[2].name);
+      Assert.isFalse(rows[2].available);
+    }
+  }
+
+  @IsTest
+  static void createsOneDraftTemplateFromASample() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSampleInstaller.overrideJson = SAMPLES;
+      Id templateId = ODSampleInstaller.createFromSample(
+        'account card',
+        '  My card  '
+      );
+      Document_Template__c t = [
+        SELECT
+          Name,
+          Root_Object__c,
+          Description__c,
+          Page_Size__c,
+          Orientation__c,
+          Margin_mm__c,
+          File_Name_Pattern__c,
+          Active_Version__c,
+          (
+            SELECT Version_Number__c, Status__c, Body_Html__c, Css__c
+            FROM Versions__r
+          )
+        FROM Document_Template__c
+        WHERE Id = :templateId
+      ];
+      Assert.areEqual('My card', t.Name);
+      Assert.areEqual('Account', t.Root_Object__c);
+      Assert.areEqual('Card', t.Description__c);
+      Assert.areEqual('Letter', t.Page_Size__c);
+      Assert.areEqual('Landscape', t.Orientation__c);
+      Assert.areEqual(15, t.Margin_mm__c);
+      Assert.areEqual('Card {{Name}}', t.File_Name_Pattern__c);
+      Assert.isNull(t.Active_Version__c, 'not published');
+      Assert.areEqual(1, t.Versions__r.size());
+      Assert.areEqual('Draft', t.Versions__r[0].Status__c);
+      Assert.areEqual(1, t.Versions__r[0].Version_Number__c);
+      Assert.isTrue(
+        t.Versions__r[0].Body_Html__c.contains('{{#each Contacts}}')
+      );
+      Assert.areEqual('h1{}', t.Versions__r[0].Css__c);
+
+      Id second = ODSampleInstaller.createFromSample('Minimal', null);
+      Assert.areEqual(
+        'Minimal',
+        [SELECT Name FROM Document_Template__c WHERE Id = :second].Name,
+        'a blank name falls back to the sample name'
+      );
+    }
+  }
+
+  @IsTest
+  static void createFromUnknownSampleFails() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSampleInstaller.overrideJson = SAMPLES;
+      try {
+        ODSampleInstaller.createFromSample('Nope', 'X');
+        Assert.fail('expected error');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('not found'), e.getMessage());
+      }
+      Assert.areEqual(0, [SELECT COUNT() FROM Document_Template__c]);
+    }
+  }
+
+  @IsTest
+  static void createFromSampleWithMissingObjectFails() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSampleInstaller.overrideJson = SAMPLES;
+      try {
+        ODSampleInstaller.createFromSample('Alien', 'X');
+        Assert.fail('expected error');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('Alien__c is not available'),
+          e.getMessage()
+        );
+      }
+      Assert.areEqual(0, [SELECT COUNT() FROM Document_Template__c]);
+    }
+  }
+
+  @IsTest
+  static void createFromSampleNeedsCreateAccess() {
+    System.runAs(ODTestFactory.basicUser()) {
+      ODSampleInstaller.overrideJson = SAMPLES;
+      try {
+        ODSampleInstaller.createFromSample('Minimal', 'X');
+        Assert.fail('expected error');
+      } catch (AuraHandledException e) {
+        Assert.isNotNull(e.getMessage());
+      }
+    }
+    System.runAs(ODTestFactory.adminUser()) {
+      Assert.areEqual(0, [SELECT COUNT() FROM Document_Template__c]);
+    }
+  }
 }

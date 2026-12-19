@@ -741,6 +741,36 @@ private class ODMergeEngineTest {
   }
 
   @IsTest
+  static void userAndOrgGlobalsLoadOncePerTransaction() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Set<String> used = new Set<String>{ 'user', 'org' };
+      Integer q0 = Limits.getQueries();
+      Map<String, Object> first = ODMergeEngine.defaultGlobals(used);
+      Integer q1 = Limits.getQueries();
+      Assert.areEqual(2, q1 - q0, 'one User and one Organization query');
+      ((Map<String, Object>) first.get('user')).put('name', 'Changed');
+      Map<String, Object> second = ODMergeEngine.defaultGlobals(used);
+      Assert.areEqual(
+        0,
+        Limits.getQueries() - q1,
+        'cached for the transaction'
+      );
+      Assert.areEqual(
+        UserInfo.getName(),
+        ((Map<String, Object>) second.get('user')).get('name'),
+        'callers get copies'
+      );
+      Assert.areEqual(
+        UserInfo.getOrganizationName(),
+        ((Map<String, Object>) second.get('org')).get('name')
+      );
+      ODMergeEngine.resetGlobalsCache();
+      ODMergeEngine.defaultGlobals(new Set<String>{ 'user' });
+      Assert.areEqual(1, Limits.getQueries() - q1, 'reloads after a reset');
+    }
+  }
+
+  @IsTest
   static void missingDataWarnsOnlyForPlainMaps() {
     System.runAs(ODTestFactory.adminUser()) {
       ODMergeEngine.Output plain = output(

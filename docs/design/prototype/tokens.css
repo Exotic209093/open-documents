@@ -1,0 +1,245 @@
+/* The print page uses its own ink and typography in either editor theme. */
+:root {
+  --slds-g-color-brand-base-50: #0961db;
+  --blue: var(--slds-g-color-brand-base-50);
+  --active: #0654bd;
+  --ink: #19293f;
+  --sub: #516077;
+  --muted: #55647a;
+  --rule: #dfe4eb;
+  --border: #76859a;
+  --panel: #fff;
+  --soft: #f4f6f9;
+  --hover: #eaf0f7;
+  --tint: #e9f2ff;
+  --workspace: #eef1f6;
+  --dot: #d1d9e4;
+  --violet: #7045ca;
+  --green: #08765c;
+  --warn: #985000;
+  --danger: #b12b3e;
+  --focus: #1469e0;
+  --slds-g-spacing-1: 4px;
+  --slds-g-spacing-2: 8px;
+  --slds-g-spacing-3: 12px;
+  --slds-g-spacing-4: 16px;
+  --slds-g-spacing-5: 20px;
+  --sp: var(--slds-g-spacing-4);
+  --radius: 6px;
+  --shadow: 0 10px 38px #122a4921, 0 2px 8px #122a4912;
+  --sans: "Salesforce Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: Consolas, monospace;
+}
+.dark {
+  color-scheme: dark;
+  --ink: #f0f4fa;
+  --sub: #becbe0;
+  --muted: #adbed8;
+  --rule: #354153;
+  --border: #778ba8;
+  --panel: #1d2839;
+  --soft: #263345;
+  --hover: #304158;
+  --tint: #213f68;
+  --workspace: #111924;
+  --dot: #2c384a;
+  --active: #98c5ff;
+  --focus: #89bbff;
+  --green: #62ddbc;
+  --warn: #ffbf73;
+  --danger: #ff9da9;
+  --violet: #c0a8ff;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  background: var(--panel);
+  color: var(--ink);
+  font: 13px/1.45 var(--sans);
+  display: grid;
+  grid-template-rows: 62px auto minmax(0, 1fr) 33px;
+  --left: clamp(238px, 19.5vw, 294px);
+  --right: clamp(260px, 21vw, 324px);
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  background: transparent;
+  min-height: 32px;
+  min-width: 28px;
+  white-space: nowrap;
+  padding: 0 9px;
+  border-radius: var(--radius);
+  font-weight: 500;
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+button:hover:not(:disabled),
+.field:focus-visible {
+  background: var(--hover);
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.48;
+}
+input:not([type="checkbox"]),
+select,
+textarea {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 7px 10px;
+  height: 35px;
+  outline-offset: 1px;
+}
+select {
+  padding-right: 4px;
+  cursor: pointer;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+input[type="color"] {
+  padding: 3px !important;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+[tabindex="-1"]:focus,
+#desk:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}
+[hidden] {
+  display: none !important;
+}
+svg {
+  flex: none;
+  display: inline-block;
+  vertical-align: middle;
+}
+b,
+strong {
+  font-weight: 600;
+}
+small {
+  font-size: 12px;
+  color: var(--sub);
+  font-weight: 500;
+}
+code,
+kbd,
+pre {
+  font: 12px/1.5 var(--mono);
+}
+code {
+  display: block;
+  color: var(--violet);
+  overflow-wrap: anywhere;
+  padding: 9px;
+  background: var(--soft);
+  border-radius: 5px;
+}
+kbd {
+  border-radius: 4px;
+  padding: 0 5px;
+  box-shadow: 0 0 0 1px var(--rule);
+  background: var(--soft);
+  color: var(--sub);
+}
+.row,
+#top,
+#toolbar,
+.sideHead,
+.tabs,
+#status,
+.modes,
+.groupName,
+.inspectHead,
+.switch,
+.search,
+.paperMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.row.between,
+.switch,
+.paperMeta {
+  justify-content: space-between;
+}
+.grow {
+  flex: 1;
+}
+.muted,
+.icon {
+  color: var(--sub);
+}
+.icon {
+  width: 32px;
+  padding: 0;
+}
+.outline,
+.primary {
+  padding: 0 14px;
+  min-height: 35px;
+  border-color: var(--border);
+  box-shadow: 0 1px 2px #0c23350a;
+  font-weight: 600;
+}
+.primary {
+  border-color: var(--blue);
+  color: white;
+  background: var(--blue);
+}
+.primary:hover:not(:disabled) {
+  background: #064ba9;
+}
+.link {
+  color: var(--active);
+  font-weight: 600;
+}
+.danger {
+  color: var(--danger);
+}
+.warn {
+  color: var(--warn);
+}
+.ok {
+  color: var(--green);
+}
+.divide {
+  height: 18px;
+  width: 1px;
+  background: var(--rule);
+  margin: 0 6px;
+  flex: none;
+}
+.wide {
+  width: 100%;
+}

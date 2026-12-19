@@ -29,7 +29,7 @@ Installation takes about a minute. The package is about 5.5 MB of metadata (most
 
 - Three custom objects (`Document_Template__c`, `Document_Template_Version__c`, `Document_Generation__c`), plus packs (`Document_Pack__c`, `Document_Pack_Item__c`) where your version includes them, and a custom metadata type (`Document_Settings__mdt`).
 - Apex classes starting with `OD`, Lightning web components starting with `od`, static resources starting with `od`, Visualforce pages starting with `OD` (`ODUploadBridge` and the `ODListViewGenerate<Object>` pages behind the list button) and one Visualforce component (`ODListViewRedirect`).
-- A Lightning app, **Open Documents**, with tabs for Home, Template Studio, Document Templates and Document Generations.
+- A Lightning app, **Open Documents**, with four tabs: **Home**, **Template Studio**, **Document Generations** (the generation log) and **Document Packs**. Templates are created and edited in Template Studio. The **Document Templates** tab is still installed but not in the app's navigation bar; users can add it, or tabs such as Accounts and Opportunities, with the pencil icon at the end of the navigation bar.
 - Record pages, a **Generate Document** quick action and a **Generate Documents** list button for Account, Contact, Opportunity and Case.
 - Two permission sets.
 
@@ -70,14 +70,16 @@ Template Studio is not filtered: authors still see and edit restricted templates
 
 ## Setup wizard
 
-Open the **Open Documents** app and look at the **Home** page. The **Getting started** panel shows four checks: permission set assigned, render engine loads, templates exist, a document generated. It also shows usage numbers for the last 30 days (documents, average, median, p95 time).
+Open the **Open Documents** app and look at the **Home** page. The **Set up Open Documents** card at the top is the only setup checklist, and it covers the one-time settings, so you do not need to edit metadata by hand. Below it, **Usage** shows numbers for the last 30 days (documents, average, median, p95 time).
 
-The setup wizard on the same page covers the one-time settings, so you do not need to edit metadata by hand. Its **Required steps** are counted in the header, which reads **Setup complete** once they are done:
+The card's header shows whether the render engine loaded in this browser and how many **Required steps** are left, for example **2 steps to do, 1 to check by hand** (the Generate action can't be detected, so it is never counted as done). Once they are done it folds to one line, **Setup complete, 1 to check by hand**, with a **Review** button that opens the steps again. The required steps are:
 
 - **Permissions.** Search users and assign **Open Documents Admin** or **Open Documents User**. You need the Manage Users or Assign Permission Sets permission to do this.
 - **Templates.** Install the sample templates, or create your own in Template Studio.
 - **Generate action.** Links to each object's page layouts. Salesforce code can't check layouts, so this step shows **Check by hand** and is not counted (see [Add the Generate Document action to your layouts](#add-the-generate-document-action-to-your-layouts)).
 - **Generation log.** How many days to keep Document Generation records, when to mark unfinished generations failed, and a **Schedule daily** button for the maintenance job (see [Data retention and privacy](#data-retention-and-privacy)).
+- **First document.** Done once a document has been generated and saved in the org.
+- **Render engine.** Appears only when the in-browser engine fails to load, with the reason. Until it loads, documents use the basic server renderer.
 
 The **Settings** group is optional. Each shows **Default** or **Customised**, and the defaults are fine for most orgs:
 
@@ -87,7 +89,17 @@ The **Settings** group is optional. Each shows **Default** or **Customised**, an
 
 Settings are saved to the `Document_Settings.Default` custom metadata record through a metadata deployment, so they take a few seconds to apply. The page shows when the save succeeded or failed.
 
-**Install sample templates.** Press the button on the **Getting started** panel to create five ready-made templates (Opportunity Quote, Opportunity Proposal, Account Statement, Contact Letter, Case Summary) and publish them. Running it again creates only the ones that are missing. Delete or edit them freely.
+### Reports and dashboard
+
+The **Open Documents** report and dashboard folders hold four reports on the generation log (generations by template, by renderer, failures with their error messages, and duration bands with the p95) and the **Open Documents Generations** dashboard. They use the **Document Generations with Template** report type, which you can also use for your own reports.
+
+![The Open Documents Generations dashboard: document and failure counts for the last 30 days, generations by template and status, a renderer donut, duration bands with the cumulative share line for p95, and failures by template.](images/generations-dashboard.png)
+
+The folders are not shared when you install the package. Share them (Reports or Dashboards tab, folder menu, **Share**) with the users who should see them. A **Dashboard** button appears on the Home page for users who can see the dashboard. The dashboard runs as the user who installed the package, so everyone it is shared with sees that user's numbers; change **View dashboard as** to limit what they see. Each report runs as the person viewing it.
+
+Reports have no percentile, so the **Generation Duration (p95)** report groups durations into bands with a cumulative share: p95 is in the first band where **Cumulative %** reaches 95%. The **Usage** card on Home shows the exact figure.
+
+**Install sample templates.** Press the button in the setup card's **Templates** step to create seven ready-made templates (Opportunity Quote, Opportunity Proposal, Order Confirmation, Opportunity Invoice, Account Statement, Contact Letter, Case Summary) and publish them. Running it again creates only the ones that are missing. Delete or edit them freely.
 
 ## Add the Generate Document action to your layouts
 
@@ -128,7 +140,7 @@ The **Generate Document** component can also sit on the page. It shows the templ
 2. Drag **Generate Document** into a region. Optionally add **Generation History**, which lists the documents already generated for this record.
 3. Save and **Activate**.
 
-The app ships record pages for Account, Contact, Opportunity and Case (`OD_*_Record_Page`). They apply inside the Open Documents app only.
+The app ships record pages for Account, Contact, Opportunity and Case (`OD_*_Record_Page`). They apply inside the Open Documents app only, including to records opened from search or a lookup; the app's navigation bar does not need those objects' tabs.
 
 ### The screen flow component
 
@@ -237,9 +249,9 @@ Both apply to every way of sending (the panel, the Flow and Agentforce actions, 
 
 ## REST API
 
-External systems can generate documents, check on them and read templates with Apex REST endpoints. They run as the calling user, with that user's sharing and field access, so the integration user needs the **Open Documents User** permission set (and **API Enabled**). Use any OAuth flow that gives you an access token for that user.
+External systems can generate documents, check on them, preview a merge, read templates and list the fields a template can use with Apex REST endpoints. They run as the calling user, with that user's sharing and field access, so the integration user needs the **Open Documents User** permission set (and **API Enabled**). Use any OAuth flow that gives you an access token for that user.
 
-**Namespace.** The paths below are for the unlocked package, which has no namespace. Apex REST puts a managed package's namespace in front of the mapping, so in the managed `opendocs` version they become `/services/apexrest/opendocs/opendocs/v1/generate` and `/services/apexrest/opendocs/opendocs/v1/generations/{id}` until the mapping is changed (see the namespace checklist in `scripts/package/README.md`).
+**Namespace.** The paths below are for the unlocked package, which has no namespace. Apex REST puts a managed package's namespace in front of the mapping, so in the managed `opendocs` version they become `/services/apexrest/opendocs/opendocs/v1/generate` (and the same for the others) until the mapping is changed (see the namespace checklist in `scripts/package/README.md`).
 
 ### Generate: `POST /services/apexrest/opendocs/v1/generate`
 
@@ -304,7 +316,7 @@ curl "$INSTANCE/services/apexrest/opendocs/v1/generations/a00..." -H "Authorizat
 }
 ```
 
-`status` is `Queued`, `Running`, `Succeeded`, `Failed` or `Cancelled`. The file fields are filled once it is `Succeeded`, and `error` explains a `Failed` one. A generation the user can't see (another user's, since generations are private) is a 404, the same as one that does not exist. Poll sparingly, or subscribe to the generation event below instead.
+`status` is `Prepared`, `Queued`, `Running`, `Succeeded`, `Failed` or `Cancelled`. `Prepared` means the Generate card merged the record but **Generate** has not been pressed; it is `Running` from the press until the file is saved. The file fields are filled once it is `Succeeded`, and `error` explains a `Failed` one. A generation the user can't see (another user's, since generations are private) is a 404, the same as one that does not exist. Poll sparingly, or subscribe to the generation event below instead.
 
 ### Templates: `GET /services/apexrest/opendocs/v1/templates`
 
@@ -314,6 +326,73 @@ curl "$INSTANCE/services/apexrest/opendocs/v1/templates/Quote" -H "Authorization
 ```
 
 The list returns `[{ "id", "name", "object", "active", "version", "locked" }]` for the templates the user may use (`object` is optional). One template, by Id or name, returns its settings and the HTML and CSS of its draft, or of its latest version when there is no draft, with `versionId`, `versionNumber`, `status` and `stamp`. A template the user can't see, including one whose **Required Permissions** the user lacks, is a 404 `TEMPLATE_NOT_FOUND`. See `docs/contracts.md` for every field.
+
+Users with the **Open Documents Admin** permission set can also save a template with `PUT`. A name no template has creates one (`rootObject` is required then); otherwise it saves the settings and the draft, as Template Studio does:
+
+```sh
+curl -X PUT "$INSTANCE/services/apexrest/opendocs/v1/templates/Quote" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"html":"<h1>{{Name}}</h1>","settings":{"pageSize":"Letter"},"expectedStamp":"2026-12-15T10:21:47.000Z"}'
+```
+
+It returns `{ "templateId", "versionId", "stamp", "lint" }`, with the template's errors and warnings in `lint`. Send the `stamp` from the last read or save as `expectedStamp`: when someone changed the draft since, nothing is saved and the response is a 409 `DRAFT_CONFLICT`. Locked templates need the **Manage Locked Templates** permission (403 `TEMPLATE_LOCKED`).
+
+Admins can then publish the draft, with the same checks as Template Studio's **Publish**:
+
+```sh
+curl -X POST "$INSTANCE/services/apexrest/opendocs/v1/templates/Quote/publish" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"expectedStamp":"2026-12-15T10:22:03.000Z"}'
+```
+
+It returns `{ "versionId", "version", "w" }`, with warnings about fields in `w`. A template with errors is not published: the response is a 422 `TEMPLATE_ERRORS` that lists them in `e`. A 422 `NO_DRAFT` means there is no draft to publish, and a 409 `DRAFT_CONFLICT` that the draft changed since the `stamp` you sent.
+
+### Describe: `GET /services/apexrest/opendocs/v1/describe/{path}`
+
+The fields a template can use, in a compact form for scripts and AI agents that write templates. `path` is an object (`Opportunity`) or an object followed by relationships (`Opportunity.Account`, `Opportunity.OpportunityLineItems`).
+
+```sh
+curl "$INSTANCE/services/apexrest/opendocs/v1/describe/Opportunity?q=amount" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "o": "Opportunity",
+  "f": ["Amount:currency"],
+  "r": { "LastAmountChangedHistory": "OpportunityHistory" },
+  "c": {}
+}
+```
+
+`f` lists the fields as `name:type`, `r` the lookups (relationship name to object, so `{{Account.Name}}`), and `c` the child relationships a template can loop over (`{{#each OpportunityLineItems}}`). Fields and objects the user can't read are left out. Add `q` to filter by name, `children=false` to leave out child relationships, and `labels=true` to add labels. An unknown object or relationship is a 404 with `errorCode` `OBJECT_NOT_FOUND`.
+
+### Preview: `POST /services/apexrest/opendocs/v1/preview`
+
+A dry run: merges a template with a record and returns the result as text (or HTML) without saving a file or a generation. Useful for checking a template, for example from a script or an AI agent.
+
+```sh
+curl -X POST "$INSTANCE/services/apexrest/opendocs/v1/preview" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"templateId":"a01...","recordId":"006..."}'
+```
+
+```json
+{
+  "out": "Quote\nAcme renewal\nDate\t14 December 2026\n...",
+  "w": [],
+  "queryMs": 12,
+  "mergeMs": 9
+}
+```
+
+| Field                       | Type   | Notes                                                                                                |
+| --------------------------- | ------ | ---------------------------------------------------------------------------------------------------- |
+| `templateId`                | string | Merges the template's published version. Or send `html` instead.                                     |
+| `html`, `css`, `rootObject` | string | An unsaved template. `rootObject` defaults to the record's object.                                   |
+| `recordId`                  | string | Required.                                                                                            |
+| `as`                        | string | `text` (default: no markup, table rows as tab-separated cells) or `html` (the full merged document). |
+| `maxChars`                  | number | Cuts `out`, with a warning in `w`. Text defaults to 4,000 characters.                                |
+
+`w` lists warnings, such as a field the user can't read (it merges blank), or that only the first 100,000 characters of a very long document were converted to text. Errors are `{ "errorCode", "message" }`: 400 bad input, 404 `TEMPLATE_NOT_FOUND` or `RECORD_NOT_FOUND`, 422 for the rest (for example `TEMPLATE_INACTIVE`, or `MERGE_FAILED` when the template has errors).
 
 ## Generation events
 
@@ -380,7 +459,7 @@ Checked on 14 December 2026 in a scratch org with probabilistic encryption on Ac
 
 ### "The document engine could not load"
 
-The Home page check **Render engine loads** shows the load time, or the error. The engine is a WebAssembly file in the `odDocify` static resource, about 4 MB.
+On the Home page, the header of the **Set up Open Documents** card shows how long the render engine took to load. If it fails to load, the card adds a required **Render engine** step that shows the error with the reason. Users with only Open Documents User, who see no setup steps, see the error in the card too.
 
 - **Hard refresh** the page. A half-loaded static resource can be cached.
 - Check that **Lightning Web Security** is on (Setup, Session Settings).
@@ -462,7 +541,7 @@ Document Generation records are private: users see their own, and Open Documents
 **Retention.** Set **Keep generations for (days)** in the setup wizard's **Generation log** step (`Generation_Retention_Days__c` in Document Settings), then press **Schedule daily**. The maintenance job (`ODMaintenanceJob`) then runs every day at 02:00 as you, and:
 
 - deletes Document Generation records created more than that many days ago, whatever their status. They go to the Recycle Bin, which Salesforce empties after 15 days;
-- marks generations still **Running** after **Abandoned after (minutes)** (default 60) as Failed, with an error that starts `Abandoned:`. These are in-browser generations whose tab was closed or lost its connection. Queued generations with no background job are marked the same way, and keep their request so you can still retry them.
+- marks generations still **Running** after **Abandoned after (minutes)** (default 60) as Failed, with an error that starts `Abandoned:`. These are in-browser generations whose tab was closed or lost its connection after **Generate** was pressed. Queued generations with no background job are marked the same way, and keep their request so you can still retry them. Generations still **Prepared** that long (the Generate card opened, but the page closed before a file was saved) are marked Cancelled; they never count in the Home usage figures or Generation History.
 
 Leave the retention blank to keep every record; the job then only marks abandoned generations. It runs in user mode, so it can only change and delete records you can, and it needs Open Documents Admin. To stop it, delete **Open Documents log maintenance** in Setup, **Scheduled Jobs**.
 

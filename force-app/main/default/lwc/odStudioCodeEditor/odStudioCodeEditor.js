@@ -1,6 +1,55 @@
 import { LightningElement, api } from "lwc";
+import { loadFields, searchFields, tagFor } from "c/odStudioFields";
 
 export const INDENT = "  ";
+
+/** Most fields the `{{` menu lists at once; typing narrows the rest. */
+export const MENU_LIMIT = 50;
+
+const NO_MATCHES = "No matching fields";
+const LOAD_FAILED = "Fields couldn't load. Type {{ again to try again.";
+
+/** Text styles the caret mirror copies from the textarea. */
+const MIRROR_STYLES = [
+  "boxSizing",
+  "width",
+  "paddingTop",
+  "paddingRight",
+  "paddingBottom",
+  "paddingLeft",
+  "borderTopWidth",
+  "borderRightWidth",
+  "borderBottomWidth",
+  "borderLeftWidth",
+  "borderStyle",
+  "fontFamily",
+  "fontSize",
+  "fontStyle",
+  "fontWeight",
+  "letterSpacing",
+  "lineHeight",
+  "tabSize",
+  "textIndent",
+  "textTransform",
+  "whiteSpace",
+  "wordSpacing"
+];
+
+/**
+ * The merge tag being typed at the caret: an opening `{{` (not `{{{`) followed
+ * only by letters, digits, `_` and `.` up to the caret, or null.
+ * @param {string} text
+ * @param {number} caret
+ * @returns {{ start: number, term: string } | null} start is the offset of `{{`
+ */
+export function tagQueryAt(text, caret) {
+  const before = String(text || "").slice(0, caret);
+  const match = /(^|[^{])\{\{([\w.]*)$/.exec(before);
+  if (!match) {
+    return null;
+  }
+  return { start: match.index + match[1].length, term: match[2] };
+}
 
 /**
  * Line and column (1-based) of a character offset.
@@ -32,22 +81,40 @@ export function offsetOf(text, line, column) {
 
 /**
  * Monospace code editor for template HTML or CSS, with tab handling, a line and
- * column readout and clickable validation errors and warnings. Fires `edit` with { value }.
+ * column readout and clickable validation errors and warnings. In HTML with a
+ * root object, typing `{{` opens a field menu at the caret. Fires `edit` with { value }.
  */
 export default class OdStudioCodeEditor extends LightningElement {
   @api label = "Code";
   @api language = "html";
   /** Shows the text without letting it be changed (a locked template). */
   @api readOnly = false;
+  /** Object API name whose fields the `{{` menu offers (HTML only). */
+  @api rootObject;
 
   line = 1;
   column = 1;
+
+  menuOpen = false;
+  menuLoading = false;
+  menuTop = 0;
+  menuLeft = 0;
+  menuAnchorHeight = 0;
+  menuEmptyMessage = NO_MATCHES;
+  activeOptionId;
+  _menu = { start: 0, term: "" };
+  _fields = null;
+  _fieldsObject = null;
+  _fieldsSeq = 0;
 
   _value = "";
   _errors = [];
   _warnings = [];
   _escapeTab = false;
   _initialised = false;
+  /** The textarea and caret mirror, kept from the first render (they are never re-created). */
+  _area = null;
+  _mirror = null;
   _lastSelection = { start: 0, end: 0 };
 
   @api
@@ -108,14 +175,47 @@ export default class OdStudioCodeEditor extends LightningElement {
   }
 
   get area() {
-    return this._initialised ? this.refs.area : null;
+    return this._area;
+  }
+
+  /** The open `{{` menu element, or null. */
+  get menu() {
+    return this.menuOpen
+      ? this.template.querySelector("c-od-studio-tag-menu")
+      : null;
   }
 
   renderedCallback() {
     if (!this._initialised) {
       this._initialised = true;
-      this.refs.area.value = this._value;
+      this._area = this.refs.area;
+      this._mirror = this.refs.mirror;
+      this._area.value = this._value;
     }
+    this.applyMenuAria();
+  }
+
+  /**
+   * Points the textarea at the menu. Set here, not in the template: LWC scopes
+   * id references written in a template, and these ids live in the menu.
+   */
+  applyMenuAria(menuElement) {
+    const area = this.area;
+    if (!area) {
+      return;
+    }
+    const menu = this.menuOpen ? menuElement || this.menu : null;
+    const values = {
+      "aria-controls": menu ? menu.listboxId : undefined,
+      "aria-activedescendant": menu ? this.activeOptionId : undefined
+    };
+    Object.entries(values).forEach(([name, value]) => {
+      if (value) {
+        area.setAttribute(name, value);
+      } else {
+        area.removeAttribute(name);
+      }
+    });
   }
 
   replaceRange(start, end, text, caret) {
@@ -150,13 +250,22 @@ export default class OdStudioCodeEditor extends LightningElement {
 
   handleInput() {
     this.emit();
+    this.syncMenu(true);
   }
 
   handleCaret() {
     this.updateCaret();
+    this.syncMenu(false);
+  }
+
+  handleBlur() {
+    this.closeMenu();
   }
 
   handleKeydown(event) {
+    if (this.menuOpen && this.handleMenuKey(event)) {
+      return;
+    }
     if (event.key === "Escape") {
       // Next Tab leaves the editor (keyboard users must not be trapped).
       this._escapeTab = true;
@@ -208,6 +317,246 @@ export default class OdStudioCodeEditor extends LightningElement {
     const newEnd = start === end ? newStart : lineStart + replaced.length;
     area.setSelectionRange(newStart, newEnd);
     this.emit();
+  }
+
+  /** Keys while the `{{` menu is open; returns true when the key was used. */
+  handleMenuKey(event) {
+    const menu = this.menu;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const item = menu
+        ? menu.moveActive(event.key === "ArrowDown" ? 1 : -1)
+        : null;
+      if (item) {
+        this.activeOptionId = item.optionId;
+        this.applyMenuAria();
+      }
+      return true;
+    }
+    if (event.key === "Escape") {
+      // Closes the menu only; a second Esc arms the Esc-then-Tab escape.
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeMenu();
+      return true;
+    }
+    if (
+      (event.key === "Enter" || event.key === "Tab") &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      const item = menu ? menu.activeItem() : null;
+      if (item) {
+        event.preventDefault();
+        this.insertField(item);
+        return true;
+      }
+      this.closeMenu();
+    }
+    return false;
+  }
+
+  handleMenuActive(event) {
+    this.activeOptionId = event.detail.optionId;
+    this.applyMenuAria(event.target);
+  }
+
+  handleMenuChoose(event) {
+    this.insertField(event.detail.item);
+  }
+
+  get menuEnabled() {
+    return this.language === "html" && !this.readOnly && !!this.rootObject;
+  }
+
+  /**
+   * Opens, updates or closes the `{{` menu for the caret. Only typing opens it,
+   * right after `{{`; moving the caret out of the tag closes it.
+   */
+  syncMenu(typed) {
+    const area = this.area;
+    const query =
+      this.menuEnabled && area && area.selectionStart === area.selectionEnd
+        ? tagQueryAt(area.value, area.selectionStart)
+        : null;
+    if (this.menuOpen && query && query.start === this._menu.start) {
+      this._menu = query;
+      this.placeMenu();
+      return;
+    }
+    this.closeMenu();
+    if (typed && query && query.term === "") {
+      this._menu = query;
+      this.menuOpen = true;
+      this.placeMenu();
+      this.loadMenuFields();
+    }
+  }
+
+  closeMenu() {
+    this.menuOpen = false;
+    this.activeOptionId = undefined;
+  }
+
+  /** Loads the root object's fields once (again after a failure). */
+  async loadMenuFields() {
+    const objectName = this.rootObject;
+    if (this._fieldsObject === objectName) {
+      return;
+    }
+    const seq = ++this._fieldsSeq;
+    this._fieldsObject = objectName;
+    this._fields = null;
+    this.menuLoading = true;
+    this.menuEmptyMessage = NO_MATCHES;
+    try {
+      const fields = await loadFields(objectName);
+      if (seq === this._fieldsSeq) {
+        this._fields = fields;
+      }
+    } catch {
+      if (seq === this._fieldsSeq) {
+        this._fieldsObject = null;
+        this._fields = [];
+        this.menuEmptyMessage = LOAD_FAILED;
+      }
+    } finally {
+      if (seq === this._fieldsSeq) {
+        this.menuLoading = false;
+      }
+    }
+  }
+
+  /** Fields matching the typed text, as tag menu items (child lists are left out). */
+  get menuItems() {
+    const fields = (this._fields || []).filter(
+      (f) => !f.isChild && f.type !== "child"
+    );
+    return searchFields(fields, this._menu.term)
+      .slice(0, MENU_LIMIT)
+      .map((f) => {
+        const path = f.path || f.apiName;
+        const label = f.label || path;
+        return {
+          id: path,
+          label,
+          hint: label === path ? undefined : path,
+          type: f.type
+        };
+      });
+  }
+
+  /** Replaces the typed `{{…` (and the rest of the tag after the caret) with the field's tag. */
+  insertField(item) {
+    const area = this.area;
+    if (!area || !item) {
+      return;
+    }
+    const start = this._menu.start;
+    const caret = area.selectionStart;
+    const rest = /^[\w.]*(\}\})?/.exec(area.value.slice(caret))[0];
+    this.closeMenu();
+    this.replaceKeepingUndo(
+      start,
+      caret + rest.length,
+      tagFor(item.id, item.type)
+    );
+  }
+
+  /**
+   * Replaces a range through the browser's editing commands so Ctrl+Z can undo
+   * it; falls back to setting the value where they are not available.
+   */
+  replaceKeepingUndo(start, end, text) {
+    const area = this.area;
+    const before = area.value;
+    const expected = before.slice(0, start) + text + before.slice(end);
+    area.focus();
+    area.setSelectionRange(start, end);
+    let done = false;
+    try {
+      done =
+        typeof document.execCommand === "function" &&
+        document.execCommand("insertText", false, text) &&
+        area.value === expected;
+    } catch {
+      done = false;
+    }
+    if (!done) {
+      area.value = expected;
+      area.setSelectionRange(start + text.length, start + text.length);
+    }
+    if (this._value !== area.value) {
+      this.emit();
+    } else {
+      this.updateCaret();
+    }
+  }
+
+  /** Puts the menu under the `{{` that opened it, measured with a hidden mirror of the textarea. */
+  placeMenu() {
+    const point = this.caretPoint(this._menu.start);
+    if (point) {
+      this.menuTop = point.top;
+      this.menuLeft = point.left;
+      this.menuAnchorHeight = point.lineHeight;
+    }
+  }
+
+  /** Viewport coordinates of the bottom-left corner of the caret at `offset`. */
+  caretPoint(offset) {
+    const area = this.area;
+    const mirror = this._mirror;
+    if (!area || !mirror) {
+      return null;
+    }
+    const style = window.getComputedStyle(area);
+    MIRROR_STYLES.forEach((name) => {
+      mirror.style[name] = style[name];
+    });
+    mirror.textContent = area.value.slice(0, offset);
+    const marker = document.createElement("span");
+    marker.textContent = "​";
+    mirror.appendChild(marker);
+    const fontSize = parseFloat(style.fontSize) || 13;
+    let lineHeight = parseFloat(style.lineHeight);
+    if (!lineHeight) {
+      lineHeight = fontSize * 1.5;
+    } else if (lineHeight < 4) {
+      lineHeight *= fontSize; // a unitless multiplier
+    }
+    const rect = area.getBoundingClientRect();
+    const point = {
+      top:
+        rect.top +
+        (parseFloat(style.borderTopWidth) || 0) +
+        marker.offsetTop -
+        area.scrollTop +
+        lineHeight,
+      left:
+        rect.left +
+        (parseFloat(style.borderLeftWidth) || 0) +
+        marker.offsetLeft -
+        area.scrollLeft,
+      lineHeight
+    };
+    mirror.textContent = "";
+    return point;
+  }
+
+  get menuExpanded() {
+    return this.menuOpen ? "true" : undefined;
+  }
+
+  get autocomplete() {
+    return this.menuEnabled ? "list" : undefined;
+  }
+
+  get helpText() {
+    const keys = "Tab indents. Press Esc, then Tab, to leave.";
+    return this.menuEnabled ? `Type {{ to insert a field. ${keys}` : keys;
   }
 
   handleWarningClick(event) {

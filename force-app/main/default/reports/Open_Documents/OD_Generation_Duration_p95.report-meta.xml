@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Report xmlns="http://soap.sforce.com/2006/04/metadata">
+    <aggregates>
+        <calculatedFormula
+    >(RowCount + BLANKVALUE(PREVGROUPVAL(RowCount, BucketField_Duration, 1), 0) + BLANKVALUE(PREVGROUPVAL(RowCount, BucketField_Duration, 2), 0) + BLANKVALUE(PREVGROUPVAL(RowCount, BucketField_Duration, 3), 0) + BLANKVALUE(PREVGROUPVAL(RowCount, BucketField_Duration, 4), 0) + BLANKVALUE(PREVGROUPVAL(RowCount, BucketField_Duration, 5), 0) + BLANKVALUE(PREVGROUPVAL(RowCount, BucketField_Duration, 6), 0) + BLANKVALUE(PREVGROUPVAL(RowCount, BucketField_Duration, 7), 0)) / PARENTGROUPVAL(RowCount, GRAND_SUMMARY)</calculatedFormula>
+        <datatype>percent</datatype>
+        <description
+    >Share of generations that took this long or less. p95 is the first band where it reaches 95%.</description>
+        <developerName>FORMULA1</developerName>
+        <downGroupingContext>BucketField_Duration</downGroupingContext>
+        <isActive>true</isActive>
+        <isCrossBlock>false</isCrossBlock>
+        <masterLabel>Cumulative %</masterLabel>
+        <scale>2</scale>
+    </aggregates>
+    <buckets>
+        <bucketType>number</bucketType>
+        <developerName>BucketField_Duration</developerName>
+        <masterLabel>Duration</masterLabel>
+        <nullTreatment>z</nullTreatment>
+        <sourceColumnName
+    >Document_Generation__c$Duration_ms__c</sourceColumnName>
+        <useOther>false</useOther>
+        <values>
+            <sourceValues>
+                <to>500</to>
+            </sourceValues>
+            <value>0-0.5 s</value>
+        </values>
+        <values>
+            <sourceValues>
+                <from>500</from>
+                <to>1000</to>
+            </sourceValues>
+            <value>0.5-1 s</value>
+        </values>
+        <values>
+            <sourceValues>
+                <from>1000</from>
+                <to>2000</to>
+            </sourceValues>
+            <value>1-2 s</value>
+        </values>
+        <values>
+            <sourceValues>
+                <from>2000</from>
+                <to>3000</to>
+            </sourceValues>
+            <value>2-3 s</value>
+        </values>
+        <values>
+            <sourceValues>
+                <from>3000</from>
+                <to>5000</to>
+            </sourceValues>
+            <value>3-5 s</value>
+        </values>
+        <values>
+            <sourceValues>
+                <from>5000</from>
+                <to>10000</to>
+            </sourceValues>
+            <value>5-10 s</value>
+        </values>
+        <values>
+            <sourceValues>
+                <from>10000</from>
+                <to>30000</to>
+            </sourceValues>
+            <value>10-30 s</value>
+        </values>
+        <values>
+            <sourceValues>
+                <from>30000</from>
+            </sourceValues>
+            <value>over 30 s</value>
+        </values>
+    </buckets>
+    <chart>
+        <backgroundColor1>#FFFFFF</backgroundColor1>
+        <backgroundColor2>#FFFFFF</backgroundColor2>
+        <backgroundFadeDir>Diagonal</backgroundFadeDir>
+        <chartSummaries>
+            <axisBinding>y</axisBinding>
+            <column>RowCount</column>
+        </chartSummaries>
+        <chartSummaries>
+            <axisBinding>y2</axisBinding>
+            <column>FORMULA1</column>
+        </chartSummaries>
+        <chartType>VerticalColumnLine</chartType>
+        <enableHoverLabels>true</enableHoverLabels>
+        <expandOthers>true</expandOthers>
+        <groupingColumn>BucketField_Duration</groupingColumn>
+        <legendPosition>Bottom</legendPosition>
+        <location>CHART_BOTTOM</location>
+        <showAxisLabels>true</showAxisLabels>
+        <showPercentage>false</showPercentage>
+        <showTotal>false</showTotal>
+        <showValues>false</showValues>
+        <size>Medium</size>
+        <summaryAxisRange>Auto</summaryAxisRange>
+        <textColor>#000000</textColor>
+        <textSize>12</textSize>
+        <titleColor>#000000</titleColor>
+        <titleSize>18</titleSize>
+    </chart>
+    <columns>
+        <field>Document_Generation__c$Name</field>
+    </columns>
+    <columns>
+        <field>Document_Generation__c$CreatedDate</field>
+    </columns>
+    <columns>
+        <field>Document_Generation__c$Template_Version__c.Template__c</field>
+    </columns>
+    <columns>
+        <field>Document_Generation__c$Renderer__c</field>
+    </columns>
+    <columns>
+        <aggregateTypes>Average</aggregateTypes>
+        <aggregateTypes>Maximum</aggregateTypes>
+        <field>Document_Generation__c$Duration_ms__c</field>
+    </columns>
+    <description
+  >Succeeded generations in the last 30 days by duration band, with the cumulative share of each band. p95 is the first band whose cumulative share reaches 95%.</description>
+    <filter>
+        <criteriaItems>
+            <column>Document_Generation__c$Status__c</column>
+            <columnToColumn>false</columnToColumn>
+            <isUnlocked>true</isUnlocked>
+            <operator>equals</operator>
+            <value>Succeeded</value>
+        </criteriaItems>
+        <criteriaItems>
+            <column>Document_Generation__c$Duration_ms__c</column>
+            <columnToColumn>false</columnToColumn>
+            <isUnlocked>false</isUnlocked>
+            <operator>notEqual</operator>
+            <value />
+        </criteriaItems>
+    </filter>
+    <format>Summary</format>
+    <groupingsDown>
+        <dateGranularity>Day</dateGranularity>
+        <field>BucketField_Duration</field>
+        <sortOrder>Asc</sortOrder>
+    </groupingsDown>
+    <name>Generation Duration (p95)</name>
+    <params>
+        <name>co</name>
+        <value>1</value>
+    </params>
+    <reportType>Open_Documents_Generations__c</reportType>
+    <scope>organization</scope>
+    <showDetails>false</showDetails>
+    <showGrandTotal>true</showGrandTotal>
+    <showSubTotals>true</showSubTotals>
+    <timeFrameFilter>
+        <dateColumn>Document_Generation__c$CreatedDate</dateColumn>
+        <interval>INTERVAL_LAST30</interval>
+    </timeFrameFilter>
+</Report>

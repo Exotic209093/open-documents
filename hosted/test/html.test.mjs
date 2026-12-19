@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chromeBox, extractChrome } from "../src/html.mjs";
+import { chromeBox, docxToHtml, extractChrome } from "../src/html.mjs";
 import { isPublicAddress, loadImages } from "../src/images.mjs";
 
 test("matches odDocify browser chrome extraction, including HTML5 normalization", () => {
@@ -70,4 +70,39 @@ test("blocks downloads from non-public IPs and accepts percent-escaped data URIs
   assert.deepEqual(warnings, [
     "2 image(s) skipped (remote image could not be loaded)"
   ]);
+});
+
+test("turns a literal Word import into HTML with page chrome and inline pictures", () => {
+  const converted = docxToHtml({
+    body:
+      '{{#section name="header" firstPage="skip"}}<p>Head</p>{{/section}}' +
+      '{{#section name="footer"}}<p>Page {{pageNumber}} of {{pageCount}}</p>{{/section}}' +
+      "<p>Dear &#123;&#123;Name&#125;&#125;</p><img src=\"{{idoc_image 'img-0123abcd'}}\">" +
+      "<img src=\"{{idoc_image 'img-ffffffff'}}\">",
+    pageSetup: {
+      pageSize: "Letter",
+      orientation: "Landscape",
+      marginTopCm: 2.54,
+      marginRightCm: 1.9,
+      marginBottomCm: 2.54,
+      marginLeftCm: 1.9
+    },
+    images: [{ sha8: "0123abcd", mime: "image/png", base64: "AAAA" }]
+  });
+  assert.deepEqual(converted, {
+    html:
+      '<!doctype html><html><body><div class="od-header"><p>Head</p></div>' +
+      '<div class="od-footer"><p>Page <span class="od-page"></span> of <span class="od-pages"></span></p></div>' +
+      '<p>Dear &#123;&#123;Name&#125;&#125;</p><img src="data:image/png;base64,AAAA"><img src="">' +
+      "</body></html>",
+    pageSize: "Letter",
+    orientation: "Landscape",
+    marginMm: 19
+  });
+  assert.deepEqual(docxToHtml({ body: "<p>x</p>" }), {
+    html: "<!doctype html><html><body><p>x</p></body></html>",
+    pageSize: "A4",
+    orientation: "Portrait",
+    marginMm: 20
+  });
 });
