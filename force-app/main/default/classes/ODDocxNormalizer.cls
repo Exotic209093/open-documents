@@ -5,7 +5,8 @@
  * joinTags moves each such tag whole into the first of its runs, so it takes that run's
  * formatting and the compiler sees it as one tag. hoistBlocks then moves block tags out of the
  * paragraphs and table rows they stand for, so a block shows, hides or repeats whole paragraphs
- * and rows and the filled XML stays well nested. normalise runs both.
+ * and rows and the filled XML stays well nested. normalise runs both. joinTags also turns Word's
+ * own merge fields (MERGEFIELD Name, shown as «Name») into {{Name}} tags first.
  *
  * Text boxes, tracked deletions, footnotes, endnotes and comments are not filled. Tags in text
  * boxes and deleted text are escaped, so the filled file shows them as typed, and reported as
@@ -25,6 +26,29 @@ public with sharing class ODDocxNormalizer {
   private static final Pattern P_DEL_TEXT = Pattern.compile(
     '<w:delText(?: [^>]*)?>([^<]*)</w:delText>'
   );
+  // A run, not written <w:r …/>; group 1 is its content.
+  private static final Pattern P_RUN = Pattern.compile(
+    '(?s)<w:r(?: [^>]*[^/>])?>(.*?)</w:r>'
+  );
+  // A simple field, <w:fldSimple w:instr="…">…</w:fldSimple> or <w:fldSimple …/>.
+  private static final Pattern P_FLD_SIMPLE = Pattern.compile(
+    '(?s)<w:fldSimple( [^>]*?)(?:/>|>(.*?)</w:fldSimple>)'
+  );
+  private static final Pattern P_INSTR_ATTR = Pattern.compile(
+    'w:instr="([^"]*)"'
+  );
+  private static final Pattern P_INSTR_TEXT = Pattern.compile(
+    '<w:instrText(?: [^>]*)?>([^<]*)</w:instrText>'
+  );
+  // The field code of a merge field: group 1 is a quoted name, group 2 a bare one.
+  private static final Pattern P_MERGEFIELD = Pattern.compile(
+    '(?i)^\\s*MERGEFIELD\\s+(?:"([^"]*)"|([^\\s\\\\"]+))'
+  );
+  // A merge field name that is a field path, so it can become a tag.
+  private static final Pattern P_FIELD_PATH = Pattern.compile(
+    '[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*'
+  );
+  private static final String MERGEFIELD = 'MERGEFIELD';
   private static final String P_CLOSE = '</w:p>';
   private static final String TXBX_OPEN = '<w:txbxContent';
   private static final String TXBX_CLOSE = '</w:txbxContent>';
@@ -106,6 +130,8 @@ public with sharing class ODDocxNormalizer {
   public class Result {
     public String xml;
     public List<Finding> findings;
+    /** The tag each Word merge field was turned into, such as {{Name}}, in document order. */
+    public List<String> mergeFields;
   }
 
   // Collects findings for one part, one Finding per place.
@@ -114,6 +140,7 @@ public with sharing class ODDocxNormalizer {
     private final Map<String, Finding> byPlace = new Map<String, Finding>();
     private final Set<String> seen = new Set<String>();
     private final List<Finding> found = new List<Finding>();
+    private final List<String> mergeFields = new List<String>();
 
     Findings(String part) {
       this.part = part;
@@ -146,6 +173,8 @@ public with sharing class ODDocxNormalizer {
   private final String xml;
   private final StartFinder paragraphs;
   private Findings findings = new Findings(null);
+  // True when the part may hold Word merge fields to turn into tags (joinTags only).
+  private Boolean mergeFields = false;
 
   private ODDocxNormalizer(String xml) {
     this.xml = xml;
@@ -200,6 +229,7 @@ public with sharing class ODDocxNormalizer {
     Result r = new Result();
     r.xml = hoistBlocks(joinTags(partXml, findings));
     r.findings = findings.found;
+    r.mergeFields = findings.mergeFields;
     return r;
   }
 
@@ -232,7 +262,11 @@ public with sharing class ODDocxNormalizer {
    * holds a text box, every "{" inside the <w:txbxContent> elements becomes &#123;, so the text
    * box keeps its tags as typed, and only the paragraph's own runs are joined. Deleted
    * text (<w:delText>) is left out of the joined text and its "{" become &#123; too; inserted
-   * text (<w:ins>) is joined as normal text.
+   * text (<w:ins>) is joined as normal text. Before joining, each Word merge field
+   * (MERGEFIELD Name, simple or complex form) in a paragraph without a text box becomes one run
+   * with the text {{Name}} and the formatting of the field's result; switches such as
+   * \* MERGEFORMAT, \b and \f are dropped. Other fields (PAGE, NUMPAGES, DATE, TOC, …), merge
+   * fields inside other fields and merge fields whose name is not a field path stay as they are.
    */
   public static String joinTags(String partXml) {
     return joinTags(partXml, new Findings(null));
@@ -243,11 +277,13 @@ public with sharing class ODDocxNormalizer {
       return partXml;
     }
     String xml = dropDeclarationBreak(partXml);
-    if (!xml.contains('{')) {
+    Boolean fields = xml.indexOfIgnoreCase(MERGEFIELD) >= 0;
+    if (!fields && !xml.contains('{')) {
       return xml;
     }
     ODDocxNormalizer n = new ODDocxNormalizer(xml);
     n.findings = findings;
+    n.mergeFields = fields;
     return n.scan(false);
   }
 
@@ -308,6 +344,9 @@ public with sharing class ODDocxNormalizer {
       e += P_CLOSE.length();
       out.add(xml.substring(pos, s));
       String para = xml.substring(s, e);
+      if (mergeFields && !nested && para.indexOfIgnoreCase(MERGEFIELD) >= 0) {
+        para = convertMergeFields(para);
+      }
       if (para.indexOf('{') < 0) {
         out.add(para);
       } else if (nested) {
@@ -440,6 +479,212 @@ public with sharing class ODDocxNormalizer {
     }
     out.add(para.substring(prev));
     return String.join(out, '');
+  }
+
+  /**
+   * The paragraph with each Word merge field (MERGEFIELD Name, with any switches) replaced by one
+   * run whose text is {{Name}}, with the run properties of the field's result. Both forms are
+   * read: <w:fldSimple w:instr="…"> and the runs from <w:fldChar w:fldCharType="begin"/> to "end".
+   * Fields of other types, merge fields whose name is not a field path, fields inside other fields
+   * and fields whose begin, separate or end run also holds text are left as they are.
+   */
+  private String convertMergeFields(String para) {
+    String out = para;
+    if (out.contains('<w:fldSimple')) {
+      out = convertSimpleFields(out);
+    }
+    if (out.contains('<w:fldChar')) {
+      out = convertComplexFields(out);
+    }
+    return out;
+  }
+
+  private String convertSimpleFields(String para) {
+    List<String> out = new List<String>();
+    Integer prev = 0;
+    Matcher m = P_FLD_SIMPLE.matcher(para);
+    while (m.find()) {
+      Matcher instr = P_INSTR_ATTR.matcher(m.group(1));
+      String tag = instr.find() ? mergeTag(decodeXml(instr.group(1))) : null;
+      if (tag == null) {
+        continue;
+      }
+      out.add(para.substring(prev, m.start()));
+      out.add(tagRun(tag, resultRunProperties(m.group(2))));
+      prev = m.end();
+    }
+    if (prev == 0) {
+      return para;
+    }
+    out.add(para.substring(prev));
+    return String.join(out, '');
+  }
+
+  private String convertComplexFields(String para) {
+    List<Integer> starts = new List<Integer>();
+    List<Integer> ends = new List<Integer>();
+    List<String> bodies = new List<String>();
+    Matcher m = P_RUN.matcher(para);
+    while (m.find()) {
+      starts.add(m.start());
+      ends.add(m.end());
+      bodies.add(m.group(1));
+    }
+    // Run indexes to drop, and the new run that takes the place of each field's begin run.
+    Set<Integer> drop = new Set<Integer>();
+    Map<Integer, String> replace = new Map<Integer, String>();
+    Integer depth = 0;
+    Integer fieldStart = -1;
+    Boolean inResult = false;
+    Boolean usable = true;
+    List<String> instr = new List<String>();
+    List<String> result = new List<String>();
+    for (Integer i = 0; i < bodies.size(); i++) {
+      String body = bodies[i];
+      String kind = fieldCharType(body);
+      if (kind == 'begin') {
+        depth++;
+        if (depth == 1) {
+          fieldStart = i;
+          inResult = false;
+          usable = plainFieldRun(body);
+          instr.clear();
+          result.clear();
+        } else {
+          usable = false;
+        }
+      } else if (kind == 'separate') {
+        if (depth == 1) {
+          inResult = true;
+          usable = usable && plainFieldRun(body);
+        }
+      } else if (kind == 'end') {
+        if (depth == 1) {
+          String tag = usable && plainFieldRun(body)
+            ? mergeTag(decodeXml(String.join(instr, '')))
+            : null;
+          if (tag != null) {
+            for (Integer j = fieldStart + 1; j <= i; j++) {
+              drop.add(j);
+            }
+            replace.put(fieldStart, tagRun(tag, resultRunProperties(result)));
+          }
+        }
+        depth = Math.max(0, depth - 1);
+      } else if (kind == 'mixed') {
+        // Fields can't be told apart run by run: leave the paragraph's fields as they are.
+        return para;
+      } else if (depth == 1) {
+        if (inResult) {
+          result.add(body);
+        } else {
+          instr.add(joinedText(body, P_INSTR_TEXT));
+        }
+      }
+    }
+    if (replace.isEmpty()) {
+      return para;
+    }
+    List<String> out = new List<String>();
+    Integer prev = 0;
+    for (Integer i = 0; i < bodies.size(); i++) {
+      if (replace.containsKey(i)) {
+        out.add(para.substring(prev, starts[i]));
+        out.add(replace.get(i));
+        prev = ends[i];
+      } else if (drop.contains(i)) {
+        out.add(para.substring(prev, starts[i]));
+        prev = ends[i];
+      }
+    }
+    out.add(para.substring(prev));
+    return String.join(out, '');
+  }
+
+  // 'begin', 'separate' or 'end' for a run holding one <w:fldChar>, 'mixed' for more, else null.
+  private static String fieldCharType(String runBody) {
+    Integer at = runBody.indexOf('<w:fldChar');
+    if (at < 0) {
+      return null;
+    }
+    if (runBody.indexOf('<w:fldChar', at + 1) >= 0) {
+      return 'mixed';
+    }
+    Integer gt = runBody.indexOf('>', at);
+    String element = gt < 0 ? '' : runBody.substring(at, gt);
+    for (String kind : new List<String>{ 'begin', 'separate', 'end' }) {
+      if (element.contains('w:fldCharType="' + kind + '"')) {
+        return kind;
+      }
+    }
+    return 'mixed';
+  }
+
+  // True when a begin, separate or end run holds nothing that would be lost with it.
+  private static Boolean plainFieldRun(String runBody) {
+    return runBody.indexOf('<w:t') < 0 &&
+      runBody.indexOf('<w:instrText') < 0 &&
+      runBody.indexOf('<w:drawing') < 0 &&
+      runBody.indexOf('<w:pict') < 0;
+  }
+
+  // {{Name}} for the field code of a merge field whose name is a field path; otherwise null.
+  private String mergeTag(String fieldCode) {
+    Matcher m = P_MERGEFIELD.matcher(fieldCode == null ? '' : fieldCode);
+    if (!m.find()) {
+      return null;
+    }
+    String name = (m.group(1) != null ? m.group(1) : m.group(2)).trim();
+    if (!P_FIELD_PATH.matcher(name).matches()) {
+      return null;
+    }
+    String tag = '{{' + name + '}}';
+    findings.mergeFields.add(tag);
+    return tag;
+  }
+
+  // The <w:rPr> of the first run with text in the result runs (or field content), else of the first run.
+  private static String resultRunProperties(String fieldContent) {
+    List<String> bodies = new List<String>();
+    if (fieldContent != null) {
+      Matcher m = P_RUN.matcher(fieldContent);
+      while (m.find()) {
+        bodies.add(m.group(1));
+      }
+    }
+    return resultRunProperties(bodies);
+  }
+
+  private static String resultRunProperties(List<String> runBodies) {
+    for (String body : runBodies) {
+      if (body.indexOf('<w:t') >= 0) {
+        return runProperties(body);
+      }
+    }
+    return runBodies.isEmpty() ? '' : runProperties(runBodies[0]);
+  }
+
+  // The <w:rPr> element at the start of a run's content, or '' when there is none.
+  private static String runProperties(String runBody) {
+    Integer s = runBody.indexOf('<w:rPr>');
+    if (s < 0) {
+      return '';
+    }
+    // <w:rPrChange> holds its own <w:rPr>, so the element ends at the last </w:rPr>.
+    Integer e = runBody.lastIndexOf('</w:rPr>');
+    return e < s ? '' : runBody.substring(s, e + '</w:rPr>'.length());
+  }
+
+  private static String tagRun(String tag, String runProperties) {
+    return '<w:r>' + runProperties + T_OPEN + tag + T_CLOSE + '</w:r>';
+  }
+
+  private static String decodeXml(String value) {
+    return value.replace('&quot;', '"')
+      .replace('&apos;', '\'')
+      .replace('&lt;', '<')
+      .replace('&gt;', '>')
+      .replace('&amp;', '&');
   }
 
   // The text of the elements p matches (group 1), joined.
