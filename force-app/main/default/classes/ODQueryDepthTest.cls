@@ -456,6 +456,86 @@ private class ODQueryDepthTest {
     }
   }
 
+  // ------------------------------------------------------------------ past the subquery limit
+
+  @IsTest
+  static void childListsPastTheSubqueryLimitLoadFromKeyedSteps() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accounts = accountsWithCaseComments(2);
+      List<Opportunity> opps = new List<Opportunity>();
+      for (Account a : accounts) {
+        opps.add(
+          new Opportunity(
+            Name = 'O ' + a.Name,
+            AccountId = a.Id,
+            StageName = 'Prospecting',
+            CloseDate = Date.today()
+          )
+        );
+      }
+      insert opps;
+      Case parent = [SELECT Id FROM Case WHERE Subject = 'S C Deep 0'];
+      insert new Case(Subject = 'Follow-up', ParentId = parent.Id);
+
+      // One subquery per query, so the second list of the root and of a keyed node (level 2)
+      // each get a keyed step of their own, as the 21st list would.
+      ODQueryGraph.subqueryLimit = 1;
+      ODQueryPlanner.Plan p = plan(
+        'Account',
+        '{{Name}}{{#each Contacts}}{{LastName}}{{#each Cases}}{{Subject}}' +
+          '{{#each CaseComments}}{{CommentBody}}{{/each}}' +
+          '{{#each Cases}}{{Subject}}{{/each}}{{/each}}{{/each}}' +
+          '{{#each Opportunities}}{{Name}}{{/each}}'
+      );
+      Assert.isTrue(p.warnings.isEmpty(), String.valueOf(p.warnings));
+      Assert.areEqual(4, p.steps.size());
+      Assert.areEqual(new List<String>{ 'contacts' }, p.steps[0].subqueries);
+      Assert.areEqual('opportunities', p.steps[1].node);
+      Assert.areEqual('', p.steps[1].keyNode);
+      Assert.areEqual(1, p.steps[1].level);
+      Assert.areEqual('contacts.cases', p.steps[2].node);
+      Assert.areEqual(
+        new List<String>{ 'contacts.cases.casecomments' },
+        p.steps[2].subqueries
+      );
+      Assert.areEqual('contacts.cases.cases', p.steps[3].node);
+      Assert.areEqual('contacts.cases', p.steps[3].keyNode);
+
+      Measured m = resolve(
+        'Lists past the subquery limit',
+        p,
+        new Set<Id>{ accounts[0].Id, accounts[1].Id },
+        4
+      );
+      Assert.isTrue(
+        m.result.warnings.isEmpty(),
+        String.valueOf(m.result.warnings)
+      );
+      for (Integer i = 0; i < 2; i++) {
+        Map<String, Object> rec = m.result.records.get(accounts[i].Id);
+        List<Object> oppRows = (List<Object>) rec.get('opportunities');
+        Assert.areEqual(1, oppRows.size(), String.valueOf(rec));
+        Assert.areEqual(
+          'O Deep ' + i,
+          ((Map<String, Object>) oppRows[0]).get('name')
+        );
+        Map<String, Object> contact = (Map<String, Object>) ((List<Object>) rec.get(
+          'contacts'
+        ))[0];
+        Map<String, Object> kase = (Map<String, Object>) ((List<Object>) contact.get(
+          'cases'
+        ))[0];
+        Assert.areEqual(
+          2,
+          ((List<Object>) kase.get('casecomments')).size(),
+          String.valueOf(kase)
+        );
+        List<Object> followUps = (List<Object>) kase.get('cases');
+        Assert.areEqual(i == 0 ? 1 : 0, followUps.size(), String.valueOf(kase));
+      }
+    }
+  }
+
   // ------------------------------------------------------------------ caller plans
 
   @IsTest

@@ -19,6 +19,9 @@ public with sharing class ODQueryGraph {
   public static final Integer MAX_LEVELS = ODQueryPlanner.MAX_LOOP_DEPTH;
   /** Child lists fetched as subqueries in one query, at most (SOQL allows 20). */
   public static final Integer MAX_SUBQUERIES = 20;
+  /** MAX_SUBQUERIES; tests lower it to reach the keyed steps past the limit with few lists. */
+  @TestVisible
+  private static Integer subqueryLimit = MAX_SUBQUERIES;
 
   /** One query step. */
   public class Step {
@@ -127,7 +130,7 @@ public with sharing class ODQueryGraph {
       return out;
     }
     for (ODQueryPlanner.ChildPlan c : children(level)) {
-      if (out.size() == MAX_SUBQUERIES) {
+      if (out.size() >= subqueryLimit) {
         break;
       }
       out.add(join(prefix, c.key));

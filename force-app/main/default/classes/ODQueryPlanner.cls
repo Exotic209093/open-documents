@@ -648,8 +648,19 @@ public with sharing class ODQueryPlanner {
    * cap + 1 per row); bind variable :parentIds (the parent node's Ids), limit :lim.
    */
   public static String keyedSoql(ChildPlan c, List<ChildPlan> subqueries) {
+    // The rows attach to their parents by parentField. Nodes from level 2 down plan it; a
+    // first-level node keyed off the root (child lists past the subquery limit) does not.
+    List<String> fields = c.fields;
+    Boolean hasParentField = false;
+    for (String f : fields) {
+      hasParentField = hasParentField || f.equalsIgnoreCase(c.parentField);
+    }
+    if (!hasParentField) {
+      fields = new List<String>(c.fields);
+      fields.add(c.parentField);
+    }
     return 'SELECT ' +
-      selectList(c.fields, subqueries) +
+      selectList(fields, subqueries) +
       ' FROM ' +
       c.objectName +
       ' WHERE ' +
