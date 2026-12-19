@@ -142,6 +142,11 @@ describe("view state in the URL", () => {
       panel: "preview",
       view: "visual"
     });
+    expect(viewFromUrl({ c__mode: "test" })).toEqual({
+      panel: "preview",
+      view: "test"
+    });
+    expect(viewUrlState("preview", "test", {})).toEqual({ c__mode: "test" });
     expect(viewFromUrl(undefined)).toEqual({
       panel: "preview",
       view: "visual"

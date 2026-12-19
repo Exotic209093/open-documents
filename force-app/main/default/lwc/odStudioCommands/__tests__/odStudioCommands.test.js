@@ -100,6 +100,9 @@ describe("c-od-studio-commands", () => {
     expect(idle.compare.hint).toBe("There is no draft.");
     expect(idle.download.disabled).toBe(true);
     expect(idle.panel.label).toBe("Show side panel");
+    expect(idle.refresh.label).toBe("Refresh preview");
+    expect(idle.test.label).toBe("Test mode");
+    expect(byId({ open: true, testing: true }).refresh.label).toBe("Run tests");
 
     const busy = byId({
       open: true,

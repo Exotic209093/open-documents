@@ -1377,7 +1377,7 @@ public with sharing class ODGenerateController {
   /**
    * As startBatch(templateId, recordIds), also building one ZIP of every file and/or one combined
    * PDF of all records when the run ends (ODBatchGenerate.Options), saved to the running user's
-   * own files. Either one keeps the run in one batch job and limits it to
+   * own files. Either one keeps the run in one batch job, and a ZIP limits it to
    * ODBatchGenerate.MAX_CONSOLIDATED_RECORDS records. A combined PDF is refused for a Word
    * template.
    */

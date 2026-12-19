@@ -229,9 +229,11 @@ public with sharing class ODBudget {
       }
       for (ODQueryPlanner.ChildPlan c : children) {
         String path = String.isBlank(prefix) ? c.key : prefix + '.' + c.key;
-        Decimal l = likely * Math.min(cap, DEFAULT_ROWS_PER_LIST);
+        // A data model limit bounds the rows per parent row (ODQueryPlanner.rowsPerParent).
+        Integer perParent = Math.min(cap, ODQueryPlanner.rowsPerParent(c));
+        Decimal l = likely * Math.min(perParent, DEFAULT_ROWS_PER_LIST);
         // Worst rows can pass Decimal's range at deep levels; the cap keeps the number readable.
-        Decimal w = Math.min(worst * cap, 1000000000000.0);
+        Decimal w = Math.min(worst * perParent, 1000000000000.0);
         if (!lists.contains(c.relationshipName)) {
           lists.add(c.relationshipName);
         }
