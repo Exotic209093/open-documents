@@ -3,7 +3,8 @@ import OdBulkGenerate, {
   parseIds,
   POLL_MS,
   MAX_RECORDS,
-  MAX_POLL_ERRORS
+  MAX_POLL_ERRORS,
+  LOG_LIST_VIEW
 } from "c/odBulkGenerate";
 import { CurrentPageReference } from "lightning/navigation";
 import getTemplatesForObject from "@salesforce/apex/ODGenerateController.getTemplatesForObject";
@@ -81,6 +82,7 @@ function progress(overrides) {
     queued: 3,
     finished: false,
     failures: [],
+    outputs: [],
     ...overrides
   };
 }
@@ -243,6 +245,22 @@ describe("c-od-bulk-generate", () => {
               recordName: "Big deal",
               error: "Field X is not accessible"
             }
+          ],
+          outputs: [
+            {
+              generationId: "a02000000000002AAA",
+              generationName: "GEN-0002",
+              recordId: OPP_1,
+              recordName: "Small deal",
+              contentDocumentId: "069000000000001AAA"
+            },
+            {
+              generationId: "a02000000000003AAA",
+              generationName: "GEN-0003",
+              recordId: OPP_2,
+              recordName: null,
+              contentDocumentId: "069000000000002AAA"
+            }
           ]
         })
       );
@@ -264,8 +282,14 @@ describe("c-od-bulk-generate", () => {
     expect(q(el, ".od-count-failed dd").textContent).toBe("0");
     expect(q(el, ".od-count-queued dd").textContent).toBe("2");
     expect(q(el, "lightning-progress-bar").value).toBe(33);
-    expect(q(el, ".od-status").textContent).toContain("job Processing");
+    expect(q(el, ".od-status").textContent).toBe(
+      "Generating 3 documents. You can leave this page; each file is saved to its record."
+    );
+    expect(q(el, ".od-progress").textContent).not.toContain("Processing");
     expect(q(el, ".od-another")).toBeNull();
+    expect(q(el, ".od-view-log")).toBeNull();
+    expect(q(el, ".od-outputs")).toBeNull();
+    expect(q(el, ".od-back")).not.toBeNull();
 
     jest.advanceTimersByTime(POLL_MS);
     await drain();
@@ -285,6 +309,52 @@ describe("c-od-bulk-generate", () => {
     );
     expect(q(el, ".od-failures").textContent).toContain(
       "Field X is not accessible"
+    );
+
+    // Each generated file is one click away.
+    expect(q(el, ".od-outputs").hasAttribute("open")).toBe(true);
+    expect(q(el, ".od-outputs-summary").textContent.trim()).toBe(
+      "Generated files (2)"
+    );
+    const records = el.shadowRoot.querySelectorAll(".od-output-record");
+    const files = el.shadowRoot.querySelectorAll(".od-output-file");
+    expect([...records].map((a) => a.textContent)).toEqual([
+      "Small deal",
+      OPP_2
+    ]);
+    expect(records[0].getAttribute("href")).toBe(`/lightning/r/${OPP_1}/view`);
+    expect([...files].map((a) => a.getAttribute("href"))).toEqual([
+      "/lightning/r/ContentDocument/069000000000001AAA/view",
+      "/lightning/r/ContentDocument/069000000000002AAA/view"
+    ]);
+    expect(files[0].getAttribute("aria-label")).toBe(
+      "Open file for Small deal"
+    );
+    expect(q(el, ".od-more-outputs")).toBeNull();
+
+    // Finished actions: Back to list is the primary one; the header button goes.
+    expect(q(el, ".od-back")).toBeNull();
+    expect(q(el, ".od-done-back").variant).toBe("brand");
+    q(el, ".od-done-back").click();
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      {
+        type: "standard__objectPage",
+        attributes: { objectApiName: "Opportunity", actionName: "list" },
+        state: { filterName: "00B000000000001AAA" }
+      },
+      undefined
+    );
+    q(el, ".od-view-log").click();
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      {
+        type: "standard__objectPage",
+        attributes: {
+          objectApiName: "Document_Generation__c",
+          actionName: "list"
+        },
+        state: { filterName: LOG_LIST_VIEW }
+      },
+      undefined
     );
 
     // Finished: no more polling.
@@ -328,6 +398,36 @@ describe("c-od-bulk-generate", () => {
     );
     expect(q(el, ".od-status").textContent).toBe(
       "Finished: 0 succeeded, 3 failed."
+    );
+    expect(q(el, ".od-outputs")).toBeNull();
+  });
+
+  it("says when some generated files are left out of the list", async () => {
+    startBatch.mockResolvedValue(JOB_ID);
+    getBatchProgress.mockResolvedValue(
+      progress({
+        jobStatus: "Completed",
+        succeeded: 3,
+        queued: 0,
+        finished: true,
+        outputs: [
+          {
+            generationId: "a02000000000002AAA",
+            generationName: "GEN-0002",
+            recordId: OPP_1,
+            recordName: "Small deal",
+            contentDocumentId: null
+          }
+        ]
+      })
+    );
+    const el = await mount(STATE, [TEMPLATES[0]]);
+    q(el, ".od-generate").click();
+    await drain();
+    expect(q(el, ".od-output-record").textContent).toBe("Small deal");
+    expect(q(el, ".od-output-file")).toBeNull();
+    expect(q(el, ".od-more-outputs").textContent.trim()).toBe(
+      "Showing the first 1 of 3 files. See the generation log for the rest."
     );
   });
 

@@ -358,6 +358,76 @@ private class ODPermissionMatrixTest {
     }
   }
 
+  @IsTest
+  static void userSeesTemplateNameAndRecordLink() {
+    Document_Template__c t = adminTemplate('Named Template', 'Account');
+    Account a = account('Linked Co');
+    System.runAs(ODTestFactory.basicUser()) {
+      Id generationId = (Id) ODGenerateController.prepare(t.Id, a.Id)
+        .get('generationId');
+      Document_Generation__c g = [
+        SELECT Template_Name__c, Record_Link__c
+        FROM Document_Generation__c
+        WHERE Id = :generationId
+        WITH USER_MODE
+      ];
+      Assert.areEqual('Named Template', g.Template_Name__c);
+      Assert.isTrue(
+        g.Record_Link__c.contains('href="/' + a.Id + '"'),
+        g.Record_Link__c
+      );
+      Assert.isTrue(g.Record_Link__c.contains('Open record'), g.Record_Link__c);
+
+      // No link unless Record Id is a 15- or 18-character Id: blank, a
+      // path that would make a protocol-relative URL, or other free text.
+      List<Document_Generation__c> unlinked = new List<Document_Generation__c>{
+        new Document_Generation__c(Status__c = 'Queued'),
+        new Document_Generation__c(
+          Status__c = 'Queued',
+          Record_Id__c = '/example.org'
+        ),
+        new Document_Generation__c(
+          Status__c = 'Queued',
+          Record_Id__c = 'not a record id'
+        ),
+        new Document_Generation__c(
+          Status__c = 'Queued',
+          Record_Id__c = '/example.org/abc'
+        ),
+        new Document_Generation__c(
+          Status__c = 'Queued',
+          Record_Id__c = String.valueOf(a.Id).left(14)
+        )
+      };
+      Database.insert(unlinked, AccessLevel.USER_MODE);
+      for (Document_Generation__c u : [
+        SELECT Record_Id__c, Record_Link__c
+        FROM Document_Generation__c
+        WHERE Id IN :unlinked
+        WITH USER_MODE
+      ]) {
+        Assert.isNull(u.Record_Link__c, 'Record Id: ' + u.Record_Id__c);
+      }
+
+      Document_Generation__c shortId = new Document_Generation__c(
+        Status__c = 'Queued',
+        Record_Id__c = String.valueOf(a.Id).left(15)
+      );
+      Database.insert(shortId, AccessLevel.USER_MODE);
+      String shortLink = [
+        SELECT Record_Link__c
+        FROM Document_Generation__c
+        WHERE Id = :shortId.Id
+        WITH USER_MODE
+      ]
+      .Record_Link__c;
+      Assert.isTrue(
+        shortLink.contains('href="/' + String.valueOf(a.Id).left(15) + '"'),
+        shortLink
+      );
+    }
+  }
+
   // ------------------------------------------------------------------ two users, Private generations
 
   @IsTest
@@ -367,12 +437,12 @@ private class ODPermissionMatrixTest {
     User first = ODTestFactory.basicUser();
     User second = ODTestFactory.anotherBasicUser();
     Id firstDone;
-    Id firstRunning;
+    Id firstPrepared;
     System.runAs(first) {
       Map<String, Object> prep = ODGenerateController.prepare(t.Id, a.Id);
       firstDone = (Id) prep.get('generationId');
       ODGenerateController.complete(firstDone, 'First.pdf', pdf('1'), 5, 1);
-      firstRunning = (Id) ODGenerateController.prepare(t.Id, a.Id)
+      firstPrepared = (Id) ODGenerateController.prepare(t.Id, a.Id)
         .get('generationId');
     }
     System.runAs(second) {
@@ -388,15 +458,17 @@ private class ODPermissionMatrixTest {
       Assert.areEqual(3, rows.size());
       for (ODGenerateController.GenerationRow r : rows) {
         Assert.areEqual(second.LastName, r.createdByName);
+        Assert.areEqual('Second.pdf', r.fileTitle);
       }
       ODGenerateController.Metrics m = ODGenerateController.getMetrics();
       Assert.areEqual(3, m.total);
       Assert.areEqual(3, m.slowest.size());
 
-      // The other user's generations can't be completed, failed or emailed.
-      expectNotFound(firstRunning, 'complete');
-      expectNotFound(firstRunning, 'fail');
-      expectNotFound(firstRunning, 'completeUploaded');
+      // The other user's generations can't be started, completed, failed or emailed.
+      expectNotFound(firstPrepared, 'complete');
+      expectNotFound(firstPrepared, 'fail');
+      expectNotFound(firstPrepared, 'completeUploaded');
+      expectNotFound(firstPrepared, 'start');
       expectNotFound(firstDone, 'getEmailDefaults');
       expectNotFound(firstDone, 'emailDocument');
     }
@@ -405,13 +477,11 @@ private class ODPermissionMatrixTest {
         a.Id,
         50
       );
-      Assert.areEqual(2, rows.size());
-      for (ODGenerateController.GenerationRow r : rows) {
-        Assert.areEqual(first.LastName, r.createdByName);
-      }
-      // One succeeded and one still running.
-      Assert.areEqual(2, ODGenerateController.getMetrics().total);
-      Assert.areEqual('Running', generation(firstRunning).Status__c);
+      // One succeeded; the one still Prepared (no file yet) is left out of history and metrics.
+      Assert.areEqual(1, rows.size());
+      Assert.areEqual(first.LastName, rows[0].createdByName);
+      Assert.areEqual(1, ODGenerateController.getMetrics().total);
+      Assert.areEqual('Prepared', generation(firstPrepared).Status__c);
     }
   }
 
@@ -428,6 +498,8 @@ private class ODPermissionMatrixTest {
           1,
           1
         );
+      } else if (method == 'start') {
+        ODGenerateController.start(generationId);
       } else if (method == 'getEmailDefaults') {
         ODGenerateController.getEmailDefaults(generationId);
       } else {

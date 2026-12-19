@@ -58,6 +58,9 @@ Supported tags (initial set):
 | `{{format Field "pattern"}}`            | Date and number formatting                     |
 | `{{currency Field}}`                    | Currency in the record's or the org's currency |
 
+- Platform Cache is optional. A default install has no org partition (Developer and scratch orgs have none, and an unlocked package's partition gets no capacity until an admin allocates some), so compiled templates live in a static map for the transaction and the first failed cache call turns Platform Cache off for the rest of it. Compiling the sample quote costs 16 to 20 ms of CPU, once per transaction.
+- `{{$User}}` and `{{$Org}}` cost one query each per transaction (per running user), however many merges use them.
+
 ## Renderers
 
 |                     | Native                                                                | In-browser                              | Hosted                                                    |
@@ -85,6 +88,98 @@ Supported tags (initial set):
 3. Otherwise: **native**. If the template uses CSS the native renderer can't draw, the admin sees a warning.
 
 For a Word template, Word output skips this order (Apex fills the file in every context). PDF follows steps 1 and 2; instead of step 3 the request fails with `PDF_NEEDS_RENDERER`.
+
+### Rendering off the main thread
+
+The Studio preview draws on the page's main thread, so typing stalls while it draws (#278). A spike (15 December 2026) tested three ways to move the draw off that thread.
+
+- **A Worker started by the LWC: blocked.** Lightning Web Security refuses `new Worker(...)` for a static resource script, module or classic ("Cannot create Worker with /resource/…"), and for a `blob:` script ("Unsupported MIME type").
+- **A hidden Visualforce frame that runs the engine: works, but stays on the same thread.** The frame's domain (`…vf.force.com`) is the same site as the Lightning domain (`…lightning.force.com`), so Chromium keeps it in the page's process, even with `--site-per-process`. The draw is faster outside Lightning Web Security, but it still blocks typing.
+- **A hidden Visualforce frame that starts a Worker: works, and runs off the main thread.** Visualforce pages don't run under Lightning Web Security, so the frame can start a module Worker from a static resource on its own domain. The frame only passes messages between the LWC and the Worker, and the Worker loads and runs the engine.
+
+The test used a throwaway LWC and Visualforce page in a scratch org (Chromium 160 headless; prototype not committed). It typed a key every 50 ms while drawing the preview as `odStudioPreview` does: the first 2 pages, then the rest up to 30. Blocked time is the total of long tasks (over 50 ms) on the main thread. Key delay is the longest wait between a key press and its handler. Medians of 5 runs:
+
+| Quote                            | Approach                   | Draw     | Main thread blocked | Longest task | Key delay |
+| -------------------------------- | -------------------------- | -------- | ------------------- | ------------ | --------- |
+| 1,000 lines (74 pages, 30 drawn) | Main thread (today)        | 2,101 ms | 2,102 ms            | 2,102 ms     | 2,101 ms  |
+|                                  | Worker from the LWC        | blocked  |                     |              |           |
+|                                  | Visualforce frame          | 1,678 ms | 1,603 ms            | 1,155 ms     | 1,126 ms  |
+|                                  | Visualforce frame + Worker | 1,547 ms | 321 ms              | 164 ms       | 157 ms    |
+| 150 lines (12 pages)             | Main thread (today)        | 1,202 ms | 1,203 ms            | 1,203 ms     | 1,199 ms  |
+|                                  | Visualforce frame          | 778 ms   | 697 ms              | 550 ms       | 531 ms    |
+|                                  | Visualforce frame + Worker | 410 ms   | 0 ms                | 0 ms         | 27 ms     |
+
+With the Worker, the time left on the main thread is `extractChrome`: parsing the merged HTML with `DOMParser`, about 155 ms on the 1,000-line quote. The prototype parsed it once per call, so twice per preview. Parsing once per preview would halve it.
+
+**Recommendation: go**, for the Studio preview, with a hidden Visualforce frame that starts a Worker. Conditions:
+
+- The frame accepts messages only from the org's Lightning domain, like `ODUploadBridge`. Use a new page, or new message types on that page; a page that only renders doesn't need the session Id the bridge has.
+- The Worker needs the engine's JavaScript glue as a module in a static resource, next to the `.wasm` file. Today the glue is only in the `odDocify` LWC bundle.
+- Images still load on the main thread (Apex or the upload bridge), and their bytes go to the Worker with the request.
+- Keep the main-thread engine as the fallback when the frame doesn't answer in time, for example in Experience Cloud sites or the mobile app, where the frame may not load.
+- The Worker loads a second copy of the engine when the page also renders the PDF on the main thread. Engine load time and memory in the Worker were not measured; check both before shipping.
+- Only Chromium was tested. Safari and Firefox support module Workers, but test both before shipping.
+
+### Code editor: CodeMirror 6
+
+The Studio code view (`odStudioCodeEditor`) is a hand-built textarea. A spike (19 December 2026, #426) tested whether CodeMirror 6 can replace it under Lightning Web Security, instead of building a gutter (#211) and colouring (#266) in-house. Template source must still come back byte for byte (#213).
+
+The test used a throwaway LWC in a scratch org with Lightning Web Security on (`lockerServiceNext`). It loaded CodeMirror as one esbuild bundle from a static resource with `loadScript` (prototype and bundle not committed). Two copies of the component ran on the page: one in synthetic shadow, as Lightning Experience runs LWC, and one with `static shadowSupportMode = "native"`, which gave a real shadow root in that org. Chromium only.
+
+Cost per key is the main-thread time for one key: the transaction, CodeMirror's measure pass and a forced layout, typed in the middle of the template, one key every 50 ms. Key-to-paint is this plus the wait for the next frame. Frame timings could not be used: the browser tab was off screen, so frames were throttled. Today's editor was measured the same way, by inserting text into its textarea and firing its `input` and `keyup` handlers. Long tasks are tasks over 50 ms while typing. Medians of 5 runs, each on a fresh editor:
+
+| Template                                       | Editor                       | Per key, median | Per key, longest | Long tasks |
+| ---------------------------------------------- | ---------------------------- | --------------- | ---------------- | ---------- |
+| 2,000 lines (84 KB), 60 keys                   | Today (textarea)             | 10.7 ms         | 31.5 ms          | 0 ms       |
+|                                                | CodeMirror, synthetic shadow | 8.2 ms          | 11.2 ms          | 0 ms       |
+|                                                | CodeMirror, native shadow    | 8.9 ms          | 27.4 ms          | 0 ms       |
+| 12 sample templates (55 to 207 lines), 40 keys | CodeMirror, synthetic shadow | 9.7 to 22.4 ms  | 12.5 to 46.1 ms  | 0 ms       |
+
+The per-key time includes layout of the whole Lightning page, so small and large templates cost about the same. In each mode, 1 run of 5 had a single key that took 180 to 195 ms. One native run also had background parsing in 100 ms idle tasks (1.1 s in all); a key pressed during one of those waits for it to finish.
+
+Loading the 2,000-line template (synthetic shadow, medians of 5 page loads): download 29 ms (uncached fetch, gzip), `loadScript` 28 ms (from the browser cache), editor created in 41 ms, first frame 206 ms after the mount started.
+
+Other results:
+
+- **Round trip: identical.** All 12 sample templates and the 2,000-line template came back byte for byte from `state.doc.toString()`. By default CodeMirror turns CRLF into LF. With `EditorState.lineSeparator.of("\n")`, a file that mixes CRLF and LF also came back identical, because `\r` stays in the text as a character. Today's textarea also turns CRLF into LF once the author types (the `value` API does this).
+- **Highlighting: works.** `lang-html` parsed `{{#each}}` and `{{/each}}` between table rows with no error nodes. A `MatchDecorator` marked `{{…}}` in text and in `class` and `data-` attributes, with block tags styled separately. Inside a `style` attribute the nested CSS parser uses the fallback style for the tag, which is hard to read in dark mode.
+- **Editing: works**, with real key presses: selection by click, double-click and keyboard, copy and paste, undo and redo (Ctrl+Z, Ctrl+Y), and find and replace (Ctrl+F opens CodeMirror's panel; 142 replacements undone in one step). IME input was simulated with composition events, because the test tools can't drive a real IME: `日本` was inserted at the caret and nothing else changed.
+- **`{{` completion: works.** A completion source that matches `{{` listed the fields, narrowed the list as the author typed and inserted `{{Account.Name}}` on Enter.
+- **Lint markers: work.** `setDiagnostics` with an error, a warning and an info drew 3 gutter markers and underlines.
+- **Keyboard: works, with one gap.** Tab indents. Esc then Tab within 2 seconds moves focus out of the editor, in both shadow modes, and Ctrl+M switches Tab focus mode on and off. But if Esc already has a job (collapse a selection, close the completion list or the search panel), that first Esc doesn't arm Tab. In today's editor, Esc always arms the next Tab, with no time limit.
+- **Theme: works.** Colours come from CSS custom properties that fall back to SLDS styling hooks. Light and dark both applied, and custom properties also reach inside a native shadow root.
+- **Lightning Web Security: nothing blocked.** `MutationObserver`, `ResizeObserver`, `document.getSelection`, `document.createRange` and style injection all worked. CodeMirror (through style-mod) put its styles in one `<style>` element in `<head>`. Chromium has `EditContext`, but CodeMirror only uses it on Android. There were no console errors.
+
+Synthetic shadow caused two problems:
+
+1. **`root: this.template` fails.** LWC refuses `getSelection` on a synthetic shadow root ("Disallowed method getSelection on ShadowRoot"). With `root: document` the editor mounts, but `view.hasFocus` stays false, because synthetic shadow reports the host element as `document.activeElement`. CodeMirror then ignores selection changes the browser makes. A small root object fixed both: it acts as `document` but reads `activeElement` from `this.template`. With it, focus, double-click selection and the search panel worked. Each new root object adds another `<style>` element, so share one per page.
+2. **Fast typing can move the caret.** With keys about 10 ms apart, if an edit changes the highlighting next to the caret (typing `{{`, or a tag with an attribute), the following keys landed at the start of the line. This happened in every such burst in synthetic shadow (6 of 6) and never in native shadow (2 of 2). It didn't happen when the text didn't change the highlighting, or when keys were sent several hundred ms apart. Turning off the `{{` marks stopped it for `{{`. Turning off completion, or showing tooltips in `document.body`, didn't. The likely cause is how synthetic shadow patches nodes inside `lwc:dom="manual"`. Normal typing speed (60 to 150 ms a key) was not tested, because the tools send keys either in a burst or several hundred ms apart.
+
+**Recommendation: go, if the editor runs in native shadow.** In synthetic shadow, no-go until the fast-typing fault is fixed. Conditions:
+
+- The component that holds CodeMirror sets `static shadowSupportMode = "native"` and passes `root: this.template`. Before building on this, confirm that native shadow works for a packaged component in a subscriber org and on the Studio page. If it doesn't, fix the fast-typing fault first, use the root object above, and test with a real browser at normal typing speed.
+- In native shadow, SLDS classes and base-component styles don't reach inside the editor. Style the editor only through CSS custom properties, as tested, and keep SLDS markup outside it.
+- Set `EditorState.lineSeparator.of("\n")` so CRLF is kept. Consider turning off automatic closing tags and brackets, so the editor only inserts what the author types (`lang-html` added a `</b>` nobody typed).
+- Bind Esc at the highest precedence so it always arms Tab focus mode, and keep today's hint ("Press Esc, then Tab, to leave").
+- Give the editor an accessible name with `aria-label` in `EditorView.contentAttributes`. The content area showed as an unnamed `textbox`.
+- Give merge-tag marks precedence over syntax colours, and style every highlight tag in the theme (no `defaultHighlightStyle` fallback). Use a pattern that doesn't match across `{{`: the tested one marked `{{d for {{Contact.FirstName}}` while a tag was half typed.
+- Ship it as its own static resource, `odCodeMirror`. Add it to `npm run stats`, the static resource size check and the licence table in `docs/security-review.md`.
+- Only Chromium was tested. Test Safari, where selection inside a shadow root differs, and Firefox.
+
+The bundle: one minified IIFE (esbuild 0.28.2, target ES2020), 573,927 bytes, or 195,551 bytes with gzip -9. The org served it gzip-encoded with `Cache-Control: public, max-age=3888000, immutable`. `lang-html` also loads the JavaScript parser for `<script>` bodies, about 82 KB of the minified size. Every package is MIT:
+
+| Package                       | Version | Package                      | Version |
+| ----------------------------- | ------- | ---------------------------- | ------- |
+| `@codemirror/view`            | 6.44.3  | `@lezer/common`              | 1.5.7   |
+| `@codemirror/state`           | 6.7.6   | `@lezer/lr`                  | 1.4.14  |
+| `@codemirror/commands`        | 6.11.2  | `@lezer/highlight`           | 1.2.5   |
+| `@codemirror/language`        | 6.13.1  | `@lezer/html`                | 1.3.14  |
+| `@codemirror/lang-html`       | 6.4.12  | `@lezer/css`                 | 1.3.9   |
+| `@codemirror/lang-css`        | 6.3.1   | `@lezer/javascript`          | 1.5.8   |
+| `@codemirror/lang-javascript` | 6.2.5   | `style-mod`                  | 4.1.5   |
+| `@codemirror/autocomplete`    | 6.20.4  | `crelt`                      | 1.0.7   |
+| `@codemirror/lint`            | 6.9.8   | `w3c-keyname`                | 2.2.8   |
+| `@codemirror/search`          | 6.7.3   | `@marijn/find-cluster-break` | 1.0.4   |
 
 ### Native renderer contexts
 
@@ -138,13 +233,13 @@ Two permission sets: **Open Documents Admin** (manage templates, see every gener
 
 ## Phases
 
-| Phase | Scope                                                                                                                                                                               |
-| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0     | **Done.** WebAssembly runs in an LWC under Lightning Web Security; the 4.3 MB zipped engine fits the 5 MB static resource limit; native rendering contexts are listed above         |
-| 1     | **Done.** Template objects, data resolver, merge engine with tests, in-browser rendering with native fallback, Template Studio, output to Files                                     |
-| 2     | **Mostly done.** Flow and Agentforce actions, batch generation, REST resource. Still to do: hosted renderer service and setup wizard, email delivery, Word import                   |
-| 3     | AppExchange: namespace, managed 2GP, Code Analyzer clean, security review                                                                                                           |
-| 4     | DOCX output, images from Files, barcodes and QR codes, document packs. Next: Word templates (Word file merged in Apex, PDF through Docify; see [Template format](#template-format)) |
+| Phase | Scope                                                                                                                                                                                                                                                                                                                                 |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | **Done.** WebAssembly runs in an LWC under Lightning Web Security; the 4.5 MB zipped engine (December 2026) fits the 5 MB static resource limit; native rendering contexts are listed above                                                                                                                                           |
+| 1     | **Done.** Template objects, data resolver, merge engine with tests, in-browser rendering with native fallback, Template Studio, output to Files                                                                                                                                                                                       |
+| 2     | **Done.** Flow and Agentforce actions, batch generation, REST resource, hosted renderer service, setup wizard, email delivery, Word import                                                                                                                                                                                            |
+| 3     | **Open.** AppExchange. Done: Code Analyzer gate against an accepted baseline (`npm run scan`), security review evidence pack ([security-review.md](security-review.md)). Open: namespace and managed 2GP (#9), global Flow, Agentforce and Apex API (#64), pack refresh for 0.2.0 (#94), then the security review submission          |
+| 4     | **Mostly done.** Done: DOCX output, images from Files, QR codes and barcodes in the browser and hosted renderers, document packs. Open: QR codes and barcodes in the native renderer (#80); Word templates (Word file merged in Apex, PDF through Docify; see [Template format](#template-format)), from `ODDocxMerge` (#153) onwards |
 
 ## Open questions
 
