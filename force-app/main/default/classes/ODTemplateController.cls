@@ -2129,8 +2129,12 @@ public with sharing class ODTemplateController {
     return di;
   }
 
-  /** The DRAFT_CONFLICT error for a version that changed since the caller's stamp. */
-  private static AuraHandledException conflict(Document_Template_Version__c v) {
+  /**
+   * The DRAFT_CONFLICT error for a version that changed since the caller's stamp. An ODException,
+   * so it can be raised in a REST request too; auraError turns it into an AuraHandledException
+   * for Lightning.
+   */
+  private static ODException conflict(Document_Template_Version__c v) {
     String who = String.isBlank(v.LastModifiedBy?.Name)
       ? 'Someone'
       : v.LastModifiedBy.Name;
@@ -2141,9 +2145,7 @@ public with sharing class ODTemplateController {
       ' changed this draft at ' +
       v.SystemModstamp.format() +
       '.';
-    AuraHandledException e = new AuraHandledException(msg);
-    e.setMessage(msg);
-    return e;
+    return new ODException(msg);
   }
 
   private static Boolean hiddenName(String name) {

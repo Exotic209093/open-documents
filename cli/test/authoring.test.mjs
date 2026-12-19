@@ -157,6 +157,32 @@ test("lint errors and conflicts stop push, only --force skips the stamp", async 
   }, "{{Name}}");
 });
 
+test("push and publish show the conflict message once and change no stamp", async (t) => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "od-conflict-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  // The message as the org writes it: it starts with the error code.
+  const conflict = {
+    errorCode: "DRAFT_CONFLICT",
+    message: "DRAFT_CONFLICT: Ada changed this draft at 10:00."
+  };
+  const fetch = sequence(remote, { valid: true }, conflict, conflict);
+  const run = (...args) => od([...args, "-o", "test"], { cwd, fetch });
+  assert.equal((await run("pull", "My Quote", "--dir", "local")).code, 0);
+  for (const command of ["push", "publish"]) {
+    const result = await run(command, "local");
+    assert.equal(result.code, 1, command);
+    assert.match(
+      result.stderr,
+      /409 .*\(DRAFT_CONFLICT: Ada changed this draft at 10:00\.\)/,
+      command
+    );
+  }
+  assert.equal(
+    (await readFile(path.join(cwd, "local", ".od-stamp"), "utf8")).trim(),
+    stamp
+  );
+});
+
 test("preview uses local source, prints warnings separately and rejects a bad record", async () => {
   await withFolder(
     async (cwd) => {

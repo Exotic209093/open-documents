@@ -177,12 +177,13 @@ function httpError(session, response, url, text) {
   try {
     const body = JSON.parse(text);
     const first = Array.isArray(body) ? body[0] : body;
-    detail = [
-      first?.errorCode || first?.error,
-      first?.message || first?.error_description
-    ]
-      .filter(Boolean)
-      .join(": ");
+    const code = first?.errorCode || first?.error;
+    const message = first?.message || first?.error_description;
+    // Some messages already start with their code ("DRAFT_CONFLICT: Ada changed this draft").
+    detail =
+      code && message?.startsWith(`${code}: `)
+        ? message
+        : [code, message].filter(Boolean).join(": ");
   } catch {
     // Plain-text error body.
   }
