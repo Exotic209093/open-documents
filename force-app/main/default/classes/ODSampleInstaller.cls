@@ -1,7 +1,7 @@
 /**
- * Installs the sample templates from the odSamples static resource: a JSON array of
- * {name, templateType, rootObject, description, pageSize, orientation, marginMm, fileNamePattern,
- * bodyHtml, css}. A content block (templateType Block) carries name, description and bodyHtml
+ * Installs the sample templates from the odSamples static resource: a JSON array of template
+ * file entries (ODTemplateTransfer.Entry: name, templateType, rootObject, description, pageSize,
+ * orientation, marginMm, fileNamePattern, bodyHtml, css), read with ODTemplateTransfer.parse. A content block (templateType Block) carries name, description and bodyHtml
  * only. A Word sample (templateType Word) has docxBase64, the .docx file, and empty bodyHtml and
  * css. installSamples creates each sample not already present (matched by template name) with one
  * published version, blocks first, skipping samples whose root object doesn't exist in the org;
@@ -43,30 +43,12 @@ public with sharing class ODSampleInstaller {
     public Boolean available;
   }
 
-  private class Sample {
-    String name;
-    String templateType;
-    String docxBase64;
-    String rootObject;
-    String description;
-    String pageSize;
-    String orientation;
-    Decimal marginMm;
-    String fileNamePattern;
-    String bodyHtml;
-    String css;
-
-    Boolean isBlock() {
-      return ODContentBlocks.isBlock(templateType);
-    }
-  }
-
   @AuraEnabled
   public static InstallResult installSamples() {
     try {
-      List<Sample> blocks = new List<Sample>();
-      List<Sample> documents = new List<Sample>();
-      for (Sample s : readSamples()) {
+      List<ODTemplateTransfer.Entry> blocks = new List<ODTemplateTransfer.Entry>();
+      List<ODTemplateTransfer.Entry> documents = new List<ODTemplateTransfer.Entry>();
+      for (ODTemplateTransfer.Entry s : readSamples()) {
         if (s.isBlock()) {
           blocks.add(s);
         } else {
@@ -88,7 +70,7 @@ public with sharing class ODSampleInstaller {
   public static List<SampleInfo> listSamples() {
     try {
       List<SampleInfo> rows = new List<SampleInfo>();
-      for (Sample s : readSamples()) {
+      for (ODTemplateTransfer.Entry s : readSamples()) {
         if (s.isBlock() || isWord(s) || String.isBlank(s.name)) {
           continue;
         }
@@ -117,10 +99,10 @@ public with sharing class ODSampleInstaller {
   @AuraEnabled
   public static Id createFromSample(String sampleName, String name) {
     try {
-      Sample chosen = null;
+      ODTemplateTransfer.Entry chosen = null;
       String wanted = sampleName == null ? '' : sampleName.trim();
-      List<Sample> samples = readSamples();
-      for (Sample s : samples) {
+      List<ODTemplateTransfer.Entry> samples = readSamples();
+      for (ODTemplateTransfer.Entry s : samples) {
         if (
           !s.isBlock() &&
           !isWord(s) &&
@@ -151,8 +133,8 @@ public with sharing class ODSampleInstaller {
         for (ODTemplateCompiler.Include inc : body.includes) {
           needed.add(inc.name.toLowerCase());
         }
-        List<Sample> dependencies = new List<Sample>();
-        for (Sample s : samples) {
+        List<ODTemplateTransfer.Entry> dependencies = new List<ODTemplateTransfer.Entry>();
+        for (ODTemplateTransfer.Entry s : samples) {
           if (
             s.isBlock() &&
             String.isNotBlank(s.name) &&
@@ -194,7 +176,7 @@ public with sharing class ODSampleInstaller {
   }
 
   private static Document_Template__c templateFor(
-    Sample s,
+    ODTemplateTransfer.Entry s,
     String name,
     ODQueryPlanner.ObjectInfo info
   ) {
@@ -216,15 +198,14 @@ public with sharing class ODSampleInstaller {
     );
   }
 
-  private static Boolean isWord(Sample s) {
-    return ODMergeService.normaliseTemplateType(s.templateType) ==
-      ODMergeService.TEMPLATE_TYPE_WORD;
+  private static Boolean isWord(ODTemplateTransfer.Entry s) {
+    return s.isWord();
   }
 
   /** Names of the sample templates in the odSamples resource. */
   public static Set<String> sampleNames() {
     Set<String> names = new Set<String>();
-    for (Sample s : readSamples()) {
+    for (ODTemplateTransfer.Entry s : readSamples()) {
       if (!s.isBlock() && String.isNotBlank(s.name)) {
         names.add(s.name);
       }
@@ -232,7 +213,7 @@ public with sharing class ODSampleInstaller {
     return names;
   }
 
-  private static List<Sample> readSamples() {
+  private static List<ODTemplateTransfer.Entry> readSamples() {
     String raw = overrideJson;
     if (raw == null) {
       List<StaticResource> rs = [
@@ -260,7 +241,7 @@ public with sharing class ODSampleInstaller {
       raw = chosen.Body.toString();
     }
     try {
-      return (List<Sample>) JSON.deserialize(raw, List<Sample>.class);
+      return ODTemplateTransfer.parse(raw);
     } catch (Exception e) {
       throw new ODException(
         'The sample templates resource is not valid JSON: ' + e.getMessage()
@@ -276,13 +257,16 @@ public with sharing class ODSampleInstaller {
    * One batch for blocks, then one for documents, so includes see published versions. Word
    * samples in the batch are installed one by one after its HTML samples.
    */
-  private static void install(List<Sample> samples, InstallResult res) {
+  private static void install(
+    List<ODTemplateTransfer.Entry> samples,
+    InstallResult res
+  ) {
     if (samples.isEmpty()) {
       return;
     }
     Boolean blocks = samples[0].isBlock();
     Set<String> names = new Set<String>();
-    for (Sample s : samples) {
+    for (ODTemplateTransfer.Entry s : samples) {
       if (String.isNotBlank(s.name)) {
         names.add(blocks ? blockKey(s.name) : s.name.trim());
       }
@@ -299,10 +283,10 @@ public with sharing class ODSampleInstaller {
       existing.add(blocks ? blockKey(t.Name) : t.Name.toLowerCase());
     }
 
-    List<Sample> toCreate = new List<Sample>();
+    List<ODTemplateTransfer.Entry> toCreate = new List<ODTemplateTransfer.Entry>();
     List<Document_Template__c> templates = new List<Document_Template__c>();
-    List<Sample> words = new List<Sample>();
-    for (Sample s : samples) {
+    List<ODTemplateTransfer.Entry> words = new List<ODTemplateTransfer.Entry>();
+    for (ODTemplateTransfer.Entry s : samples) {
       Boolean word = isWord(s);
       if (
         String.isBlank(s.name) ||
@@ -351,14 +335,14 @@ public with sharing class ODSampleInstaller {
     if (!templates.isEmpty()) {
       installHtml(toCreate, templates, blocks, res);
     }
-    for (Sample s : words) {
+    for (ODTemplateTransfer.Entry s : words) {
       installWord(s, res);
     }
   }
 
   /** Inserts the HTML sample templates or blocks, each with a published version 1. */
   private static void installHtml(
-    List<Sample> toCreate,
+    List<ODTemplateTransfer.Entry> toCreate,
     List<Document_Template__c> templates,
     Boolean blocks,
     InstallResult res
@@ -367,7 +351,7 @@ public with sharing class ODSampleInstaller {
 
     List<Document_Template_Version__c> versions = new List<Document_Template_Version__c>();
     for (Integer i = 0; i < templates.size(); i++) {
-      Sample s = toCreate[i];
+      ODTemplateTransfer.Entry s = toCreate[i];
       versions.add(
         new Document_Template_Version__c(
           Template__c = templates[i].Id,
@@ -415,7 +399,10 @@ public with sharing class ODSampleInstaller {
    * which checks the file and plans its fields). When a step fails, nothing of this sample is kept
    * and it is listed in skipped with the reason.
    */
-  private static void installWord(Sample s, InstallResult res) {
+  private static void installWord(
+    ODTemplateTransfer.Entry s,
+    InstallResult res
+  ) {
     String name = s.name.trim();
     ODQueryPlanner.ObjectInfo info = ODQueryPlanner.info(s.rootObject);
     Savepoint sp = Database.setSavepoint();
