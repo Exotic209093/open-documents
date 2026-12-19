@@ -18,9 +18,11 @@ const percent = (value) => `${Math.round(value * 10000) / 100}%`;
  * One template in the Template Studio gallery: its first page as a sheet at
  * the page's proportions, with name, object, state and last edit beneath.
  * Presentational only. Takes `row` (a TemplateRow, optionally with
- * `objectLabel` and `thumbnail`); fires `open` with { id } from the name and
- * the sheet. The thumbnail fades in over the placeholder once it has loaded;
- * one that fails to load leaves the placeholder.
+ * `objectLabel` and `thumbnail`); fires `open` with { id } from the name, the
+ * sheet and the menu's Open, and `action` with { id, action } (`duplicate`,
+ * `activate`, `deactivate` or `record`) from the rest of the menu. The
+ * thumbnail fades in over the placeholder once it has loaded; one that
+ * fails to load leaves the placeholder.
  */
 export default class OdStudioTemplateCard extends LightningElement {
   @api row;
@@ -126,8 +128,59 @@ export default class OdStudioTemplateCard extends LightningElement {
     };
   }
 
+  /** A blank `active` (field not readable) counts as active, as the states do. */
+  get isActive() {
+    return this.item.active !== false;
+  }
+
+  /** False only when the server says the template is locked for this user. */
+  get canEdit() {
+    return this.item.canEdit !== false;
+  }
+
+  get menuLabel() {
+    return `Actions for ${this.item.name || "template"}`;
+  }
+
+  get activationAction() {
+    return this.isActive ? "deactivate" : "activate";
+  }
+
+  get activationLabel() {
+    return this.isActive ? "Deactivate" : "Activate";
+  }
+
+  get activationDisabled() {
+    return !this.canEdit;
+  }
+
+  /** Why Activate or Deactivate is unavailable, for the item's title; empty (not undefined, which would show as text) otherwise. */
+  get lockedReason() {
+    return this.canEdit
+      ? ""
+      : "This template is locked. Only users with the Manage Locked Templates permission can change it.";
+  }
+
   handleOpen(event) {
     event.preventDefault();
+    this.fireOpen();
+  }
+
+  handleMenuSelect(event) {
+    const action = event.detail.value;
+    if (action === "open") {
+      this.fireOpen();
+      return;
+    }
+    if ((action === "activate" || action === "deactivate") && !this.canEdit) {
+      return;
+    }
+    this.dispatchEvent(
+      new CustomEvent("action", { detail: { id: this.item.id, action } })
+    );
+  }
+
+  fireOpen() {
     this.dispatchEvent(
       new CustomEvent("open", { detail: { id: this.item.id } })
     );

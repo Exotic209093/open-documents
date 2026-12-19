@@ -207,7 +207,7 @@ describe("c-od-studio-template-card", () => {
     expect(handler.mock.calls[0][0].detail).toEqual({ id: BASE.id });
   });
 
-  it("is one keyboard stop, a link named by the template, that opens it", () => {
+  it("is one link, named by the template, that opens it", () => {
     const el = mount(BASE);
     const handler = jest.fn();
     el.addEventListener("open", handler);
@@ -228,6 +228,82 @@ describe("c-od-studio-template-card", () => {
     // Enter on a focused link is a click in the browser.
     link.click();
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  describe("menu", () => {
+    const menu = (el) => el.shadowRoot.querySelector("lightning-button-menu");
+    const item = (el, cls) => el.shadowRoot.querySelector(`.${cls}`);
+    const select = (el, value) =>
+      menu(el).dispatchEvent(new CustomEvent("select", { detail: { value } }));
+
+    it("is a button named for the template with the four actions", () => {
+      const el = mount(BASE);
+      expect(menu(el).alternativeText).toBe("Actions for Opportunity Quote");
+      const items = [...el.shadowRoot.querySelectorAll("lightning-menu-item")];
+      expect(items.map((i) => [i.label, i.value])).toEqual([
+        ["Open", "open"],
+        ["Duplicate", "duplicate"],
+        ["Deactivate", "deactivate"],
+        ["Open record", "record"]
+      ]);
+      expect(items.some((i) => i.disabled)).toBe(false);
+      // The menu is outside the link, so the card is the link then the menu.
+      expect(el.shadowRoot.querySelector("a.od-open").contains(menu(el))).toBe(
+        false
+      );
+    });
+
+    it("offers Activate for an inactive template", () => {
+      const el = mount({ ...BASE, active: false });
+      const activation = item(el, "od-menu-activation");
+      expect(activation.label).toBe("Activate");
+      expect(activation.value).toBe("activate");
+    });
+
+    it("fires open from Open", () => {
+      const el = mount(BASE);
+      const open = jest.fn();
+      const action = jest.fn();
+      el.addEventListener("open", open);
+      el.addEventListener("action", action);
+      select(el, "open");
+      expect(open.mock.calls[0][0].detail).toEqual({ id: BASE.id });
+      expect(action).not.toHaveBeenCalled();
+    });
+
+    it.each(["duplicate", "deactivate", "record"])(
+      "fires action with %s",
+      (value) => {
+        const el = mount(BASE);
+        const action = jest.fn();
+        el.addEventListener("action", action);
+        select(el, value);
+        expect(action.mock.calls[0][0].detail).toEqual({
+          id: BASE.id,
+          action: value
+        });
+      }
+    );
+
+    it("disables Activate or Deactivate on a locked template the user cannot edit, saying why", () => {
+      const el = mount({ ...BASE, locked: true, canEdit: false });
+      const activation = item(el, "od-menu-activation");
+      expect(activation.disabled).toBe(true);
+      expect(activation.title).toContain("Manage Locked Templates");
+      expect(item(el, "od-menu-duplicate").disabled).toBeFalsy();
+      expect(item(el, "od-menu-record").disabled).toBeFalsy();
+      const action = jest.fn();
+      el.addEventListener("action", action);
+      select(el, "deactivate");
+      expect(action).not.toHaveBeenCalled();
+    });
+
+    it("keeps Activate or Deactivate on a locked template the user can edit", () => {
+      const el = mount({ ...BASE, locked: true, canEdit: true });
+      const activation = item(el, "od-menu-activation");
+      expect(activation.disabled).toBe(false);
+      expect(activation.title).toBeFalsy();
+    });
   });
 
   it("renders without a row", () => {

@@ -61,6 +61,9 @@ public with sharing class ODTemplateController {
     public Datetime lastModified;
     @AuraEnabled
     public Boolean locked;
+    /** False when the template is locked and the user lacks Manage Locked Templates. */
+    @AuraEnabled
+    public Boolean canEdit;
     @AuraEnabled
     public String requiredPermission;
     /** The latest version (highest Version_Number__c) is a Draft. */
@@ -345,6 +348,7 @@ public with sharing class ODTemplateController {
         r.locked =
           readable.contains(Document_Template__c.Locked__c) &&
           t.Locked__c == true;
+        r.canEdit = !r.locked || ODTemplateAccess.canManageLocked();
         r.requiredPermission = readable.contains(
             Document_Template__c.Required_Permission__c
           )
