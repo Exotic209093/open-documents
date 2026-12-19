@@ -1191,6 +1191,20 @@ The Data Models tab keeps its view in the page reference, as Template Studio doe
 - Only page references for the page the tab sits on change the view.
 - The tab is in Open Documents Admin only (like Template Studio): changing models needs Admin, and `ODDataModelController` is granted to Admin only.
 
+### Custom labels
+
+Text a user reads in a Lightning web component comes from a Custom Label, so the app can be translated (#36). Labels live in `force-app/main/default/labels/CustomLabels.labels-meta.xml`.
+
+- **Names** are `OD_<Area>_<Name>`: `OD_History_Empty`, `OD_Common_Refresh`. `Common` is for short text several components share (Refresh, Open file). The file is sorted by name.
+- **Every label** is `en_US`, in the `Open Documents` category, has a short description that says where it shows and what each placeholder is, and is not protected, so a subscriber org can translate it in Translation Workbench.
+- **Placeholders** are `{0}`, `{1}`, filled with `odUtils.formatLabel(label, ...values)`. Don't join labels into a sentence; give the whole sentence one label so the word order can change. Use two labels for singular and plural.
+- **In a component**, import each label (`import LABEL_EMPTY from "@salesforce/label/c.OD_History_Empty"`) and give the template a `label` object (`{label.empty}`) or a getter for text with placeholders.
+- **Not labels:** values that are data (a status or renderer API value, a file name, an error message from Apex) and `data-` attributes.
+- **Jest** reads the English value: `scripts/jest/lwcTransformer.js` turns a label import into the label's value from the labels file, so tests assert the text users see, and importing a label that isn't in the file fails the test. `scripts/test/labels.test.mjs` (part of `npm run verify`) checks that every imported label exists, every label is used, and the rules above.
+- `node scripts/labels/add-labels.mjs labels.json` adds or updates labels from a list of `{ name, value, description }` and keeps the file sorted.
+
+Converted so far: `odGenerationHistory`. The other components still have English text in their markup; #36 tracks them.
+
 ### Navigation and deep links
 
 Where things live in the Open Documents app, and the URLs that open a given state. Admins, Flow builders and agents can link to these instead of describing clicks. In a namespaced package, prefix tab, component, object and list view API names with the namespace (`<ns>__OD_Template_Studio`, `<ns>__Document_Generation__c`); `c__` state keys stay as they are.
