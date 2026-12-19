@@ -198,6 +198,7 @@ describe("c-od-setup-wizard", () => {
     expect($(el, ".od-access-summary").textContent).toBe(
       "1 admin and 0 users have Open Documents access."
     );
+    await expect(el).toBeAccessible();
   });
 
   it("folds to one line with a Review button when the required steps are done", async () => {
@@ -240,6 +241,7 @@ describe("c-od-setup-wizard", () => {
     await settle(1);
     expect($(el, "lightning-vertical-navigation")).toBeNull();
     expect($(el, "lightning-button.od-setup-review")).not.toBeNull();
+    await expect(el).toBeAccessible();
   });
 
   it("makes the first document the last required step", async () => {
@@ -282,6 +284,7 @@ describe("c-od-setup-wizard", () => {
       "Setup complete, 1 to check by hand"
     );
     expect($(el, ".od-engine-status").textContent).toContain("412 ms");
+    await expect(el).toBeAccessible();
   });
 
   it("counts one step left in the singular", async () => {
@@ -334,6 +337,7 @@ describe("c-od-setup-wizard", () => {
       await goTo(el, name);
       expect($(el, ".od-step-state").textContent).toBe("Default");
     }
+    await expect(el).toBeAccessible();
   });
 
   // ODBranding.get() sets source to "settings" only when the colour is overridden.
@@ -371,6 +375,7 @@ describe("c-od-setup-wizard", () => {
       "Setup is for Open Documents admins."
     );
     expect($(el, "lightning-vertical-navigation")).toBeNull();
+    await expect(el).toBeAccessible();
   });
 
   it("only tells users who cannot generate to get a permission set", async () => {
@@ -417,6 +422,7 @@ describe("c-od-setup-wizard", () => {
     const el = await mount();
     expect($(el, ".od-engine-status")).toBeNull();
     expect($(el, ".od-engine-error").textContent).toContain("blocked by CSP");
+    await expect(el).toBeAccessible();
   });
 
   describe("permissions", () => {
@@ -531,6 +537,7 @@ describe("c-od-setup-wizard", () => {
       expect($(el, ".od-brand-intro").textContent).toContain(
         "through the {{$Brand.*}} tags."
       );
+      await expect(el).toBeAccessible();
     });
 
     it("saves overrides and polls the deployment until it succeeds", async () => {
@@ -650,6 +657,7 @@ describe("c-od-setup-wizard", () => {
       expect($(el, ".od-hosted-warning").textContent).toContain(
         "no Named Credential"
       );
+      await expect(el).toBeAccessible();
     });
 
     it("saves rendering settings", async () => {
@@ -734,6 +742,7 @@ describe("c-od-setup-wizard", () => {
       expect($(el, ".od-test-result").textContent).toBe(
         "Not connected (HTTP 401): Unauthorized"
       );
+      await expect(el).toBeAccessible();
     });
   });
 
@@ -770,6 +779,7 @@ describe("c-od-setup-wizard", () => {
       );
       expect($(el, ".od-step-state").textContent).toBe("Check by hand");
       expect($(el, ".od-email-note")).toBeNull();
+      await expect(el).toBeAccessible();
     });
   });
 
@@ -799,6 +809,7 @@ describe("c-od-setup-wizard", () => {
       );
       expect($(el, "lightning-input.od-email-automation").checked).toBe(false);
       expect($(el, "lightning-input.od-email-activity").checked).toBe(true);
+      await expect(el).toBeAccessible();
     });
 
     it("saves the allowed domains and the automation switch", async () => {
@@ -896,6 +907,7 @@ describe("c-od-setup-wizard", () => {
       expect(button.label).toBe("Schedule daily");
       expect(button.disabled).toBe(false);
       expect($(el, ".od-step-state").textContent).toBe("Not done");
+      await expect(el).toBeAccessible();
     });
 
     it("saves both fields, with blank retention meaning keep everything", async () => {
