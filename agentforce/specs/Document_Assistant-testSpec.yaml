@@ -40,3 +40,15 @@ testCases:
       - coherence
       - conciseness
       - output_latency_milliseconds
+  - utterance: "Which field on an Opportunity holds the close date, and what merge tag do I use for it in a template?"
+    expectedTopic: template_help
+    expectedActions:
+      - describe_fields
+    expectedOutcome: The agent names the CloseDate field and gives the merge tag {{CloseDate}}, without saving or publishing anything.
+    customEvaluations: []
+    conversationHistory: []
+    metrics:
+      - completeness
+      - coherence
+      - conciseness
+      - output_latency_milliseconds
