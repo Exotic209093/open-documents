@@ -1,7 +1,8 @@
 /**
  * Renders a compiled template against a data tree (Map<String, Object> with lowercase keys,
  * child relationships as List<Object>). Never throws on data: missing values render blank and
- * add a warning. Every {{ }} output is HTML-escaped; {{{ }}} output is sanitised.
+ * add a warning. Every {{ }} output is HTML-escaped; {{{ }}} output is sanitised. With
+ * Options.xmlText (Word parts) every value is printed as escaped text instead.
  */
 public with sharing class ODMergeEngine {
   private static final Set<String> ZERO_DECIMAL_CURRENCIES = new Set<String>{
@@ -138,6 +139,10 @@ public with sharing class ODMergeEngine {
     'behavior:'
   };
   private static final Pattern NON_ASCII = Pattern.compile('[^\\x00-\\x7F]');
+  /** Control characters XML 1.0 does not allow (tab, line feed and carriage return are allowed). */
+  private static final Pattern XML_FORBIDDEN = Pattern.compile(
+    '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]'
+  );
   private static final Pattern ENTITY = Pattern.compile(
     '&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?'
   );
@@ -170,6 +175,12 @@ public with sharing class ODMergeEngine {
     public String defaultCurrency;
     /** Requested locale; null (or one without formats) formats in the running user's locale. */
     public ODLocale locale;
+    /**
+     * Output goes into XML text (a Word part), not HTML. Every value loses the control characters
+     * XML forbids and is escaped as text, {{{ }}} included (one warning per tag); image, qr and
+     * barcode print nothing (one warning per helper); lines keeps its line breaks as text.
+     */
+    public Boolean xmlText = false;
   }
 
   /** Pre-escaped markup produced by helpers such as image and qr. */
@@ -939,14 +950,31 @@ public with sharing class ODMergeEngine {
           }
         } else if (k == ODTemplateCompiler.NODE_VAR) {
           String s = display(n.expr, f);
-          if (lastSafe || !opts.escape) {
+          if (opts.xmlText) {
+            if (n.tripleStash == true) {
+              // A {{{ }}} compiled without HTML tracking (ODDocxMerge) is already escaped.
+              warnings.add(
+                '{{{' +
+                  tagLabel(n.expr) +
+                  '}}} was printed as text, because a Word template can\'t hold HTML.'
+              );
+            }
+            out.add(xmlValue(n, s));
+          } else if (lastSafe || !opts.escape) {
             out.add(s);
           } else {
             out.add(n.attr == null ? escapeHtml(s) : inTag(n, s));
           }
         } else if (k == ODTemplateCompiler.NODE_RAW) {
           String s = display(n.expr, f);
-          if (lastSafe || !opts.escape) {
+          if (opts.xmlText) {
+            warnings.add(
+              '{{{' +
+                tagLabel(n.expr) +
+                '}}} was printed as text, because a Word template can\'t hold HTML.'
+            );
+            out.add(xmlValue(n, s));
+          } else if (lastSafe || !opts.escape) {
             out.add(s);
           } else {
             out.add(n.attr == null ? sanitizeHtml(s) : inTag(n, s));
@@ -961,6 +989,32 @@ public with sharing class ODMergeEngine {
           run(t ? n.body : n.elseBody, f);
         }
       }
+    }
+
+    /** A value for XML text: control characters XML forbids removed, then escaped as text. */
+    String xmlValue(ODTemplateCompiler.Node n, String s) {
+      String v = String.isEmpty(s) || !XML_FORBIDDEN.matcher(s).find()
+        ? s
+        : XML_FORBIDDEN.matcher(s).replaceAll('');
+      return n.attr == null ? escapeHtml(v) : inTag(n, v);
+    }
+
+    /** The path of a tag for warnings, or the helper name when the tag calls one. */
+    String tagLabel(ODTemplateCompiler.Expr e) {
+      if (e.rawPath != null) {
+        return e.rawPath;
+      }
+      return e.helper != null ? e.helper : String.valueOf(e.literal);
+    }
+
+    /** XML text mode: a helper that only prints HTML prints nothing. */
+    String xmlLeftOut(String helper) {
+      warnings.add(
+        'The ' +
+          helper +
+          ' helper prints HTML, which a Word template can\'t hold, so it was left out.'
+      );
+      return '';
     }
 
     /**
@@ -1442,6 +1496,9 @@ public with sharing class ODMergeEngine {
           return evalText(a[0], f).toLowerCase();
         }
         when 19 {
+          if (opts.xmlText) {
+            return xmlLeftOut('image');
+          }
           String src = imageSrc(toText(eval(a[0], f)));
           if (src == null) {
             return '';
@@ -1470,6 +1527,9 @@ public with sharing class ODMergeEngine {
           );
         }
         when 26 {
+          if (opts.xmlText) {
+            return xmlLeftOut('barcode');
+          }
           return barcode(toText(eval(a[0], f)));
         }
         when 27 {
@@ -1537,6 +1597,9 @@ public with sharing class ODMergeEngine {
           if (String.isEmpty(s)) {
             return '';
           }
+          if (opts.xmlText) {
+            return s.replace('\r\n', '\n').replace('\r', '\n');
+          }
           return new SafeHtml(
             escapeHtml(s)
               .replace('\r\n', '\n')
@@ -1559,6 +1622,9 @@ public with sharing class ODMergeEngine {
         }
         when else {
           // qr (the only remaining helper; the compiler rejects unknown names)
+          if (opts.xmlText) {
+            return xmlLeftOut('qr');
+          }
           String value = toText(eval(a[0], f));
           if (String.isEmpty(value)) {
             return '';

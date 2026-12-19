@@ -72,7 +72,7 @@ Rules:
   - A merged element name may only hold letters, digits, `_`, `.`, `:` and `-`; anything else renders blank with a warning.
   - In an unquoted attribute value, an element name or an attribute name, whitespace, `=`, `` ` `` and `/` are escaped as well. `{{{ }}}` inside a tag or an HTML comment is escaped like `{{ }}` instead of sanitised as markup.
   - Plain-text merges (subjects, file names) are not HTML and are not checked. Values from `image`, `qr` and `barcode` are built by the engine and are not re-checked.
-- `ODTemplateCompiler.compile(source, false)` and `compileCached(key, source, false)` compile without following the HTML: no node carries an attribute, and every `{{ }}` and `{{{ }}}` is escaped (`& < > " '`). `{{{ }}}` compiles as an escaped tag (`NODE_VAR`) and is never sanitised as markup, because without tracking it may sit in an attribute. Their cache entries are separate from the HTML ones (Platform Cache prefix `odtxt3` instead of `odtpl3`). Only Word parts compile this way (`ODDocxMerge`): Word keeps typed text in elements and quoted attributes, where escaped values are safe. `compile(source)` and `compileCached(key, source)` track the HTML.
+- `ODTemplateCompiler.compile(source, false)` and `compileCached(key, source, false)` compile without following the HTML: no node carries an attribute, and every `{{ }}` and `{{{ }}}` is escaped (`& < > " '`). `{{{ }}}` compiles as an escaped tag (`NODE_VAR` with `tripleStash` true, so `ODMergeEngine.Options.xmlText` still warns that it was printed as text) and is never sanitised as markup, because without tracking it may sit in an attribute. Their cache entries are separate from the HTML ones (Platform Cache prefix `odtxt3` instead of `odtpl3`). Only Word parts compile this way (`ODDocxMerge`): Word keeps typed text in elements and quoted attributes, where escaped values are safe. `compile(source)` and `compileCached(key, source)` track the HTML.
 
 ### Child list helpers
 
@@ -910,7 +910,7 @@ public static ODDocxMerge.Result fill(Blob docx, String rootObject, Id recordId)
 //    error's message (no line or column).
 // 3. ODQueryPlanner.plan and ODDataResolver.resolve (user mode, fields the user can't read stripped), as for
 //    an HTML template; $ variables from ODMergeEngine.defaultGlobals, $Record from ODMergeService.recordGlobal.
-// 4. ODMergeEngine.render once with default Options (values escaped & < > " '), then split back into parts
+// 4. ODMergeEngine.render once with Options.xmlText = true (see below), then split back into parts
 //    with indexOf. A line feed inside a <w:t> (with any carriage return just before it) becomes
 //    </w:t><w:br/><w:t xml:space="preserve"> in the same run; line feeds elsewhere are kept.
 // 5. Every part of partNames() is written with ODDocxPackage.putText; other parts are copied unchanged.
@@ -921,6 +921,14 @@ public static ODDocxMerge.Result fill(Blob docx, String rootObject, Id recordId)
 // not <type>." for a record of another object; ERR_PARTS when a block opened in one part (body, header,
 // footer) is closed in another and the parts no longer split.
 ```
+
+`ODMergeEngine.Options.xmlText` (Boolean, default false; `ODDocxMerge` sets it): the output goes into Word XML text, not HTML. With it:
+
+- Every value loses the control characters XML 1.0 forbids (U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F; tab, line feed and carriage return stay) and is escaped `& < > " '` as text. Template text is not changed.
+- `{{{ }}}` prints its value escaped as text, like `{{ }}`, and adds one warning per tag path: `{{{<path>}}} was printed as text, because a Word template can't hold HTML.`
+- `image`, `qr` and `barcode` print nothing and add one warning per helper: `The <helper> helper prints HTML, which a Word template can't hold, so it was left out.`
+- `lines` returns its text with each line break as a line feed (no `<br>`); `ODDocxMerge` turns it into `<w:br/>`.
+- With it false (the default) nothing changes.
 
 `ODDocxLint` (public, `with sharing`; shipped: checks a Word template without filling it):
 
@@ -963,7 +971,7 @@ Tag placement rules (the language is the one in [Template language](#template-la
 - Block tags on their own line: a paragraph whose only text is `{{#if …}}`, `{{else}}`, `{{/if}}`, `{{#unless …}}`, `{{/unless}}`, `{{#each …}}` or `{{/each}}` is removed and leaves no empty line, so the paragraphs between show, hide or repeat whole. A block tag inside a paragraph with other text works on that text only.
 - Row repeat: put `{{#each Children}}` at the start of the first cell of a table row and `{{/each}}` at the end of the last cell (or both around the content of a one-cell row); the whole row repeats once per child record, keeping the table's style. `{{#if}}` and `{{#unless}}` placed the same way show or hide the row. A block with `{{else}}` works inside the row's cells, not on the whole row. In a nested table this works on the inner table's rows. A block tag that is a cell's only paragraph stays in place, because a cell must keep a paragraph.
 - Pictures: set a picture's alt text to `{{image Field}}` (or `{{image "068…"}}`) to replace it with that image, in the same box and position.
-- Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked deletions are not supported, and `ODDocxLint` reports them. Tags in text boxes and deleted text stay in the filled file as typed instead of failing the merge; inserted text (tracked insertions) is filled like normal text. `{{{raw}}}`, `image` (outside a picture's alt text), `qr`, `barcode` and `lines` produce HTML and are not supported in Word templates; `ODDocxLint` reports them as `RAW_TAG` and `HTML_HELPER`, and a `{{{raw}}}` tag is escaped like `{{ }}`.
+- Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked deletions are not supported, and `ODDocxLint` reports them. Tags in text boxes and deleted text stay in the filled file as typed instead of failing the merge; inserted text (tracked insertions) is filled like normal text. `{{{raw}}}` prints escaped text, and `image` (as a tag in text), `qr` and `barcode` print nothing; each adds a warning (see `ODMergeEngine.Options.xmlText`). `ODDocxLint` reports `{{{raw}}}` as `RAW_TAG`, and `image` outside a picture's alt text, `qr`, `barcode` and `lines` as `HTML_HELPER`.
 - Limits: the file is at most 3 MB; the merged `word/document.xml` at most about 2.5 million characters in a synchronous transaction.
 
 ### Bulk parallel jobs
