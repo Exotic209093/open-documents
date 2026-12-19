@@ -48,6 +48,8 @@ public with sharing class ODGenerationService {
   public static final String QUEUED_CALLOUT_TIME_MESSAGE = 'Queued: this transaction has used most of its callout time, so the document will be generated in the background.';
   public static final String QUEUED_PENDING_WORK_MESSAGE = 'Queued: the hosted renderer can\'t be called after a record change in the same transaction, so the document will be generated in the background.';
   public static final String QUEUED_LARGE_MESSAGE = 'Queued: this record\'s data is too large for one transaction here, so the document will be generated in the background.';
+  /** Start of the QUEUE_FAILED message for a request queued for its data (the reason follows). */
+  public static final String QUEUE_FAILED_LARGE = 'This record\'s data is too large for what is left of this transaction, and background generation could not start. Retry the generation, or generate the document in a transaction of its own. Reason: ';
   /** Added to the guard's message for DATA_TOO_LARGE. */
   public static final String DATA_TOO_LARGE_HINT = 'Load fewer rows: fewer records in the template\'s lists, or a lower Max Child Rows setting.';
 
@@ -75,6 +77,12 @@ public with sharing class ODGenerationService {
    * transaction's whole data budget, so a record that doesn't fit then is too large, not late.
    */
   private static Boolean dataUsed = false;
+  /**
+   * True when the transaction had already used its limits (ODBudget.spent) when this call
+   * started, for example customer code that ran before generate. No chunk then has the whole
+   * data budget, so a record that doesn't fit is queued for a transaction of its own.
+   */
+  private static Boolean startedSpent = false;
 
   @TestVisible
   private static ODRenderer rendererOverride;
@@ -289,6 +297,7 @@ public with sharing class ODGenerationService {
   }
 
   private static List<Result> runAll(List<Request> reqs) {
+    startedSpent = ODBudget.spent();
     List<Item> items = new List<Item>();
     if (!ODTemplateAccess.canGenerate()) {
       // Without the permission set nothing can be read or logged: refuse every request readably.
@@ -1159,7 +1168,8 @@ public with sharing class ODGenerationService {
    * transaction's whole budget is Queued (DATA_TOO_LARGE in the background) and the rest go on
    * one at a time. When the budget was already used (a single record that doesn't fit what is
    * left, or no queries left), the rest of the group is Queued with startSmall, so the next
-   * transaction always generates or fails at least one record.
+   * transaction always generates or fails at least one record. The budget also counts as used
+   * when the transaction had spent its limits before this call (startedSpent).
    */
   private static void inChunks(List<Item> grp, ChunkWork work) {
     List<Id> ids = new List<Id>();
@@ -1187,7 +1197,7 @@ public with sharing class ODGenerationService {
         chunk.add(ids[i]);
         chunkItems.addAll(byRecord.get(ids[i]));
       }
-      Boolean fresh = !dataUsed;
+      Boolean fresh = !dataUsed && !startedSpent;
       dataUsed = true;
       try {
         work.run(chunk, chunkItems);
@@ -1257,7 +1267,7 @@ public with sharing class ODGenerationService {
     }
     Id recordId = grp[0].req.recordId;
     ODMergeService.Shared shared;
-    Boolean fresh = !dataUsed;
+    Boolean fresh = !dataUsed && !startedSpent;
     dataUsed = true;
     try {
       shared = ODMergeService.mergeShared(
@@ -1874,7 +1884,9 @@ public with sharing class ODGenerationService {
       fail(
         it,
         ERR_QUEUE_FAILED,
-        'Too many documents for one transaction, and background generation could not start: ' +
+        (it.queuedMessage == QUEUED_LARGE_MESSAGE
+          ? QUEUE_FAILED_LARGE
+          : 'Too many documents for one transaction, and background generation could not start: ') +
         reason
       );
       it.retryable = true;
