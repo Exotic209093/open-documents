@@ -100,6 +100,25 @@ public with sharing class ODDocxMerge {
     Map<String, String> plainTexts,
     Map<String, String> htmlTexts
   ) {
+    return prepare(
+      docx,
+      rootObject,
+      fileNamePattern,
+      plainTexts,
+      htmlTexts,
+      null
+    );
+  }
+
+  /** As above, planned with the pinned data model `model` (null for none). */
+  public static Prepared prepare(
+    Blob docx,
+    String rootObject,
+    String fileNamePattern,
+    Map<String, String> plainTexts,
+    Map<String, String> htmlTexts,
+    ODDataModel.Definition model
+  ) {
     Compiled c = compileFile(docx);
     Prepared p = new Prepared();
     p.docx = docx;
@@ -129,7 +148,7 @@ public with sharing class ODDocxMerge {
     }
     compileTexts(p, plainTexts, p.plainTpls, paths);
     compileTexts(p, htmlTexts, p.htmlTpls, paths);
-    p.plan = ODQueryPlanner.plan(rootObject, paths);
+    p.plan = ODQueryPlanner.plan(rootObject, paths, model);
     return p;
   }
 
