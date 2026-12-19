@@ -1,9 +1,13 @@
 import { LightningElement, api } from "lwc";
 import { loadFields, searchFields, tagFor } from "c/odStudioFields";
 import {
+  MAX_MATCHES,
+  findMatches,
   lineColumnAt,
   loadCodeMirror,
+  matchAtOrAfter,
   offsetOf,
+  replaceMatches,
   tagQueryAt
 } from "c/odStudioCodeMirror";
 
@@ -50,6 +54,7 @@ const MIRROR_STYLES = [
  * handling, where typing `{{` in HTML with a root object opens a field menu at the caret.
  * Either way it fires `edit` with { value } and `caret` with { line, column } (1-based)
  * when the caret moves; the Studio's status bar shows the position and the problems.
+ * A replace from the find bar (#91) adds `step: true` to `edit`, one undo step.
  */
 export default class OdStudioCodeEditor extends LightningElement {
   @api label = "Code";
@@ -86,6 +91,19 @@ export default class OdStudioCodeEditor extends LightningElement {
   _area = null;
   _mirror = null;
   _lastSelection = { start: 0, end: 0 };
+
+  // Find and replace (#91): the bar above the editor (Ctrl/Cmd+F).
+  findOpen = false;
+  findQuery = "";
+  replaceText = "";
+  matchCase = false;
+  matchIndex = -1;
+  matchCount = 0;
+  /** What the last Replace all did, until the query changes. */
+  findStatus = "";
+  _matches = [];
+  /** Which bar field to focus after the next render: "find" or "replace". */
+  _focusFind = null;
 
   @api
   get value() {
@@ -181,15 +199,270 @@ export default class OdStudioCodeEditor extends LightningElement {
       this._pendingJump = null;
       this.jumpTo(line, column);
     }
+    if (this._focusFind && this.findOpen) {
+      const input = this.template.querySelector(
+        this._focusFind === "replace" ? ".od-find-replace" : ".od-find-query"
+      );
+      this._focusFind = null;
+      if (input) {
+        input.focus();
+      }
+    }
     this.applyMenuAria();
   }
 
   /** CodeMirror's edits: keep the text and pass the event on. */
   handleCodeMirrorEdit(event) {
     this._value = event.detail.value;
-    this.dispatchEvent(
-      new CustomEvent("edit", { detail: { value: this._value } })
-    );
+    this.fireEdit(!!event.detail.step);
+  }
+
+  /** Fires `edit`; a replace from the find bar is its own undo step. */
+  fireEdit(step) {
+    const detail = { value: this._value };
+    if (step) {
+      detail.step = true;
+    }
+    this.dispatchEvent(new CustomEvent("edit", { detail }));
+    if (this.findOpen) {
+      this.refreshMatches(this.selectionStart(), false);
+    }
+  }
+
+  // ---------- find and replace (#91) ----------
+
+  /** Opens the find bar, with a one-line selection as the query; `replace` focuses Replace. */
+  @api
+  openFind(replace = false) {
+    const selected = this.selectedText();
+    if (selected && !selected.includes("\n")) {
+      this.findQuery = selected;
+    }
+    this.findStatus = "";
+    this.findOpen = true;
+    this._focusFind = replace && this.canReplace ? "replace" : "find";
+    this.refreshMatches(this.selectionStart(), true);
+  }
+
+  /** Closes the find bar; the editor keeps the current match selected and gets focus. */
+  @api
+  closeFind() {
+    this.findOpen = false;
+    this.findStatus = "";
+    this._matches = [];
+    this.matchCount = 0;
+    this.matchIndex = -1;
+    const cm = this.codeMirror;
+    if (cm) {
+      cm.markMatches([]);
+      cm.focus();
+    } else if (this.area) {
+      this.area.focus();
+    }
+  }
+
+  selectedText() {
+    const cm = this.codeMirror;
+    if (cm) {
+      const r = cm.selectedRange;
+      return r ? this._value.slice(r.from, r.to) : "";
+    }
+    const area = this.area;
+    return area ? area.value.slice(area.selectionStart, area.selectionEnd) : "";
+  }
+
+  selectionStart() {
+    const cm = this.codeMirror;
+    if (cm) {
+      const r = cm.selectedRange;
+      return r ? r.from : 0;
+    }
+    return this.area ? this.area.selectionStart : 0;
+  }
+
+  /** Finds the query again; the current match is the first at or after `from`. */
+  refreshMatches(from, select) {
+    this._matches = findMatches(this._value, this.findQuery, this.matchCase);
+    this.matchCount = this._matches.length;
+    this.matchIndex = matchAtOrAfter(this._matches, from);
+    this.showMatch(select);
+  }
+
+  /** Marks the matches and, with `select`, selects the current one. */
+  showMatch(select) {
+    const cm = this.codeMirror;
+    const match = this._matches[this.matchIndex];
+    if (cm) {
+      cm.markMatches(this._matches, this.matchIndex);
+    }
+    if (!match || !select) {
+      return;
+    }
+    if (cm) {
+      cm.selectRange(match.from, match.to);
+    } else if (this.area) {
+      const area = this.area;
+      area.setSelectionRange(match.from, match.to);
+      const lineHeight =
+        parseFloat(window.getComputedStyle(area).lineHeight) || 18;
+      const { line } = lineColumnAt(area.value, match.from);
+      area.scrollTop = Math.max(0, (line - 3) * lineHeight);
+      this.updateCaret();
+    }
+  }
+
+  moveMatch(step) {
+    const n = this._matches.length;
+    if (!n) {
+      return;
+    }
+    this.matchIndex = (this.matchIndex + step + n) % n;
+    this.showMatch(true);
+  }
+
+  handleFindNext() {
+    this.moveMatch(1);
+  }
+
+  handleFindPrevious() {
+    this.moveMatch(-1);
+  }
+
+  handleFindQuery(event) {
+    this.findQuery = event.detail.value || "";
+    this.findStatus = "";
+    this.refreshMatches(this.selectionStart(), true);
+  }
+
+  handleMatchCase(event) {
+    this.matchCase = !!event.detail.checked;
+    this.findStatus = "";
+    this.refreshMatches(this.selectionStart(), true);
+  }
+
+  handleReplaceInput(event) {
+    this.replaceText = event.detail.value || "";
+  }
+
+  /** Replaces the current match and moves to the next one. */
+  handleReplace() {
+    const match = this._matches[this.matchIndex];
+    if (!match || !this.canReplace) {
+      return;
+    }
+    const text = this.replaceText;
+    const cm = this.codeMirror;
+    if (cm) {
+      cm.replaceRanges([match], text);
+    } else if (this.area) {
+      this.replaceKeepingUndo(match.from, match.to, text, true);
+    }
+    this.refreshMatches(match.from + text.length, true);
+  }
+
+  /** Replaces every match in one change (one undo step). */
+  handleReplaceAll() {
+    const matches = this._matches;
+    if (!matches.length || !this.canReplace) {
+      return;
+    }
+    const count = matches.length;
+    const cm = this.codeMirror;
+    if (cm) {
+      cm.replaceRanges(matches, this.replaceText);
+    } else if (this.area) {
+      this.replaceKeepingUndo(
+        0,
+        this.area.value.length,
+        replaceMatches(this.area.value, matches, this.replaceText),
+        true
+      );
+    }
+    this.refreshMatches(0, false);
+    this.findStatus = `Replaced ${count.toLocaleString()} ${
+      count === 1 ? "match" : "matches"
+    }.`;
+  }
+
+  handleFindClose() {
+    this.closeFind();
+  }
+
+  /** Ctrl/Cmd+F anywhere in the editor opens the bar (and selects its query again). */
+  handleEditorKeydown(event) {
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && !event.altKey && (event.key === "f" || event.key === "F")) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.openFind(false);
+    }
+  }
+
+  /** Keys in the bar: Enter finds (Shift+Enter backwards), Enter in Replace replaces, Esc closes. */
+  handleFindKeydown(event) {
+    const mod = event.ctrlKey || event.metaKey;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeFind();
+      return;
+    }
+    if (mod && /^[zy]$/i.test(event.key)) {
+      // Undo in a bar field undoes that field, not the template (the Studio's undo).
+      event.stopPropagation();
+      return;
+    }
+    if (event.key !== "Enter" || mod || event.altKey) {
+      return;
+    }
+    const target = event.target;
+    const inReplace =
+      target &&
+      target.classList &&
+      target.classList.contains("od-find-replace");
+    const inFind =
+      target && target.classList && target.classList.contains("od-find-query");
+    if (inReplace) {
+      event.preventDefault();
+      this.handleReplace();
+    } else if (inFind) {
+      event.preventDefault();
+      this.moveMatch(event.shiftKey ? -1 : 1);
+    }
+  }
+
+  get canReplace() {
+    return !this.readOnly;
+  }
+
+  get noMatches() {
+    return this.matchCount === 0;
+  }
+
+  /** "3 of 12", "No matches", or nothing before a query. */
+  get countText() {
+    if (!this.findQuery) {
+      return "";
+    }
+    if (!this.matchCount) {
+      return "No matches";
+    }
+    const total =
+      this.matchCount >= MAX_MATCHES
+        ? `${MAX_MATCHES.toLocaleString()}+`
+        : this.matchCount.toLocaleString();
+    return `${(this.matchIndex + 1).toLocaleString()} of ${total}`;
+  }
+
+  /** What screen readers hear as the matches change. */
+  get findAnnouncement() {
+    if (!this.findOpen) {
+      return "";
+    }
+    if (this.findStatus) {
+      return this.findStatus;
+    }
+    return this.matchCount ? `Match ${this.countText}` : this.countText;
   }
 
   handleCodeMirrorCaret(event) {
@@ -230,12 +503,10 @@ export default class OdStudioCodeEditor extends LightningElement {
     this.emit();
   }
 
-  emit() {
+  emit(step = false) {
     this._value = this.area.value;
     this.updateCaret();
-    this.dispatchEvent(
-      new CustomEvent("edit", { detail: { value: this._value } })
-    );
+    this.fireEdit(step);
   }
 
   updateCaret() {
@@ -476,7 +747,7 @@ export default class OdStudioCodeEditor extends LightningElement {
    * Replaces a range through the browser's editing commands so Ctrl+Z can undo
    * it; falls back to setting the value where they are not available.
    */
-  replaceKeepingUndo(start, end, text) {
+  replaceKeepingUndo(start, end, text, step = false) {
     const area = this.area;
     const before = area.value;
     const expected = before.slice(0, start) + text + before.slice(end);
@@ -496,7 +767,7 @@ export default class OdStudioCodeEditor extends LightningElement {
       area.setSelectionRange(start + text.length, start + text.length);
     }
     if (this._value !== area.value) {
-      this.emit();
+      this.emit(step);
     } else {
       this.updateCaret();
     }

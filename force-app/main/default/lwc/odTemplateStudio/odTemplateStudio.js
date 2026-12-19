@@ -586,7 +586,8 @@ export default class OdTemplateStudio extends NavigationMixin(
       return;
     }
     this.bodyHtml = event.detail.value;
-    this.remember();
+    // A replace from the find bar is its own undo step (`step: true`).
+    this.remember(this._historyStep || !!event.detail.step);
     this.markDirty();
     this.scheduleValidate();
   }
@@ -596,7 +597,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       return;
     }
     this.css = event.detail.value;
-    this.remember();
+    this.remember(this._historyStep || !!event.detail.step);
     this.markDirty();
     this.scheduleValidate();
   }
@@ -1415,6 +1416,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       html: () => this.showTab("code"),
       css: () => this.showTab("css"),
       test: () => this.showTab("test"),
+      find: () => this.openFind(),
       undo: () => this.undoRedo(false),
       redo: () => this.undoRedo(true),
       save: () => this._draft.forceSave(),
@@ -1433,6 +1435,22 @@ export default class OdTemplateStudio extends NavigationMixin(
     };
     if (actions[id]) {
       actions[id]();
+    }
+  }
+
+  /** Opens find and replace in the code editor shown, or the last one (HTML or CSS). */
+  openFind() {
+    const tab =
+      this.activeTab === "code" || this.activeTab === "css"
+        ? this.activeTab
+        : this._codeView || "code";
+    if (this.activeTab !== tab) {
+      this.showTab(tab);
+    }
+    const editor = tab === "css" ? this.refs.css : this.refs.code;
+    if (editor) {
+      // After the switch renders, so the bar's field can take focus.
+      Promise.resolve().then(() => editor.openFind());
     }
   }
 

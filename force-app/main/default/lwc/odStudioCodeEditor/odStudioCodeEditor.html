@@ -1,5 +1,90 @@
 <template>
-  <div class="od-code-editor">
+  <div class="od-code-editor" onkeydown={handleEditorKeydown}>
+    <template lwc:if={findOpen}>
+      <div
+        class="od-find"
+        role="search"
+        aria-label="Find and replace"
+        onkeydown={handleFindKeydown}
+      >
+        <div class="od-find-row">
+          <lightning-input
+            class="od-find-query"
+            type="search"
+            label="Find"
+            variant="label-hidden"
+            placeholder="Find"
+            value={findQuery}
+            onchange={handleFindQuery}
+          ></lightning-input>
+          <span class="od-find-count slds-text-body_small" aria-hidden="true"
+            >{countText}</span
+          >
+          <lightning-button-icon
+            class="od-find-prev"
+            icon-name="utility:chevronup"
+            variant="bare"
+            alternative-text="Previous match (Shift+Enter)"
+            title="Previous match (Shift+Enter)"
+            disabled={noMatches}
+            onclick={handleFindPrevious}
+          ></lightning-button-icon>
+          <lightning-button-icon
+            class="od-find-next"
+            icon-name="utility:chevrondown"
+            variant="bare"
+            alternative-text="Next match (Enter)"
+            title="Next match (Enter)"
+            disabled={noMatches}
+            onclick={handleFindNext}
+          ></lightning-button-icon>
+          <lightning-input
+            class="od-find-case"
+            type="checkbox"
+            label="Match case"
+            checked={matchCase}
+            onchange={handleMatchCase}
+          ></lightning-input>
+          <lightning-button-icon
+            class="od-find-close"
+            icon-name="utility:close"
+            variant="bare"
+            alternative-text="Close find (Esc)"
+            title="Close find (Esc)"
+            onclick={handleFindClose}
+          ></lightning-button-icon>
+        </div>
+        <template lwc:if={canReplace}>
+          <div class="od-find-row">
+            <lightning-input
+              class="od-find-replace"
+              type="text"
+              label="Replace with"
+              variant="label-hidden"
+              placeholder="Replace with"
+              value={replaceText}
+              onchange={handleReplaceInput}
+            ></lightning-input>
+            <lightning-button
+              class="od-find-replace-one"
+              label="Replace"
+              title="Replace this match (Enter in Replace with)"
+              disabled={noMatches}
+              onclick={handleReplace}
+            ></lightning-button>
+            <lightning-button
+              class="od-find-replace-all"
+              label="Replace all"
+              disabled={noMatches}
+              onclick={handleReplaceAll}
+            ></lightning-button>
+          </div>
+        </template>
+      </div>
+    </template>
+    <span class="od-find-live slds-assistive-text" aria-live="polite"
+      >{findAnnouncement}</span
+    >
     <template lwc:if={isCodeMirror}>
       <c-od-studio-code-mirror
         lwc:ref="cm"

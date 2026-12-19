@@ -3,21 +3,29 @@ import { loadScript } from "lightning/platformResourceLoader";
 import CODEMIRROR_URL from "@salesforce/resourceUrl/odCodeMirror";
 import { loadFields, searchFields, tagFor } from "c/odStudioFields";
 import {
+  MAX_MATCHES,
   TAG_PATTERN,
   diagnosticsFor,
+  findMatches,
   lineColumnAt,
+  matchAtOrAfter,
   minimalChange,
   offsetOf,
+  replaceMatches,
   tagClass,
   tagQueryAt
 } from "./editorText";
 
 export {
+  MAX_MATCHES,
   TAG_PATTERN,
   diagnosticsFor,
+  findMatches,
   lineColumnAt,
+  matchAtOrAfter,
   minimalChange,
   offsetOf,
+  replaceMatches,
   tagClass,
   tagQueryAt
 };
@@ -137,6 +145,12 @@ function theme(cm) {
       color: "var(--od-cm-comment)",
       fontStyle: "italic"
     },
+    // Find and replace (#91): every match, and the current one stronger.
+    ".od-cm-match": { backgroundColor: "var(--od-cm-match)" },
+    ".od-cm-match_current": {
+      backgroundColor: "var(--od-cm-match-current)",
+      outline: "1px solid var(--od-cm-match-outline)"
+    },
     ".cm-tooltip": {
       backgroundColor: "var(--od-paper)",
       color: "var(--od-ink)",
@@ -201,6 +215,29 @@ function tagMarks(cm) {
       { decorations: (plugin) => plugin.decorations }
     )
   );
+}
+
+/** Find and replace marks: one effect and field per loaded API. */
+const matchStates = new WeakMap();
+function matchState(cm) {
+  if (!matchStates.has(cm)) {
+    const setMatches = cm.StateEffect.define();
+    const field = cm.StateField.define({
+      create: () => cm.Decoration.none,
+      update(marks, tr) {
+        let next = marks.map(tr.changes);
+        tr.effects.forEach((e) => {
+          if (e.is(setMatches)) {
+            next = e.value;
+          }
+        });
+        return next;
+      },
+      provide: (f) => cm.EditorView.decorations.from(f)
+    });
+    matchStates.set(cm, { setMatches, field });
+  }
+  return matchStates.get(cm);
 }
 
 /** One `Annotation` type per loaded API, marking text the Studio set (not typed). */
@@ -317,6 +354,69 @@ export default class OdStudioCodeMirror extends LightningElement {
     }
   }
 
+  /** The selection as `{ from, to }` offsets, or null before the editor shows. */
+  @api
+  get selectedRange() {
+    if (!this._view) {
+      return null;
+    }
+    const { from, to } = this._view.state.selection.main;
+    return { from, to };
+  }
+
+  /** Selects a range and scrolls it into view, leaving focus where it is (find). */
+  @api
+  selectRange(from, to) {
+    const view = this._view;
+    if (!view) {
+      return;
+    }
+    view.dispatch({
+      selection: { anchor: from, head: to },
+      effects: this._cm.EditorView.scrollIntoView(from, { y: "center" })
+    });
+  }
+
+  /**
+   * Replaces ranges with one text in one change (replace and Replace all). Fires `edit`
+   * with `step: true`, so the Studio's undo takes it back in one step. The selection
+   * goes to the end of the first replacement.
+   */
+  @api
+  replaceRanges(ranges, insert) {
+    const view = this._view;
+    if (!view || this._readOnly || !ranges || !ranges.length) {
+      return;
+    }
+    const text = String(insert || "");
+    view.dispatch({
+      changes: ranges.map((r) => ({ from: r.from, to: r.to, insert: text })),
+      selection: { anchor: ranges[0].from + text.length },
+      userEvent: "input.replace"
+    });
+  }
+
+  /** Marks find matches (`{ from, to }`), the one at `current` stronger; [] clears them. */
+  @api
+  markMatches(ranges, current = -1) {
+    const view = this._view;
+    if (!view) {
+      return;
+    }
+    const cm = this._cm;
+    const marks = (ranges || [])
+      .filter((r) => r.to > r.from)
+      .map((r, i) =>
+        cm.Decoration.mark({
+          class:
+            i === current ? "od-cm-match od-cm-match_current" : "od-cm-match"
+        }).range(r.from, r.to)
+      );
+    view.dispatch({
+      effects: matchState(cm).setMatches.of(cm.Decoration.set(marks, true))
+    });
+  }
+
   connectedCallback() {
     this._connected = true;
   }
@@ -412,6 +512,7 @@ export default class OdStudioCodeMirror extends LightningElement {
       this.language === "css" ? cm.css() : cm.html({ autoCloseTags: false }),
       cm.syntaxHighlighting(highlightStyle(cm)),
       tagMarks(cm),
+      matchState(cm).field,
       cm.autocompletion({
         override: [(context) => this.complete(context)],
         icons: false,
@@ -463,9 +564,11 @@ export default class OdStudioCodeMirror extends LightningElement {
       );
       if (typed) {
         this._value = this._docText;
-        this.dispatchEvent(
-          new CustomEvent("edit", { detail: { value: this._value } })
-        );
+        const detail = { value: this._value };
+        if (update.transactions.some((tr) => tr.isUserEvent("input.replace"))) {
+          detail.step = true;
+        }
+        this.dispatchEvent(new CustomEvent("edit", { detail }));
       }
     }
     if (update.docChanged || update.selectionSet) {

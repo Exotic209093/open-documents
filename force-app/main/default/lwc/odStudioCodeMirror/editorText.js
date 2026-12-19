@@ -102,6 +102,63 @@ export function minimalChange(before, after) {
   return { from: start, to: endA, insert: b.slice(start, endB) };
 }
 
+/** Most matches find and replace counts and marks; more show as "10,000+". */
+export const MAX_MATCHES = 10000;
+
+/**
+ * Every place a plain-text query occurs, left to right and not overlapping (#91).
+ * @param {string} text
+ * @param {string} query
+ * @param {boolean} [matchCase]
+ * @returns {{ from: number, to: number }[]} at most MAX_MATCHES
+ */
+export function findMatches(text, query, matchCase = false) {
+  const q = String(query || "");
+  if (!q) {
+    return [];
+  }
+  const haystack = matchCase
+    ? String(text || "")
+    : String(text || "").toLowerCase();
+  const needle = matchCase ? q : q.toLowerCase();
+  const matches = [];
+  let at = haystack.indexOf(needle);
+  while (at >= 0 && matches.length < MAX_MATCHES) {
+    matches.push({ from: at, to: at + needle.length });
+    at = haystack.indexOf(needle, at + needle.length);
+  }
+  return matches;
+}
+
+/**
+ * The text with every match replaced (Replace all), as one string.
+ * @param {string} text
+ * @param {{ from: number, to: number }[]} matches in order, not overlapping
+ * @param {string} replacement
+ */
+export function replaceMatches(text, matches, replacement) {
+  const source = String(text || "");
+  let out = "";
+  let last = 0;
+  (matches || []).forEach((m) => {
+    out += source.slice(last, m.from) + replacement;
+    last = m.to;
+  });
+  return out + source.slice(last);
+}
+
+/**
+ * Index of the first match that starts at or after an offset, wrapping to the first
+ * match; -1 when there are none.
+ */
+export function matchAtOrAfter(matches, offset) {
+  if (!matches || !matches.length) {
+    return -1;
+  }
+  const i = matches.findIndex((m) => m.from >= offset);
+  return i < 0 ? 0 : i;
+}
+
 /**
  * Start of the merge tag around an offset (the validator points at the field inside it),
  * or the offset itself when it isn't inside a tag on that line.

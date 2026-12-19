@@ -72,6 +72,8 @@ The **Code** tab is the template's HTML with merge tags. The **CSS** tab is its 
 
 The **Code** tab's HTML and CSS editors number the lines and colour the markup. Merge tags stand out from the HTML around them, with `{{#if}}`, `{{#each}}`, `{{else}}` and their closing tags in a colour of their own. Problems with a place are underlined in the text, with a mark beside the line number; point at the underline to read the problem. The editor only inserts what you type: it does not add closing tags.
 
+**Find and replace.** Press Ctrl+F (Cmd+F on a Mac) in the HTML or CSS editor, or choose **Find and replace** in the command palette. Selected text becomes the search. The bar shows how many matches there are ("3 of 12") and highlights them; press Enter for the next match and Shift+Enter for the previous one, and tick **Match case** to match capitals exactly. Type the new text in **Replace with**, then press Enter or **Replace** to change the current match, or **Replace all** to change every match, for example to rename a field throughout a template after a Word import. Ctrl+Z undoes a **Replace all** in one step. Press Esc to close the bar.
+
 To insert a field while you type in the **Code** tab, type `{{`. A list of the object's fields opens at the cursor. Keep typing to narrow it (by label or API name), use the Up and Down arrows to pick one, then press Enter or Tab to insert its tag, formatted for the field type as in the field picker: `{{am` then Enter gives `{{currency Amount}}` on an Opportunity template. Esc closes the list and keeps what you typed. Ctrl+Z undoes the insert. Tab indents when the list is closed; press Esc, then Tab, to leave the editor.
 
 ### The field picker

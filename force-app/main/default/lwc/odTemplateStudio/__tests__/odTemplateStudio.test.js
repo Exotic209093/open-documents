@@ -3124,6 +3124,7 @@ describe("c-od-template-studio", () => {
         "html",
         "css",
         "test",
+        "find",
         "undo",
         "redo",
         "save",
@@ -3195,6 +3196,45 @@ describe("c-od-template-studio", () => {
       expect(byId("refresh").label).toBe("Run tests");
       expect($(el, ".od-body").classList).not.toContain("od-body_test");
       expect($(el, "c-od-studio-right-panel").panel).toBe("history");
+    });
+
+    it("opens find and replace, and undoes a Replace all in one step", async () => {
+      const el = await mountOpen();
+      OdStudioCommands.open.mockResolvedValue("find");
+      ctrlK($(el, ".od-studio"));
+      await drain();
+      expect(view(el)).toBe("code");
+      const code = $(el, "c-od-studio-code-editor:not(.od-css-editor)");
+      const bar = code.shadowRoot.querySelector(".od-find");
+      expect(bar).not.toBeNull();
+      const before = code.value;
+      const word = before.match(/[A-Za-z]{3,}/)[0];
+      const query = bar.querySelector(".od-find-query");
+      query.value = word;
+      query.dispatchEvent(
+        new CustomEvent("change", { detail: { value: word } })
+      );
+      const replace = bar.querySelector(".od-find-replace");
+      replace.dispatchEvent(
+        new CustomEvent("change", { detail: { value: "Zz" } })
+      );
+      await drain();
+      bar.querySelector(".od-find-replace-all").click();
+      await drain();
+      expect(code.value).not.toBe(before);
+      expect(code.value).not.toContain(word);
+
+      code.shadowRoot.querySelector("textarea").dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "z",
+          ctrlKey: true,
+          bubbles: true,
+          composed: true,
+          cancelable: true
+        })
+      );
+      await drain();
+      expect(code.value).toBe(before);
     });
 
     it("never runs a disabled command", async () => {
