@@ -108,6 +108,18 @@
 
     <div class="od-actions">
       <button
+        class="slds-button od-icon-button od-commands"
+        title="Command palette (Ctrl+K)"
+        aria-keyshortcuts="Control+K Meta+K"
+        onclick={handleCommands}
+      >
+        <lightning-icon
+          icon-name="utility:search"
+          size="x-small"
+          alternative-text="Command palette"
+        ></lightning-icon>
+      </button>
+      <button
         class="slds-button od-icon-button od-refresh-preview"
         title="Refresh preview (Ctrl+Enter)"
         onclick={handleRefresh}
