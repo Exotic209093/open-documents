@@ -1753,14 +1753,20 @@ private class ODTemplateControllerTest {
         Assert.isNotNull(e.getMessage());
       }
     }
-    Assert.areEqual(
-      0,
-      [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId = :tid]
-    );
-    Assert.isNull(
-      [SELECT Thumbnail_Version_Id__c FROM Document_Template__c WHERE Id = :tid]
-      .Thumbnail_Version_Id__c
-    );
+    System.runAs(ODTestFactory.adminUser()) {
+      Assert.areEqual(
+        0,
+        [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId = :tid]
+      );
+      Assert.isNull(
+        [
+          SELECT Thumbnail_Version_Id__c
+          FROM Document_Template__c
+          WHERE Id = :tid
+        ]
+        .Thumbnail_Version_Id__c
+      );
+    }
   }
 
   @IsTest

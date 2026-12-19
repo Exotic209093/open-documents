@@ -238,34 +238,39 @@ private class ODDocxMergeTest {
       new List<String>{ 'Phone' },
       null
     );
-    Account a = new Account(
-      Name = 'Secret',
-      Phone = '555',
-      Description = 'hidden',
-      OwnerId = u.Id
-    );
-    insert a;
-    Document_Template__c t = ODTestFactory.template(
-      'Html twin',
-      'Account',
-      '<p>{{Name}} {{Description}}</p>'
-    );
-    Blob word = docx(document(para('{{Name}} {{Description}}')), null);
-    ODDocxMerge.Result r;
-    ODMergeService.MergeResult html;
-    System.runAs(u) {
-      r = ODDocxMerge.fill(word, 'Account', a.Id);
-      html = ODMergeService.mergeVersion(t.Active_Version__c, a.Id);
+    Account a;
+    Document_Template__c t;
+    System.runAs(ODTestFactory.adminUser()) {
+      a = new Account(
+        Name = 'Secret',
+        Phone = '555',
+        Description = 'hidden',
+        OwnerId = u.Id
+      );
+      insert a;
+      t = ODTestFactory.template(
+        'Html twin',
+        'Account',
+        '<p>{{Name}} {{Description}}</p>'
+      );
     }
-    String expected = 'You don\'t have access to Account.Description, so it was left blank.';
-    Assert.isTrue(
-      html.warnings.contains(expected),
-      String.valueOf(html.warnings)
-    );
-    Assert.isTrue(r.warnings.contains(expected), String.valueOf(r.warnings));
-    String doc = text(parts(r.docx).get(ODDocxPackage.DOCUMENT_PART));
-    Assert.isTrue(doc.startsWith('Secret |'), doc);
-    Assert.isFalse(doc.contains('hidden'), doc);
+    System.runAs(u) {
+      Blob word = docx(document(para('{{Name}} {{Description}}')), null);
+      ODDocxMerge.Result r = ODDocxMerge.fill(word, 'Account', a.Id);
+      ODMergeService.MergeResult html = ODMergeService.mergeVersion(
+        t.Active_Version__c,
+        a.Id
+      );
+      String expected = 'You don\'t have access to Account.Description, so it was left blank.';
+      Assert.isTrue(
+        html.warnings.contains(expected),
+        String.valueOf(html.warnings)
+      );
+      Assert.isTrue(r.warnings.contains(expected), String.valueOf(r.warnings));
+      String doc = text(parts(r.docx).get(ODDocxPackage.DOCUMENT_PART));
+      Assert.isTrue(doc.startsWith('Secret |'), doc);
+      Assert.isFalse(doc.contains('hidden'), doc);
+    }
   }
 
   @IsTest
