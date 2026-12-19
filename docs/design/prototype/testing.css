@@ -1,0 +1,340 @@
+/* Test keeps the same three Studio regions, with space for record details. */
+.testing {
+  --left: clamp(278px, 24vw, 368px);
+  --right: clamp(258px, 22vw, 346px);
+}
+.testing #left {
+  position: relative;
+  z-index: 1;
+}
+.testing .sideHead,
+.testing #toolbar {
+  padding-inline: var(--sp);
+  gap: 5px;
+}
+.testing .sideHead strong,
+.testName {
+  font-size: 14px;
+}
+.testing .search {
+  margin: var(--sp) var(--sp) 10px;
+}
+#testChoices {
+  z-index: 2;
+  position: absolute;
+  top: calc(89px + var(--sp));
+  left: var(--sp);
+  width: max(352px, 100% - 2 * var(--sp));
+  max-height: calc(100% - 128px);
+  overflow: auto;
+  padding: 6px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+#testChoices > b {
+  display: block;
+  padding: 8px;
+  color: var(--sub);
+}
+#testChoices [role="option"] {
+  padding: 7px 9px;
+  cursor: pointer;
+  border-radius: 5px;
+}
+#testChoices [role="option"]:hover,
+#testChoices [aria-selected="true"] {
+  background: var(--tint);
+  color: var(--active);
+}
+#testChoices [aria-selected="true"] {
+  outline: 2px solid var(--focus);
+}
+#testChoices small:last-of-type {
+  display: block;
+}
+#testChoices span {
+  color: var(--violet);
+  font-size: 12px;
+  font-weight: 600;
+}
+.testSet {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 2px var(--sp) 6px;
+}
+.testChip,
+.testBranch strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 5px;
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 2px 4px 2px 9px;
+  background: var(--tint);
+  color: var(--active);
+  font-size: 12px;
+  font-weight: 600;
+}
+.testChip .icon {
+  min-width: 24px;
+  width: 24px;
+  min-height: 24px;
+  color: inherit;
+}
+.testRemember {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  color: var(--sub);
+  padding: 5px var(--sp) 14px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.testRemember input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+.testSummary {
+  display: grid;
+  gap: 4px;
+  background: var(--soft);
+  padding: 13px var(--sp);
+  border-block: 1px solid var(--rule);
+}
+.testResult {
+  position: relative;
+  border-bottom: 1px solid var(--rule);
+}
+.testResult > button:first-child {
+  display: grid;
+  grid-template-columns: 42px 1fr;
+  width: 100%;
+  padding: 14px 38px 14px var(--sp);
+  text-align: left;
+  gap: 14px;
+  border: 0;
+  border-radius: 0;
+  white-space: normal;
+  outline-offset: -3px;
+}
+.testResult.chosen {
+  background: var(--tint);
+  box-shadow: inset 3px 0 var(--active);
+}
+.testResult > .icon {
+  position: absolute;
+  right: 6px;
+  top: 8px;
+}
+.testThumb {
+  display: block;
+  overflow: hidden;
+  width: 42px;
+  height: 59px;
+  background: white;
+  border-radius: 2px;
+  box-shadow:
+    0 0 0 1px var(--border),
+    0 2px 4px #19293f1a;
+}
+.testBadge {
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  margin: 3px 0;
+}
+.testResult small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.testName {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.testEmpty {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  margin: 120px auto;
+}
+.testing .paperMeta {
+  font-weight: 500;
+}
+.testing .paper .block:hover {
+  outline: none;
+}
+.testing .paper .flagged,
+.testing .paper .flagged:hover {
+  outline: 2px solid #bf6708;
+  outline-offset: 7px;
+  background: #fff9ec;
+}
+.testNote {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 6px 9px;
+  font: 600 14px/1.4 var(--sans);
+  background: #fff0cc;
+  color: #814100;
+  margin-top: 5px;
+}
+.testOverride {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--panel);
+  border-bottom: 2px solid var(--violet);
+  padding: 7px 12px;
+  color: var(--violet);
+  overflow-wrap: anywhere;
+}
+.testing #desk:has(.testOverride) {
+  scroll-padding-top: 88px;
+}
+.testing #right section {
+  gap: 10px;
+  padding-block: 15px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.testBranch strong {
+  font-size: 13px;
+  padding: 4px 8px;
+  background: color-mix(in srgb, currentColor 10%, var(--panel));
+}
+.testBranch .loop {
+  color: var(--violet);
+}
+.testBranch .conditional {
+  color: var(--green);
+}
+.testGroups {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.testGroups summary {
+  cursor: pointer;
+  min-height: 26px;
+  padding: 3px;
+  font-weight: 500;
+}
+.testGroups summary:hover {
+  color: var(--active);
+}
+.testGroups .link {
+  display: block;
+  text-align: left;
+  white-space: normal;
+  font-size: 12px;
+}
+.testGap {
+  color: var(--warn);
+  font-size: 12px;
+}
+.testGap .link {
+  display: flex;
+  min-height: 26px;
+  padding: 0 2px;
+}
+.testing #right section .link {
+  margin: 0;
+}
+.testing #right section .testGroups .link {
+  padding: 3px;
+  min-height: 26px;
+}
+.testing #right section .testGap .link {
+  margin-top: 3px;
+}
+.testing #right .testGroups details {
+  min-width: 0;
+}
+.testing #right .testGroups summary {
+  white-space: nowrap;
+}
+.testBranch input[type="number"] {
+  width: 75px;
+}
+.testHealth {
+  font-variant-numeric: tabular-nums;
+}
+.testHealth .between:not(:first-child) {
+  color: var(--sub);
+  font-size: 12px;
+}
+.testHealth b {
+  color: var(--ink);
+}
+.testLimit {
+  font-size: 12px;
+}
+.testLimit > div:last-child {
+  height: 5px;
+  margin-top: 5px;
+  background: var(--hover);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.testLimit i {
+  height: 100%;
+  display: block;
+  background: var(--active);
+}
+.testLimit.warn i {
+  background: var(--warn);
+}
+.testReview {
+  border-block: 1px solid var(--rule);
+  padding: 10px 0;
+  margin: 14px 0;
+}
+.testReviewRow {
+  margin-block: 7px;
+}
+.testReview p {
+  margin: 8px 0;
+}
+@media (max-width: 1120px) {
+  #top .modes button {
+    padding-inline: 7px;
+  }
+  #top .people {
+    display: none;
+  }
+  #top .identity .divide {
+    display: none;
+  }
+  .testing #toolbar {
+    padding-inline: 8px;
+    gap: 1px;
+  }
+  .testing #toolbar button {
+    padding-inline: 5px;
+  }
+  .testResult > button:first-child {
+    gap: 10px;
+  }
+}
+@container (max-width:540px) {
+  .testing #toolbar .divide,
+  .testing #toolbar .link svg,
+  .testing #toolbar .outline svg {
+    display: none;
+  }
+  .testing #toolbar button {
+    padding-inline: 6px;
+  }
+}
