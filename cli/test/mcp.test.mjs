@@ -533,3 +533,72 @@ test("a session that expires while od_generate waits is renewed without generati
   // One POST for the slow generation, so the next one is the second.
   assert.equal(data(next).warnings[0], "post 2");
 });
+
+test("a blank expectedStamp is refused, because the org reads it as no stamp", () => {
+  const html = "<p>x</p>";
+  const replies = pipe(
+    [
+      init,
+      call(1, "od_template_save", {
+        template: "Quote",
+        html,
+        expectedStamp: ""
+      }),
+      call(2, "od_template_save", {
+        template: "Quote",
+        html,
+        expectedStamp: " "
+      }),
+      call(3, "od_publish", { template: "Quote", expectedStamp: "" })
+    ],
+    ["--allow-write"]
+  ).slice(1);
+  // Sent to the org, each of these would skip the conflict check and replace or publish the draft.
+  for (const reply of replies) {
+    assert.equal(reply.result.isError, true);
+    assert.equal(
+      message(reply),
+      '"expectedStamp" must not be blank. Send the stamp from od_template_get or od_template_save.'
+    );
+  }
+});
+
+test("a renewed session for another org is refused, so its token is never sent", async () => {
+  const chunks = [];
+  const sent = [];
+  let sessions = 0;
+  const code = await main(["mcp", "--target-org", "example"], {
+    stdout: { write: (chunk) => chunks.push(chunk) },
+    stderr: { write: () => assert.fail("nothing goes to stderr") },
+    stdin: Readable.from(
+      [init, call(1, "od_grammar", {})].map(
+        (line) => JSON.stringify({ jsonrpc: "2.0", ...line }) + "\n"
+      )
+    ),
+    runSf: async () =>
+      JSON.stringify({
+        status: 0,
+        result: {
+          accessToken: "stub-secret-" + ++sessions,
+          instanceUrl: `https://org${sessions}.example.com`,
+          id: "00D"
+        }
+      }),
+    fetch: async (url, { headers }) => {
+      sent.push([new URL(url).host, headers.Authorization.slice(7)]);
+      return Response.json(
+        [{ errorCode: "INVALID_SESSION_ID", message: "Session expired" }],
+        { status: 401 }
+      );
+    }
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(sent, [["org1.example.com", "stub-secret-1"]]);
+  const reply = JSON.parse(chunks[1]);
+  assert.equal(reply.result.isError, true);
+  assert.match(
+    message(reply),
+    /example now points at another org\. Start od mcp again\.$/
+  );
+  assert.ok(!chunks.join("").includes("stub-secret"));
+});

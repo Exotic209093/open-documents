@@ -144,6 +144,15 @@ async function outputFile(cwd, out) {
   return file;
 }
 
+// The org reads a blank stamp as no stamp and skips the conflict check, so it never gets one.
+function checkStamp(expectedStamp) {
+  if (expectedStamp !== undefined && !expectedStamp.trim()) {
+    throw new OdError(
+      '"expectedStamp" must not be blank. Send the stamp from od_template_get or od_template_save.'
+    );
+  }
+}
+
 // Served only with --allow-write: these change the org, and od_generate can write a file.
 const WRITE_TOOLS = {
   od_template_save: tool(
@@ -162,6 +171,7 @@ const WRITE_TOOLS = {
     },
     ["template", "html"],
     async ({ call }, { template, expectedStamp, ...body }) => {
+      checkStamp(expectedStamp);
       try {
         return await call(
           templatePath(template),
@@ -184,8 +194,10 @@ const WRITE_TOOLS = {
       expectedStamp: text("The stamp od_template_save returned")
     },
     ["template", "expectedStamp"],
-    ({ call }, { template, expectedStamp }) =>
-      call(templatePath(template) + "/publish", { expectedStamp }),
+    ({ call }, { template, expectedStamp }) => {
+      checkStamp(expectedStamp);
+      return call(templatePath(template) + "/publish", { expectedStamp });
+    },
     { readOnlyHint: false, destructiveHint: false }
   ),
   od_generate: tool(
@@ -296,8 +308,15 @@ function connect(values, deps, secrets) {
   const fetchFn = async (url, init) => {
     const response = await deps.fetch(url, init);
     if (response.status !== 401) return response;
+    const renewed = await newSession();
+    // The request was built for the first org, and a token goes only to its own org.
+    if (renewed.instanceUrl !== session.instanceUrl) {
+      throw new OdError(
+        `${targetOrg} now points at another org. Start od mcp again.`
+      );
+    }
     // Updated in place, because a running od_generate holds this object.
-    Object.assign(session, await newSession());
+    Object.assign(session, renewed);
     return deps.fetch(url, {
       ...init,
       headers: {
