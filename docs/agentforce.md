@@ -4,13 +4,13 @@ Open Documents ships five invocable Apex actions that an Agentforce agent (or a 
 
 ## What the actions do
 
-| Action (label)                   | Apex class                 | What it does                                                                                                                                                                                                                                                     |
-| -------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Find Records by Name**         | `ODFindRecordsAction`      | Finds records of an object whose name contains some text, and returns their Ids and names. The agent uses it when the user names a record ("the Acme opportunity") but gives no Id.                                                                              |
-| **Find Document Templates**      | `ODFindTemplatesAction`    | Lists the active templates (with a published version) for a record's object, with names, Ids and descriptions. The agent uses it to pick a template or to answer "which templates can I use".                                                                    |
-| **Generate Document**            | `ODGenerateDocumentAction` | Generates a document (PDF, or Word when the template and renderer allow) for a record from a template, saves it to the record's Files, logs a `Document_Generation__c` row, and returns the file Id and a download link. It can also email the file (see below). |
-| **Describe Fields for Template** | `ODDescribeFieldsAction`   | Lists the fields, lookups and child relationships of an object or relationship path in a compact text form, so an agent can write merge tags with the right API names.                                                                                           |
-| **Validate Document Template**   | `ODValidateTemplateAction` | Checks a template body without saving it: tag errors, misspelt fields and styles the native renderer cannot draw, each with line and column.                                                                                                                     |
+| Action (label)                   | Apex class                 | What it does                                                                                                                                                                                                                                                         |
+| -------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Find Records by Name**         | `ODFindRecordsAction`      | Finds records of an object whose name contains some text, and returns their Ids and names. The agent uses it when the user names a record ("the Acme opportunity") but gives no Id.                                                                                  |
+| **Find Document Templates**      | `ODFindTemplatesAction`    | Lists the active templates (with a published version) for a record's object, with names, Ids, types (HTML or Word), default formats and descriptions. The agent uses it to pick a template or to answer "which templates can I use".                                 |
+| **Generate Document**            | `ODGenerateDocumentAction` | Generates a document (PDF or Word; a Word template always gives a Word file) for a record from a template, saves it to the record's Files, logs a `Document_Generation__c` row, and returns the file Id and a download link. It can also email the file (see below). |
+| **Describe Fields for Template** | `ODDescribeFieldsAction`   | Lists the fields, lookups and child relationships of an object or relationship path in a compact text form, so an agent can write merge tags with the right API names.                                                                                               |
+| **Validate Document Template**   | `ODValidateTemplateAction` | Checks a template body without saving it: tag errors, misspelt fields and styles the native renderer cannot draw, each with line and column.                                                                                                                         |
 
 All five run as the user the agent acts for, with CRUD and field-level security enforced (user mode). The user needs the `Open_Documents_User` permission set (or `Open_Documents_Admin`), which grants access to all five classes.
 
@@ -38,12 +38,14 @@ The search uses SOQL in user mode: the user only finds records they can see. It 
 | `objectApiName`  | String | Use this or `recordId`      | For example `Opportunity`.                                    |
 | `searchText`     | String | No                          | Matches the template name or description.                     |
 
-| Output (API name) | Type         | Notes                                          |
-| ----------------- | ------------ | ---------------------------------------------- |
-| `templateNames`   | List<String> | Alphabetical.                                  |
-| `templateIds`     | List<Id>     | Same order as `templateNames`.                 |
-| `count`           | Integer      | Number of matches.                             |
-| `summary`         | String       | One line per template: name, then description. |
+| Output (API name) | Type         | Notes                                                      |
+| ----------------- | ------------ | ---------------------------------------------------------- |
+| `templateNames`   | List<String> | Alphabetical.                                              |
+| `templateIds`     | List<Id>     | Same order as `templateNames`.                             |
+| `templateTypes`   | List<String> | `HTML` or `Word`, same order.                              |
+| `outputFormats`   | List<String> | `PDF` or `DOCX` (default format), same order.              |
+| `count`           | Integer      | Number of matches.                                         |
+| `summary`         | String       | One line per template: `name [type, format]: description`. |
 
 ### Generate Document
 
@@ -52,7 +54,8 @@ The search uses SOQL in user mode: the user only finds records they can see. It 
 | `recordId`       | Id           | Yes                        | Must be a record of the template's object.                                              |
 | `templateName`   | String       | Use this or `templateId`   | Exact template name, for example `Opportunity Quote`.                                   |
 | `templateId`     | Id           | Use this or `templateName` | `Document_Template__c` Id.                                                              |
-| `fileName`       | String       | No                         | Defaults to the template's file name pattern. `.pdf` is added if missing.               |
+| `fileName`       | String       | No                         | Defaults to the template's file name pattern. `.pdf` or `.docx` is added to match.      |
+| `format`         | String       | No                         | `PDF` or `DOCX`. Default: the template's format. See Word templates below.              |
 | `attachToRecord` | Boolean      | No                         | Default true: save to the record's Files.                                               |
 | `emailTo`        | List<String> | No                         | Email the file as an attachment to these addresses.                                     |
 | `emailCc`        | List<String> | No                         | CC addresses, at most 25. Used only with `emailTo`.                                     |
@@ -62,18 +65,22 @@ The search uses SOQL in user mode: the user only finds records they can see. It 
 | `locale`         | String       | No                         | Formats dates, numbers and currency, for example `de_DE`. Default: the user's locale.   |
 | `language`       | String       | No                         | Sets `{{$Language}}`, for example `de`. Default: the locale's language.                 |
 
-| Output (API name)   | Type         | Notes                                                                                                                                                                                                                           |
-| ------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `success`           | Boolean      | True when the document was generated or queued.                                                                                                                                                                                 |
-| `status`            | String       | `Succeeded`, `Queued` (generated in the background; no file yet) or `Failed`.                                                                                                                                                   |
-| `errorCode`         | String       | Blank unless `Failed`. A fixed code the planner can branch on, for example `TEMPLATE_NOT_FOUND`, `RECORD_NOT_FOUND`, `WRONG_OBJECT`, `TEMPLATE_NO_ACCESS` or `RENDER_FAILED`. The full list is in [contracts.md](contracts.md). |
-| `warnings`          | List<String> | Problems that did not stop the document: a child list cut off, a field the user can't read, a Word request that produced a PDF, an email that failed.                                                                           |
-| `contentDocumentId` | Id           | The generated file. Blank if generation failed or was queued.                                                                                                                                                                   |
-| `contentVersionId`  | Id           | The file version.                                                                                                                                                                                                               |
-| `downloadUrl`       | String       | Download link for a signed-in user.                                                                                                                                                                                             |
-| `generationId`      | Id           | The `Document_Generation__c` log row (status, timings).                                                                                                                                                                         |
-| `message`           | String       | The file name, warnings, email result, or why it failed.                                                                                                                                                                        |
-| `emailed`           | Boolean      | True when the file was also emailed.                                                                                                                                                                                            |
+| Output (API name)   | Type         | Notes                                                                                                                                                                                                                                                 |
+| ------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `success`           | Boolean      | True when the document was generated or queued.                                                                                                                                                                                                       |
+| `status`            | String       | `Succeeded`, `Queued` (generated in the background; no file yet) or `Failed`.                                                                                                                                                                         |
+| `errorCode`         | String       | Blank unless `Failed`. A fixed code the planner can branch on, for example `TEMPLATE_NOT_FOUND`, `RECORD_NOT_FOUND`, `WRONG_OBJECT`, `TEMPLATE_NO_ACCESS`, `PDF_NEEDS_RENDERER` or `RENDER_FAILED`. The full list is in [contracts.md](contracts.md). |
+| `warnings`          | List<String> | Problems that did not stop the document: a child list cut off, a field the user can't read, a Word request that produced a PDF, an email that failed.                                                                                                 |
+| `contentDocumentId` | Id           | The generated file. Blank if generation failed or was queued.                                                                                                                                                                                         |
+| `contentVersionId`  | Id           | The file version.                                                                                                                                                                                                                                     |
+| `downloadUrl`       | String       | Download link for a signed-in user.                                                                                                                                                                                                                   |
+| `generationId`      | Id           | The `Document_Generation__c` log row (status, timings).                                                                                                                                                                                               |
+| `message`           | String       | The file name, warnings, email result, or why it failed.                                                                                                                                                                                              |
+| `emailed`           | Boolean      | True when the file was also emailed.                                                                                                                                                                                                                  |
+
+#### Word templates
+
+A Word template (`templateTypes` says `Word`) is filled in Apex and makes a Word file (`DOCX`) in every context, with no renderer. A PDF from a Word template needs the hosted renderer; without it Generate Document fails with `errorCode` `PDF_NEEDS_RENDERER`, and never returns a Word file in its place. When a user asks for a document from a Word template, pass `format` `DOCX`, or leave it blank when the template's default format is `DOCX`.
 
 ### Describe Fields for Template
 

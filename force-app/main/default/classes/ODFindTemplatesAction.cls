@@ -37,6 +37,18 @@ public with sharing class ODFindTemplatesAction {
     public List<Id> templateIds;
 
     @InvocableVariable(
+      label='Template Types'
+      description='Type of each template, in the same order as Template Names: "HTML" or "Word". A Word template makes Word (DOCX) files in every context; a PDF from it needs the hosted renderer.'
+    )
+    public List<String> templateTypes;
+
+    @InvocableVariable(
+      label='Output Formats'
+      description='Default output format of each template, in the same order as Template Names: "PDF" or "DOCX". Generate Document uses it when its Format input is blank.'
+    )
+    public List<String> outputFormats;
+
+    @InvocableVariable(
       label='Count'
       description='Number of matching templates.'
     )
@@ -44,14 +56,14 @@ public with sharing class ODFindTemplatesAction {
 
     @InvocableVariable(
       label='Summary'
-      description='One line per template: name, then description. Use it to choose a template for Generate Document.'
+      description='One line per template: name, its type and default format in brackets, then description, for example "Quote [HTML, PDF]: Customer quote". Use it to choose a template for Generate Document.'
     )
     public String summary;
   }
 
   @InvocableMethod(
     label='Find Document Templates'
-    description='Lists the active Open Documents templates the running user may use for an object or record, with their names, Ids and descriptions. Use a returned name or Id with Generate Document.'
+    description='Lists the active Open Documents templates the running user may use for an object or record, with their names, Ids, types (HTML or Word), default output formats (PDF or DOCX) and descriptions. Use a returned name or Id with Generate Document.'
     category='Open Documents'
   )
   public static List<Output> find(List<Input> inputs) {
@@ -65,7 +77,14 @@ public with sharing class ODFindTemplatesAction {
     Map<String, List<Document_Template__c>> byObject = new Map<String, List<Document_Template__c>>();
     if (!objects.isEmpty()) {
       for (Document_Template__c t : [
-        SELECT Id, Name, Description__c, Root_Object__c, Required_Permission__c
+        SELECT
+          Id,
+          Name,
+          Description__c,
+          Root_Object__c,
+          Required_Permission__c,
+          Template_Type__c,
+          Output_Format__c
         FROM Document_Template__c
         WHERE
           Active__c = TRUE
@@ -90,6 +109,8 @@ public with sharing class ODFindTemplatesAction {
       Output o = new Output();
       o.templateNames = new List<String>();
       o.templateIds = new List<Id>();
+      o.templateTypes = new List<String>();
+      o.outputFormats = new List<String>();
       List<String> lines = new List<String>();
       String obj = objectOf(i);
       List<Document_Template__c> ts = obj == null
@@ -108,13 +129,24 @@ public with sharing class ODFindTemplatesAction {
           ) {
             continue;
           }
+          String type = ODMergeService.normaliseTemplateType(
+            t.Template_Type__c
+          );
+          String format = ODMergeService.normaliseFormat(t.Output_Format__c);
           o.templateNames.add(t.Name);
           o.templateIds.add(t.Id);
+          o.templateTypes.add(type);
+          o.outputFormats.add(format);
           lines.add(
             t.Name +
-            (String.isBlank(descr)
-              ? ''
-              : ': ' + descr.normalizeSpace().left(200))
+              ' [' +
+              type +
+              ', ' +
+              format +
+              ']' +
+              (String.isBlank(descr)
+                ? ''
+                : ': ' + descr.normalizeSpace().left(200))
           );
         }
       }

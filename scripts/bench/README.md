@@ -59,6 +59,16 @@ The JSON has, per operation and size, `median.stages.<stage>.{cpuMs, wallMs, cou
 - The Files a run saves are tagged with the description `OD bench-stages`. A File can't be deleted in the transaction that created it, so the runner deletes them and their log rows at the end (`OP = 'cleanup'`). If a run is interrupted, run that operation by hand: set `OP` to `'cleanup'` in a copy of the script.
 - `sf apex run` always captures a debug log, which adds CPU to Apex-heavy stages (merge most). Compare a before and an after from the same runner and org, not with numbers from other scripts.
 
+## Data resolution costs (heap, CPU and rows per row and per query step)
+
+`calibrate-data.apex` measures what `ODDataResolver` and `ODMergeService` cost per resolved row, per query step and per merged row, compares a keyed query with a parent re-query at 200 and 2,000 parents, and runs the SOQL checks the data models design depends on (repeated child relationships, nested subqueries, `TYPEOF`, `UserFieldAccess`). The results and what they mean are in [architecture.md](../../docs/architecture.md#data-resolution-costs). Use a scratch org: `--seed` creates an Account with 2,000 Contacts and Cases, 200 Accounts with 10 Contacts each and a chain of 51 Accounts, all named `OD Calib …`.
+
+```sh
+node scripts/bench/run-calibrate.mjs --org od-calib --seed --op s2   # seed once
+node scripts/bench/run-calibrate.mjs --org od-calib --runs 3         # every measurement, medians as JSON
+node scripts/bench/run-calibrate.mjs --org od-calib --op chain,list
+```
+
 ## In-browser renderer (Docify, headless Chromium)
 
 `bench-browser.mjs` logs in with `sf org open --url-only --json` (the URL is read in memory and never printed), opens the record page, optionally picks a template, clicks **Generate** and reads the step timings the component shows. Run it once the Open Documents components are deployed and an active template exists for the object.
