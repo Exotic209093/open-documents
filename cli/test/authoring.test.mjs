@@ -1,7 +1,7 @@
 // od describe, od lint and od grammar against stubbed sf and fetch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { main, API } from "../src/cli.mjs";
@@ -64,6 +64,98 @@ async function withFolder(fn, html, css = "") {
     await rm(cwd, { recursive: true, force: true });
   }
 }
+
+const stamp = "2026-01-01T00:00:00.000Z";
+const saved = "2026-01-02T00:00:00.000Z";
+const remote = {
+  name: "My Quote",
+  object: "Opportunity",
+  stamp,
+  html: "{{Name}}",
+  css: "p {}",
+  marginMm: 15,
+  locked: false
+};
+
+function sequence(...responses) {
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push([
+      url.slice((INSTANCE + API).length),
+      init.method,
+      init.body && JSON.parse(init.body)
+    ]);
+    const result = responses.shift();
+    return Response.json(result, { status: result.errorCode ? 409 : 200 });
+  };
+  fetch.calls = calls;
+  return fetch;
+}
+
+test("pull, edit, push and publish carry forward stamps and display field warnings", async (t) => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "od-sync-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const fetch = sequence(
+    remote,
+    { valid: true },
+    { versionId: "draft", stamp: saved },
+    { version: 2, versionId: "draft", w: [[3, 1, "field", "Check Nmae"]] },
+    { status: "Published", versionId: "draft", stamp: "published" }
+  );
+  const run = (...args) => od([...args, "-o", "test"], { cwd, fetch });
+  const file = (name) => path.join(cwd, "local", name);
+  assert.equal((await run("pull", "My Quote", "--dir", "local")).code, 0);
+  assert.equal((await run("pull", "My Quote", "--dir", "local")).code, 1);
+  assert.equal(await readFile(file("template.html"), "utf8"), remote.html);
+  await writeFile(file("template.html"), "edited");
+  assert.equal((await run("push", "local")).code, 0);
+  const result = await run("publish", "local");
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /Warning: 3:1: Check Nmae/);
+  const source = { rootObject: remote.object, html: "edited", css: remote.css };
+  const url = "/templates/My%20Quote";
+  assert.deepEqual(fetch.calls, [
+    [url, "GET", undefined],
+    ["/lint?verbose=1", "POST", source],
+    [
+      url,
+      "PUT",
+      { ...source, settings: { marginMm: 15 }, expectedStamp: stamp }
+    ],
+    [url + "/publish", "POST", { expectedStamp: saved }],
+    [url, "GET", undefined]
+  ]);
+  assert.equal((await readFile(file(".od-stamp"), "utf8")).trim(), "published");
+});
+
+test("lint errors and conflicts stop push, only --force skips the stamp", async () => {
+  await withFolder(async (cwd) => {
+    const fetch = sequence(
+      { valid: false, errors: [{ message: "Unclosed" }] },
+      { valid: true },
+      {
+        errorCode: "DRAFT_CONFLICT",
+        message: "Alex changed this draft at noon."
+      },
+      { valid: true },
+      { stamp: saved }
+    );
+    const push = (...args) =>
+      od(["push", "quote", "-o", "test", ...args], { cwd, fetch });
+    assert.equal((await push()).code, 1);
+    assert.equal(fetch.calls.length, 1);
+    const conflict = await push();
+    assert.equal(conflict.code, 1);
+    assert.match(conflict.stderr, /DRAFT_CONFLICT.*Alex changed/);
+    assert.ok(fetch.calls[2][2].expectedStamp);
+    assert.equal(
+      (await od(["publish", "quote", "-o", "test"], { cwd, fetch })).code,
+      1
+    );
+    assert.equal((await push("--force")).code, 0);
+    assert.ok(!("expectedStamp" in fetch.calls[4][2]));
+  }, "{{Name}}");
+});
 
 const DESCRIBE = {
   o: "Account",

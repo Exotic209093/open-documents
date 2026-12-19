@@ -101,7 +101,7 @@ export function formatSettings(settings) {
   return JSON.stringify(ordered, null, 2) + "\n";
 }
 
-async function readOptional(file) {
+export async function readOptional(file) {
   try {
     return await readFile(file, "utf8");
   } catch (error) {

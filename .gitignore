@@ -9,6 +9,9 @@ node_modules/
 coverage/
 npm-debug.log*
 
+# Local template version in a particular org
+.od-stamp
+
 # Local agent and editor files
 CLAUDE.local.md
 .claude/settings.local.json
