@@ -55,7 +55,9 @@ Commands:
                        (--object <name> --dir <dir>). With --from conga,
                        convert a Conga Composer Word template (.docx) to an
                        Open Documents Word template on this machine and
-                       list what was not converted
+                       list what was not converted. With --from sdocs,
+                       convert the HTML source of an S-Docs template to a
+                       template folder (--out <dir>)
   preview <dir|name>   Merge for --record <id> without saving in Salesforce.
                        --html writes preview.html (or --out <file>);
                        --pdf <file> renders the PDF locally with the engine
@@ -76,6 +78,7 @@ Options:
       --q <text>            describe: keep only names containing the text
       --out <file>          export: the file to write (never overwritten)
       --from <product>      import: convert another product's template: conga
+                            or sdocs
       --map <file>          import --from: a JSON file of your own field and
                             dataset mappings
       --json                Print the result as JSON
@@ -369,7 +372,7 @@ const COMMANDS = {
     run: importFile,
     args: 1,
     usage:
-      "od import <file> --target-org <alias>\n       od import <file.docx> --object <name> --dir <dir>\n       od import <file.docx> --from conga [--object <name>] [--map <file>] [--out <file>] [--target-org <alias>]",
+      "od import <file> --target-org <alias>\n       od import <file.docx> --object <name> --dir <dir>\n       od import <file.docx> --from conga [--object <name>] [--map <file>] [--out <file>] [--target-org <alias>]\n       od import <file.html> --from sdocs --object <name> [--map <file>] [--out <dir>] [--target-org <alias>]",
     options: ["from", "object", "dir", "map", "out"]
   },
   preview: {

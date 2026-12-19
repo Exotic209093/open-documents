@@ -4,6 +4,11 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { OdError } from "../auth.mjs";
+import {
+  isEmptyDir,
+  starterTemplate,
+  writeTemplateFolder
+} from "../format.mjs";
 import { authoring } from "../authoring.mjs";
 import {
   APPROXIMATE,
@@ -13,8 +18,9 @@ import {
   convertCongaDocx
 } from "./conga.mjs";
 import { mapped, nameKey } from "./schema.mjs";
+import { convertSdocsHtml } from "./sdocs.mjs";
 
-export const SOURCES = ["conga"];
+export const SOURCES = ["conga", "sdocs"];
 
 const API_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 
@@ -65,8 +71,11 @@ function section(title, lines) {
   return out;
 }
 
+const NEXT_WORD =
+  "Next: in Template Studio, create a Word template and upload the file, then validate it.";
+
 /** The text report of a conversion. */
-export function formatReport(file, out, result) {
+export function formatReport(file, out, result, next = NEXT_WORD) {
   const s = result.summary;
   const lines = [
     `Converted ${file} to ${out}`,
@@ -81,21 +90,21 @@ export function formatReport(file, out, result) {
     ),
     ...section("Not converted:", grouped(result.report, UNSUPPORTED)),
     "",
-    "Next: in Template Studio, create a Word template and upload the file, then validate it."
+    next
   ];
   return lines.join("\n") + "\n";
 }
 
 // Describes the root object, the child relationships the file's datasets map to, and any
 // lookup an unresolved field name starts with. Each is one GET; nothing is written.
-async function congaWithOrg(docx, values, deps, secrets, map) {
+async function withOrg(convert, input, values, deps, secrets, map) {
   const call = await authoring(values, deps, secrets);
   const object = values.object;
   const root = await call(`/describe/${object}?labels=true`);
   const describes = { root, children: {}, lookups: {} };
   const options = { describes, map, object };
 
-  const first = convertCongaDocx(docx, options);
+  const first = convert(input, options);
   for (const alias of first.datasets) {
     const relationship =
       mapped(map.datasets, alias) ||
@@ -115,14 +124,14 @@ async function congaWithOrg(docx, values, deps, secrets, map) {
       );
     }
   }
-  let result = convertCongaDocx(docx, options);
+  let result = convert(input, options);
   if (result.lookupsWanted.length) {
     for (const relationship of result.lookupsWanted) {
       describes.lookups[relationship] = await call(
         `/describe/${object}.${relationship}?labels=true&children=false`
       );
     }
-    result = convertCongaDocx(docx, options);
+    result = convert(input, options);
   }
   return result;
 }
@@ -148,6 +157,7 @@ export async function importFrom(values, deps, secrets, { args: [file] }) {
     );
   }
   const cwd = deps.cwd || process.cwd();
+  if (from === "sdocs") return importSdocs(values, deps, secrets, file, cwd);
   const docx = await readFile(path.resolve(cwd, file)).catch((error) => {
     if (error.code === "ENOENT") throw new OdError(`${file} was not found.`);
     throw error;
@@ -157,7 +167,7 @@ export async function importFrom(values, deps, secrets, { args: [file] }) {
   let result;
   try {
     result = values["target-org"]
-      ? await congaWithOrg(docx, values, deps, secrets, map)
+      ? await withOrg(convertCongaDocx, docx, values, deps, secrets, map)
       : convertCongaDocx(docx, { map, object: values.object });
   } catch (error) {
     if (error instanceof OdError) throw error;
@@ -182,4 +192,61 @@ export async function importFrom(values, deps, secrets, { args: [file] }) {
         report: result.report
       }) + "\n"
     : formatReport(file, out, result);
+}
+
+// S-Docs: the template's HTML source becomes a template folder (template.html, .css, .json).
+async function importSdocs(values, deps, secrets, file, cwd) {
+  if (!values.object) {
+    throw new OdError(
+      "Missing --object: an S-Docs template needs its object, such as --object Opportunity.",
+      2
+    );
+  }
+  const source = await readFile(path.resolve(cwd, file), "utf8").catch(
+    (error) => {
+      if (error.code === "ENOENT") throw new OdError(`${file} was not found.`);
+      throw error;
+    }
+  );
+  const map = await readMap(cwd, values.map);
+  const base = path.basename(file, path.extname(file));
+  const out = values.out ?? `${base}.open-documents`;
+  const target = path.resolve(cwd, out);
+  if (!(await isEmptyDir(target))) {
+    throw new OdError(
+      `${out} is not empty. Choose a new or empty folder with --out.`
+    );
+  }
+  const result = values["target-org"]
+    ? await withOrg(convertSdocsHtml, source, values, deps, secrets, map)
+    : convertSdocsHtml(source, { map, object: values.object });
+  const starter = starterTemplate(values.object, base.slice(0, 80));
+  await writeTemplateFolder(target, {
+    settings: {
+      ...starter.settings,
+      description: "Converted from an S-Docs template."
+    },
+    html: result.html,
+    css: result.css
+  });
+  if (values.json) {
+    return (
+      JSON.stringify({
+        file: out,
+        summary: result.summary,
+        report: result.report
+      }) + "\n"
+    );
+  }
+  const checked = values["target-org"]
+    ? ""
+    : "\nField names were not checked against an org. Run with --target-org to check them.";
+  return (
+    formatReport(
+      file,
+      out,
+      result,
+      `Next: od lint ${out} -o <alias>, fix what it lists, then od push ${out} -o <alias>.`
+    ) + (checked ? checked.slice(1) + "\n" : "")
+  );
 }
