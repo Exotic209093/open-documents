@@ -1,9 +1,18 @@
-// Removes everything created by seed-demo-data.apex: all records keyed on the "[OD Demo]" prefix.
+// Removes everything created by seed-demo-data.apex: all records keyed on the "[OD Demo]" prefix,
+// and the generation log rows from seed-generations.apex (Job_Id__c 'od-demo').
 //
 //   sf apex run --file scripts/seed/cleanup-demo-data.apex --target-org <alias>
 //
 // Safe to re-run. Only records whose name or subject starts with "[OD Demo]" (and the
-// contacts under those accounts) are touched. The standard price book stays active.
+// contacts under those accounts) and generations with Job_Id__c 'od-demo' are touched. The standard price book stays active.
+
+// Demo generation log rows from seed-generations.apex
+List<Document_Generation__c> generations = [
+  SELECT Id
+  FROM Document_Generation__c
+  WHERE Job_Id__c = 'od-demo'
+];
+delete generations;
 
 // Cases (comments go with them)
 List<Case> cases = [SELECT Id FROM Case WHERE Subject LIKE '[OD Demo]%'];
@@ -52,7 +61,9 @@ for (Product2 p : products) {
 
 System.debug(
   LoggingLevel.INFO,
-  'OD_CLEANUP done: cases=' +
+  'OD_CLEANUP done: generations=' +
+    generations.size() +
+    ' cases=' +
     cases.size() +
     ' opportunities=' +
     opps.size() +
