@@ -1,0 +1,170 @@
+/* Long words and URLs wrap instead of running off the page (in-browser renderer). */
+body {
+  overflow-wrap: break-word;
+}
+
+/* Order confirmation. CSS 2.1 only: table layout, no flex, no grid, no border-radius.
+   Brand colours come from {{$Brand.*}} in inline styles in the HTML. */
+
+.od-header,
+.od-footer {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 8pt;
+  color: #5c5c5c;
+}
+.chrome {
+  width: 100%;
+  border-collapse: collapse;
+}
+.chrome td {
+  vertical-align: middle;
+  padding: 0;
+}
+.chrome-right {
+  text-align: right;
+}
+.chrome-brand img {
+  height: 10mm;
+}
+.company {
+  font-size: 12pt;
+  font-weight: bold;
+}
+
+.doc {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 9.5pt;
+  line-height: 1.4;
+  color: #181818;
+}
+.doc table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.doc th,
+.doc td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0;
+}
+.doc h2 {
+  font-size: 11pt;
+  margin: 0 0 2mm 0;
+}
+.strong {
+  font-weight: bold;
+}
+.muted {
+  color: #5c5c5c;
+  font-size: 8.5pt;
+}
+.label {
+  color: #5c5c5c;
+  font-size: 8pt;
+  text-transform: uppercase;
+  margin-bottom: 1mm;
+}
+
+.head {
+  margin-bottom: 6mm;
+}
+.head-title {
+  width: 55%;
+}
+.head-meta {
+  width: 45%;
+}
+.doc-title {
+  font-size: 26pt;
+  font-weight: bold;
+  line-height: 1.1;
+}
+.meta th {
+  width: 35%;
+  color: #5c5c5c;
+  font-weight: normal;
+  padding: 0.5mm 0;
+}
+.meta td {
+  padding: 0.5mm 0;
+}
+
+.parties {
+  margin-bottom: 6mm;
+}
+.party {
+  width: 50%;
+  padding: 3mm 4mm 0 0;
+}
+
+.items {
+  margin-bottom: 4mm;
+}
+.items th {
+  font-size: 8pt;
+  text-transform: uppercase;
+  color: #5c5c5c;
+  padding: 2mm 1.5mm;
+}
+.items td {
+  padding: 2mm 1.5mm;
+  border-bottom: 1px solid #dddddd;
+}
+.items tr {
+  page-break-inside: avoid;
+}
+.c-n {
+  width: 8mm;
+  color: #5c5c5c;
+}
+.items .c-num,
+.totals .c-num {
+  text-align: right;
+  white-space: nowrap;
+}
+.items th.c-num {
+  text-align: right;
+}
+.empty {
+  text-align: center;
+  color: #5c5c5c;
+  padding: 6mm 0;
+}
+
+.totals-wrap {
+  margin-bottom: 8mm;
+  page-break-inside: avoid;
+}
+.totals-gap {
+  width: 55%;
+}
+.totals td {
+  padding: 1.5mm 1.5mm;
+}
+.totals .grand td {
+  font-weight: bold;
+  font-size: 11pt;
+}
+
+.terms {
+  margin-bottom: 8mm;
+  page-break-inside: avoid;
+}
+.terms ol {
+  margin: 0;
+  padding-left: 5mm;
+  font-size: 8.5pt;
+}
+.terms li {
+  margin-bottom: 1mm;
+}
+
+.c-date {
+  white-space: nowrap;
+}
+.next {
+  page-break-inside: avoid;
+}
+.next div {
+  margin-bottom: 1mm;
+}

@@ -37,23 +37,19 @@ jest.mock("lightning/navigation", () => {
   NavigationMixin.GenerateUrl = GenerateUrl;
   return { NavigationMixin };
 });
-jest.mock(
-  "c/odDocify",
-  () => ({
-    loadEngine: jest.fn(),
-    engineStarted: jest.fn(),
-    renderPdf: jest.fn(),
-    renderDocx: jest.fn(),
-    mergePdfs: jest.fn(),
-    importDocx: jest.fn(),
-    renderSvgPages: jest.fn(),
-    renderPngPages: jest.fn(),
-    engineInfo: jest.fn(),
-    uploadPdf: jest.fn(),
-    toBase64: jest.fn()
-  }),
-  { virtual: true }
-);
+jest.mock("c/odDocify", () => ({
+  loadEngine: jest.fn(),
+  engineStarted: jest.fn(),
+  renderPdf: jest.fn(),
+  renderDocx: jest.fn(),
+  mergePdfs: jest.fn(),
+  importDocx: jest.fn(),
+  renderSvgPages: jest.fn(),
+  renderPngPages: jest.fn(),
+  engineInfo: jest.fn(),
+  uploadPdf: jest.fn(),
+  toBase64: jest.fn()
+}));
 jest.mock(
   "lightning/actions",
   () => ({
@@ -561,6 +557,7 @@ describe("c-od-generate-document", () => {
     const el = mount();
     await settle();
     expect($(el, ".od-root").classList.contains("od-root_action")).toBe(true);
+    expect($(el, "h2").textContent.trim()).toBe("Generate document");
     const handler = jest.fn();
     el.addEventListener("closeactionscreen", handler);
     $(el, "lightning-button.od-close").dispatchEvent(new CustomEvent("click"));
@@ -571,6 +568,9 @@ describe("c-od-generate-document", () => {
     const el = mount({ variant: "card" });
     await settle();
     expect($(el, ".od-root").classList.contains("slds-card")).toBe(true);
+    expect($(el, ".slds-card__header-title").textContent).toBe(
+      "Generate document"
+    );
     expect($(el, "lightning-button.od-close")).toBeNull();
   });
 

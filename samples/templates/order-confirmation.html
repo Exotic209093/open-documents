@@ -1,0 +1,130 @@
+{{!-- Order confirmation. Root object: Opportunity. Table layout and plain block CSS only, so it renders the same in both engines. Each line shows its delivery date (the line item's Date field) when it has one. Ship-to falls back to the billing address when the account has no shipping address. --}}
+<div class="od-header">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-brand">
+        {{#if $Brand.LogoUrl}}{{image $Brand.LogoUrl}}{{else}}<span class="company" style="color: {{$Brand.PrimaryColor}}">{{$Brand.CompanyName}}</span>{{/if}}
+      </td>
+      <td class="chrome-right">Order confirmation {{Name}}</td>
+    </tr>
+  </table>
+</div>
+<div class="od-footer">
+  <table class="chrome">
+    <tr>
+      <td class="chrome-left">{{$Org.Name}}{{#if $Org.Phone}} | {{$Org.Phone}}{{/if}}</td>
+      <td class="chrome-right">Page <span class="od-page"></span> of <span class="od-pages"></span></td>
+    </tr>
+  </table>
+</div>
+
+<div class="doc" style="color: {{$Brand.TextColor}}">
+  <table class="head">
+    <tr>
+      <td class="head-title">
+        <div class="doc-title" style="color: {{$Brand.PrimaryColor}}">Order confirmation</div>
+        <div class="muted">Thank you for your order, {{Account.Name}}.</div>
+      </td>
+      <td class="head-meta">
+        <table class="meta">
+          <tr>
+            <th>Order</th>
+            <td>{{Name}}</td>
+          </tr>
+          <tr>
+            <th>Confirmed</th>
+            <td>{{date $Today "d MMMM yyyy"}}</td>
+          </tr>
+          <tr>
+            <th>Your contact</th>
+            <td>{{Owner.Name}}</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <table class="parties" style="border-top: 2px solid {{$Brand.PrimaryColor}}">
+    <tr>
+      <td class="party">
+        <div class="label">Ship to</div>
+        <div class="strong">{{Account.Name}}</div>
+        {{#if Account.ShippingCity}}
+        {{#if Account.ShippingStreet}}<div>{{lines Account.ShippingStreet}}</div>{{/if}}
+        <div>{{Account.ShippingCity}}{{#if Account.ShippingState}}, {{Account.ShippingState}}{{/if}} {{Account.ShippingPostalCode}}</div>
+        {{#if Account.ShippingCountry}}<div>{{Account.ShippingCountry}}</div>{{/if}}
+        {{else}}
+        {{#if Account.BillingStreet}}<div>{{lines Account.BillingStreet}}</div>{{/if}}
+        {{#if Account.BillingCity}}<div>{{Account.BillingCity}}{{#if Account.BillingState}}, {{Account.BillingState}}{{/if}} {{Account.BillingPostalCode}}</div>{{/if}}
+        {{#if Account.BillingCountry}}<div>{{Account.BillingCountry}}</div>{{/if}}
+        {{/if}}
+      </td>
+      <td class="party">
+        <div class="label">Bill to</div>
+        <div class="strong">{{Account.Name}}</div>
+        {{#if Account.BillingStreet}}<div>{{lines Account.BillingStreet}}</div>{{/if}}
+        {{#if Account.BillingCity}}<div>{{Account.BillingCity}}{{#if Account.BillingState}}, {{Account.BillingState}}{{/if}} {{Account.BillingPostalCode}}</div>{{/if}}
+        {{#if Account.BillingCountry}}<div>{{Account.BillingCountry}}</div>{{/if}}
+      </td>
+    </tr>
+  </table>
+
+  <table class="items">
+    <thead>
+      <tr>
+        <th class="c-n" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">#</th>
+        <th style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Item</th>
+        <th style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Delivery</th>
+        <th class="c-num" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Qty</th>
+        <th class="c-num" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Unit price</th>
+        <th class="c-num" style="border-bottom: 2px solid {{$Brand.PrimaryColor}}">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each OpportunityLineItems}}
+      <tr>
+        <td class="c-n">{{@number}}</td>
+        <td>
+          <div class="strong">{{Product2.Name}}</div>
+          {{#if Product2.ProductCode}}<div class="muted">{{Product2.ProductCode}}</div>{{/if}}
+        </td>
+        <td class="c-date">{{#if ServiceDate}}{{date ServiceDate "d MMM yyyy"}}{{else}}<span class="muted">To be confirmed</span>{{/if}}</td>
+        <td class="c-num">{{number Quantity 0}}</td>
+        <td class="c-num">{{currency UnitPrice}}</td>
+        <td class="c-num">{{currency TotalPrice}}</td>
+      </tr>
+      {{else}}
+      <tr>
+        <td colspan="6" class="empty">No products have been added to this order yet.</td>
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
+
+  <table class="totals-wrap">
+    <tr>
+      <td class="totals-gap"></td>
+      <td>
+        <table class="totals">
+          <tr>
+            <td>Total quantity</td>
+            <td class="c-num">{{number (sum OpportunityLineItems "Quantity") 0}}</td>
+          </tr>
+          <tr class="grand">
+            <td style="border-top: 2px solid {{$Brand.PrimaryColor}}">Order total</td>
+            <td class="c-num" style="border-top: 2px solid {{$Brand.PrimaryColor}}">{{currency (sum OpportunityLineItems "TotalPrice")}}</td>
+          </tr>
+          <tr>
+            <td class="muted" colspan="2">Excludes tax, which is added on the invoice.</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <div class="next">
+    <h2 style="color: {{$Brand.PrimaryColor}}">What happens next</h2>
+    <div>We are preparing your order and will let you know when each item ships. Your invoice follows separately.</div>
+    <div class="muted">To change or cancel this order, contact {{Owner.Name}}{{#if Owner.Email}} at {{Owner.Email}}{{/if}}{{#if Owner.Phone}} or {{Owner.Phone}}{{/if}}, quoting {{Name}}.</div>
+  </div>
+</div>

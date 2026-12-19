@@ -32,6 +32,9 @@ public with sharing class ODSetupController {
     public Integer templateCount;
     @AuraEnabled
     public Boolean hasSamples = false;
+    /** At least one generation the user can see succeeded (the last required setup step). */
+    @AuraEnabled
+    public Boolean hasGenerated = false;
     @AuraEnabled
     public SettingsInfo settings;
     @AuraEnabled
@@ -128,6 +131,14 @@ public with sharing class ODSetupController {
         LIMIT 50000
       ];
       st.hasSamples = hasSamples();
+      st.hasGenerated =
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE Status__c = :ODGenerationService.STATUS_SUCCEEDED
+          WITH USER_MODE
+          LIMIT 1
+        ] > 0;
       st.settings = settingsInfo(ODSettings.get());
       st.branding = ODBranding.get().toMap();
       st.emailDeliverability = ODEmailService.deliverabilityEnabled();
