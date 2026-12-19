@@ -316,6 +316,21 @@ private class ODDocxLintTest {
   }
 
   @IsTest
+  static void chartIsAnHtmlHelper() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<ODDocxLint.Finding> found = lint(
+        para('{{chart Contacts "bar" "LastName" "MailingLatitude"}}')
+      );
+      Boolean reported = false;
+      for (ODDocxLint.Finding f : found) {
+        reported |=
+          f.code == ODDocxLint.CODE_HTML_HELPER && f.tag.startsWith('{{chart ');
+      }
+      Assert.isTrue(reported, JSON.serialize(found));
+    }
+  }
+
+  @IsTest
   static void unsupportedPlaces() {
     System.runAs(ODTestFactory.adminUser()) {
       String box =

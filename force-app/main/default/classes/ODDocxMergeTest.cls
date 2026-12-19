@@ -531,7 +531,7 @@ private class ODDocxMergeTest {
       ODTemplateCompiler.orgCacheKey('v1'),
       ODTemplateCompiler.orgCacheKey('v1', true)
     );
-    Assert.areEqual('odtxt3v1', ODTemplateCompiler.orgCacheKey('v1', false));
+    Assert.areEqual('odtxt4v1', ODTemplateCompiler.orgCacheKey('v1', false));
     Assert.isNull(
       firstVar(ODTemplateCompiler.compileCached(null, source, false).nodes)
         .attr,

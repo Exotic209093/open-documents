@@ -2,9 +2,9 @@
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>Template_Type__c</fullName>
     <description
-  >What the template is built from: HTML (edited in Template Studio) or Word (a .docx file with tags). Set when the template is created. Blank means HTML.</description>
+  >What the template is built from: HTML (edited in Template Studio), Word (a .docx file with tags) or Block (a content block that other templates include with {{> Name}}). Set when the template is created. Blank means HTML.</description>
     <inlineHelpText
-  >What the template is built from: HTML (edited in Template Studio) or Word (a .docx file with tags). Set when the template is created.</inlineHelpText>
+  >What the template is built from: HTML (edited in Template Studio), Word (a .docx file with tags) or Block (a content block that templates include). Set when the template is created.</inlineHelpText>
     <label>Template Type</label>
     <required>false</required>
     <type>Picklist</type>
@@ -21,6 +21,11 @@
                 <fullName>Word</fullName>
                 <default>false</default>
                 <label>Word</label>
+            </value>
+            <value>
+                <fullName>Block</fullName>
+                <default>false</default>
+                <label>Block</label>
             </value>
         </valueSetDefinition>
     </valueSet>

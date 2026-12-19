@@ -15,13 +15,16 @@ To get an `od` command on your PATH, run `npm link` in `cli/`.
 
 ## Commands
 
-| Command                                                                     | What it does                                |
-| --------------------------------------------------------------------------- | ------------------------------------------- |
-| `od --help`                                                                 | Shows usage                                 |
-| `od whoami --target-org my-org`                                             | Shows the org ID and username for the alias |
-| `od whoami -o my-org --json`                                                | The same as JSON: `{ "orgId", "username" }` |
-| `od init quote --object Opportunity`                                        | Writes a starter template folder `quote/`   |
-| `od generate "Opportunity Quote" -o my-org --record 006... --out quote.pdf` | Generates a document and saves the file     |
+| Command                                                                     | What it does                                                                                                |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `od --help`                                                                 | Shows usage                                                                                                 |
+| `od whoami --target-org my-org`                                             | Shows the org ID and username for the alias                                                                 |
+| `od whoami -o my-org --json`                                                | The same as JSON: `{ "orgId", "username" }`                                                                 |
+| `od init quote --object Opportunity`                                        | Writes a starter template folder `quote/`                                                                   |
+| `od generate "Opportunity Quote" -o my-org --record 006... --out quote.pdf` | Generates a document and saves the file                                                                     |
+| `od describe Opportunity -o my-org`                                         | Lists fields, lookups and child relationships; `--q amount` filters, `Opportunity.Account` follows a lookup |
+| `od lint quote -o my-org`                                                   | Checks the folder in the org; prints `file:line:col: severity: message`, exit 1 on errors                   |
+| `od grammar -o my-org`                                                      | Lists the helpers, blocks, loop variables and globals of the tag language                                   |
 
 ### od generate
 
@@ -49,6 +52,8 @@ quote/
 ```
 
 `name` and `rootObject` are required; the other settings are optional. A bad `template.json` gives one error per field. The full rules are in [docs/contracts.md](../docs/contracts.md#template-folder-format). `od init` refuses a folder that already has files.
+
+`od lint` sends the folder's HTML, CSS and `rootObject` to the org and saves nothing. Its output uses the same `file:line:col:` form as compilers, so editors and agents can jump to each problem. Add `--json` to any org command for machine-readable output.
 
 `--target-org` is required for every command that talks to an org. There is no default org, so a command never runs against the wrong one by accident.
 

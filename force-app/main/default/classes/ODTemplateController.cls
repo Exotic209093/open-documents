@@ -562,6 +562,7 @@ public with sharing class ODTemplateController {
           Email_Body__c,
           Email_From_Address__c,
           Required_Permission__c,
+          Template_Type__c,
           Active_Version__c
         FROM Document_Template__c
         WHERE Id = :templateId
@@ -594,6 +595,10 @@ public with sharing class ODTemplateController {
         Active__c = false,
         Locked__c = false
       );
+      // The type can't change after insert, so a copy of a content block is a block too.
+      if (ODContentBlocks.isBlock(s.Template_Type__c)) {
+        t.Template_Type__c = s.Template_Type__c;
+      }
       Database.insert(t, AccessLevel.USER_MODE);
       // Pick the version without loading every body (up to 128 KB each), then load one.
       Id draftId;
@@ -767,6 +772,7 @@ public with sharing class ODTemplateController {
           Template__r.Name,
           Template__r.Locked__c,
           Template__r.Root_Object__c,
+          Template__r.Template_Type__c,
           Template__r.File_Name_Pattern__c
         FROM Document_Template_Version__c
         WHERE Id = :versionId
@@ -791,6 +797,12 @@ public with sharing class ODTemplateController {
         body.errors
       );
       problems.addAll(body.lint);
+      ODContentBlocks.Expansion ex = ODContentBlocks.expand(
+        v.Body_Html__c,
+        body,
+        blockName(v.Template__r)
+      );
+      problems.addAll(ex.errors);
       if (!problems.isEmpty()) {
         List<String> msgs = new List<String>();
         for (Integer i = 0; i < Math.min(5, problems.size()); i++) {
@@ -808,10 +820,10 @@ public with sharing class ODTemplateController {
       if (fileTpl.isValid()) {
         paths.get('').addAll(fileTpl.collectFieldPaths().get(''));
       }
-      ODQueryPlanner.Plan plan = ODQueryPlanner.plan(
-        v.Template__r.Root_Object__c,
-        paths
-      );
+      // A content block has no root object and no query plan of its own.
+      ODQueryPlanner.Plan plan = String.isBlank(v.Template__r.Root_Object__c)
+        ? null
+        : ODQueryPlanner.plan(v.Template__r.Root_Object__c, paths);
 
       List<Document_Template_Version__c> changes = new List<Document_Template_Version__c>();
       for (Document_Template_Version__c old : [
@@ -832,7 +844,7 @@ public with sharing class ODTemplateController {
           Id = v.Id,
           Status__c = 'Published',
           Published_Date__c = Datetime.now(),
-          Query_Tree__c = JSON.serialize(plan)
+          Query_Tree__c = plan == null ? null : JSON.serialize(plan)
         )
       );
       Database.update(changes, AccessLevel.USER_MODE);
@@ -848,6 +860,14 @@ public with sharing class ODTemplateController {
         body,
         plan
       );
+      if (!ex.versions.isEmpty()) {
+        result.warnings.addAll(
+          onlyInBlocks(
+            ODTemplateLint.fieldWarnings(ex.body, v.Template__r.Root_Object__c),
+            result.warnings
+          )
+        );
+      }
       return result;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
@@ -1481,23 +1501,32 @@ public with sharing class ODTemplateController {
     ValidationResult r = new ValidationResult();
     r.errors = new List<ODTemplateCompiler.TemplateError>(t.errors);
     r.errors.addAll(t.lint);
+    ODContentBlocks.Expansion ex = ODContentBlocks.expand(
+      bodyHtml,
+      t,
+      blockName(tpl)
+    );
+    r.errors.addAll(ex.errors);
     r.valid = r.errors.isEmpty();
     if (String.isBlank(rootObject) && tpl != null) {
       rootObject = tpl.Root_Object__c;
     }
+    String severity = ODNativeCompat.severityFor(
+      tpl == null ? null : tpl.Preferred_Renderer__c
+    );
     r.warnings = withoutErrorPositions(
       ODTemplateLint.fieldWarnings(bodyHtml, t, rootObject),
       r.errors
     );
-    r.warnings.addAll(
-      ODNativeCompat.check(
-        bodyHtml,
-        css,
-        ODNativeCompat.severityFor(
-          tpl == null ? null : tpl.Preferred_Renderer__c
-        )
-      )
-    );
+    r.warnings.addAll(ODNativeCompat.check(bodyHtml, css, severity));
+    if (ex.errors.isEmpty() && !ex.versions.isEmpty()) {
+      List<ODNativeCompat.Warning> expanded = ODTemplateLint.fieldWarnings(
+        ex.body,
+        rootObject
+      );
+      expanded.addAll(ODNativeCompat.check(ex.body, null, severity));
+      r.warnings.addAll(onlyInBlocks(expanded, r.warnings));
+    }
     if (bodyHtml != null && bodyHtml.length() > MAX_BODY) {
       r.valid = false;
       r.warnings.add(
@@ -1510,6 +1539,37 @@ public with sharing class ODTemplateController {
       );
     }
     return r;
+  }
+
+  /**
+   * The warnings of a body with its content blocks in place that the template's own warnings
+   * don't have. They have no line or column (the cause is inside a block) and say so.
+   */
+  private static List<ODNativeCompat.Warning> onlyInBlocks(
+    List<ODNativeCompat.Warning> expanded,
+    List<ODNativeCompat.Warning> own
+  ) {
+    Set<String> seen = new Set<String>();
+    for (ODNativeCompat.Warning w : own) {
+      seen.add(w.feature + '\n' + w.message);
+    }
+    List<ODNativeCompat.Warning> out = new List<ODNativeCompat.Warning>();
+    for (ODNativeCompat.Warning w : expanded) {
+      if (seen.add(w.feature + '\n' + w.message)) {
+        w.message = 'In a content block: ' + w.message;
+        w.line = null;
+        w.column = null;
+        out.add(w);
+      }
+    }
+    return out;
+  }
+
+  /** The template's name when it is a content block, else null (ODContentBlocks.expand). */
+  private static String blockName(Document_Template__c tpl) {
+    return tpl != null && ODContentBlocks.isBlock(tpl.Template_Type__c)
+      ? tpl.Name
+      : null;
   }
 
   /** Drops warnings at the position of an error: the error already explains that tag. */
@@ -1530,13 +1590,13 @@ public with sharing class ODTemplateController {
     return out;
   }
 
-  /** The template's Preferred_Renderer__c and Root_Object__c in user mode; null when not found. */
+  /** The template's Name, type, Preferred_Renderer__c and Root_Object__c in user mode; null when not found. */
   public static Document_Template__c templateFor(Id templateId) {
     if (templateId == null) {
       return null;
     }
     List<Document_Template__c> ts = [
-      SELECT Preferred_Renderer__c, Root_Object__c
+      SELECT Name, Template_Type__c, Preferred_Renderer__c, Root_Object__c
       FROM Document_Template__c
       WHERE Id = :templateId
       WITH USER_MODE
