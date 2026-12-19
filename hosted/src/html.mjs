@@ -1,4 +1,9 @@
-import { defaultTreeAdapter as tree, parse, serializeOuter } from "parse5";
+import {
+  defaultTreeAdapter as tree,
+  parse,
+  serialize,
+  serializeOuter
+} from "parse5";
 
 export const PX_PER_MM = 96 / 25.4;
 const PAGE_SIZES = {
@@ -58,6 +63,88 @@ function* elements(root, includeRoot = false) {
 function attribute(node, name) {
   return node.attrs.find((attr) => attr.name === name && !attr.namespace)
     ?.value;
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const HTML_NS = "http://www.w3.org/1999/xhtml";
+
+export function hasCharts(html) {
+  return String(html || "").includes("od-chart-svg");
+}
+
+/**
+ * Charts from {{chart}} (docs/contracts.md, Charts) are inline SVG, which Docify does not draw.
+ * Like drawCharts in odDocify, each svg.od-chart-svg becomes an img.od-chart-img with a PNG
+ * data URI from draw(svg, width), the same size, and its aria-label as alt text. A chart that
+ * can't be drawn shows its fallback table instead, with a warning.
+ */
+export function drawCharts(html, draw) {
+  const document = parse(html, { scriptingEnabled: false });
+  const svgs = elements(document)
+    .filter(
+      (node) =>
+        node.tagName === "svg" &&
+        node.namespaceURI === SVG_NS &&
+        (attribute(node, "class") ?? "").split(/\s+/).includes("od-chart-svg")
+    )
+    .toArray();
+  const warnings = [];
+  let drawn = 0;
+  let failed = 0;
+  for (const svg of svgs) {
+    const width = Number(attribute(svg, "width")) || 480;
+    const height = Number(attribute(svg, "height")) || 240;
+    const parent = svg.parentNode;
+    try {
+      const png = draw(svgSource(svg), width);
+      const img = tree.createElement("img", HTML_NS, [
+        { name: "class", value: "od-chart-img" },
+        {
+          name: "src",
+          value: "data:image/png;base64," + Buffer.from(png).toString("base64")
+        },
+        { name: "alt", value: attribute(svg, "aria-label") || "Chart" },
+        { name: "style", value: `width:${width}px;height:${height}px` }
+      ]);
+      tree.insertBefore(parent, img, svg);
+      drawn++;
+    } catch {
+      failed++;
+      const table = elements(parent).find(
+        (node) =>
+          node.tagName === "table" &&
+          (attribute(node, "class") ?? "")
+            .split(/\s+/)
+            .includes("od-chart-table")
+      );
+      if (table) table.attrs = table.attrs.filter((a) => a.name !== "style");
+    }
+    tree.detachNode(svg);
+  }
+  if (failed) {
+    warnings.push(
+      failed === 1
+        ? "A chart could not be drawn, so it is shown as a table."
+        : `${failed} charts could not be drawn, so they are shown as tables.`
+    );
+  }
+  return {
+    html: svgs.length ? serialize(document, { scriptingEnabled: false }) : html,
+    drawn,
+    warnings
+  };
+}
+
+// Standalone SVG for the rasteriser: XML, so no HTML-only entities, and the SVG namespace.
+function svgSource(svg) {
+  let source = serializeOuter(svg, { scriptingEnabled: false }).replaceAll(
+    "&nbsp;",
+    "&#160;"
+  );
+  if (!svg.attrs.some((a) => a.name === "xmlns")) {
+    source = source.replace(/^<svg/, `<svg xmlns="${SVG_NS}"`);
+  }
+  return source;
 }
 
 export function extractChrome(html) {

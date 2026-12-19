@@ -47,7 +47,7 @@ Template authors work in **Template Studio** (the Open Documents app, **Template
 
 ### Create a template
 
-1. In the gallery, press **New template**. Give it a **Name**, choose the **Object** it is built from (the "root object": Opportunity, Account, a custom object), a **Page size** (A4, Letter, Legal) and an **Orientation**.
+1. In the gallery, press **New template** and keep **HTML template** chosen (for a Word file you keep editing in Word, choose [Word template](#getting-a-word-template)). Give it a **Name**, choose the **Object** it is built from (the "root object": Opportunity, Account, a custom object), a **Page size** (A4, Letter, Legal) and an **Orientation**.
 2. Edit the content (below). The preview refreshes as you type; the pages stay on screen with a thin bar above them while it updates. Press **Refresh preview** or Ctrl+Enter to force it. If the template has an error, the preview keeps the last pages that worked, says **Showing the last good preview** with the error, and **Go to line** takes you to it.
 3. Pick a **Preview record** above the preview so you see real data: type to search by name, or open the list with the Down arrow. Studio remembers your choice for each object and uses it for that object's other templates.
 4. Press **Publish** (or Ctrl+Shift+Enter, Cmd+Shift+Enter on a Mac). The publish review shows how many lines of HTML and CSS change against the live version and any problems; write a short note on what changed (History shows it), then press **Publish version N**. If the template is inactive, **Make available for generation** activates it as it publishes. Publishing checks the template, makes it the active version and archives the previous one. Until you publish, users keep generating with the last published version. Edits are saved as a **Draft**.
@@ -340,7 +340,7 @@ Both are drawn by the in-browser and hosted renderers. The native renderer leave
 - Choose and order the rows first: `{{chart (limit (sortBy OpportunityLineItems "TotalPrice" "desc") 8) "bar" "Product2.Name" "TotalPrice"}}`. A bar or line chart shows at most 50 rows and a pie 12 slices; a pie leaves out values of 0 or less.
 - Count per value with `groupBy`: `{{chart (groupBy OpportunityLineItems "Product2.Family") "pie" "Key" "Count"}}`.
 - An empty list prints nothing, so wrap a heading in `{{#if OpportunityLineItems}}…{{/if}}`.
-- The in-browser renderer draws the chart. The native and hosted renderers show a table of the labels and values instead, and warn.
+- The in-browser renderer and the hosted renderer (service 1.2.0 or later) draw the chart. The native renderer, and older hosted services, show a table of the labels and values instead, and warn.
 
 ![A bar chart of revenue by product, a line chart of monthly bookings and a pie chart of order lines per product family, each in the brand colour, as the in-browser renderer draws them.](images/charts-in-browser.png)
 
@@ -389,7 +389,7 @@ A Word template is a `.docx` file written in Microsoft Word, with the tags typed
 
 The **Opportunity Proposal (Word)** sample is installed with the other sample templates (install them from the Home page). Generate it on an opportunity with products to see a Word template at work, then open the file in Word.
 
-Creating and editing your own Word templates in Template Studio arrives in a later release.
+To make your own, open Template Studio and press **New template**. Choose **Word template**, pick the **Object** the tags read from and your `.docx` file (up to 3 MB), and press **Create**. Name is filled from the file name until you type one. The file becomes the draft of the new template. A file that can't be used, such as one with macros or one that is not a Word document, is refused with the reason, and no template is created. In the gallery a Word template shows **Word** under its name.
 
 ### Typing tags
 

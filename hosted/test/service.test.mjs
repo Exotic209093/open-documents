@@ -8,6 +8,7 @@ import { WasmLaidOut } from "../engine/docifyGlue.mjs";
 import { readBuildInfo } from "../src/build-info.mjs";
 import { readConfig } from "../src/config.mjs";
 import { createService } from "../src/server.mjs";
+import { bar, pie } from "./chart-fixtures.mjs";
 import { wordFile } from "./word-file.mjs";
 
 const key = "test-token-a";
@@ -118,8 +119,21 @@ test("returns the service, engine and image versions from authenticated health",
     version,
     engine,
     image,
-    revision
+    revision,
+    features: ["charts"]
   });
+});
+
+test("draws charts in a render worker", async (t) => {
+  const { render } = await launch(t);
+  const response = await render({
+    ...sample,
+    html: `<!doctype html><body>${bar}${pie}</body>`
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("x-warnings"), null);
+  const pdf = Buffer.from(await response.arrayBuffer()).toString("latin1");
+  assert.ok(pdf.match(/\/Subtype\s*\/Image/g)?.length >= 2);
 });
 
 test("reports the image tag built from the package version and Docify commit", () => {

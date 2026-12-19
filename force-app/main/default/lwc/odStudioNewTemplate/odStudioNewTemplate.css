@@ -1,0 +1,69 @@
+@import "c/odStudioStyles";
+
+.od-kind {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.od-kind-legend {
+  float: none;
+  display: block;
+  width: 100%;
+  padding: 0;
+}
+
+.od-kind-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.od-kind-option {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  padding: 0.75rem;
+  border: 1px solid var(--od-line);
+  border-radius: 0.25rem;
+  background: var(--od-paper);
+  color: var(--od-ink);
+  cursor: pointer;
+}
+
+.od-kind-option_selected {
+  border-color: var(--od-action);
+  box-shadow: inset 0 0 0 1px var(--od-action);
+}
+
+.od-kind-option:focus-within {
+  outline: 2px solid var(--od-action);
+  outline-offset: 2px;
+}
+
+.od-kind-input {
+  margin-top: 0.2rem;
+  accent-color: var(--od-action);
+}
+
+.od-kind-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.od-kind-label {
+  font-weight: 700;
+}
+
+.od-kind-description {
+  color: var(--od-ink-weak);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+@media (max-width: 30em) {
+  .od-kind-options {
+    grid-template-columns: 1fr;
+  }
+}

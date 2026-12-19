@@ -30,13 +30,13 @@
           <h2>{!message}</h2>
         </div>
         <p class="slds-m-top_medium">
-          <a href="{!listUrl}" target="_top">Back to the list</a>
+          <a href="{!URLFOR(listUrl)}" target="_top">Back to the list</a>
         </p>
       </apex:outputPanel>
       <apex:outputPanel layout="block" rendered="{!NOT(ISBLANK(targetUrl))}">
         <p>Opening Generate Documents for {!recordCount} records.</p>
         <p class="slds-m-top_small">
-          <a href="{!targetUrl}" target="_top">Continue</a>
+          <a href="{!URLFOR(targetUrl)}" target="_top">Continue</a>
         </p>
         <script>
           (function () {

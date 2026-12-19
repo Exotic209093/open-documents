@@ -61,6 +61,15 @@ To compare an earlier result without rerunning the analyzer: `npm run scan -- --
 - New objects use the `Document_` prefix.
 - Never commit org credentials, auth URLs, org IDs, customer data, or the `.sf/` and `.sfdx/` folders.
 
+### Accessibility
+
+Every Lightning web component with a template asserts accessibility in its Jest tests. Add `await expect(el).toBeAccessible();` at the end of the tests that leave the component in its main states: loaded, empty and error, plus any panel or dialog a test opens. The matcher comes from [`@sa11y/jest`](https://github.com/salesforce/sa11y/tree/master/packages/jest) (registered in `scripts/jest/sa11ySetup.js`) and runs the axe-core rules Salesforce uses, inside the component's shadow DOM.
+
+- It must be awaited, and it needs real timers: call `jest.useRealTimers()` first in a test that uses fake ones.
+- Fix a violation in the component, not the test. Lightning base components are stubs in Jest, so their own markup is not checked, but the labels you pass them are your responsibility.
+- jsdom can't check colour contrast or anything that needs layout, so check those in a scratch org with the keyboard and a screen reader.
+- `scripts/test/lwc-accessibility.test.mjs` (part of `npm run verify`) fails when a component with a template has no `toBeAccessible()` assertion. Its `PENDING` list holds the Template Studio and bulk generation components that don't have one yet; remove a name when you add the assertion.
+
 ## The render engine
 
 The in-browser and hosted renderers use a compiled build of the Docify engine in `vendor/docify/`. That folder has its own licence and is updated only by the maintainer. Engine bugs are welcome as issues, with a minimal HTML and CSS example.
