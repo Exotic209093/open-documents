@@ -71,9 +71,15 @@ public with sharing class ODValidateTemplateAction {
     }
     Map<Id, Document_Template__c> templates = new Map<Id, Document_Template__c>();
     if (!ids.isEmpty()) {
+      // The fields ODTemplateController.templateFor selects: lint reads them all.
       templates = new Map<Id, Document_Template__c>(
         [
-          SELECT Id, Preferred_Renderer__c, Root_Object__c
+          SELECT
+            Id,
+            Name,
+            Template_Type__c,
+            Preferred_Renderer__c,
+            Root_Object__c
           FROM Document_Template__c
           WHERE Id IN :ids
           WITH USER_MODE
