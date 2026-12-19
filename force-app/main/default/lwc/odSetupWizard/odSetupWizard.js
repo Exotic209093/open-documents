@@ -3,15 +3,14 @@ import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import getStatus from "@salesforce/apex/ODSetupController.getStatus";
 import searchUsers from "@salesforce/apex/ODSetupController.searchUsers";
 import assignPermissionSet from "@salesforce/apex/ODSetupController.assignPermissionSet";
-import saveSettings from "@salesforce/apex/ODSetupController.saveSettings";
 import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymentStatus";
-import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
 import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
 import getActionPlacement from "@salesforce/apex/ODSetupController.getActionPlacement";
 import addActionToLayouts from "@salesforce/apex/ODSetupController.addActionToLayouts";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import { loadEngine, engineInfo } from "c/odDocify";
 import {
+  customisedSettings,
   formatMs,
   now,
   objectLayoutsUrl,
@@ -40,8 +39,8 @@ export function objectManagerUrl(objectApiName) {
  * Required steps count towards progress. The Generate action is detected from the standard page
  * layouts (ODSetupController.getActionPlacement); when they can't be read it is checked by hand.
  * The render engine is a step only while it fails to load; otherwise it is
- * a status line in the card header. Settings are optional: they read Default or Customised,
- * never Not done.
+ * a status line in the card header. Settings are optional and are edited on the Settings tab
+ * (odSettings); here each is a link that reads Default or Customised, never Not done.
  */
 const STEPS = [
   { name: "engine", label: "Render engine", required: true },
@@ -64,37 +63,12 @@ const STATE_VIEW = {
   custom: { iconName: "utility:edit", stateLabel: "Customised" }
 };
 
-/** Limits for the generation log settings (ODSetupController.saveSettings checks them too). */
-export const RETENTION_MAX_DAYS = 3650;
-export const ABANDONED_MIN_MINUTES = 5;
-export const ABANDONED_MAX_MINUTES = 10080;
-
-const HEX = /^#[0-9a-f]{6}$/i;
-const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
-const DOMAIN =
-  /^\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
-
-/**
- * Allowed recipient domains as the server stores them: lowercase, no blanks or duplicates,
- * separated by ", ". Commas, semicolons, spaces and new lines separate entries.
- * @param {string} text
- * @returns {string[]}
- */
-export function parseDomains(text) {
-  const seen = new Set();
-  return String(text || "")
-    .split(/[,;\s]+/)
-    .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
-    .filter((d) => d && !seen.has(d) && seen.add(d));
-}
-/** ODBranding's fallback colour; only compared against, never used for styling. */
-const SLDS_DEFAULT_BRAND = "#0176d3";
-
 /**
  * Setup card on the Open Documents home page (docs/contracts.md, "Setup"), the only setup
  * checklist there. Required steps: permissions, templates, the Generate action, the generation
  * log (retention and the scheduled maintenance job) and a first generated document, plus the
- * render engine while it fails to load. Optional settings: branding, rendering and email.
+ * render engine while it fails to load. Optional settings (branding, rendering and email) and
+ * the retention settings are links that fire `opensettings` ({ section }) for the host page.
  * States come from ODSetupController.getStatus and odDocify.loadEngine. When every required
  * step is done the card shows one line, "Setup complete", with a Review button.
  */
@@ -106,7 +80,6 @@ export default class OdSetupWizard extends LightningElement {
    */
   @api canGenerate;
 
-  brandTag = "{{$Brand.*}}";
   actionObjects = ACTION_OBJECTS.map((o) => ({
     ...o,
     url: objectLayoutsUrl(o.apiName),
@@ -142,23 +115,15 @@ export default class OdSetupWizard extends LightningElement {
   selectedUserIds = [];
   assigning = false;
 
-  // branding, rendering and email forms
-  brandForm = {};
-  renderForm = {};
-  emailForm = {};
+  // page layout deployment (the Generate action)
   savingSection;
   deployState;
   deployMessage;
-
-  // connection test
-  testing = false;
-  testResult;
 
   // samples
   installing = false;
 
   // generation log
-  logForm = {};
   scheduling = false;
 
   _searchTimer;
@@ -181,7 +146,6 @@ export default class OdSetupWizard extends LightningElement {
       const [status] = await Promise.all([getStatus(), this.loadPlacements()]);
       this.status = status || {};
       this.statusError = null;
-      this.resetForms();
       this.openFirstUnfinished();
     } catch (error) {
       this.status = null;
@@ -241,32 +205,6 @@ export default class OdSetupWizard extends LightningElement {
     }
   }
 
-  resetForms() {
-    const s = (this.status && this.status.settings) || {};
-    this.brandForm = {
-      brandPrimaryColor: s.brandPrimaryColor || "",
-      brandLogoUrl: s.brandLogoUrl || "",
-      brandCompanyName: s.brandCompanyName || ""
-    };
-    this.renderForm = {
-      hostedEnabled: !!s.hostedEnabled,
-      namedCredential: s.namedCredential || "",
-      warnOnNativeFallback: !!s.warnOnNativeFallback,
-      publishEvents: s.publishEvents !== false
-    };
-    this.logForm = {
-      retentionDays: s.retentionDays == null ? "" : String(s.retentionDays),
-      abandonedAfterMinutes:
-        s.abandonedAfterMinutes == null ? "" : String(s.abandonedAfterMinutes)
-    };
-    this.emailForm = {
-      emailFromAddress: s.emailFromAddress || "",
-      emailAllowedDomains: s.emailAllowedDomains || "",
-      emailFromAutomation: s.emailFromAutomation !== false,
-      emailLogActivity: !!s.emailLogActivity
-    };
-  }
-
   // ---------- navigation ----------
 
   handleStepSelect(event) {
@@ -280,6 +218,20 @@ export default class OdSetupWizard extends LightningElement {
 
   handleReview() {
     this.collapsed = false;
+  }
+
+  /** Checks setup again without telling the host, for when a setting was saved elsewhere. */
+  @api
+  refresh() {
+    return this.loadStatus();
+  }
+
+  /** A settings link: the host page opens that section of its Settings tab. */
+  handleOpenSettings(event) {
+    const section = event.currentTarget.dataset.section;
+    this.dispatchEvent(
+      new CustomEvent("opensettings", { detail: { section } })
+    );
   }
 
   handleRefresh() {
@@ -366,147 +318,8 @@ export default class OdSetupWizard extends LightningElement {
     }
   }
 
-  // ---------- settings: branding and rendering ----------
-
-  handleBrandField(event) {
-    const field = event.target.dataset.field;
-    this.brandForm = { ...this.brandForm, [field]: event.target.value };
-  }
-
-  handleRenderField(event) {
-    const field = event.target.dataset.field;
-    const value =
-      event.target.type === "toggle" || event.target.type === "checkbox"
-        ? event.target.checked
-        : event.target.value;
-    this.renderForm = { ...this.renderForm, [field]: value };
-    this.testResult = null;
-  }
-
-  handleSaveBranding() {
-    const f = this.brandForm;
-    const color = String(f.brandPrimaryColor || "").trim();
-    if (color && !HEX.test(color)) {
-      this.deployState = "error";
-      this.savingSection = "branding";
-      this.deployMessage = "Use a colour like #1b5e20.";
-      return;
-    }
-    const logo = String(f.brandLogoUrl || "").trim();
-    if (logo && !/^(https:\/\/|\/)/i.test(logo)) {
-      this.deployState = "error";
-      this.savingSection = "branding";
-      this.deployMessage =
-        "Use an https:// address or a Salesforce path that starts with /.";
-      return;
-    }
-    this.save("branding", {
-      brandPrimaryColor: color || null,
-      brandLogoUrl: logo || null,
-      brandCompanyName: String(f.brandCompanyName || "").trim() || null
-    });
-  }
-
-  handleClearBranding() {
-    this.brandForm = {
-      brandPrimaryColor: "",
-      brandLogoUrl: "",
-      brandCompanyName: ""
-    };
-    this.save("branding", {
-      brandPrimaryColor: null,
-      brandLogoUrl: null,
-      brandCompanyName: null
-    });
-  }
-
-  handleSaveRendering() {
-    const f = this.renderForm;
-    const nc = String(f.namedCredential || "").trim();
-    if (f.hostedEnabled && !nc) {
-      this.deployState = "error";
-      this.savingSection = "rendering";
-      this.deployMessage =
-        "Enter the Named Credential that points at your hosted renderer.";
-      return;
-    }
-    if (nc && !/^[A-Za-z][A-Za-z0-9_]*$/.test(nc)) {
-      this.deployState = "error";
-      this.savingSection = "rendering";
-      this.deployMessage =
-        "Use the Named Credential's API name: letters, numbers and underscores.";
-      return;
-    }
-    this.save("rendering", {
-      hostedEnabled: !!f.hostedEnabled,
-      namedCredential: nc || null,
-      warnOnNativeFallback: !!f.warnOnNativeFallback,
-      publishEvents: !!f.publishEvents
-    });
-  }
-
-  // ---------- settings: email ----------
-
-  handleEmailField(event) {
-    const field = event.target.dataset.field;
-    const value =
-      event.target.type === "checkbox" || event.target.type === "toggle"
-        ? event.target.checked
-        : event.target.value;
-    this.emailForm = { ...this.emailForm, [field]: value };
-  }
-
-  handleSaveEmail() {
-    const f = this.emailForm;
-    const from = String(f.emailFromAddress || "").trim();
-    if (from && !EMAIL.test(from)) {
-      this.emailError("Enter one email address, such as billing@example.com.");
-      return;
-    }
-    const domains = parseDomains(f.emailAllowedDomains);
-    const bad = domains.find((d) => !DOMAIN.test(d));
-    if (bad) {
-      this.emailError(
-        `"${bad}" is not a domain. Use domains such as example.com, or .example.com to allow its subdomains too.`
-      );
-      return;
-    }
-    this.save("email", {
-      emailFromAddress: from || null,
-      emailAllowedDomains: domains.length ? domains.join(", ") : null,
-      emailFromAutomation: !!f.emailFromAutomation,
-      emailLogActivity: !!f.emailLogActivity
-    });
-  }
-
-  emailError(message) {
-    this.deployState = "error";
-    this.savingSection = "email";
-    this.deployMessage = message;
-  }
-
-  /**
-   * Saves Document_Settings.Default through a metadata deployment and polls until it
-   * finishes. Custom metadata changes take a few seconds to deploy.
-   */
-  async save(section, values) {
-    clearTimeout(this._pollTimer);
-    this.savingSection = section;
-    this.deployState = "saving";
-    this.deployMessage = "Saving…";
-    const started = now();
-    try {
-      const deploymentId = await saveSettings({ values });
-      this.deployState = "deploying";
-      this.deployMessage = "Deploying the settings…";
-      await this.poll(deploymentId, started, 0);
-    } catch (error) {
-      this.deployState = "error";
-      this.deployMessage = `The settings were not saved: ${reduceError(error)}`;
-    }
-  }
-
-  poll(deploymentId, started, attempt, what = "The settings were not saved") {
+  /** Polls a page layout deployment until it finishes, then checks setup again. */
+  poll(deploymentId, started, attempt, what) {
     return new Promise((resolve) => {
       const tick = async (n) => {
         let result;
@@ -536,67 +349,6 @@ export default class OdSetupWizard extends LightningElement {
         }
       };
       tick(attempt);
-    });
-  }
-
-  async handleTestConnection() {
-    this.testing = true;
-    this.testResult = null;
-    try {
-      const r = (await testHostedConnection()) || {};
-      this.testResult = {
-        ok: !!r.ok,
-        text: r.ok
-          ? `Connected in ${formatMs(r.ms)}${r.message ? `: ${r.message}` : "."}`
-          : `Not connected${r.status ? ` (HTTP ${r.status})` : ""}: ${r.message || "no response."}`
-      };
-    } catch (error) {
-      this.testResult = {
-        ok: false,
-        text: `Not connected: ${reduceError(error)}`
-      };
-    } finally {
-      this.testing = false;
-    }
-  }
-
-  // ---------- generation log ----------
-
-  handleLogField(event) {
-    const field = event.target.dataset.field;
-    this.logForm = { ...this.logForm, [field]: event.target.value };
-  }
-
-  handleSaveLog() {
-    const retention = String(this.logForm.retentionDays ?? "").trim();
-    const abandoned = String(this.logForm.abandonedAfterMinutes ?? "").trim();
-    const days = Number(retention);
-    const minutes = Number(abandoned);
-    let problem;
-    if (
-      retention &&
-      !(Number.isInteger(days) && days >= 1 && days <= RETENTION_MAX_DAYS)
-    ) {
-      problem = `Keep generations for 1 to ${RETENTION_MAX_DAYS.toLocaleString("en-US")} days, or leave it blank to keep them all.`;
-    } else if (
-      abandoned &&
-      !(
-        Number.isInteger(minutes) &&
-        minutes >= ABANDONED_MIN_MINUTES &&
-        minutes <= ABANDONED_MAX_MINUTES
-      )
-    ) {
-      problem = `Use ${ABANDONED_MIN_MINUTES} to ${ABANDONED_MAX_MINUTES.toLocaleString("en-US")} minutes, or leave it blank for 60.`;
-    }
-    if (problem) {
-      this.deployState = "error";
-      this.savingSection = "log";
-      this.deployMessage = problem;
-      return;
-    }
-    this.save("log", {
-      retentionDays: retention ? days : null,
-      abandonedAfterMinutes: abandoned ? minutes : null
     });
   }
 
@@ -693,35 +445,6 @@ export default class OdSetupWizard extends LightningElement {
   }
 
   /**
-   * ODBranding.get() values. Accepts camelCase or lower-case keys (Brand.toMap()).
-   * Without a `source` key, the source is inferred: overrides saved here, else a
-   * colour that differs from the SLDS default means a custom theme was found.
-   */
-  get branding() {
-    const raw = (this.status && this.status.branding) || {};
-    const read = (key) => {
-      return raw[key] !== undefined ? raw[key] : raw[key.toLowerCase()];
-    };
-    const s = this.settings;
-    let source = read("source");
-    if (!source) {
-      if (s.brandPrimaryColor || s.brandLogoUrl || s.brandCompanyName) {
-        source = "settings";
-      } else {
-        const color = String(read("primaryColor") || "").toLowerCase();
-        source = color && color !== SLDS_DEFAULT_BRAND ? "theme" : "default";
-      }
-    }
-    return {
-      primaryColor: read("primaryColor"),
-      textColor: read("textColor"),
-      logoUrl: read("logoUrl"),
-      companyName: read("companyName"),
-      source
-    };
-  }
-
-  /**
    * Required steps: done | todo | manual (the Generate action when its layouts can't be read).
    * Settings: default | custom.
    */
@@ -734,20 +457,7 @@ export default class OdSetupWizard extends LightningElement {
       maintenance: this.maintenance.scheduled,
       generated: !!(this.status && this.status.hasGenerated)
     };
-    const custom = {
-      // Any saved override; ODBranding sets source to "settings" only for the colour.
-      branding: !!(s.brandPrimaryColor || s.brandLogoUrl || s.brandCompanyName),
-      rendering:
-        !!s.hostedEnabled ||
-        !!s.namedCredential ||
-        s.warnOnNativeFallback === false ||
-        s.publishEvents === false,
-      email:
-        !!s.emailFromAddress ||
-        !!s.emailAllowedDomains ||
-        s.emailFromAutomation === false ||
-        !!s.emailLogActivity
-    };
+    const custom = customisedSettings(s);
     const steps = STEPS.filter(
       (step) => step.name !== "engine" || this.engineState === "error"
     );
@@ -783,7 +493,12 @@ export default class OdSetupWizard extends LightningElement {
   }
 
   get settingItems() {
-    return this.navItems.filter((s) => !s.required);
+    return this.navItems
+      .filter((s) => !s.required)
+      .map((s) => ({
+        ...s,
+        linkLabel: `${s.label} settings, ${s.stateLabel}`
+      }));
   }
 
   /** Required steps that can be checked and are not done yet (a failing engine counts). */
@@ -877,20 +592,8 @@ export default class OdSetupWizard extends LightningElement {
     return this.activeStep === "permissions";
   }
 
-  get isBranding() {
-    return this.activeStep === "branding";
-  }
-
-  get isRendering() {
-    return this.activeStep === "rendering";
-  }
-
   get isTemplates() {
     return this.activeStep === "templates";
-  }
-
-  get isEmail() {
-    return this.activeStep === "email";
   }
 
   get isAction() {
@@ -979,94 +682,10 @@ export default class OdSetupWizard extends LightningElement {
     return n ? `${n} selected` : "Select people to give them access";
   }
 
-  // branding view
-
-  get swatchStyle() {
-    const b = this.branding;
-    // The sample shows the org's own resolved brand values, not package colours.
-    return HEX.test(b.primaryColor || "")
-      ? `background-color: ${b.primaryColor}`
-      : "";
-  }
-
-  get swatchTextStyle() {
-    const b = this.branding;
-    return HEX.test(b.textColor || "") ? `color: ${b.textColor}` : "";
-  }
-
-  get brandSourceLabel() {
-    switch (this.branding.source) {
-      case "settings":
-        return "From the overrides below";
-      case "theme":
-        return "From your org's Lightning theme";
-      default:
-        return "Salesforce defaults: no theme or overrides found";
-    }
-  }
-
-  get brandColorLabel() {
-    return this.branding.primaryColor || "";
-  }
-
-  get hasLogo() {
-    return !!this.branding.logoUrl;
-  }
-
-  // rendering view
-
-  get hostedFieldsDisabled() {
-    return !this.renderForm.hostedEnabled;
-  }
-
-  get testDisabled() {
-    return (
-      this.testing ||
-      !this.settings.hostedEnabled ||
-      !this.settings.namedCredential
-    );
-  }
-
-  /** The hosted renderer is on but has no Named Credential, so automation can't use it. */
-  get hostedMissingCredential() {
-    return !!this.settings.hostedEnabled && !this.settings.namedCredential;
-  }
-
-  get testHint() {
-    return this.testDisabled && !this.testing
-      ? "Save a Named Credential with the hosted renderer switched on to test it."
-      : "";
-  }
-
-  get testClass() {
-    if (!this.testResult) {
-      return "";
-    }
-    return this.testResult.ok
-      ? "od-test-result slds-text-color_success slds-m-top_x-small"
-      : "od-test-result slds-text-color_error slds-m-top_x-small";
-  }
-
-  // deployment status per section
+  // deployment status
 
   get isSaving() {
     return this.deployState === "saving" || this.deployState === "deploying";
-  }
-
-  get brandingSaveState() {
-    return this.savingSection === "branding" ? this.deployView : null;
-  }
-
-  get renderingSaveState() {
-    return this.savingSection === "rendering" ? this.deployView : null;
-  }
-
-  get logSaveState() {
-    return this.savingSection === "log" ? this.deployView : null;
-  }
-
-  get emailSaveState() {
-    return this.savingSection === "email" ? this.deployView : null;
   }
 
   get actionSaveState() {
@@ -1153,12 +772,6 @@ export default class OdSetupWizard extends LightningElement {
     return this.status && this.status.hasSamples
       ? "Install missing samples"
       : "Install sample templates";
-  }
-
-  get emailNote() {
-    return this.status && this.status.emailDeliverability === false
-      ? "E-mail deliverability is off in this org, so users can't e-mail documents yet. An admin can change it in Setup, Deliverability."
-      : "";
   }
 
   // generation log view

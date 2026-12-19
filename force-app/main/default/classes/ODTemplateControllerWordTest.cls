@@ -408,4 +408,85 @@ private class ODTemplateControllerWordTest {
       Assert.areEqual(0, [SELECT COUNT() FROM Document_Template_Version__c]);
     }
   }
+
+  @IsTest
+  static void checkWordListsTheFileTheFindingsAndTheFields() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c good = ODDocxTestData.wordTemplate(
+        'Good',
+        'Account',
+        ODDocxTestData.accountLetter(),
+        'Draft'
+      );
+      ODTemplateController.WordCheck c = ODTemplateController.checkWord(
+        ODDocxTestData.versionId(good.Id)
+      );
+      Assert.isTrue(c.hasFile);
+      Assert.isNotNull(c.contentDocumentId);
+      Assert.areEqual('Good.docx', c.fileName);
+      Assert.isTrue(c.fileSize > 0);
+      Assert.areEqual(0, c.findings.size());
+      List<String> tags = new List<String>();
+      for (ODTemplateController.WordField f : c.fields) {
+        tags.add(f.tag + '@' + f.context);
+      }
+      Assert.areEqual(
+        new List<String>{
+          '{{Name}}@null',
+          '{{Phone}}@null',
+          '{{#each Contacts}}@null',
+          '{{LastName}}@Contacts',
+          '{{Title}}@Contacts'
+        },
+        tags
+      );
+
+      Document_Template__c bad = ODDocxTestData.wordTemplate(
+        'Broken',
+        'Account',
+        ODDocxTestData.docx(
+          ODDocxTestData.para('Hello {{Nope__c}}') +
+          ODDocxTestData.para('{{#if Phone}}')
+        ),
+        'Draft'
+      );
+      c = ODTemplateController.checkWord(ODDocxTestData.versionId(bad.Id));
+      Assert.isTrue(ODDocxLint.hasErrors(c.findings));
+      Assert.areEqual(0, c.fields.size(), 'no fields while a tag has an error');
+
+      Document_Template__c empty = ODDocxTestData.wordTemplate(
+        'No file',
+        'Account',
+        null,
+        'Draft'
+      );
+      c = ODTemplateController.checkWord(ODDocxTestData.versionId(empty.Id));
+      Assert.isFalse(c.hasFile);
+      Assert.isNull(c.contentDocumentId);
+      Assert.areEqual(0, c.findings.size());
+
+      Document_Template__c html = ODTestFactory.draftTemplate(
+        'Html',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      try {
+        ODTemplateController.checkWord(ODDocxTestData.versionId(html.Id));
+        Assert.fail('not a Word template');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          errorOf(e).contains(ODTemplateController.NOT_WORD_TEMPLATE),
+          errorOf(e)
+        );
+      }
+      try {
+        ODTemplateController.checkWord(
+          ODTestFactory.fakeId(Document_Template_Version__c.SObjectType)
+        );
+        Assert.fail('missing version');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(errorOf(e).contains('Version not found'), errorOf(e));
+      }
+    }
+  }
 }

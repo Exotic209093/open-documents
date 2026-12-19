@@ -3,7 +3,8 @@
  *
  *   Id jobId = ODBatchGenerate.run(templateId, recordIds, 10);
  *
- * Scope is clamped to 1-MAX_SCOPE (100) records per transaction; the default is 10. A chunk that
+ * Scope is clamped to 1-MAX_SCOPE (100) records per transaction. With no scope given, a run is
+ * sized from the template's data, up to ESTIMATED_MAX_SCOPE (50); 10 without a plan. A chunk that
  * would pass ODGenerationService's CPU or heap budget saves the rest as Queued rows for a chained
  * ODGenerationJob, so a large scope of long documents slows down instead of failing. Allows
  * callouts for the hosted renderer.
@@ -24,6 +25,12 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
   public static final Integer DEFAULT_SCOPE = 10;
   /** Most records one execute takes. Larger chunks spend less time waiting between chunks. */
   public static final Integer MAX_SCOPE = 100;
+  /**
+   * Most records per transaction for a run sized from the template's data (estimatedScope),
+   * when the caller gives no scope. Half of MAX_SCOPE: nearly all of its throughput
+   * (docs/benchmarks.md, Batch scope), and half the records in a chunk that fails as a whole.
+   */
+  public static final Integer ESTIMATED_MAX_SCOPE = 50;
   /** Most records of a run that builds a ZIP (with or without a combined PDF). */
   public static final Integer MAX_CONSOLIDATED_RECORDS = 500;
   /**
@@ -173,35 +180,66 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
       : clampScope(scope);
   }
 
-  /**
-   * Records per transaction for the template's published plan: ODBudget's estimate for 20 records
-   * in an asynchronous transaction, clamped to 1 to DEFAULT_SCOPE. DEFAULT_SCOPE when there is no
-   * stored plan to estimate.
-   */
+  // Template Id, or `name:` and the lowercase name => estimatedScope's answer, for the transaction.
+  private static Map<String, Integer> estimatedScopes = new Map<String, Integer>();
+
+  /** estimatedScope(templateId, null). */
   public static Integer scopeFor(Id templateId) {
+    return estimatedScope(templateId, null);
+  }
+
+  /**
+   * Records per transaction for the published plan of a template given by Id or, when the Id is
+   * null, by name: ODBudget's estimate for 20 records in an asynchronous transaction, clamped to
+   * 1 to ESTIMATED_MAX_SCOPE. DEFAULT_SCOPE when there is no stored plan to estimate. One
+   * user-mode query per template per transaction, so a bulkified caller (the Flow action) pays it
+   * once for all its inputs.
+   */
+  public static Integer estimatedScope(Id templateId, String templateName) {
+    String key = templateId != null
+      ? String.valueOf(templateId)
+      : 'name:' + (templateName == null ? '' : templateName.toLowerCase());
+    Integer cached = estimatedScopes.get(key);
+    if (cached != null) {
+      return cached;
+    }
+    Integer scope = DEFAULT_SCOPE;
     try {
-      List<Document_Template__c> ts = [
-        SELECT Active_Version__r.Query_Tree__c
-        FROM Document_Template__c
-        WHERE Id = :templateId
-        WITH USER_MODE
-        LIMIT 1
-      ];
+      List<Document_Template__c> ts = templateId != null
+        ? [
+            SELECT Active_Version__r.Query_Tree__c
+            FROM Document_Template__c
+            WHERE Id = :templateId
+            WITH USER_MODE
+            LIMIT 1
+          ]
+        : [
+            SELECT Active_Version__r.Query_Tree__c
+            FROM Document_Template__c
+            WHERE Name = :templateName
+            WITH USER_MODE
+            ORDER BY Active__c DESC, LastModifiedDate DESC
+            LIMIT 1
+          ];
       String tree = ts.isEmpty()
         ? null
         : ts[0].Active_Version__r?.Query_Tree__c;
-      if (String.isBlank(tree)) {
-        return DEFAULT_SCOPE;
+      if (String.isNotBlank(tree)) {
+        ODQueryPlanner.Plan plan = (ODQueryPlanner.Plan) JSON.deserialize(
+          tree,
+          ODQueryPlanner.Plan.class
+        );
+        ODBudget.Estimate e = ODBudget.estimate(plan, 20, true);
+        scope = Math.max(
+          1,
+          Math.min(ESTIMATED_MAX_SCOPE, e.recordsPerTransaction)
+        );
       }
-      ODQueryPlanner.Plan plan = (ODQueryPlanner.Plan) JSON.deserialize(
-        tree,
-        ODQueryPlanner.Plan.class
-      );
-      ODBudget.Estimate e = ODBudget.estimate(plan, 20, true);
-      return Math.max(1, Math.min(DEFAULT_SCOPE, e.recordsPerTransaction));
     } catch (Exception e) {
-      return DEFAULT_SCOPE;
+      scope = DEFAULT_SCOPE;
     }
+    estimatedScopes.put(key, scope);
+    return scope;
   }
 
   public Iterable<Id> start(Database.BatchableContext ctx) {

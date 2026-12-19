@@ -149,7 +149,7 @@ Both actions are bulk-safe: Validate Document Template reads every requested tem
 
 Every input and output carries an Agentforce-ready description, so the planner can fill them without extra prompting.
 
-An agent that reads text written by outsiders could be talked into emailing a document to the wrong address. Limit recipients to your own domains, or turn off email from automation, in the setup wizard's Email step (see [Safeguards](admin-guide.md#safeguards-allowed-domains-and-email-from-automation)).
+An agent that reads text written by outsiders could be talked into emailing a document to the wrong address. Limit recipients to your own domains, or turn off email from automation, on Home, **Settings**, **Email** (see [Safeguards](admin-guide.md#safeguards-allowed-domains-and-email-from-automation)).
 
 ## Deploy the Document Assistant agent
 

@@ -19,11 +19,13 @@ export function filterCommands(commands, query) {
   );
 }
 
+const WORD_HINT = "A Word template is edited in Word.";
+
 /**
  * The Studio's commands, in display order: every header action and the views, or only New
  * template in the gallery. The Studio runs them by id (odTemplateStudio runCommand).
  * @param {object} state { open, readOnly, canUndo, canRedo, panelOpen, previewShown, hasDraft,
- *   hasLive, testing }
+ *   hasLive, testing, wordTemplate }
  * @returns {object[]} [{ id, group, label, icon, shortcut, hint, disabled }]
  */
 export function studioCommands(state = {}) {
@@ -47,13 +49,16 @@ export function studioCommands(state = {}) {
   }
   const readOnly = !!state.readOnly;
   const editHint = readOnly ? "You can't edit this template." : "";
+  // A Word template is edited in Word: the Studio has no editors or test mode for it.
+  const inWord = { disabled: !!state.wordTemplate, hint: WORD_HINT };
   return [
-    command("visual", "Editor", "Visual editor", "utility:edit"),
-    command("html", "Editor", "Edit HTML", "utility:insert_tag_field"),
-    command("css", "Editor", "Edit CSS", "utility:brush"),
-    command("test", "Editor", "Test mode", "utility:task"),
+    command("visual", "Editor", "Visual editor", "utility:edit", inWord),
+    command("html", "Editor", "Edit HTML", "utility:insert_tag_field", inWord),
+    command("css", "Editor", "Edit CSS", "utility:brush", inWord),
+    command("test", "Editor", "Test mode", "utility:task", inWord),
     command("find", "Editor", "Find and replace", "utility:search", {
-      shortcut: "Ctrl+F"
+      shortcut: "Ctrl+F",
+      ...inWord
     }),
     command("undo", "Editor", "Undo", "utility:undo", {
       shortcut: "Ctrl+Z",
@@ -107,8 +112,8 @@ export function studioCommands(state = {}) {
     command("details", "Template", "Template settings", "utility:settings"),
     command("history", "Template", "Version history", "utility:clock"),
     command("word", "Template", "Import Word", "utility:file", {
-      disabled: readOnly,
-      hint: editHint
+      disabled: readOnly || !!state.wordTemplate,
+      hint: editHint || WORD_HINT
     }),
     command("back", "Templates", "Back to templates", "utility:back"),
     newTemplate
