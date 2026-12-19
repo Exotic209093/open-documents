@@ -1,7 +1,6 @@
 .od-pages {
   min-height: 12rem;
-  max-height: 75vh;
-  overflow: auto;
+  overflow-x: auto;
   padding: 0.5rem;
   background: var(
     --slds-g-color-surface-container-2,

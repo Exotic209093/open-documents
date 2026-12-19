@@ -2121,4 +2121,83 @@ describe("c-od-template-studio", () => {
       expect(saveThumbnail).not.toHaveBeenCalled();
     });
   });
+
+  describe("workspace", () => {
+    it("lays out the rail, canvas, preview panel and status bar", async () => {
+      const el = await mountOpen();
+      const body = $(el, ".od-body");
+      expect(
+        body.querySelector("aside.od-rail c-od-studio-field-picker")
+      ).not.toBeNull();
+      expect(body.querySelector(".od-canvas lightning-tabset")).not.toBeNull();
+      expect(
+        body.querySelector("aside.od-panel c-od-studio-preview")
+      ).not.toBeNull();
+      expect($(el, ".od-statusbar")).not.toBeNull();
+      // Regions are separated by hairlines, not cards.
+      expect(el.shadowRoot.querySelector(".slds-card")).toBeNull();
+    });
+
+    it("drops the preview panel when the preview is hidden", async () => {
+      const el = await mountOpen();
+      $(el, "c-od-studio-header").dispatchEvent(
+        new CustomEvent("preview", { detail: { open: false } })
+      );
+      await drain();
+      expect($(el, ".od-panel")).toBeNull();
+      expect($(el, ".od-canvas")).not.toBeNull();
+    });
+
+    it("sizes the workspace to the viewport and again on resize", async () => {
+      const height = window.innerHeight;
+      try {
+        const el = await mountOpen();
+        const workspace = $(el, ".od-workspace");
+        // jsdom has no layout: getBoundingClientRect().top is 0.
+        expect(workspace.style.getPropertyValue("--od-workspace-height")).toBe(
+          `${Math.max(480, height - 12)}px`
+        );
+        window.innerHeight = 1200;
+        window.dispatchEvent(new CustomEvent("resize"));
+        expect(workspace.style.getPropertyValue("--od-workspace-height")).toBe(
+          "1188px"
+        );
+      } finally {
+        window.innerHeight = height;
+      }
+    });
+
+    it("stops listening for resize once removed", async () => {
+      const el = await mountOpen();
+      const remove = jest.spyOn(window, "removeEventListener");
+      document.body.removeChild(el);
+      expect(remove).toHaveBeenCalledWith("resize", expect.any(Function));
+      remove.mockRestore();
+    });
+
+    it("shows the problem count and page setup in the status bar", async () => {
+      const el = await mountOpen();
+      expect($(el, ".od-status-problems").textContent).toContain("No problems");
+      expect($(el, ".od-status-page").textContent).toBe(
+        "A4 portrait, 18 mm margins"
+      );
+      jest.useFakeTimers();
+      validate.mockResolvedValue({
+        valid: false,
+        errors: [{ message: "Unclosed {{#if}}", line: 1, column: 4 }],
+        warnings: ["Unknown field Foo", "Unknown field Bar"]
+      });
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>{{#if Name}}</p>")
+      );
+      jest.advanceTimersByTime(500);
+      await drain();
+      expect($(el, ".od-status-problems").textContent).toContain(
+        "1 error · 2 warnings"
+      );
+      expect($(el, ".od-status-problems lightning-icon").iconName).toBe(
+        "utility:error"
+      );
+    });
+  });
 });

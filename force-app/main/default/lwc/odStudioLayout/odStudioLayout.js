@@ -1,0 +1,54 @@
+/**
+ * Layout helpers for the Template Studio workspace. Plain JS so they can be
+ * tested without a DOM.
+ */
+
+/** Space Lightning keeps under page content, so the workspace's bottom edge stays visible. */
+export const WORKSPACE_GAP_PX = 12;
+
+/** Below this the regions get too short to use; the page scrolls instead. */
+export const WORKSPACE_MIN_PX = 480;
+
+/**
+ * The workspace height: the viewport below the workspace's top edge, less the gap.
+ * `top` is the workspace's distance from the top of the document (its client top
+ * plus the page scroll), so a scrolled page measures the same as an unscrolled one.
+ * Returns null when the viewport height is unknown.
+ */
+export function workspaceHeight({
+  viewportHeight,
+  top,
+  gap = WORKSPACE_GAP_PX,
+  min = WORKSPACE_MIN_PX
+}) {
+  const viewport = Number(viewportHeight);
+  if (!Number.isFinite(viewport) || viewport <= 0) {
+    return null;
+  }
+  const offset = Number(top);
+  const above = Number.isFinite(offset) && offset > 0 ? offset : 0;
+  return Math.max(min, Math.floor(viewport - above - gap));
+}
+
+/**
+ * Sets `--od-workspace-height` on the element from its current position.
+ * Returns the height set, or null when nothing changed or nothing could be measured.
+ */
+export function fitWorkspace(element, win = globalThis.window) {
+  if (!element || !win || typeof element.getBoundingClientRect !== "function") {
+    return null;
+  }
+  const height = workspaceHeight({
+    viewportHeight: win.innerHeight,
+    top: element.getBoundingClientRect().top + (win.scrollY || 0)
+  });
+  if (height === null) {
+    return null;
+  }
+  const value = `${height}px`;
+  if (element.style.getPropertyValue("--od-workspace-height") === value) {
+    return null;
+  }
+  element.style.setProperty("--od-workspace-height", value);
+  return height;
+}
