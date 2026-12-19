@@ -1,3 +1,49 @@
-.od-version-actions {
+@import "c/odStudioStyles";
+
+/* A timeline that fits the side panel (docs/design/prototype, Version history): name and
+   badges, then the date, then the actions, each on its own line. */
+.od-versions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.od-version {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--od-line);
+}
+
+.od-version:first-child {
+  padding-top: 0.25rem;
+}
+
+.od-version-head {
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.od-version-label {
+  margin-right: auto;
+  font-weight: 600;
+}
+
+.od-version-date {
+  color: var(--od-ink-weak);
+  font-size: 0.75rem;
+}
+
+.od-version-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.od-versions-empty {
+  padding: 0.5rem 0;
+  color: var(--od-ink-weak);
 }
