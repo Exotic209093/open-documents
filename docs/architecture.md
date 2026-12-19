@@ -226,7 +226,7 @@ Two permission sets: **Open Documents Admin** (manage templates, see every gener
 
 ## Data Models
 
-Status: design accepted 19 December 2026. PR 1, the level-by-level engine ([Query steps](contracts.md#query-steps)), PR 3, loops nested to 10 levels, PR 4, lists on looked-up records, and PR 5, lookup paths to 50 hops, are built; the rest is in progress. Contract text, marked upcoming until it is built, is in [contracts.md](contracts.md#upcoming-deeper-data-and-data-models).
+Status: design accepted 19 December 2026. PR 1, the level-by-level engine ([Query steps](contracts.md#query-steps)), PR 3, loops nested to 10 levels, PR 4, lists on looked-up records, and PR 5, lookup paths to 50 hops, are built, and the resolver's costs are measured ([Data resolution costs](#data-resolution-costs)); the rest is in progress. Contract text, marked upcoming until it is built, is in [contracts.md](contracts.md#upcoming-deeper-data-and-data-models).
 
 **Problem.** A template's data comes only from the field paths in its tags. Before this work the planner followed at most 5 lookups in a path and 2 levels of loops. It can't put a list on a looked-up record (`Account.Contacts` from an Opportunity), it gives only Name fields through polymorphic lookups, and it can't fetch records that aren't related to the root. Each template also works out its data again from scratch, so nothing is shared between templates.
 
@@ -263,15 +263,15 @@ There is no `Locked__c` on models.
 
 **Depth ceiling, realistically.** The limits that matter are governor limits, so "50 deep" holds in some directions and not in others:
 
-| Dimension                                | Practical ceiling                                                     | Why                                                                                       |
-| ---------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Lookups in one path, recursive ancestors | 50 in a tag path, 100 for a recursive node. 1 query per 5 hops        | A 50-hop chain costs 10 queries, for 1 record or for 200                                  |
-| Objects (nodes) in one model             | 100                                                                   | Plan JSON must fit `Query_Tree__c` (131,072 characters). Typically 15–40 queries          |
-| Levels of nested lists                   | 10 (lint cap). Rows run out long before that                          | Rows multiply by the fan-out at every level                                               |
-| Resolved data in one document            | About 4,500 rows in a click, about 9,000 in the background (estimate) | Heap, not SOQL, is the binding limit. To be calibrated in a scratch org                   |
-| Queries in one transaction               | About 85 synchronous, 185 asynchronous                                | The 100 and 200 limits, minus queries reserved for saving, email, images, `$User`, `$Org` |
+| Dimension                                | Practical ceiling                                                       | Why                                                                                       |
+| ---------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Lookups in one path, recursive ancestors | 50 in a tag path, 100 for a recursive node. 1 query per 5 hops          | A 50-hop chain costs 10 queries, for 1 record or for 200                                  |
+| Objects (nodes) in one model             | 100                                                                     | Plan JSON must fit `Query_Tree__c` (131,072 characters). Typically 15–40 queries          |
+| Levels of nested lists                   | 10 (lint cap). Rows run out long before that                            | Rows multiply by the fan-out at every level                                               |
+| Resolved data in one document            | About 7,500 rows of 6 fields in a click, about 15,000 in the background | Heap, not SOQL, is the binding limit: data and merged HTML together, measured below       |
+| Queries in one transaction               | About 85 synchronous, 185 asynchronous                                  | The 100 and 200 limits, minus queries reserved for saving, email, images, `$User`, `$Org` |
 
-So depth along lookups and hierarchies, and breadth across objects, can go well past 50. Nested child lists can't, because the 50,000-row and heap limits cap a single document at a few thousand resolved rows. A two-level list costs about 1 query; deeper lists cost about 1 query per two levels.
+So depth along lookups and hierarchies, and breadth across objects, can go well past 50. Nested child lists can't, because the 50,000-row and heap limits cap a single document at several thousand resolved rows. A two-level list costs about 1 query; deeper lists cost about 1 query per two levels.
 
 **Phased plan.** Each item is a small pull request with its own tests and contract text.
 
@@ -280,7 +280,52 @@ So depth along lookups and hierarchies, and breadth across objects, can go well 
 | A: engine depth (no schema) | 1 level-by-level engine with identical output (Plan v2, same limits, equal or fewer queries); 2 design prototype screens; 3 loops nested to 10 levels; 4 lists on looked-up records; 5 lookup paths beyond 5 hops and the grammar's limits; 6 budget planner, runtime guard, chunked bulk merge, automatic batch scope; 7 polymorphic lookups (`TYPEOF`, `typeOf`); 8 field picker at any depth; 9 user guide                   |
 | B: Data Models              | 10 schema and definition parser; 11 model runtime (aliases, named lists, filters, sort, limit, binding and pinning); 12 `$Data`; 13 rollups and computed values; 14 recursive hierarchies, junctions, helper push-down; 15 controller and REST; 16–20 Data Models tab, builder, graph, preview and budget, schema search; 21 Studio integration; 22 export, import and CLI; 23 testing view; 24 (optional) republish dependants |
 
-Platform behaviour still to confirm in a scratch org before the PR that depends on it: heap and CPU per resolved row (before PR 6), a repeated child relationship in one query, nested subqueries in Apex, `TYPEOF` in user mode and inside subqueries (before PR 7), and `UserFieldAccess`.
+### Data resolution costs
+
+A spike (19 December 2026, #463) measured what the resolver costs, to calibrate the budget planner (PR 6), and checked the SOQL behaviours later PRs depend on. It ran in a Developer Edition scratch org (API 68.0) as anonymous Apex, one transaction per measurement, medians of 3 runs, with `scripts/bench/calibrate-data.apex` and `run-calibrate.mjs`. The org's synchronous limits were 10,000 ms of CPU and 10,000,000 bytes of heap. Contacts had short values (10 to 50 characters); long text costs more heap. Heap is what the resolved data still holds after the step.
+
+**Per resolved row** (`ODDataResolver.resolve`, data converted to maps):
+
+| Shape                                                   |  Rows | Fields per row (with Id) | Heap per row | CPU per row |
+| ------------------------------------------------------- | ----: | -----------------------: | -----------: | ----------: |
+| One Account, Contacts list                              | 2,000 |                        2 |         60 B |     0.10 ms |
+| Same                                                    | 2,000 |                        7 |        144 B |     0.15 ms |
+| Same                                                    | 2,000 |                       11 |        195 B |     0.22 ms |
+| 200 Accounts, 10 Contacts each                          | 2,200 |                        7 |        138 B |     0.17 ms |
+| Contacts list with a Cases list inside (one keyed step) | 4,000 |                  2 and 4 |         69 B |     0.13 ms |
+
+So heap is about 25 B + 18 B per field per row, and CPU about 0.07 ms + 0.013 ms per field per row. The design's first estimate (50 B + 80 B per field) was 3 to 4 times too high.
+
+**Per query step:** a chain of `Parent` lookups, 1 record, 1 row per step. 5 hops (1 step): 16 ms. 50 hops (10 steps): 136 ms. So each step costs about 13 ms of CPU and 160 B of heap on top of its rows. Planning a template from describes costs 100 to 135 ms the first time in a transaction (7 to 15 ms for a lookup chain).
+
+**Merging:** `ODMergeService.mergeDraft` with one table row per Contact (2,000 rows):
+
+| Fields | Merge CPU (after resolving) | Merged HTML | Heap at the end |
+| -----: | --------------------------: | ----------: | --------------: |
+|      1 |                about 110 ms |       59 KB |         0.24 MB |
+|      6 |                about 700 ms |      306 KB |         0.93 MB |
+|     12 |              about 1,160 ms |      619 KB |         1.80 MB |
+
+Merging costs about 0.05 ms per rendered cell, and a merged 6-field row holds about 470 B of heap with its data. With the render loop's gate at 60% of the heap, that is about 7,500 such rows in a 6 MB synchronous transaction and about 15,000 in a 12 MB asynchronous one, before the renderer's own use. CPU (about 0.5 ms per row to resolve and merge) allows about 14,000 rows in 70% of 10 s, so heap binds first.
+
+**Keyed query or parent re-query:** the Cases of N Contacts (1 Case each), user mode, plain SOQL:
+
+| Parents | Keyed (`FROM Case WHERE ContactId IN :ids`) | Re-query (`SELECT Id, (SELECT … FROM Cases) FROM Contact WHERE Id IN :ids`) |
+| ------: | ------------------------------------------- | --------------------------------------------------------------------------- |
+|     200 | 9 ms, 200 rows, 28 KB                       | 29 ms, 400 rows, 35 KB                                                      |
+|   2,000 | 32 ms, 2,000 rows, 275 KB                   | 169 ms, 4,000 rows, 351 KB                                                  |
+
+The keyed form costs a third to a fifth of the CPU and half the rows, because the parents are not fetched again. A re-query is worth it only for a per-parent `LIMIT` or `ORDER BY`.
+
+**Long text areas in subqueries:** a subquery that selects a long text area field (`Contact.Description`) is charged more rows than it returns: 2,000 Contacts cost 3,002 query rows instead of 2,001, and twice the CPU (105 ms against 46 ms with a short field instead). The same field in a keyed query costs 2,000 rows. The budget must count about 1.5 rows per subquery row when a long text area is selected.
+
+**SOQL behaviours** (all in user mode):
+
+- **Repeated child relationship (S2):** not allowed. Two subqueries on `Contacts` in one query fail with `Cannot follow the same aggregate relationship twice: Contacts`, with or without different filters. Two filtered lists of the same relationship need two steps.
+- **Nested subqueries (S3):** allowed in Apex, up to 4 child levels below the root (Account > ChildAccounts > ChildAccounts > ChildAccounts > Contacts). A fifth fails with `SOQL statements cannot query aggregate relationships more than 4 level(s) away from the root entity object`. `LIMIT` applies per parent row at every level, and nested rows count as query rows. One query could therefore fetch 5 levels where the engine now folds 2; the per-parent row cap would then apply at each level.
+- **`TYPEOF` (S4):** works in user mode at the top level and inside a subquery (`(SELECT Id, TYPEOF What WHEN Account THEN Name, Industry ELSE Name END FROM Tasks)`), two `TYPEOF` clauses in one query work, and a `WHEN` branch can follow lookups (`Owner.Name`). `row.getSObject('What').getSObjectType()` gives the concrete type. PR 7 needs no per-type re-root fallback.
+- **`UserFieldAccess` (S5):** a query needs both an object and a user filter written through relationships: `WHERE FieldDefinition.EntityDefinition.QualifiedApiName = 'Contact' AND User.Id = :userId` (42 rows for Contact, about 20 ms of CPU, 1 query). Filtering by `EntityDefinitionId` and `UserId`, or leaving out the user, fails with `a filter on a reified column is required [DurableId]`, and the failed query still counts toward the query limit. Another user's access can be read the same way. Each field is one query row. `UserEntityAccess` works with the same filters.
+- Anonymous Apex can't use `AccessLevel.SYSTEM_MODE` (`SecurityException`), so the `stripInaccessible` fallback can only be exercised from classes and tests.
 
 ## Hosted renderer
 
