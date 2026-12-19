@@ -392,4 +392,4 @@ Template for **Account** (a one-page statement):
 <p>Total value on record: {{currency (sum Opportunities "Amount")}}</p>
 ```
 
-The five sample templates (install them from the Home page) are complete, tested designs for Opportunity (a quote and a proposal), Account, Contact and Case. Copy one and change it.
+The seven sample templates (install them from the Home page) are complete, tested designs for Opportunity (a quote, a proposal, an order confirmation and an invoice with tax), Account, Contact and Case. Copy one and change it.
