@@ -181,7 +181,7 @@
             </template>
           </section>
 
-          <template lwc:if={panelOpen}>
+          <template lwc:if={hasPanel}>
             <template lwc:if={showSplitter}>
               <c-od-studio-splitter
                 class="od-splitter"
@@ -193,7 +193,7 @@
               ></c-od-studio-splitter>
             </template>
             <aside
-              class="od-panel od-region"
+              class={panelClass}
               aria-label="Side panel"
               style={panelStyle}
             >
@@ -220,13 +220,13 @@
                       onproblem={handlePreviewProblem}
                     ></c-od-studio-preview>
                   </template>
-                  <template lwc:if={panelShown.details}>
-                    <c-od-studio-settings
-                      template-info={template}
-                      onpagesettings={handleSettingsChange}
-                      onsaved={handleSettingsSaved}
-                    ></c-od-studio-settings>
-                  </template>
+                  <!-- Stays mounted, so unsaved settings survive a tab switch or a hidden panel. -->
+                  <c-od-studio-settings
+                    class={settingsClass}
+                    template-info={template}
+                    onpagesettings={handleSettingsChange}
+                    onsaved={handleSettingsSaved}
+                  ></c-od-studio-settings>
                   <template lwc:if={panelShown.history}>
                     <c-od-studio-versions
                       versions={versions}

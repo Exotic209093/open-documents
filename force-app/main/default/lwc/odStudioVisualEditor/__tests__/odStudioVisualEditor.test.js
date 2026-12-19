@@ -714,8 +714,14 @@ describe("chip labels", () => {
         `<!doctype html><html><body>${protectTableTags(html)}</body></html>`,
         "text/html"
       );
+      // The editor keeps a tag as it was written, so the baseline undoes the escaping that
+      // innerHTML applies inside one, such as the > of {{> Project_Terms}}.
       // eslint-disable-next-line @lwc/lwc/no-inner-html
-      const expected = restoreTableTags(plain.body.innerHTML);
+      const expected = restoreTableTags(plain.body.innerHTML).replace(
+        /\{\{[^{}]*\}\}/g,
+        (tag) =>
+          tag.replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&")
+      );
       expect({ file, html: fromVisual(div) }).toEqual({ file, html: expected });
     });
   });
