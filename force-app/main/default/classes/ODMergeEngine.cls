@@ -951,6 +951,14 @@ public with sharing class ODMergeEngine {
         } else if (k == ODTemplateCompiler.NODE_VAR) {
           String s = display(n.expr, f);
           if (opts.xmlText) {
+            if (n.tripleStash == true) {
+              // A {{{ }}} compiled without HTML tracking (ODDocxMerge) is already escaped.
+              warnings.add(
+                '{{{' +
+                  tagLabel(n.expr) +
+                  '}}} was printed as text, because a Word template can\'t hold HTML.'
+              );
+            }
             out.add(xmlValue(n, s));
           } else if (lastSafe || !opts.escape) {
             out.add(s);
