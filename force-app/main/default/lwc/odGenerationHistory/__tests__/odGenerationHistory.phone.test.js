@@ -25,6 +25,9 @@ const ROWS = [
     createdDate: "2026-12-12T10:00:00.000Z",
     createdByName: "Ada Admin",
     contentDocumentId: "069000000000001AAA",
+    fileTitle: "Quote - Acme.pdf",
+    emailedTo: "pat@example.com",
+    emailedAt: "2026-12-12T10:05:00.000Z",
     error: null
   },
   {
@@ -65,7 +68,17 @@ describe("c-od-generation-history on phones", () => {
     expect(items[0].querySelector("a.od-file-link").getAttribute("href")).toBe(
       "/lightning/r/ContentDocument/069000000000001AAA/view"
     );
+    expect(items[0].querySelector("a.od-file-link").textContent).toBe(
+      "Quote - Acme.pdf"
+    );
+    const emailed = items[0].querySelector(".od-emailed");
+    expect(emailed.textContent).toContain("Emailed");
+    expect(emailed.textContent).not.toContain("pat@example.com");
+    expect(emailed.querySelector("lightning-formatted-date-time").value).toBe(
+      "2026-12-12T10:05:00.000Z"
+    );
     expect(items[1].querySelector("a.od-file-link")).toBeNull();
+    expect(items[1].querySelector(".od-emailed")).toBeNull();
     expect(items[1].querySelector("lightning-icon").variant).toBe("error");
     expect(items[1].textContent).toContain("Field X is not accessible");
   });

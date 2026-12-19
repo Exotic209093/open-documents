@@ -105,7 +105,11 @@
       <template lwc:if={hasItems}>
         <ul class="od-grid od-cards" role="list" aria-label="Templates">
           <template for:each={items} for:item="row">
-            <li key={row.id} class="od-cell">
+            <li
+              key={row.id}
+              class="od-cell"
+              data-thumbnail={row.thumbnailVersionId}
+            >
               <c-od-studio-template-card
                 row={row}
                 onopen={handleOpen}

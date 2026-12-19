@@ -1,6 +1,6 @@
 <template>
   <lightning-card title="Generate Documents" icon-name="standard:document">
-    <template lwc:if={canGoBack}>
+    <template lwc:if={showHeaderBack}>
       <lightning-button
         slot="actions"
         class="od-back"
@@ -133,12 +133,63 @@
                 </p>
               </template>
             </template>
+            <template lwc:if={hasOutputs}>
+              <details class="od-outputs slds-m-top_medium" open>
+                <summary class="od-outputs-summary slds-text-heading_small">
+                  {outputsSummary}
+                </summary>
+                <ul class="od-output-list slds-has-dividers_bottom-space">
+                  <template for:each={outputs} for:item="o">
+                    <li
+                      key={o.key}
+                      class="slds-item slds-grid slds-grid_vertical-align-center"
+                    >
+                      <a
+                        class="od-output-record slds-truncate"
+                        href={o.recordUrl}
+                        >{o.recordLabel}</a
+                      >
+                      <template lwc:if={o.fileUrl}>
+                        <a
+                          class="od-output-file slds-col_bump-left slds-p-left_small"
+                          href={o.fileUrl}
+                          aria-label={o.fileLabel}
+                          >Open file</a
+                        >
+                      </template>
+                    </li>
+                  </template>
+                </ul>
+                <template lwc:if={moreOutputs}>
+                  <p
+                    class="od-more-outputs slds-text-body_small slds-text-color_weak"
+                  >
+                    {moreOutputs}
+                  </p>
+                </template>
+              </details>
+            </template>
             <template lwc:if={finished}>
-              <lightning-button
-                class="od-another slds-m-top_small"
-                label="Generate with another template"
-                onclick={handleAnother}
-              ></lightning-button>
+              <div class="od-finished-actions slds-m-top_medium">
+                <template lwc:if={canGoBack}>
+                  <lightning-button
+                    class="od-done-back slds-m-right_x-small slds-m-bottom_x-small"
+                    variant="brand"
+                    label="Back to list"
+                    onclick={handleBack}
+                  ></lightning-button>
+                </template>
+                <lightning-button
+                  class="od-view-log slds-m-right_x-small slds-m-bottom_x-small"
+                  label="View in generation log"
+                  onclick={handleViewLog}
+                ></lightning-button>
+                <lightning-button
+                  class="od-another slds-m-bottom_x-small"
+                  label="Generate with another template"
+                  onclick={handleAnother}
+                ></lightning-button>
+              </div>
             </template>
             <template lwc:if={canRefresh}>
               <lightning-button
