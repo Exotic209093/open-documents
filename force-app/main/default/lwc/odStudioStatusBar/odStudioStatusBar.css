@@ -1,0 +1,209 @@
+@import "c/odStudioStyles";
+
+:host {
+  display: block;
+  position: relative;
+}
+
+/* docs/design/prototype/studio.css `#status`: 12 px text in one wrapping row. */
+.od-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+  min-height: 2.0625rem;
+  padding: 0 0.75rem;
+  font-size: 0.75rem;
+  color: var(--od-ink-weak);
+}
+
+.od-grow {
+  flex: 1 1 auto;
+}
+
+.od-divide {
+  flex: none;
+  width: 1px;
+  height: 0.875rem;
+  margin: 0 0.1875rem;
+  background: var(--od-line);
+}
+
+.od-bar-button,
+.od-bar-link,
+.od-bar-outline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 1.625rem;
+  min-width: var(--od-target-size);
+  padding: 0 0.3125rem;
+  border: 1px solid transparent;
+  border-radius: var(--od-radius);
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.od-bar-button:hover,
+.od-bar-link:hover,
+.od-bar-outline:hover {
+  background: var(--od-hover);
+}
+
+.od-bar-link {
+  color: var(--od-action);
+  font-weight: 600;
+}
+
+.od-bar-outline {
+  border-color: var(--od-border);
+  color: var(--od-ink);
+  font-weight: 600;
+}
+
+.od-bar button:focus-visible,
+.od-problem-list button:focus-visible {
+  outline: 2px solid var(--od-focus);
+  outline-offset: 1px;
+}
+
+.od-bar button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.od-problems {
+  color: var(--od-ink);
+}
+
+.od-problems_error {
+  color: var(--od-error-text);
+}
+
+.od-problems_warning {
+  color: var(--od-warning-text);
+}
+
+.od-save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.od-save-state_error {
+  color: var(--od-error-text);
+}
+
+.od-save-state_warning {
+  color: var(--od-warning-text);
+}
+
+.od-conflict {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  color: var(--od-ink);
+}
+
+.od-conflict-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.od-bar-text,
+.od-page-setup,
+.od-caret {
+  font-variant-numeric: tabular-nums;
+}
+
+.od-data:empty {
+  display: none;
+}
+
+/* docs/design/prototype/studio.css `#issues`: the list opens above the bar. */
+.od-problem-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  z-index: 3;
+  max-height: min(40vh, 20rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0.625rem 1.1875rem;
+  border-top: 1px solid var(--od-border);
+  background: var(--od-paper);
+  color: var(--od-ink);
+  font-size: 0.8125rem;
+}
+
+.od-problem-list:focus-visible {
+  outline: 2px solid var(--od-focus);
+  outline-offset: -2px;
+}
+
+.od-problem-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 0.375rem;
+}
+
+.od-problem-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.od-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--od-radius);
+  color: var(--od-ink-weak);
+}
+
+.od-icon-button:hover {
+  background: var(--od-hover);
+}
+
+.od-problem-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.od-problem {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0;
+  border-top: 1px solid var(--od-line);
+}
+
+.od-problem-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.od-problem-go {
+  flex: none;
+  min-height: var(--od-target-size);
+  padding: 0 0.25rem;
+  color: var(--od-action);
+  font-weight: 600;
+}
+
+.od-native-info,
+.od-problem-empty {
+  padding-top: 0.375rem;
+  color: var(--od-ink-weak);
+}

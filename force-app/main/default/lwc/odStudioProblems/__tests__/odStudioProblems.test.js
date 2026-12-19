@@ -3,12 +3,11 @@ import {
   Validator,
   fieldWarningPrompt,
   fieldWarningsOf,
-  hasNativeInfo,
   locatedFieldWarnings,
   normalizeWarnings,
-  warningItems,
-  warningText,
-  warningsFor
+  problemList,
+  problemSummary,
+  warningText
 } from "c/odStudioProblems";
 
 const flush = async () => {
@@ -97,36 +96,79 @@ describe("odStudioProblems", () => {
       expect(fieldWarningsOf(list).map((w) => w.message)).toEqual(["f", "r"]);
       expect(locatedFieldWarnings(list).map((w) => w.message)).toEqual(["f"]);
     });
+  });
 
-    it("splits by source and spots native renderer notes", () => {
-      expect(warningsFor(list, "css").map((w) => w.message)).toEqual(["c"]);
-      expect(warningsFor(list, "html")).toHaveLength(3);
-      expect(hasNativeInfo(list)).toBe(true);
-      expect(hasNativeInfo(warningsFor(list, "html"))).toBe(false);
-    });
+  describe("problemList", () => {
+    const warnings = normalizeWarnings([
+      { message: "note", source: "css", line: 1, severity: "info" },
+      { message: "blank", feature: "field", line: 2, column: 4 },
+      { message: "blank", feature: "field", line: 2, column: 4 },
+      { message: "no line", feature: "relationship" }
+    ]);
 
-    it("builds display items with icons and jump targets", () => {
-      const items = warningItems(list);
-      expect(items[0]).toEqual({
-        key: "v0",
-        text: "Line 2, column 1: f",
-        located: true,
-        source: "html",
-        line: 2,
-        column: 1,
-        icon: "utility:warning",
-        variant: "warning",
-        alt: "Warning"
+    it("lists errors, then warnings, then notes, each once", () => {
+      const items = problemList({
+        errors: [{ message: "Unclosed {{#each}}", line: 7, column: 3 }],
+        warnings
       });
-      expect(items[1].located).toBe(false);
-      expect(items[2]).toEqual(
+      expect(items.map((p) => p.severity)).toEqual([
+        "error",
+        "warning",
+        "warning",
+        "info"
+      ]);
+      expect(items[0]).toEqual(
         expect.objectContaining({
-          icon: "utility:info",
-          variant: "",
-          alt: "Note",
-          source: "css"
+          text: "Line 7, column 3: Unclosed {{#each}}",
+          source: "html",
+          line: 7,
+          column: 3,
+          located: true,
+          origin: "template",
+          icon: "utility:error",
+          alt: "Error"
         })
       );
+      expect(items[1].text).toBe("Line 2, column 4: blank");
+      expect(items[2]).toEqual(
+        expect.objectContaining({ located: false, line: null })
+      );
+      expect(items[3]).toEqual(
+        expect.objectContaining({ source: "css", native: true, alt: "Note" })
+      );
+      expect(new Set(items.map((p) => p.key)).size).toBe(items.length);
+    });
+
+    it("adds the preview's merge error with its own wording", () => {
+      const message = "The merge failed: Line 3, column 2: Unknown helper";
+      const items = problemList({
+        previewError: { message, line: 3, column: 2 }
+      });
+      expect(items).toEqual([
+        expect.objectContaining({
+          text: message,
+          severity: "error",
+          origin: "preview",
+          located: true,
+          line: 3
+        })
+      ]);
+    });
+
+    it("leaves out a preview error that validate already reported", () => {
+      const items = problemList({
+        errors: [{ message: "Unknown helper", line: 3, column: 2 }],
+        previewError: { message: "The merge failed: …", line: 3, column: 2 }
+      });
+      expect(items.map((p) => p.origin)).toEqual(["template"]);
+      expect(problemList({ previewError: null })).toEqual([]);
+    });
+
+    it("summarises counts", () => {
+      expect(problemSummary([])).toBe("No problems");
+      expect(
+        problemSummary(problemList({ errors: [{ message: "x" }], warnings }))
+      ).toBe("1 error, 2 warnings, 1 note");
     });
   });
 

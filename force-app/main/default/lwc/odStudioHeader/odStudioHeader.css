@@ -155,29 +155,6 @@
   opacity: 0.6;
 }
 
-.od-save-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-width: 0;
-  margin-right: 0.25rem;
-  color: var(--od-ink-weak);
-  font-size: 0.75rem;
-}
-
-.od-save-state_error {
-  color: var(--od-error-text);
-}
-
-.od-save-state_warning {
-  color: var(--od-warning-text);
-}
-
-.od-retry-save {
-  color: var(--od-action);
-  font-weight: 600;
-}
-
 .od-preview-toggle,
 .od-publish {
   gap: 0.375rem;
@@ -252,10 +229,6 @@
 
   .od-icon-button {
     width: 1.75rem;
-  }
-
-  .od-save-text {
-    max-width: 7.5rem;
   }
 
   .od-preview-label {
