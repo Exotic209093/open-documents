@@ -11,16 +11,38 @@
       wrap="off"
       readonly={readOnly}
       aria-describedby="code-help"
+      aria-autocomplete={autocomplete}
+      aria-expanded={menuExpanded}
       oninput={handleInput}
       onkeydown={handleKeydown}
       onkeyup={handleCaret}
       onclick={handleCaret}
       onselect={handleCaret}
+      onblur={handleBlur}
     ></textarea>
+    <div
+      class="od-caret-mirror"
+      lwc:ref="mirror"
+      lwc:dom="manual"
+      aria-hidden="true"
+    ></div>
+    <template lwc:if={menuOpen}>
+      <c-od-studio-tag-menu
+        label="Fields"
+        items={menuItems}
+        loading={menuLoading}
+        empty-message={menuEmptyMessage}
+        top={menuTop}
+        left={menuLeft}
+        anchor-height={menuAnchorHeight}
+        onactivechange={handleMenuActive}
+        onchoose={handleMenuChoose}
+      ></c-od-studio-tag-menu>
+    </template>
     <div
       class="slds-grid slds-grid_align-spread slds-text-body_small slds-text-color_weak slds-p-top_xx-small"
     >
-      <span id="code-help">Tab indents. Press Esc, then Tab, to leave.</span>
+      <span id="code-help">{helpText}</span>
       <span class="od-position" aria-live="polite">{positionLabel}</span>
     </div>
     <template lwc:if={hasErrors}>

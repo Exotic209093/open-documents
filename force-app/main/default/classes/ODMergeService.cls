@@ -48,6 +48,17 @@ public with sharing class ODMergeService {
     /** Drafts only: the query plan used, as JSON, to pass back to mergeDraft on the next preview. */
     @AuraEnabled
     public String plan;
+    /**
+     * The start of `html` up to and including the opening tag of the template CSS element, so
+     * html = pageHead + the template CSS with every "</style" written "<\/style" (blank CSS:
+     * nothing) + '</style></head><body>' + the merged body + '</body></html>'. Template Studio
+     * uses it to redraw a CSS edit from the last merge without calling Apex.
+     */
+    @AuraEnabled
+    public String pageHead;
+    /** Text the renderer draws diagonally on every page (set by ODGenerationService), or null. */
+    @AuraEnabled
+    public String watermark;
   }
 
   /** Everything needed to merge: template source plus page options. */
@@ -230,7 +241,11 @@ public with sharing class ODMergeService {
     ODTemplateCompiler.Template body;
     ODTemplateCompiler.Template fileTpl;
     List<String> warnings = new List<String>();
+    String pageHead;
     String head;
+    Boolean usesBlocks = false;
+    /** The source's body with its content blocks in place (src.bodyHtml when it has none). */
+    String bodyHtml;
   }
 
   /**
@@ -312,6 +327,7 @@ public with sharing class ODMergeService {
       srcs[0].plan != null &&
       plainTpls.isEmpty() &&
       htmlTpls.isEmpty() &&
+      !compiled[0].usesBlocks &&
       (callerPlan
         ? draftPlanCovers(srcs[0].plan, rootObject, paths)
         : planCovers(srcs[0].plan, rootObject, compiled[0].fileTpl));
@@ -349,7 +365,8 @@ public with sharing class ODMergeService {
     htmlOpts.locale = locale;
     plainOpts.locale = locale;
     for (Compiled c : compiled) {
-      c.head = documentHead(c.src, c.body);
+      c.pageHead = pageHead(c.src, c.bodyHtml);
+      c.head = c.pageHead + templateCss(c.src.css) + '</style></head><body>';
     }
 
     Shared out = new Shared();
@@ -379,6 +396,7 @@ public with sharing class ODMergeService {
         r.outputFormat = c.src.outputFormat;
         r.fileName = safeFileName(fn.html, c.src.outputFormat);
         r.templateName = c.src.templateName;
+        r.pageHead = c.pageHead;
         r.pageSize = c.src.pageSize;
         r.orientation = c.src.orientation;
         r.marginMm = c.src.marginMm;
@@ -419,11 +437,37 @@ public with sharing class ODMergeService {
     String prefix = named && String.isNotBlank(src.templateName)
       ? 'Template "' + src.templateName + '": '
       : '';
+    c.bodyHtml = src.bodyHtml;
     c.body = ODTemplateCompiler.compileCached(src.cacheKey, src.bodyHtml);
     if (!c.body.isValid()) {
       throw new ODException(
         prefix + 'The template has errors. ' + c.body.errors[0].toString()
       );
+    }
+    if (!c.body.includes.isEmpty()) {
+      // Content blocks: merge the template with each block's published markup in place. A block
+      // can change after this version was published, so problems are warnings here.
+      ODContentBlocks.Expansion ex = ODContentBlocks.expand(
+        src.bodyHtml,
+        c.body,
+        null
+      );
+      for (ODTemplateCompiler.TemplateError e : ex.errors) {
+        c.warnings.add(prefix + e.toString());
+      }
+      c.body = ODTemplateCompiler.compileCached(
+        hashKey('bk', src.cacheKey, ex.key),
+        ex.body
+      );
+      if (!c.body.isValid()) {
+        throw new ODException(
+          prefix +
+            'The template has errors with its content blocks. ' +
+            c.body.errors[0].toString()
+        );
+      }
+      c.usesBlocks = true;
+      c.bodyHtml = ex.body;
     }
     String pattern = String.isBlank(src.fileNamePattern)
       ? DEFAULT_FILE_NAME_PATTERN
@@ -449,14 +493,19 @@ public with sharing class ODMergeService {
    */
   @TestVisible
   private static String fileNameCacheKey(String versionKey, String pattern) {
+    return hashKey('fn', versionKey, pattern);
+  }
+
+  /** `prefix` plus 40 hex characters of SHA-256 of the version's key and `text`; null without a key. */
+  private static String hashKey(String prefix, String versionKey, String text) {
     if (versionKey == null) {
       return null;
     }
-    return 'fn' +
+    return prefix +
       EncodingUtil.convertToHex(
           Crypto.generateDigest(
             'SHA-256',
-            Blob.valueOf(versionKey + '\n' + (pattern == null ? '' : pattern))
+            Blob.valueOf(versionKey + '\n' + (text == null ? '' : text))
           )
         )
         .left(40);
@@ -747,11 +796,12 @@ public with sharing class ODMergeService {
 
   // ------------------------------------------------------------------ document
 
-  private static String documentHead(
-    Source src,
-    ODTemplateCompiler.Template body
-  ) {
-    String bodyText = src.bodyHtml == null ? '' : src.bodyHtml;
+  /**
+   * The document up to and including the opening tag of the template CSS element. `bodyHtml` is
+   * the body with its content blocks in place, so a header or footer in a block counts.
+   */
+  private static String pageHead(Source src, String bodyHtml) {
+    String bodyText = bodyHtml == null ? '' : bodyHtml;
     // Page setup and running header/footer CSS are for the native renderer only. They go in their
     // own <style data-od-native> element, which the in-browser renderer skips (it sets the page and
     // chrome through its own options).
@@ -766,14 +816,16 @@ public with sharing class ODMergeService {
     ) {
       nativeCss.add(runningCss());
     }
-    String templateCss = String.isBlank(src.css)
-      ? ''
-      : STYLE_CLOSE.matcher(src.css).replaceAll('<\\\\/style');
     return '<!doctype html><html><head><meta charset="utf-8"><style data-od-native="true">' +
       String.join(nativeCss, '\n') +
-      '</style><style>' +
-      templateCss +
-      '</style></head><body>';
+      '</style><style>';
+  }
+
+  /** Template CSS as it goes in its <style> element: "</style" is written "<\/style"; blank is nothing. */
+  private static String templateCss(String css) {
+    return String.isBlank(css)
+      ? ''
+      : STYLE_CLOSE.matcher(css).replaceAll('<\\\\/style');
   }
 
   /** The @page rule for size, orientation and margin, with running header/footer boxes when the body has them. */

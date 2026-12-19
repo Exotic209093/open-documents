@@ -13,7 +13,7 @@
   color: var(--od-ink);
 }
 
-/* The name and the sheet are one link, so there is one tab stop per card. */
+/* The name and the sheet are one link, so a card has one tab stop for opening it. */
 .od-open {
   display: flex;
   flex-direction: column;
@@ -57,12 +57,30 @@
   outline-offset: 2px;
 }
 
+/*
+ * The thumbnail lies over the placeholder and fades in once loaded, so the
+ * sheet never changes size. The placeholder is hidden after the fade, so a
+ * page image with transparent areas does not show it through.
+ */
 .od-thumbnail {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
   object-position: top;
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+
+.od-sheet_loaded .od-thumbnail {
+  opacity: 1;
+}
+
+.od-sheet_loaded .od-placeholder {
+  visibility: hidden;
+  transition: visibility 0s linear 200ms;
 }
 
 .od-placeholder {
@@ -130,4 +148,24 @@
   align-items: center;
   gap: 0.25rem;
   --slds-c-icon-color-foreground-default: var(--od-ink);
+}
+
+/* The menu sits beside the details, never over the page. */
+.od-details {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--slds-g-spacing-2, 0.5rem);
+  min-width: 0;
+}
+
+.od-caption {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.od-menu {
+  flex: none;
 }

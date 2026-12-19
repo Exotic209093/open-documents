@@ -2,11 +2,14 @@ import { LightningElement, api } from "lwc";
 import { NavigationMixin } from "lightning/navigation";
 import { CloseActionScreenEvent } from "lightning/actions";
 import { RefreshEvent } from "lightning/refresh";
+import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import getTemplates from "@salesforce/apex/ODGenerateController.getTemplates";
+import getAuthoringInfo from "@salesforce/apex/ODGenerateController.getAuthoringInfo";
 import prepare from "@salesforce/apex/ODGenerateController.prepare";
 import complete from "@salesforce/apex/ODGenerateController.complete";
 import completeUploaded from "@salesforce/apex/ODGenerateController.completeUploaded";
 import fail from "@salesforce/apex/ODGenerateController.fail";
+import start from "@salesforce/apex/ODGenerateController.start";
 import generateNative from "@salesforce/apex/ODGenerateController.generateNative";
 import getPacks from "@salesforce/apex/ODGenerateController.getPacks";
 import preparePack from "@salesforce/apex/ODGenerateController.preparePack";
@@ -43,7 +46,9 @@ export const ENGINE_TIMEOUT_MS = 20000;
 
 const STEP_DEFS = [
   { key: "merge", label: "Merge" },
+  { key: "engine", label: "Engine start" },
   { key: "render", label: "Render" },
+  { key: "offer", label: "Prepare file" },
   { key: "save", label: "Save" },
   { key: "total", label: "Total" }
 ];
@@ -59,6 +64,45 @@ const MIME_TYPES = {
   PDF: "application/pdf",
   DOCX: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 };
+
+/**
+ * When the user clicked: the event's timeStamp, which shares performance.now()'s clock, so the
+ * time the handler waited behind other work (such as a preview render) counts too. now() when
+ * there is no usable event (an automatic generation, or a browser with another clock).
+ */
+function clickTime(event) {
+  const current = now();
+  const stamp = event && event.timeStamp;
+  return Number.isFinite(stamp) && stamp > 0 && stamp <= current
+    ? stamp
+    : current;
+}
+
+/** localStorage key prefix for the template or pack last generated, per object API name. */
+export const LAST_TEMPLATE_KEY = "od.generate.lastTemplate.";
+
+/** The template or pack Id last generated on this object, or null. Storage may be missing or blocked. */
+function readLastTemplate(objectApiName) {
+  if (!objectApiName) {
+    return null;
+  }
+  try {
+    return window.localStorage.getItem(LAST_TEMPLATE_KEY + objectApiName);
+  } catch {
+    return null;
+  }
+}
+
+function rememberLastTemplate(objectApiName, templateId) {
+  if (!objectApiName || !templateId) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(LAST_TEMPLATE_KEY + objectApiName, templateId);
+  } catch {
+    // The card works without storage; it just won't remember.
+  }
+}
 
 function freshSteps() {
   return STEP_DEFS.map((s) => ({ ...s, status: "pending", ms: null }));
@@ -120,7 +164,14 @@ export default class OdGenerateDocument extends NavigationMixin(
   parts = [];
   emailOpen = false;
   emailSent = false;
+  /** Who the last e-mail went to, for the marker on the file row. */
+  emailedTo = [];
+  /** Where focus goes after the next render: "composer" or "email" (the Email button). */
+  pendingFocus;
   joinMs = 0;
+
+  /** From getAuthoringInfo, loaded only when the record has no templates. */
+  authoring = null;
 
   prepared;
   preparing = false;
@@ -158,6 +209,13 @@ export default class OdGenerateDocument extends NavigationMixin(
   _engineTicker;
   _autoStarted = false;
   _localUrl;
+  /** now() when the rendered file was handed to the template; cleared once it is on screen. */
+  _offerStarted;
+  /** A remembered template shown as selected but not merged until a signal of intent. */
+  _waitingTemplateId;
+  /** Generate as soon as the selected template is merged (Generate clicked while it waited). */
+  _generateWhenPrepared = false;
+  _generateQueueable = false;
 
   @api
   get recordId() {
@@ -187,6 +245,16 @@ export default class OdGenerateDocument extends NavigationMixin(
     }
   }
 
+  renderedCallback() {
+    // The first render after the file was offered puts it on screen (state "saving" or "done").
+    if (this._offerStarted !== undefined) {
+      const ms = now() - this._offerStarted;
+      this._offerStarted = undefined;
+      this.setStep("offer", "done", ms);
+    }
+    this.focusPending();
+  }
+
   disconnectedCallback() {
     this._connected = false;
     this.stopEngineTicker();
@@ -202,11 +270,28 @@ export default class OdGenerateDocument extends NavigationMixin(
    */
   handleIntent() {
     this.startEngine();
+    if (this._waitingTemplateId) {
+      // The remembered template merges now; its preview renders when the merge is done.
+      this.selectTemplate(this._waitingTemplateId);
+      return;
+    }
     // A preview waiting for intent renders now, unless a generation is using the engine: the
     // engine is single-threaded, and the click must not wait for a preview.
     if (this.previewState === "deferred" && !this.running) {
       this.renderPreview();
     }
+  }
+
+  /**
+   * Intent on the template picker. It starts the engine but leaves a remembered template waiting:
+   * the user may be about to choose a different one, and merging would add a generation record.
+   */
+  handlePickerIntent() {
+    if (this._waitingTemplateId) {
+      this.startEngine();
+      return;
+    }
+    this.handleIntent();
   }
 
   /**
@@ -271,9 +356,11 @@ export default class OdGenerateDocument extends NavigationMixin(
   // ---------- templates ----------
 
   async loadTemplates() {
+    this._waitingTemplateId = null;
     this.templatesLoaded = false;
     this.templatesError = null;
     this.presetError = null;
+    this.authoring = null;
     const recordId = this._recordId;
     // Packs are optional: a failure there must not hide the templates.
     const packsPromise = Promise.resolve()
@@ -290,6 +377,9 @@ export default class OdGenerateDocument extends NavigationMixin(
       this.templates = [];
       this.packs = [];
       this.templatesError = reduceError(error);
+    }
+    if (!this.templatesError && !this.templates.length) {
+      this.authoring = await this.loadAuthoring(recordId);
     }
     this.templatesLoaded = true;
     if (this.templatesError) {
@@ -311,6 +401,38 @@ export default class OdGenerateDocument extends NavigationMixin(
     }
     if (this.templates.length === 1 && !this.packs.length) {
       this.selectTemplate(this.templates[0].id);
+      return;
+    }
+    this.preselectLastTemplate();
+  }
+
+  /**
+   * Preselects the template or pack last generated on this object while the record can still
+   * use it. Without intent yet it only shows as selected; the merge waits for a signal of intent
+   * (handleIntent or Generate), so remembering it costs no server work.
+   */
+  preselectLastTemplate() {
+    const id = readLastTemplate(this.objectApiName);
+    if (!id || ![...this.templates, ...this.packs].some((t) => t.id === id)) {
+      return;
+    }
+    if (this._enginePromise) {
+      // Intent already shown (quick action, or the engine is already loaded).
+      this.selectTemplate(id);
+      return;
+    }
+    this.format = this.formatFor(id);
+    this.selectedTemplateId = id;
+    this._waitingTemplateId = id;
+    this.previewState = "deferred";
+  }
+
+  /** Whether the user can create templates, for the empty state. A failure offers no link. */
+  async loadAuthoring(recordId) {
+    try {
+      return (await getAuthoringInfo({ recordId })) || null;
+    } catch {
+      return null;
     }
   }
 
@@ -343,6 +465,17 @@ export default class OdGenerateDocument extends NavigationMixin(
       new CustomEvent("failed", {
         detail: { message, generationId: generationId || null }
       })
+    );
+  }
+
+  /** The output format a template starts with: the preset format, else the template's own. Packs are PDF. */
+  formatFor(templateId) {
+    if (this.isPack(templateId)) {
+      return "PDF";
+    }
+    const template = this.templates.find((t) => t.id === templateId);
+    return normalizeFormat(
+      this.defaultFormat || (template && template.outputFormat)
     );
   }
 
@@ -396,6 +529,10 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (!templateId) {
       return;
     }
+    // Generate stays enabled while a remembered template merges, so a click on it is queued.
+    this._generateQueueable = templateId === this._waitingTemplateId;
+    this._waitingTemplateId = null;
+    this._generateWhenPrepared = false;
     if (templateId === this.selectedTemplateId && this.prepared) {
       return;
     }
@@ -403,12 +540,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.resetRun();
     const pack = this.isPack(templateId);
     if (templateId !== this.selectedTemplateId) {
-      const template = this.templates.find((t) => t.id === templateId);
-      this.format = pack
-        ? "PDF"
-        : normalizeFormat(
-            this.defaultFormat || (template && template.outputFormat)
-          );
+      this.format = this.formatFor(templateId);
     }
     this.selectedTemplateId = templateId;
     this.preparing = true;
@@ -425,7 +557,10 @@ export default class OdGenerateDocument extends NavigationMixin(
           )
         : await prepare({ templateId, recordId: this._recordId });
       if (seq !== this._prepareSeq || !this._connected) {
-        this.failQuietly(res && res.generationId, "Superseded.");
+        this.failQuietly(
+          res && res.generationId,
+          "Cancelled: superseded by another template."
+        );
         return;
       }
       this.prepared = res;
@@ -444,6 +579,10 @@ export default class OdGenerateDocument extends NavigationMixin(
       this.renderPreview();
       if (this.autoGenerate && !this._autoStarted) {
         this._autoStarted = true;
+        this._generateWhenPrepared = true;
+      }
+      if (this._generateWhenPrepared) {
+        this._generateWhenPrepared = false;
         this.handleGenerate();
       }
     } catch (error) {
@@ -475,13 +614,15 @@ export default class OdGenerateDocument extends NavigationMixin(
       return;
     }
     fail({ generationId, error }).catch(() => {
-      // Best effort: the record stays Running if this fails.
+      // Best effort: the record stays Prepared (before Generate) or Running (after it) if this
+      // fails, and the maintenance job closes it.
     });
   }
 
   resetRun() {
     this.releaseLocalFile();
     this.steps = freshSteps();
+    this._offerStarted = undefined;
     this.result = null;
     this.renderer = null;
     this.fallbackReason = null;
@@ -492,6 +633,8 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.parts = [];
     this.emailOpen = false;
     this.emailSent = false;
+    this.emailedTo = [];
+    this.pendingFocus = null;
   }
 
   // ---------- preview ----------
@@ -592,7 +735,19 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   // ---------- generate ----------
 
-  async handleGenerate() {
+  async handleGenerate(event) {
+    const clickedAt = clickTime(event);
+    if (!this.prepared && !this.running && !this._completed) {
+      if (this._waitingTemplateId) {
+        // A remembered template merges on this click.
+        this.handleIntent();
+      }
+      if (this.preparing) {
+        // Generate once the merge (started by this click or by pointer over Generate) is done.
+        this._generateWhenPrepared = true;
+      }
+      return;
+    }
     if (!this.prepared || this.running || this._completed) {
       return;
     }
@@ -603,12 +758,18 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.generateError = null;
     this.fallbackReason = null;
     this.result = null;
+    this.setStep("engine", "running");
     this.setStep("render", "running");
+    this.setStep("offer", "pending");
     this.setStep("save", "pending");
     this.setStep("total", "running");
-    const clickedAt = now();
+    // Not awaited: Prepared becomes Running alongside the render, so the click-to-file time is unchanged.
+    start({ generationId: prepared.generationId }).catch(() => {
+      // Best effort: complete or fail still finish a Prepared row.
+    });
 
     await this.startEngine();
+    this.setStep("engine", "done", now() - clickedAt);
 
     if (prepared.pack) {
       await this.generatePack(prepared, clickedAt);
@@ -764,7 +925,11 @@ export default class OdGenerateDocument extends NavigationMixin(
     prepared,
     { bytes, fileName, format, renderMs, pageCount, clickedAt }
   ) {
+    this.setStep("offer", "running");
     this.setStep("save", "running");
+    // The offer step runs from here until the file is on screen (see renderedCallback), so it
+    // also covers the synchronous work below before the first await.
+    this._offerStarted = now();
     // uploadPdf transfers the buffer to the bridge, so read the size and copy the bytes first.
     const sizeBytes = bytes.length;
     this.showLocalFile(bytes, { fileName, format, sizeBytes, pageCount });
@@ -863,6 +1028,7 @@ export default class OdGenerateDocument extends NavigationMixin(
       });
       this.setStep("render", "done", now() - started);
       // The server renders and saves in one call.
+      this.setStep("offer", "done", 0);
       this.setStep("save", "done", 0);
       if (wantedDocx) {
         this.fallbackReason = `${this.fallbackReason}; the basic renderer makes PDFs only, so this is a PDF`;
@@ -888,6 +1054,7 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   finish(res, info) {
     this._completed = true;
+    rememberLastTemplate(this.objectApiName, this.selectedTemplateId);
     this.setStep(
       "total",
       "done",
@@ -945,7 +1112,12 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   handleOpenStudio() {
-    this[NavigationMixin.Navigate](templateStudioPageRef());
+    this[NavigationMixin.Navigate](
+      templateStudioPageRef(null, {
+        newTemplate: true,
+        objectApiName: this.emptyObjectApiName
+      })
+    );
   }
 
   handleClose() {
@@ -956,16 +1128,50 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.warningsOpen = !this.warningsOpen;
   }
 
+  // The composer takes the place of the preview and status area, so the card stays about the
+  // same height. Focus moves into it on open and back to the Email button when it closes.
   handleOpenEmail() {
     this.emailOpen = true;
+    this.pendingFocus = "composer";
   }
 
   handleEmailCancel() {
-    this.emailOpen = false;
+    this.closeEmail();
   }
 
-  handleEmailSent() {
+  handleEmailSent(event) {
+    const detail = (event && event.detail) || {};
     this.emailSent = true;
+    this.emailedTo = [...(detail.to || []), ...(detail.cc || [])];
+    this.closeEmail();
+    this.dispatchEvent(
+      new ShowToastEvent({
+        title: "Email sent",
+        message: this.emailSentLabel,
+        variant: "success"
+      })
+    );
+  }
+
+  closeEmail() {
+    this.emailOpen = false;
+    this.pendingFocus = "email";
+  }
+
+  /** Moves focus to the composer or the Email button once it has rendered (renderedCallback). */
+  focusPending() {
+    if (!this.pendingFocus) {
+      return;
+    }
+    const selector =
+      this.pendingFocus === "composer"
+        ? "c-od-email-composer"
+        : "lightning-button.od-email";
+    const target = this.template.querySelector(selector);
+    if (target) {
+      this.pendingFocus = null;
+      target.focus();
+    }
   }
 
   // ---------- view getters ----------
@@ -1013,6 +1219,33 @@ export default class OdGenerateDocument extends NavigationMixin(
       !this.presetError &&
       !this.templates.length
     );
+  }
+
+  /** Only users who can create templates are offered Template Studio. */
+  get canCreateTemplates() {
+    return !!(this.authoring && this.authoring.canCreateTemplates);
+  }
+
+  get emptyObjectApiName() {
+    return (
+      (this.authoring && this.authoring.objectApiName) || this.objectApiName
+    );
+  }
+
+  get emptyObjectLabel() {
+    return (
+      (this.authoring && this.authoring.objectLabel) ||
+      this.emptyObjectApiName ||
+      "this object"
+    );
+  }
+
+  get createTemplateLabel() {
+    return `Create a template for ${this.emptyObjectLabel}`;
+  }
+
+  get askAdminMessage() {
+    return `Ask your Open Documents admin to publish a template for ${this.emptyObjectLabel}.`;
   }
 
   /** A preset template (screen flows) replaces the picker. */
@@ -1095,6 +1328,11 @@ export default class OdGenerateDocument extends NavigationMixin(
     return this.isAction
       ? "od-footer od-footer_action slds-m-top_medium slds-p-top_small slds-text-align_right"
       : "od-footer slds-card__footer slds-text-align_right";
+  }
+
+  /** Preview, status, details and notes; hidden while the e-mail composer takes their place. */
+  get workAreaClass() {
+    return this.emailOpen ? "od-work-area slds-hide" : "od-work-area";
   }
 
   get previewSectionClass() {
@@ -1194,7 +1432,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     if (this.preparing) {
       return { label: "Preparing…" };
     }
-    if (this.canGenerate) {
+    if (this.canGenerate && !this._waitingTemplateId) {
       return { label: "Ready" };
     }
     return { label: "" };
@@ -1213,7 +1451,12 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   get canGenerate() {
-    return !!this.prepared && !this.running && !this._completed;
+    // A remembered template waiting for intent, or merging after it, accepts the click too.
+    const ready =
+      this.prepared ||
+      this._waitingTemplateId ||
+      (this.preparing && this._generateQueueable);
+    return !!ready && !this.running && !this._completed;
   }
 
   get generateDisabled() {
@@ -1381,6 +1624,19 @@ export default class OdGenerateDocument extends NavigationMixin(
 
   get canEmail() {
     return this.hasFile && !!this.result.generationId && !this.emailOpen;
+  }
+
+  get showFileActions() {
+    return this.hasFile && !this.emailOpen;
+  }
+
+  get emailSentLabel() {
+    if (!this.emailSent) {
+      return "";
+    }
+    return this.emailedTo.length
+      ? `Emailed to ${this.emailedTo.join(", ")}`
+      : "Emailed";
   }
 
   get emailButtonLabel() {

@@ -2,7 +2,9 @@ import { api } from "lwc";
 import LightningModal from "lightning/modal";
 import listObjects from "@salesforce/apex/ODTemplateController.listObjects";
 import createTemplate from "@salesforce/apex/ODTemplateController.createTemplate";
-import { reduceError } from "c/odUtils";
+import duplicateTemplate from "@salesforce/apex/ODTemplateController.duplicateTemplate";
+import { formatBytes, reduceError } from "c/odUtils";
+import { RECOGNISED_STYLES, docxFileError } from "c/odStudioWordImport";
 
 export const MAX_OBJECT_OPTIONS = 200;
 const COMMON_OBJECTS = [
@@ -16,21 +18,47 @@ const COMMON_OBJECTS = [
 ];
 const NAME_REQUIRED = "Give the template a name.";
 const OBJECT_REQUIRED = "Choose the object the template is for.";
+const FILE_REQUIRED = "Choose a Word document (.docx).";
+const MAX_NAME_LENGTH = 80;
+
+/** Template name suggested by a Word file's name: without the extension, at most 80 characters. */
+export function nameFromFileName(fileName) {
+  return String(fileName || "")
+    .replace(/\.docx$/i, "")
+    .replace(/[_\s]+/g, " ")
+    .trim()
+    .slice(0, MAX_NAME_LENGTH)
+    .trim();
+}
 
 /**
  * "New template" dialog. Closes with the new template's Id, or undefined when cancelled.
+ * Started from a Word file, it closes with `{ id, file }` so Template Studio can open the
+ * template and pass the file to odStudioWordImport.importFile (see docs/contracts.md).
  *
  * The object is chosen with one searchable combobox (SLDS combobox blueprint, ARIA 1.2
  * pattern): typing filters by label or API name, the arrow keys move through the list,
  * Enter picks the highlighted object, and Enter with the list closed creates the template.
+ * `objectApiName` preselects the object once the list has loaded, if the user can choose it.
+ *
+ * With `source` ({ id, name, rootObject, objectLabel }) it duplicates that template instead:
+ * Name starts as "Copy of <name>", the object is fixed and shown read-only, and Create calls
+ * duplicateTemplate and closes with the copy's Id.
  */
 export default class OdStudioNewTemplate extends LightningModal {
   @api heading = "New template";
+  @api objectApiName;
+  @api source;
 
   objects = [];
   objectsError;
   loadingObjects = true;
 
+  startFrom = "blank";
+  file;
+  fileError = "";
+  /** The name last filled in from a file, so choosing another file replaces it but not a typed one. */
+  prefilledName = "";
   name = "";
   rootObject;
   query = "";
@@ -43,6 +71,11 @@ export default class OdStudioNewTemplate extends LightningModal {
   error;
   focused = false;
 
+  recognisedStyles = RECOGNISED_STYLES;
+  startOptions = [
+    { label: "Blank", value: "blank" },
+    { label: "A Word file", value: "word" }
+  ];
   pageSizes = [
     { label: "A4", value: "A4" },
     { label: "Letter", value: "Letter" },
@@ -55,7 +88,33 @@ export default class OdStudioNewTemplate extends LightningModal {
   ];
 
   connectedCallback() {
+    if (this.isDuplicate) {
+      this.name = `Copy of ${this.source.name || ""}`
+        .slice(0, MAX_NAME_LENGTH)
+        .trim();
+      this.loadingObjects = false;
+      return;
+    }
     this.loadObjects();
+  }
+
+  get isDuplicate() {
+    return !!(this.source && this.source.id);
+  }
+
+  get isNew() {
+    return !this.isDuplicate;
+  }
+
+  get createLabel() {
+    return this.isDuplicate ? "Duplicate" : "Create";
+  }
+
+  /** The fixed object of a duplicate: its label, else its API name. */
+  get sourceObject() {
+    return this.isDuplicate
+      ? this.source.objectLabel || this.source.rootObject || ""
+      : "";
   }
 
   renderedCallback() {
@@ -80,6 +139,7 @@ export default class OdStudioNewTemplate extends LightningModal {
     this.loadingObjects = true;
     try {
       this.objects = (await listObjects()) || [];
+      this.preselect();
     } catch (error) {
       this.objectsError = reduceError(error);
     } finally {
@@ -87,6 +147,17 @@ export default class OdStudioNewTemplate extends LightningModal {
       if (this.open) {
         this.activeIndex = this.matches.length ? 0 : -1;
       }
+    }
+  }
+
+  /** Chooses objectApiName (any case) when it is in the list and nothing is chosen yet. */
+  preselect() {
+    const wanted = String(this.objectApiName || "").toLowerCase();
+    const match =
+      wanted && this.objects.find((o) => o.apiName.toLowerCase() === wanted);
+    if (match && !this.rootObject && !this.query) {
+      this.rootObject = match.apiName;
+      this.query = match.label;
     }
   }
 
@@ -236,6 +307,50 @@ export default class OdStudioNewTemplate extends LightningModal {
     return "";
   }
 
+  get isWordStart() {
+    return this.isNew && this.startFrom === "word";
+  }
+
+  get isBlankStart() {
+    return this.isNew && !this.isWordStart;
+  }
+
+  get fileSummary() {
+    return this.file ? `${this.file.name}, ${formatBytes(this.file.size)}` : "";
+  }
+
+  handleStartFrom(event) {
+    this.startFrom = event.detail.value;
+  }
+
+  handleFile(event) {
+    const input = event.target;
+    const files = (event.detail && event.detail.files) || input.files;
+    const file = files && files[0];
+    this.file = undefined;
+    if (!file) {
+      return;
+    }
+    const problem = docxFileError(file);
+    this.fileError = problem;
+    input.setCustomValidity(problem);
+    input.reportValidity();
+    if (problem) {
+      return;
+    }
+    this.file = file;
+    const typed = String(this.name || "").trim();
+    if (!typed || typed === this.prefilledName) {
+      this.name = nameFromFileName(file.name);
+      this.prefilledName = this.name;
+      const nameField = this.template.querySelector(".od-name");
+      if (nameField && this.name) {
+        nameField.value = this.name;
+        nameField.setCustomValidity("");
+      }
+    }
+  }
+
   handleName(event) {
     this.name = event.target.value;
     if (String(this.name || "").trim()) {
@@ -358,6 +473,16 @@ export default class OdStudioNewTemplate extends LightningModal {
 
   /** Shows required-field errors on the fields and focuses the first one; true when valid. */
   validate(name) {
+    const fileInput = this.isWordStart
+      ? this.template.querySelector(".od-docx")
+      : null;
+    if (fileInput) {
+      fileInput.setCustomValidity(
+        this.file ? "" : this.fileError || FILE_REQUIRED
+      );
+      fileInput.reportValidity();
+    }
+
     const nameField = this.template.querySelector(".od-name");
     nameField.setCustomValidity(name ? "" : NAME_REQUIRED);
     nameField.reportValidity();
@@ -366,6 +491,10 @@ export default class OdStudioNewTemplate extends LightningModal {
     const objectInput = this.template.querySelector(".od-object");
     objectInput.setCustomValidity(this.objectError || "");
 
+    if (fileInput && !this.file) {
+      fileInput.focus();
+      return false;
+    }
     if (!name) {
       nameField.focus();
       return false;
@@ -382,6 +511,10 @@ export default class OdStudioNewTemplate extends LightningModal {
       return;
     }
     const name = String(this.name || "").trim();
+    if (this.isDuplicate) {
+      await this.duplicate(name);
+      return;
+    }
     if (!this.validate(name)) {
       return;
     }
@@ -393,6 +526,30 @@ export default class OdStudioNewTemplate extends LightningModal {
         rootObject: this.rootObject,
         pageSize: this.pageSize,
         orientation: this.orientation
+      });
+      this.close(this.isWordStart ? { id, file: this.file } : id);
+    } catch (error) {
+      this.error = reduceError(error);
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  /** Copies `source` under `name` and closes with the copy's Id. */
+  async duplicate(name) {
+    const nameField = this.template.querySelector(".od-name");
+    nameField.setCustomValidity(name ? "" : NAME_REQUIRED);
+    nameField.reportValidity();
+    if (!name) {
+      nameField.focus();
+      return;
+    }
+    this.saving = true;
+    this.error = null;
+    try {
+      const id = await duplicateTemplate({
+        templateId: this.source.id,
+        name
       });
       this.close(id);
     } catch (error) {

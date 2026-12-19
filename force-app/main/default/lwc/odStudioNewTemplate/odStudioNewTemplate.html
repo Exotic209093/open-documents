@@ -1,6 +1,45 @@
 <template>
   <lightning-modal-header label={heading}></lightning-modal-header>
   <lightning-modal-body>
+    <lightning-radio-group
+      lwc:if={isNew}
+      class="od-start slds-m-bottom_small"
+      label="Start from"
+      type="button"
+      options={startOptions}
+      value={startFrom}
+      onchange={handleStartFrom}
+    ></lightning-radio-group>
+
+    <template lwc:if={isWordStart}>
+      <div class="slds-m-bottom_small">
+        <lightning-input
+          class="od-docx"
+          type="file"
+          label="Word document (.docx, up to 10 MB)"
+          required
+          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          onchange={handleFile}
+        ></lightning-input>
+        <template lwc:if={fileSummary}>
+          <p class="od-docx-chosen slds-text-body_regular slds-m-top_xx-small">
+            <lightning-icon
+              icon-name="doctype:word"
+              size="x-small"
+              alternative-text="Word document"
+              class="slds-m-right_x-small"
+            ></lightning-icon>
+            {fileSummary}
+          </p>
+        </template>
+        <p
+          class="od-docx-help slds-text-body_small slds-text-color_weak slds-m-top_xx-small"
+        >
+          {recognisedStyles}
+        </p>
+      </div>
+    </template>
+
     <lightning-input
       class="od-name slds-m-bottom_small"
       label="Name"
@@ -11,7 +50,14 @@
       onkeydown={handleNameKeydown}
     ></lightning-input>
 
-    <div class={objectFieldClass}>
+    <lightning-input
+      lwc:if={isDuplicate}
+      class="od-source-object slds-m-bottom_small"
+      label="Object"
+      value={sourceObject}
+      read-only
+    ></lightning-input>
+    <div lwc:else class={objectFieldClass}>
       <label class="slds-form-element__label" for="od-object-input">
         <abbr class="slds-required" title="required">* </abbr>Object
       </label>
@@ -148,7 +194,7 @@
       </template>
     </div>
 
-    <div class="slds-grid slds-gutters_x-small">
+    <div lwc:if={isBlankStart} class="slds-grid slds-gutters_x-small">
       <div class="slds-col slds-size_1-of-2">
         <lightning-combobox
           class="od-page-size"
@@ -188,7 +234,7 @@
     <lightning-button
       class="od-create slds-m-left_x-small"
       variant="brand"
-      label="Create"
+      label={createLabel}
       disabled={saving}
       onclick={handleCreate}
     ></lightning-button>

@@ -23,8 +23,8 @@ _Generate Document on an `[OD Demo]` opportunity: pick a template, see the first
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/images/home-setup-and-metrics.png"><img src="docs/images/home-setup-and-metrics.png" width="100%" alt="The Open Documents home page: a getting-started checklist with all four steps done, usage for the last 30 days (11 documents, median 553 ms, p95 1.5 seconds) split by renderer and status, the five slowest generations, and the setup wizard open at the branding step."></a>
-      <br><sub><b>Home:</b> getting-started checks, generation metrics and the setup wizard.</sub>
+      <a href="docs/images/home-setup-and-metrics.png"><img src="docs/images/home-setup-and-metrics.png" width="100%" alt="The Open Documents home page: the Set up Open Documents card open at the branding step, with the render engine load time and setup progress in its header, then usage for the last 30 days (11 documents, median 553 ms, p95 1.5 seconds) split by renderer and status, and the five slowest generations."></a>
+      <br><sub><b>Home:</b> the setup card and generation metrics.</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/images/word-import-mapping.png"><img src="docs/images/word-import-mapping.png" width="100%" alt="The Import Word dialog for order-confirmation.docx: 8 merge fields found, written as Word MERGEFIELDs, chevrons, PDF Butler [[!Amount!]] and Salesforce {!Opportunity.Name} styles, each mapped to a Salesforce field. One field with no match is kept as typed."></a>
@@ -81,7 +81,7 @@ _Open Documents: median of 5 runs, in-browser renderer. Conga Composer: a commun
 
 **Large documents** (in the browser, through the upload bridge): a 61.6 MB PDF saves and opens; a 40 MB PDF takes 22.2 s median click to saved PDF (p95 26.1 s) and peaks at 1.1 GB of tab memory.
 
-**Engine:** 4.77 MB on first use (engine 4.32 MB, fonts 0.46 MB), then cached by the browser. It starts in 300–750 ms cold and 180–260 ms warm.
+**Engine:** 4.97 MB on first use (engine 4.52 MB, fonts 0.46 MB; on-disk size, 15 December 2026), then cached by the browser. That is just under the 5 MB target. It starts in 300–750 ms cold and 180–260 ms warm.
 
 [Open performance work](https://github.com/Exotic209093/open-documents/issues?q=is%3Aopen+label%3Aperformance)
 
@@ -96,7 +96,7 @@ Open Documents' measured results against the best competitor figure we could fin
 | Max line items           | 5,000 tested (359 pages)                                                                                                 | Conga Composer 8: 5,000 rows per report (vendor, read from a search excerpt)                             | Level                                                         |
 | Max document size        | 61.6 MB saved and opened in the browser; 40 MB in 22 s median, with 1.1 GB peak tab memory                               | Conga Composer 8: 40 MB aggregate output (vendor, read from a search excerpt)                            | Ahead                                                         |
 | Consolidated bulk output | 200 of 200 records in one combined PDF (0.9 s) or ZIP; 500 tested                                                        | Conga Batch: 200 records consolidated; PDF Butler: 1,000 per merged PDF or ZIP (vendor, search excerpts) | Level with Conga; behind PDF Butler's 1,000                   |
-| Engine download          | 4.77 MB on first use, cached after that                                                                                  | Only Salesforce's Omnistudio client-side generation also renders in the browser; its size is n/p         | n/a                                                           |
+| Engine download          | 4.97 MB on first use, cached after that                                                                                  | Only Salesforce's Omnistudio client-side generation also renders in the browser; its size is n/p         | n/a                                                           |
 | Data that leaves the org | 0 bytes, measured with a network capture (in-browser) and 0 callouts (native). Hosted renderer, opt-in: merged HTML only | S-Docs and Salesforce: none. PDF Butler: merged data, in memory. Conga, SmartCOMM: vendor cloud          | Ahead of the cloud services; level with S-Docs and Salesforce |
 
 | Feature            | Open Documents                                                | Conga Composer                               | PDF Butler                      | S-Docs                                  | Salesforce Document Generation                                    | SmartCOMM                                                                 |
@@ -146,9 +146,9 @@ The full tag language is in [docs/contracts.md](docs/contracts.md). Agents that 
 - **Generate Document:** a record page component and quick action (Account, Contact, Opportunity and Case out of the box; works on any object). PDF or Word output, a first-page preview, step-by-step timings, the saved File, and an email composer.
 - **Document packs:** several templates generated as one PDF.
 - **Output:** PDF and Word (.docx); QR codes and Code 128 barcodes; running headers and footers with page numbers; Chinese, Japanese and Korean text.
-- **Automation:** Flow and Agentforce actions (Generate Document, with optional email; Email Generated Document; Find Document Templates; Find Records by Name), [Flow recipes](docs/recipes.md) for record-triggered generation, e-signature hand-off and approval before sending, a batch class, and a REST endpoint (`POST /services/apexrest/opendocs/v1/generate`). An optional [Agentforce agent kit](docs/agentforce.md) is proven with live agent tests.
+- **Automation:** Flow and Agentforce actions (Generate Document, with optional email; Email Generated Document; Find Document Templates; Find Records by Name; Describe Fields for Template and Validate Document Template for drafting templates), [Flow recipes](docs/recipes.md) for record-triggered generation, e-signature hand-off, approval before sending and scheduled monthly statements, a batch class, and a REST endpoint (`POST /services/apexrest/opendocs/v1/generate`). An optional [Agentforce agent kit](docs/agentforce.md) is proven with live agent tests.
 - **Setup wizard and metrics:** permissions, branding overrides, renderer settings and samples from the home page; every generation is logged with renderer, timings and outcome.
-- **Five sample templates**, installed with one click: quote, proposal, account statement, letter, case summary.
+- **Seven sample templates**, installed with one click: quote, proposal, order confirmation, invoice, account statement, letter, case summary.
 - **[Hosted renderer](docs/hosted.md):** a small Node service on the same engine for full-fidelity automation (2,358 forty-four-page documents a minute on 4 workers).
 - **[Open Documents Companion](docs/extension.md):** an optional browser extension that makes images for templates (screenshots, signatures, banners, QR codes, or AI images with your own provider key) and saves them to Salesforce Files.
 

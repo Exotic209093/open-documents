@@ -3,7 +3,9 @@ import {
   splitLines,
   MAX_DIFF_CELLS,
   formatRelativeTime,
-  formatDateTime
+  formatDateTime,
+  templateStudioPageRef,
+  samplesInstalledToast
 } from "c/odUtils";
 
 const kinds = (rows) =>
@@ -156,5 +158,61 @@ describe("c/odUtils formatRelativeTime", () => {
     expect(formatDateTime("2026-12-15T12:00:00Z")).toMatch(
       /^(Dec 15, 2026|15 Dec 2026), \d/
     );
+  });
+});
+
+describe("templateStudioPageRef", () => {
+  const TAB = {
+    type: "standard__navItemPage",
+    attributes: { apiName: "OD_Template_Studio" }
+  };
+
+  it("opens the list, a template, or the New template dialog", () => {
+    expect(templateStudioPageRef()).toEqual(TAB);
+    expect(templateStudioPageRef("a00000000000001AAA")).toEqual({
+      ...TAB,
+      state: { c__templateId: "a00000000000001AAA" }
+    });
+    expect(templateStudioPageRef(null, { newTemplate: true })).toEqual({
+      ...TAB,
+      state: { c__new: "1" }
+    });
+    expect(
+      templateStudioPageRef(null, {
+        newTemplate: true,
+        objectApiName: "Opportunity"
+      })
+    ).toEqual({ ...TAB, state: { c__new: "1", c__object: "Opportunity" } });
+  });
+
+  it("prefers the template Id and ignores an object without newTemplate", () => {
+    expect(
+      templateStudioPageRef("a00000000000001AAA", { newTemplate: true })
+    ).toEqual({ ...TAB, state: { c__templateId: "a00000000000001AAA" } });
+    expect(templateStudioPageRef(null, { objectApiName: "Account" })).toEqual(
+      TAB
+    );
+  });
+});
+
+describe("samplesInstalledToast", () => {
+  it("counts the templates it created", () => {
+    expect(samplesInstalledToast({ created: 5 })).toEqual({
+      title: "Sample templates installed",
+      message: "5 sample templates are ready in Template Studio.",
+      variant: "success"
+    });
+    expect(samplesInstalledToast({ created: 1 }).message).toBe(
+      "1 sample template is ready in Template Studio."
+    );
+  });
+
+  it("says so when every sample already exists", () => {
+    expect(samplesInstalledToast({ created: 0 })).toEqual({
+      title: "Samples already installed",
+      message: "Every sample template already exists.",
+      variant: "success"
+    });
+    expect(samplesInstalledToast(null).title).toBe("Samples already installed");
   });
 });

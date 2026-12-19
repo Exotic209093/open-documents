@@ -252,16 +252,44 @@ export function objectLayoutsUrl(objectApiName) {
   return `/lightning/setup/ObjectManager/${encodeURIComponent(objectApiName)}/PageLayouts/view`;
 }
 
-/** Page reference for the Template Studio tab, optionally opening one template. */
-export function templateStudioPageRef(templateId) {
+/**
+ * Page reference for the Template Studio tab. With a template Id it opens that template.
+ * Without one, `options.newTemplate` opens the New template dialog and `options.objectApiName`
+ * preselects its object. Callers pass plain options; the c__ state keys are built only here.
+ * @param {string} [templateId]
+ * @param {{newTemplate?: boolean, objectApiName?: string}} [options]
+ */
+export function templateStudioPageRef(templateId, options = {}) {
   const ref = {
     type: "standard__navItemPage",
     attributes: { apiName: "OD_Template_Studio" }
   };
   if (templateId) {
     ref.state = { c__templateId: templateId };
+  } else if (options && options.newTemplate) {
+    ref.state = { c__new: "1" };
+    if (options.objectApiName) {
+      ref.state.c__object = options.objectApiName;
+    }
   }
   return ref;
+}
+
+/**
+ * Success toast for `ODSampleInstaller.installSamples`, so Home and the Studio
+ * say the same thing.
+ * @param {{created?: number}} result
+ * @returns {{title: string, message: string, variant: string}}
+ */
+export function samplesInstalledToast(result) {
+  const n = Number(result && result.created) || 0;
+  return {
+    title: n ? "Sample templates installed" : "Samples already installed",
+    message: n
+      ? `${n} sample template${n === 1 ? " is" : "s are"} ready in Template Studio.`
+      : "Every sample template already exists.",
+    variant: "success"
+  };
 }
 
 /** Above this many line pairs in the changed middle, diffLines reports a plain replacement. */

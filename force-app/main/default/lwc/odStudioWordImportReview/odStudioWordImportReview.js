@@ -11,6 +11,19 @@ import {
 } from "c/odUtils";
 
 export const MAX_DOCX_BYTES = 10 * 1024 * 1024;
+/**
+ * Why a File can't be imported as a Word document (not .docx, or over MAX_DOCX_BYTES),
+ * or "" when it can. The New template dialog shows the same messages.
+ */
+export function docxFileError(file) {
+  if (!/\.docx$/i.test((file && file.name) || "")) {
+    return "Choose a Word document (.docx). Older .doc files need to be saved as .docx first.";
+  }
+  if (file.size > MAX_DOCX_BYTES) {
+    return `${file.name} is ${formatBytes(file.size)}. Word documents up to ${formatBytes(MAX_DOCX_BYTES)} can be imported.`;
+  }
+  return "";
+}
 /** Document_Template_Version__c.Body_Html__c length. */
 export const MAX_TEMPLATE_HTML = 131072;
 /** Picture types ODTemplateController.saveTemplateImage stores as Files. */
@@ -25,6 +38,8 @@ const FILE_URL_PREFIX = "/sfc/servlet.shepherd/version/download/";
 /** Length of a stored picture's src: the prefix and an 18-character ContentVersion Id. */
 const FILE_URL_LENGTH = FILE_URL_PREFIX.length + 18;
 const KEEP = "__keep__";
+/** Lookups a detected field may go through, as in the field picker (odStudioFields MAX_DEPTH). */
+const MAX_LOOKUP_DEPTH = 4;
 const PAGE_SIZES = new Set(["A4", "Letter", "Legal", "A3"]);
 const ORIENTATIONS = new Set(["Portrait", "Landscape"]);
 
@@ -158,16 +173,36 @@ export async function storeImages(html, images, upload) {
 }
 
 /**
+ * "a" or "an" for an English word: "an Opportunity", "an Order", "a Contact".
+ * A "u" sounding like "you" ("User", "Unit") takes "a"; "Upsell" takes "an".
+ * @param {string} word
+ * @returns {string}
+ */
+export function indefiniteArticle(word) {
+  return /^(?:[aeio]|u(?![a-z][aeiou]))/i.test(String(word || "")) ? "an" : "a";
+}
+
+/**
  * Best Salesforce field for a path the importer guessed, or null.
  * Matches the path, API name or label, ignoring case, spaces and underscores,
  * drops a leading root object name ("Contact.FirstName" on Contact), and maps
- * "Account_Name" to "Account.Name" through a lookup's relationship name.
+ * "Account_Name" to "Account.Name" through a lookup's relationship name, but only when
+ * Name is a field of the lookup's object.
  * @param {string} guessed
  * @param {string} rootObject
- * @param {{ path: string, apiName: string, label: string }[]} fields
- * @returns {string|null}
+ * @param {{ path: string, apiName: string, label: string, relationshipName?: string }[]} fields
+ * @param {Object<string, object[]>} [related] fields of each lookup's object, keyed by
+ *   relationship path ("Account", "Account.Owner"); field paths include that prefix
+ * @param {Set<string>} [missing] collects the relationship paths that are not in `related`
+ * @returns {string|null} null also when the lookup's fields are not in `related`
  */
-export function matchField(guessed, rootObject, fields) {
+export function matchField(
+  guessed,
+  rootObject,
+  fields,
+  related = {},
+  missing = null
+) {
   let path = String(guessed || "").trim();
   if (
     rootObject &&
@@ -175,11 +210,17 @@ export function matchField(guessed, rootObject, fields) {
   ) {
     path = path.slice(rootObject.length + 1);
   }
+  return matchIn(path, fields || [], "", related || {}, missing);
+}
+
+function matchIn(path, fields, prefix, related, missing) {
   const key = squash(path);
   if (!key) {
     return null;
   }
-  const exact = fields.find((f) => f.path === path);
+  const exact = fields.find(
+    (f) => f.path === prefix + path || (prefix && f.apiName === path)
+  );
   if (exact) {
     return exact.path;
   }
@@ -195,16 +236,37 @@ export function matchField(guessed, rootObject, fields) {
   // "Account_Name" or "Account.Name": a lookup's relationship name, then a field on it.
   // Only the first separator splits, so "Account_Region__c" keeps its custom field name.
   const parts = /^([^._]+)[._](.+)$/.exec(path);
-  if (parts) {
-    const lookup = fields.find(
+  const lookup =
+    parts &&
+    fields.find(
       (f) =>
         f.relationshipName && squash(f.relationshipName) === squash(parts[1])
     );
-    if (lookup) {
-      return `${lookup.relationshipName}.${parts[2]}`;
-    }
+  if (!lookup) {
+    return null;
   }
-  return null;
+  const relPath = `${prefix}${lookup.relationshipName}`;
+  const parent = related[relPath];
+  if (!parent) {
+    if (missing) {
+      missing.add(relPath);
+    }
+    return null;
+  }
+  return matchIn(parts[2], parent, `${relPath}.`, related, missing);
+}
+
+/** describeFields nodes as matchField fields: lookups keep their relationship name. */
+function toFields(nodes) {
+  return nodes
+    .filter((n) => !n.isChild && n.type !== "child")
+    .map((n) => ({
+      path: n.path || n.apiName,
+      apiName: n.apiName,
+      label: n.label,
+      relationshipName:
+        String(n.type).toLowerCase() === "reference" ? n.relationshipName : null
+    }));
 }
 
 /**
@@ -242,16 +304,9 @@ export default class OdStudioWordImportReview extends LightningModal {
   async importFile(file) {
     this.error = null;
     this.fileName = file.name;
-    if (!/\.docx$/i.test(file.name || "")) {
-      this.fail(
-        "Choose a Word document (.docx). Older .doc files need to be saved as .docx first."
-      );
-      return;
-    }
-    if (file.size > MAX_DOCX_BYTES) {
-      this.fail(
-        `${file.name} is ${formatBytes(file.size)}. Word documents up to ${formatBytes(MAX_DOCX_BYTES)} can be imported.`
-      );
+    const problem = docxFileError(file);
+    if (problem) {
+      this.fail(problem);
       return;
     }
     this.busy = true;
@@ -274,8 +329,9 @@ export default class OdStudioWordImportReview extends LightningModal {
         throw new Error("the importer returned no content");
       }
       this.result = res;
+      const related = await this.loadRelated(res.tags || [], fields);
       this.rows = (res.tags || []).map((tag, index) => {
-        const match = matchField(tag.path, this.rootObject, fields);
+        const match = matchField(tag.path, this.rootObject, fields, related);
         return {
           key: `t${index}`,
           path: tag.path,
@@ -304,17 +360,7 @@ export default class OdStudioWordImportReview extends LightningModal {
     try {
       const nodes =
         (await describeFields({ objectApiName: this.rootObject })) || [];
-      const fields = nodes
-        .filter((n) => !n.isChild && n.type !== "child")
-        .map((n) => ({
-          path: n.path || n.apiName,
-          apiName: n.apiName,
-          label: n.label,
-          relationshipName:
-            String(n.type).toLowerCase() === "reference"
-              ? n.relationshipName
-              : null
-        }));
+      const fields = toFields(nodes);
       this.fieldOptions = fields
         .map((f) => ({ label: `${f.label} (${f.path})`, value: f.path }))
         .sort((a, b) => a.label.localeCompare(b.label));
@@ -324,6 +370,43 @@ export default class OdStudioWordImportReview extends LightningModal {
       this.fieldOptions = [];
       return [];
     }
+  }
+
+  /**
+   * Fields of the lookups the tags go through ("Account_Name" needs Account's fields),
+   * keyed by relationship path, so matchField only matches fields that exist.
+   * A lookup whose fields can't be listed stays unmatched.
+   */
+  async loadRelated(tags, fields) {
+    const related = {};
+    if (!this.rootObject) {
+      return related;
+    }
+    for (let depth = 0; depth < MAX_LOOKUP_DEPTH; depth++) {
+      const missing = new Set();
+      tags.forEach((tag) =>
+        matchField(tag.path, this.rootObject, fields, related, missing)
+      );
+      if (!missing.size) {
+        break;
+      }
+      // Each round goes one lookup deeper; the lookups of one round load together.
+      // eslint-disable-next-line no-await-in-loop
+      await Promise.all(
+        [...missing].map(async (relPath) => {
+          try {
+            related[relPath] = toFields(
+              (await describeFields({
+                objectApiName: `${this.rootObject}.${relPath}`
+              })) || []
+            );
+          } catch {
+            related[relPath] = [];
+          }
+        })
+      );
+    }
+    return related;
   }
 
   fail(message) {
@@ -471,8 +554,9 @@ export default class OdStudioWordImportReview extends LightningModal {
 
   get unmatchedNote() {
     const n = this.unmatchedCount;
+    const object = this.rootObject || "record";
     return n
-      ? `${n} field${n === 1 ? " doesn't" : "s don't"} match a ${this.rootObject || "record"} field. They are kept as typed and render blank, with a warning, until you map them.`
+      ? `${n} field${n === 1 ? " doesn't" : "s don't"} match ${indefiniteArticle(object)} ${object} field. They are kept as typed and render blank, with a warning, until you map them.`
       : "";
   }
 

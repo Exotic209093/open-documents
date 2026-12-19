@@ -130,12 +130,43 @@ describe("c-od-studio-template-card", () => {
     expect(el.shadowRoot.querySelector("img")).toBeNull();
   });
 
-  it("shows a thumbnail as a decorative image", () => {
+  it("shows a thumbnail as a decorative image over the placeholder", () => {
     const el = mount({ ...BASE, thumbnail: "data:image/png;base64,AAAA" });
-    const img = el.shadowRoot.querySelector("img.od-thumbnail");
+    const sheet = el.shadowRoot.querySelector(".od-sheet");
+    const img = sheet.querySelector("img.od-thumbnail");
     expect(img.getAttribute("src")).toBe("data:image/png;base64,AAAA");
     expect(img.getAttribute("alt")).toBe("");
-    expect(el.shadowRoot.querySelector(".od-placeholder")).toBeNull();
+    // Until it has loaded, the placeholder shows and the image is transparent.
+    expect(sheet.querySelector(".od-placeholder")).not.toBeNull();
+    expect(sheet.classList.contains("od-sheet_loaded")).toBe(false);
+  });
+
+  it("fades the thumbnail in once it has loaded", async () => {
+    const el = mount({ ...BASE, thumbnail: "data:image/png;base64,AAAA" });
+    const sheet = el.shadowRoot.querySelector(".od-sheet");
+    const style = sheet.getAttribute("style");
+    sheet.querySelector("img").dispatchEvent(new CustomEvent("load"));
+    await Promise.resolve();
+    expect(sheet.classList.contains("od-sheet_loaded")).toBe(true);
+    // The sheet keeps its size: no layout change.
+    expect(sheet.getAttribute("style")).toBe(style);
+  });
+
+  it("keeps the placeholder when the thumbnail fails to load", async () => {
+    const el = mount({ ...BASE, thumbnail: "data:image/png;base64,AAAA" });
+    el.shadowRoot.querySelector("img").dispatchEvent(new CustomEvent("error"));
+    await Promise.resolve();
+    expect(el.shadowRoot.querySelector("img")).toBeNull();
+    const sheet = el.shadowRoot.querySelector(".od-sheet");
+    expect(sheet.classList.contains("od-sheet_loaded")).toBe(false);
+    expect(sheet.querySelector(".od-placeholder")).not.toBeNull();
+
+    // A new thumbnail is tried again.
+    el.row = { ...BASE, thumbnail: "data:image/png;base64,BBBB" };
+    await Promise.resolve();
+    expect(el.shadowRoot.querySelector("img").getAttribute("src")).toBe(
+      "data:image/png;base64,BBBB"
+    );
   });
 
   it("shows the last edit relative to now, with the full date as a title", () => {
@@ -176,7 +207,7 @@ describe("c-od-studio-template-card", () => {
     expect(handler.mock.calls[0][0].detail).toEqual({ id: BASE.id });
   });
 
-  it("is one keyboard stop, a link named by the template, that opens it", () => {
+  it("is one link, named by the template, that opens it", () => {
     const el = mount(BASE);
     const handler = jest.fn();
     el.addEventListener("open", handler);
@@ -197,6 +228,82 @@ describe("c-od-studio-template-card", () => {
     // Enter on a focused link is a click in the browser.
     link.click();
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  describe("menu", () => {
+    const menu = (el) => el.shadowRoot.querySelector("lightning-button-menu");
+    const item = (el, cls) => el.shadowRoot.querySelector(`.${cls}`);
+    const select = (el, value) =>
+      menu(el).dispatchEvent(new CustomEvent("select", { detail: { value } }));
+
+    it("is a button named for the template with the four actions", () => {
+      const el = mount(BASE);
+      expect(menu(el).alternativeText).toBe("Actions for Opportunity Quote");
+      const items = [...el.shadowRoot.querySelectorAll("lightning-menu-item")];
+      expect(items.map((i) => [i.label, i.value])).toEqual([
+        ["Open", "open"],
+        ["Duplicate", "duplicate"],
+        ["Deactivate", "deactivate"],
+        ["Open record", "record"]
+      ]);
+      expect(items.some((i) => i.disabled)).toBe(false);
+      // The menu is outside the link, so the card is the link then the menu.
+      expect(el.shadowRoot.querySelector("a.od-open").contains(menu(el))).toBe(
+        false
+      );
+    });
+
+    it("offers Activate for an inactive template", () => {
+      const el = mount({ ...BASE, active: false });
+      const activation = item(el, "od-menu-activation");
+      expect(activation.label).toBe("Activate");
+      expect(activation.value).toBe("activate");
+    });
+
+    it("fires open from Open", () => {
+      const el = mount(BASE);
+      const open = jest.fn();
+      const action = jest.fn();
+      el.addEventListener("open", open);
+      el.addEventListener("action", action);
+      select(el, "open");
+      expect(open.mock.calls[0][0].detail).toEqual({ id: BASE.id });
+      expect(action).not.toHaveBeenCalled();
+    });
+
+    it.each(["duplicate", "deactivate", "record"])(
+      "fires action with %s",
+      (value) => {
+        const el = mount(BASE);
+        const action = jest.fn();
+        el.addEventListener("action", action);
+        select(el, value);
+        expect(action.mock.calls[0][0].detail).toEqual({
+          id: BASE.id,
+          action: value
+        });
+      }
+    );
+
+    it("disables Activate or Deactivate on a locked template the user cannot edit, saying why", () => {
+      const el = mount({ ...BASE, locked: true, canEdit: false });
+      const activation = item(el, "od-menu-activation");
+      expect(activation.disabled).toBe(true);
+      expect(activation.title).toContain("Manage Locked Templates");
+      expect(item(el, "od-menu-duplicate").disabled).toBeFalsy();
+      expect(item(el, "od-menu-record").disabled).toBeFalsy();
+      const action = jest.fn();
+      el.addEventListener("action", action);
+      select(el, "deactivate");
+      expect(action).not.toHaveBeenCalled();
+    });
+
+    it("keeps Activate or Deactivate on a locked template the user can edit", () => {
+      const el = mount({ ...BASE, locked: true, canEdit: true });
+      const activation = item(el, "od-menu-activation");
+      expect(activation.disabled).toBe(false);
+      expect(activation.title).toBeFalsy();
+    });
   });
 
   it("renders without a row", () => {

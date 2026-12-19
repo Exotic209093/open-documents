@@ -1,7 +1,11 @@
 import { createElement } from "lwc";
-import OdStudioNewTemplate, { MAX_OBJECT_OPTIONS } from "c/odStudioNewTemplate";
+import OdStudioNewTemplate, {
+  MAX_OBJECT_OPTIONS,
+  nameFromFileName
+} from "c/odStudioNewTemplate";
 import listObjects from "@salesforce/apex/ODTemplateController.listObjects";
 import createTemplate from "@salesforce/apex/ODTemplateController.createTemplate";
+import duplicateTemplate from "@salesforce/apex/ODTemplateController.duplicateTemplate";
 
 const mockClose = jest.fn();
 jest.mock("lightning/modal", () => {
@@ -22,6 +26,19 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODTemplateController.createTemplate",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+jest.mock(
+  "@salesforce/apex/ODTemplateController.duplicateTemplate",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+
+// The Word file checks come from odStudioWordImport, which loads the engine for its review.
+jest.mock("c/odDocify", () => ({ importDocx: jest.fn(), toBase64: jest.fn() }));
+jest.mock(
+  "@salesforce/apex/ODTemplateController.describeFields",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -312,10 +329,292 @@ describe("c-od-studio-new-template", () => {
     expect(mockClose).not.toHaveBeenCalled();
   });
 
+  it("preselects the object a link asked for, matching any case", async () => {
+    const el = createElement("c-od-studio-new-template", {
+      is: OdStudioNewTemplate
+    });
+    el.objectApiName = "opportunity";
+    document.body.appendChild(el);
+    await flush();
+    expect($(el, ".od-object").value).toBe("Opportunity");
+    // The chosen label counts as no search: the full list opens with it highlighted.
+    $(el, ".od-object").click();
+    await flush();
+    expect(optionLabels(el)).toHaveLength(OBJECTS.length);
+    const active = $(el, '.od-object-option[aria-selected="true"]');
+    expect(active.querySelector(".slds-listbox__option-text").textContent).toBe(
+      "Opportunity"
+    );
+    typeName(el, "Proposal");
+    $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(createTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ rootObject: "Opportunity" })
+    );
+  });
+
+  it("preselects by API name and shows the object's label", async () => {
+    const el = createElement("c-od-studio-new-template", {
+      is: OdStudioNewTemplate
+    });
+    el.objectApiName = "OPPORTUNITYLINEITEM";
+    document.body.appendChild(el);
+    await flush();
+    expect($(el, ".od-object").value).toBe("Opportunity Product");
+    typeName(el, "Lines");
+    $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(createTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ rootObject: "OpportunityLineItem" })
+    );
+  });
+
+  it("ignores a preselected object the user cannot choose", async () => {
+    const el = createElement("c-od-studio-new-template", {
+      is: OdStudioNewTemplate
+    });
+    el.objectApiName = "Secret__c";
+    document.body.appendChild(el);
+    await flush();
+    expect($(el, ".od-object").value).toBe("");
+    typeName(el, "Secret");
+    $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+    await flush();
+    expect(createTemplate).not.toHaveBeenCalled();
+    expect($(el, ".od-object-error")).not.toBeNull();
+  });
+
   it("closes without a result on cancel", async () => {
     const el = mount();
     await flush();
     $(el, ".od-cancel").dispatchEvent(new CustomEvent("click"));
     expect(mockClose).toHaveBeenCalledWith(undefined);
+  });
+
+  describe("duplicate a template", () => {
+    const SOURCE = {
+      id: "a00000000000001AAA",
+      name: "Quote",
+      rootObject: "Opportunity",
+      objectLabel: "Opportunity"
+    };
+
+    function mountDuplicate(source = SOURCE) {
+      const el = createElement("c-od-studio-new-template", {
+        is: OdStudioNewTemplate
+      });
+      el.source = source;
+      document.body.appendChild(el);
+      return el;
+    }
+
+    it("prefills Copy of <name> and fixes the object", async () => {
+      const el = mountDuplicate();
+      await flush();
+      expect($(el, ".od-name").value).toBe("Copy of Quote");
+      const object = $(el, ".od-source-object");
+      expect(object.value).toBe("Opportunity");
+      expect(object.readOnly).toBe(true);
+      expect($(el, ".od-object")).toBeNull();
+      expect($(el, ".od-start")).toBeNull();
+      expect($(el, ".od-page-size")).toBeNull();
+      expect($(el, ".od-create").label).toBe("Duplicate");
+      expect(listObjects).not.toHaveBeenCalled();
+    });
+
+    it("keeps the prefilled name within 80 characters", async () => {
+      const el = mountDuplicate({ ...SOURCE, name: "x".repeat(80) });
+      await flush();
+      expect($(el, ".od-name").value).toHaveLength(80);
+    });
+
+    it("duplicates with Enter in Name and closes with the copy's Id", async () => {
+      duplicateTemplate.mockResolvedValue("a00000000000009AAA");
+      const el = mountDuplicate();
+      await flush();
+      const name = typeName(el, "  Quote (EU) ");
+      name.setCustomValidity = jest.fn();
+      name.reportValidity = jest.fn();
+      key(name, "Enter");
+      await flush();
+      expect(duplicateTemplate).toHaveBeenCalledWith({
+        templateId: SOURCE.id,
+        name: "Quote (EU)"
+      });
+      expect(createTemplate).not.toHaveBeenCalled();
+      expect(mockClose).toHaveBeenCalledWith("a00000000000009AAA");
+    });
+
+    it("asks for a name before duplicating", async () => {
+      const el = mountDuplicate();
+      await flush();
+      const name = typeName(el, "  ");
+      name.setCustomValidity = jest.fn();
+      name.reportValidity = jest.fn();
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(name.setCustomValidity).toHaveBeenCalledWith(
+        "Give the template a name."
+      );
+      expect(duplicateTemplate).not.toHaveBeenCalled();
+      expect(mockClose).not.toHaveBeenCalled();
+    });
+
+    it("shows server errors and stays open", async () => {
+      duplicateTemplate.mockRejectedValue({
+        body: { message: "Template not found, or you don't have access to it." }
+      });
+      const el = mountDuplicate();
+      await flush();
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect($(el, ".od-create-error").textContent).toContain(
+        "Template not found"
+      );
+      expect(mockClose).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("start from a Word file", () => {
+    const docx = (name = "Quote_letter.docx", size = 24 * 1024) => ({
+      name,
+      size
+    });
+
+    async function startFromWord(el) {
+      $(el, ".od-start").dispatchEvent(
+        new CustomEvent("change", { detail: { value: "word" } })
+      );
+      await flush();
+      const input = $(el, ".od-docx");
+      input.setCustomValidity = jest.fn();
+      input.reportValidity = jest.fn();
+      return input;
+    }
+
+    function chooseFile(input, file) {
+      input.dispatchEvent(
+        new CustomEvent("change", { detail: { files: [file] } })
+      );
+    }
+
+    async function pickObject(el, text) {
+      typeObject(el, text);
+      await flush();
+      key($(el, ".od-object"), "Enter");
+      await flush();
+    }
+
+    it("starts blank, with no file input; A Word file shows it and hides page settings", async () => {
+      const el = mount();
+      await flush();
+      expect($(el, ".od-start").value).toBe("blank");
+      expect($(el, ".od-docx")).toBeNull();
+      expect($(el, ".od-page-size")).not.toBeNull();
+
+      await startFromWord(el);
+      expect($(el, ".od-docx").accept).toContain(".docx");
+      expect($(el, ".od-docx-help").textContent).toContain("MERGEFIELD");
+      expect($(el, ".od-page-size")).toBeNull();
+      expect($(el, ".od-orientation")).toBeNull();
+    });
+
+    it("refuses a file that is not .docx or is over 10 MB, with the import's messages", async () => {
+      const el = mount();
+      await flush();
+      const input = await startFromWord(el);
+
+      chooseFile(input, docx("Old letter.doc"));
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith(
+        "Choose a Word document (.docx). Older .doc files need to be saved as .docx first."
+      );
+      expect(input.reportValidity).toHaveBeenCalled();
+      expect($(el, ".od-docx-chosen")).toBeNull();
+      expect($(el, ".od-name").value).toBe("");
+
+      chooseFile(input, docx("Big.docx", 11 * 1024 * 1024));
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith(
+        expect.stringContaining("can be imported.")
+      );
+
+      // Create keeps the reason on the field and creates nothing.
+      typeName(el, "Quote");
+      await pickObject(el, "opp");
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith(
+        expect.stringContaining("can be imported.")
+      );
+      expect(createTemplate).not.toHaveBeenCalled();
+
+      chooseFile(input, docx());
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith("");
+      expect($(el, ".od-docx-chosen").textContent).toContain(
+        "Quote_letter.docx"
+      );
+    });
+
+    it("asks for a file before creating", async () => {
+      const el = mount();
+      await flush();
+      const input = await startFromWord(el);
+      typeName(el, "Quote");
+      await pickObject(el, "opp");
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith(
+        "Choose a Word document (.docx)."
+      );
+      expect(createTemplate).not.toHaveBeenCalled();
+    });
+
+    it("fills Name from the file name until the author types one", async () => {
+      const el = mount();
+      await flush();
+      const input = await startFromWord(el);
+      chooseFile(input, docx("Quote_letter.docx"));
+      await flush();
+      expect($(el, ".od-name").value).toBe("Quote letter");
+
+      chooseFile(input, docx("Invoice.DOCX"));
+      await flush();
+      expect($(el, ".od-name").value).toBe("Invoice");
+
+      typeName(el, "Customer invoice");
+      chooseFile(input, docx("Other.docx"));
+      await flush();
+      expect($(el, ".od-name").value).toBe("Customer invoice");
+    });
+
+    it("creates the template and closes with its Id and the file", async () => {
+      const el = mount();
+      await flush();
+      const input = await startFromWord(el);
+      const file = docx();
+      chooseFile(input, file);
+      await flush();
+      await pickObject(el, "opp");
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(createTemplate).toHaveBeenCalledWith({
+        name: "Quote letter",
+        rootObject: "Opportunity",
+        pageSize: "A4",
+        orientation: "Portrait"
+      });
+      expect(mockClose).toHaveBeenCalledWith({
+        id: "a00000000000009AAA",
+        file
+      });
+    });
+
+    it("suggests names without the extension, capped at 80 characters", () => {
+      expect(nameFromFileName("  Welcome__pack .docx")).toBe("Welcome pack");
+      expect(nameFromFileName(`${"x".repeat(100)}.docx`)).toHaveLength(80);
+      expect(nameFromFileName(undefined)).toBe("");
+    });
   });
 });

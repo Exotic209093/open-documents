@@ -49,6 +49,28 @@ const SAMPLES = [
     fileNamePattern: "Proposal - {{Name}}"
   },
   {
+    file: "order-confirmation",
+    name: "Order Confirmation",
+    rootObject: "Opportunity",
+    description:
+      "Order confirmation with ship-to and bill-to addresses, line items with delivery dates and the order total.",
+    pageSize: "A4",
+    orientation: "Portrait",
+    marginMm: 20,
+    fileNamePattern: "Order Confirmation - {{Name}}"
+  },
+  {
+    file: "opportunity-invoice",
+    name: "Opportunity Invoice",
+    rootObject: "Opportunity",
+    description:
+      "Invoice with line items, subtotal, tax and total worked out with the arithmetic helpers, due date and payment details.",
+    pageSize: "A4",
+    orientation: "Portrait",
+    marginMm: 20,
+    fileNamePattern: "Invoice - {{Name}}"
+  },
+  {
     file: "account-statement",
     name: "Account Statement",
     rootObject: "Account",
@@ -130,7 +152,8 @@ const HELPERS = new Set([
   "capitalize",
   "lines",
   "value",
-  "yesno"
+  "yesno",
+  "chart"
 ]);
 const BLOCKS = new Set(["each", "if", "unless"]);
 

@@ -29,6 +29,9 @@ const ROWS = [
     createdDate: "2026-12-12T10:00:00.000Z",
     createdByName: "Ada Admin",
     contentDocumentId: "069000000000001AAA",
+    fileTitle: "Quote - Acme.pdf",
+    emailedTo: "pat@example.com",
+    emailedAt: "2026-12-12T10:05:00.000Z",
     error: null
   },
   {
@@ -88,10 +91,15 @@ describe("c-od-generation-history", () => {
     expect(first.fileUrl).toBe(
       "/lightning/r/ContentDocument/069000000000001AAA/view"
     );
+    expect(first.fileLabel).toBe("Quote - Acme.pdf");
+    expect(first.emailedDate).toBe("2026-12-12T10:05:00.000Z");
+    expect(first.emailedIcon).toBe("utility:email");
     expect(first.statusIcon).toBe("utility:success");
     expect(second.rendererLabel).toBe("Basic (server)");
     expect(second.durationLabel).toBe("1.9 s");
     expect(second.fileUrl).toBeNull();
+    expect(second.emailedDate).toBeNull();
+    expect(second.emailedIcon).toBeNull();
     const fields = table.columns.map((c) => c.fieldName);
     expect(fields).toEqual(
       expect.arrayContaining([
@@ -99,6 +107,7 @@ describe("c-od-generation-history", () => {
         "fileUrl",
         "rendererLabel",
         "status",
+        "emailedDate",
         "durationLabel",
         "createdByName",
         "createdDate"
@@ -107,6 +116,14 @@ describe("c-od-generation-history", () => {
     expect(el.shadowRoot.querySelector("lightning-card").title).toBe(
       "Generated documents (2)"
     );
+  });
+
+  it("labels a file link 'Open file' when its title is unavailable", async () => {
+    const el = mount();
+    getHistory.emit([{ ...ROWS[0], fileTitle: null }]);
+    await flush();
+    const [row] = el.shadowRoot.querySelector("lightning-datatable").data;
+    expect(row.fileLabel).toBe("Open file");
   });
 
   it("shows an empty state", async () => {

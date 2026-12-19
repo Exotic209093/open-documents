@@ -7,39 +7,78 @@
   >
     <a class="od-open" href="#" onclick={handleOpen}>
       <span class="od-stage">
-        <span class="od-sheet" style={sheetStyle}>
-          <template lwc:if={item.thumbnail}>
-            <img class="od-thumbnail" src={item.thumbnail} alt="" />
-          </template>
-          <template lwc:else>
-            <span class="od-placeholder" aria-hidden="true">
-              <span class="od-placeholder-name">{item.name}</span>
-              <span class="od-rule"></span>
-              <span class="od-rule"></span>
-              <span class="od-rule od-rule_short"></span>
-            </span>
+        <span class={sheetClass} style={sheetStyle}>
+          <span class="od-placeholder" aria-hidden="true">
+            <span class="od-placeholder-name">{item.name}</span>
+            <span class="od-rule"></span>
+            <span class="od-rule"></span>
+            <span class="od-rule od-rule_short"></span>
+          </span>
+          <template lwc:if={showThumbnail}>
+            <img
+              class="od-thumbnail"
+              src={item.thumbnail}
+              alt=""
+              onload={handleThumbnailLoad}
+              onerror={handleThumbnailError}
+            />
           </template>
         </span>
       </span>
       <span class="od-name">{item.name}</span>
     </a>
-    <p class="od-meta od-object">{objectLabel}</p>
-    <ul class="od-meta od-states" role="list" aria-label="State">
-      <template for:each={states} for:item="state">
-        <li key={state.key} class="od-state" data-state={state.key}>
-          <lightning-icon
-            icon-name={state.icon}
-            size="xx-small"
-            alternative-text=""
-          ></lightning-icon>
-          <span>{state.label}</span>
-        </li>
-      </template>
-    </ul>
-    <template lwc:if={edited}>
-      <p class="od-meta od-edited">
-        <time datetime={edited.iso} title={edited.full}>{edited.text}</time>
-      </p>
-    </template>
+    <div class="od-details">
+      <div class="od-caption">
+        <p class="od-meta od-object">{objectLabel}</p>
+        <ul class="od-meta od-states" role="list" aria-label="State">
+          <template for:each={states} for:item="state">
+            <li key={state.key} class="od-state" data-state={state.key}>
+              <lightning-icon
+                icon-name={state.icon}
+                size="xx-small"
+                alternative-text=""
+              ></lightning-icon>
+              <span>{state.label}</span>
+            </li>
+          </template>
+        </ul>
+        <template lwc:if={edited}>
+          <p class="od-meta od-edited">
+            <time datetime={edited.iso} title={edited.full}>{edited.text}</time>
+          </p>
+        </template>
+      </div>
+      <lightning-button-menu
+        class="od-menu"
+        alternative-text={menuLabel}
+        title={menuLabel}
+        icon-size="x-small"
+        menu-alignment="auto"
+        onselect={handleMenuSelect}
+      >
+        <lightning-menu-item
+          class="od-menu-open"
+          value="open"
+          label="Open"
+        ></lightning-menu-item>
+        <lightning-menu-item
+          class="od-menu-duplicate"
+          value="duplicate"
+          label="Duplicate"
+        ></lightning-menu-item>
+        <lightning-menu-item
+          class="od-menu-activation"
+          value={activationAction}
+          label={activationLabel}
+          disabled={activationDisabled}
+          title={lockedReason}
+        ></lightning-menu-item>
+        <lightning-menu-item
+          class="od-menu-record"
+          value="record"
+          label="Open record"
+        ></lightning-menu-item>
+      </lightning-button-menu>
+    </div>
   </article>
 </template>
