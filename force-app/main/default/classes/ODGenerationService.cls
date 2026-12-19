@@ -62,8 +62,11 @@ public with sharing class ODGenerationService {
   /** In the background, one record's data needs more than the transaction allows. */
   public static final String ERR_DATA_TOO_LARGE = 'DATA_TOO_LARGE';
 
-  /** Chunks merged so far in this mergeAll; with none, a lack of queries can't be cured by queueing. */
-  private static Integer chunksMerged = 0;
+  /**
+   * True once this mergeAll has started resolving data. A chunk tried while it is false has the
+   * transaction's whole data budget, so a record that doesn't fit then is too large, not late.
+   */
+  private static Boolean dataUsed = false;
 
   @TestVisible
   private static ODRenderer rendererOverride;
@@ -94,6 +97,11 @@ public with sharing class ODGenerationService {
     public Id generationId;
     /** Internal: busy answers (429, 503, 504) the hosted renderer already gave this request. */
     public Integer attempts;
+    /**
+     * Internal: queued because its data didn't fit. Its group is generated one record at a time
+     * first, doubling the chunk after each that fits.
+     */
+    public Boolean startSmall;
     /** Optional: email the generated file to these addresses. */
     public List<String> emailTo;
     /** Optional CC addresses for the email (at most 25). */
@@ -561,7 +569,7 @@ public with sharing class ODGenerationService {
   }
 
   private static void mergeAll(List<Item> items) {
-    chunksMerged = 0;
+    dataUsed = false;
     // Parts of one pack for one record merge together (one query set); other items group by version.
     Map<String, List<Item>> groups = new Map<String, List<Item>>();
     Set<Id> versionIds = new Set<Id>();
@@ -727,10 +735,13 @@ public with sharing class ODGenerationService {
   }
 
   /**
-   * Runs `work` for the group's records: all of them at once first, as before. When the data
-   * budget stops a chunk for rows or heap, the chunk is halved and tried again; a single record
-   * that still doesn't fit is Queued (DATA_TOO_LARGE in the background) and the rest go on one
-   * at a time. With no queries left, the rest of the group is Queued.
+   * Runs `work` for the group's records: all of them at once first, as before (one record, then
+   * doubling, for requests queued with startSmall). When the data budget stops a chunk for rows
+   * or heap, the chunk is halved and tried again. A single record that doesn't fit the
+   * transaction's whole budget is Queued (DATA_TOO_LARGE in the background) and the rest go on
+   * one at a time. When the budget was already used (a single record that doesn't fit what is
+   * left, or no queries left), the rest of the group is Queued with startSmall, so the next
+   * transaction always generates or fails at least one record.
    */
   private static void inChunks(List<Item> grp, ChunkWork work) {
     List<Id> ids = new List<Id>();
@@ -744,7 +755,11 @@ public with sharing class ODGenerationService {
       byRecord.get(rid).add(it);
     }
     Boolean async = ODBudget.isAsync();
-    Integer size = ids.size();
+    Boolean small = false;
+    for (Item it : grp) {
+      small = small || it.req.startSmall == true;
+    }
+    Integer size = small ? 1 : ids.size();
     Integer pos = 0;
     while (pos < ids.size()) {
       Integer n = Math.min(size, ids.size() - pos);
@@ -754,16 +769,22 @@ public with sharing class ODGenerationService {
         chunk.add(ids[i]);
         chunkItems.addAll(byRecord.get(ids[i]));
       }
+      Boolean fresh = !dataUsed;
+      dataUsed = true;
       try {
         work.run(chunk, chunkItems);
-        chunksMerged++;
         pos += n;
+        if (small) {
+          size = n * 2;
+        }
       } catch (ODBudget.OverBudgetException e) {
-        if (e.reason != ODBudget.REASON_QUERIES) {
-          if (n > 1) {
-            size = Math.max(1, n / 2);
-            continue;
-          }
+        Boolean byData = e.reason != ODBudget.REASON_QUERIES;
+        if (byData && n > 1) {
+          size = Math.max(1, n / 2);
+          continue;
+        }
+        if (byData && fresh) {
+          // One record alone in an untouched transaction: its data is too large here.
           for (Item it : chunkItems) {
             overBudget(it, e, async);
           }
@@ -771,9 +792,9 @@ public with sharing class ODGenerationService {
           size = 1;
           continue;
         }
-        // No queries left: the rest waits for a background transaction, unless this is one
-        // that has merged nothing (the plan alone needs more queries than it allows).
-        Boolean tooLarge = async && chunksMerged == 0;
+        // The budget was used before this chunk: the rest waits for a fresh transaction. With
+        // no queries even in a fresh background one, the plan alone needs more than it allows.
+        Boolean tooLarge = async && fresh;
         for (Integer i = pos; i < ids.size(); i++) {
           for (Item it : byRecord.get(ids[i])) {
             overBudget(it, e, tooLarge);
@@ -796,6 +817,7 @@ public with sharing class ODGenerationService {
     } else {
       it.queued = true;
       it.queuedMessage = QUEUED_LARGE_MESSAGE;
+      it.req.startSmall = true;
     }
   }
 
@@ -817,6 +839,8 @@ public with sharing class ODGenerationService {
     }
     Id recordId = grp[0].req.recordId;
     ODMergeService.Shared shared;
+    Boolean fresh = !dataUsed;
+    dataUsed = true;
     try {
       shared = ODMergeService.mergeShared(
         srcs,
@@ -826,15 +850,13 @@ public with sharing class ODGenerationService {
         grp[0].locale
       );
     } catch (ODBudget.OverBudgetException e) {
-      Boolean async = ODBudget.isAsync();
-      Boolean tooLarge =
-        async && (e.reason != ODBudget.REASON_QUERIES || chunksMerged == 0);
+      // Too large only when the pack had the transaction's whole budget.
+      Boolean tooLarge = ODBudget.isAsync() && fresh;
       for (Item it : grp) {
         overBudget(it, e, tooLarge);
       }
       return;
     }
-    chunksMerged++;
     List<ODMergeService.MergeResult> parts = shared.parts.get(recordId);
     for (Integer i = 0; i < grp.size(); i++) {
       if (parts == null) {
@@ -1468,6 +1490,7 @@ public with sharing class ODGenerationService {
     r.language = it.req.language;
     r.watermark = it.req.watermark;
     r.format = it.req.format;
+    r.startSmall = it.req.startSmall;
     return r;
   }
 

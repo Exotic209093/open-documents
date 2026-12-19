@@ -232,10 +232,10 @@ The file name pattern lives on `Document_Template__c` and can be edited after pu
 
 - **Generation.** `ODGenerationService` resolves each version group (HTML and Word) in one chunk first, as before, so a run that fits costs the same queries as before. When the guard stops a chunk:
   - rows or heap, more than one record: the chunk is halved and tried again;
-  - rows or heap, one record: in a synchronous transaction the request is `Queued` (message `ODGenerationService.QUEUED_LARGE_MESSAGE`, `Queued: this record's data is too large for one transaction here, so the document will be generated in the background.`); in an asynchronous one it fails with `DATA_TOO_LARGE`. The next records go on, one at a time;
-  - queries: the rest of the group is `Queued`, or fails with `DATA_TOO_LARGE` in an asynchronous transaction that has merged nothing yet (the plan alone needs more queries than the transaction allows).
+  - rows or heap, one record tried with the transaction's whole data budget (no data resolved before it in this call): in a synchronous transaction the request is `Queued` (message `ODGenerationService.QUEUED_LARGE_MESSAGE`, `Queued: this record's data is too large for one transaction here, so the document will be generated in the background.`); in an asynchronous one it fails with `DATA_TOO_LARGE`. The next records go on, one at a time;
+  - rows or heap, one record after the budget was used, or queries: the rest of the group is `Queued`. Query rows already used don't come back, so smaller chunks can't help. With no queries in a fresh asynchronous transaction, the rest fails with `DATA_TOO_LARGE` (the plan alone needs more queries than the transaction allows).
 
-  A pack (one record) behaves as one record. Each chunk runs the plan's queries once. An HTML chunk's data is released after it is merged; a Word group keeps its data until its files are filled.
+  A request queued for its data has `Request.startSmall`, kept in `Request_Json__c`. Its group then starts with one record and doubles the chunk after each that fits, so every background transaction generates, or fails as too large, at least one record and the queue always shrinks. A pack (one record) behaves as one record. Each chunk runs the plan's queries once. An HTML chunk's data is released after it is merged; a Word group keeps its data until its files are filled.
 
 - **Batch scope.** `ODBatchGenerate.scopeFor(Id templateId)` is the estimate of the template's published plan for 20 records in an asynchronous transaction, `recordsPerTransaction` clamped to 1 to `DEFAULT_SCOPE` (10); `DEFAULT_SCOPE` when it can't be estimated. `run(templateId, recordIds, null)` and `run(templateId, recordIds, null, options)` use it (except for a combined PDF only, see [Consolidated bulk output](#consolidated-bulk-output)). An explicit scope is honoured as before.
 - **Generate card.** When `prepare` is stopped by the guard, it returns `{ generationId: null, background: true, message }` and inserts no generation. The card shows the message in place of the preview (no engine is loaded for it), and Generate reads **Generate in background** and calls `ODGenerateController.generateInBackground(templateId, recordId)`, which runs `ODGenerationService` with the default renderer: the document is `Queued` (or saved at once when it fits after all).
@@ -519,6 +519,7 @@ public with sharing class ODGenerationService {
     public String renderer; // optional: Native | Hosted; default hosted when configured, else native
     public Id generationId; // internal: the Queued generation that ODGenerationJob completes
     public Integer attempts; // internal: hosted attempts the service already turned away (429, 503, 504)
+    public Boolean startSmall; // internal: queued because its data didn't fit; see Data budget
     public String locale; // optional: de_DE, de-DE or de. Blank = the running user's locale
     public String language; // optional: de or de_DE, for {{$Language}}. Blank = the locale's language
     public String watermark; // optional: text drawn diagonally on every page, e.g. DRAFT. See "Watermark"

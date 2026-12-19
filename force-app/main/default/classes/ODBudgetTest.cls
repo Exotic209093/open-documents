@@ -585,4 +585,74 @@ private class ODBudgetTest {
       Assert.isTrue(r.html.contains('Stored Co'), r.html);
     }
   }
+
+  @IsTest
+  static void spentBudgetQueuesTheRestToStartSmall() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(20);
+      List<Contact> cs = new List<Contact>();
+      for (Account a : accs) {
+        for (Integer i = 0; i < 3; i++) {
+          cs.add(new Contact(AccountId = a.Id, LastName = 'Spent ' + i));
+        }
+      }
+      insert cs;
+      Document_Template__c t = ODTestFactory.template(
+        'Budget spent',
+        'Account',
+        '{{Name}}{{#each Contacts}}<p>{{LastName}}</p>{{/each}}'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      Test.startTest();
+      // The 20 records need 80 rows; about 60 are left. The first try uses them up, so no
+      // smaller chunk can start: the rest is queued to start small, not failed.
+      ODBudget.rowLimit = ((Limits.getQueryRows() + 60) / 0.8).intValue();
+      ODBudget.asyncOverride = true;
+      List<ODGenerationService.Request> reqs = new List<ODGenerationService.Request>();
+      for (Account a : accs) {
+        reqs.add(req(t.Id, a.Id));
+      }
+      List<ODGenerationService.Result> rs = ODGenerationService.generateAll(
+        reqs
+      );
+      for (ODGenerationService.Result r : rs) {
+        Assert.areEqual(ODGenerationService.STATUS_QUEUED, r.status, r.message);
+      }
+      for (Document_Generation__c g : [
+        SELECT Request_Json__c
+        FROM Document_Generation__c
+        WHERE Status__c = 'Queued'
+      ]) {
+        Assert.isTrue(
+          g.Request_Json__c.contains('"startSmall":true'),
+          g.Request_Json__c
+        );
+      }
+
+      // The next transaction starts with one record and doubles: it generates some, queues the
+      // rest, and fails none.
+      ODBudget.rowLimit = ((Limits.getQueryRows() + 60) / 0.8).intValue();
+      List<ODGenerationService.Request> again = new List<ODGenerationService.Request>();
+      for (Account a : accs) {
+        ODGenerationService.Request r = req(t.Id, a.Id);
+        r.startSmall = true;
+        again.add(r);
+      }
+      Integer saved = 0;
+      Integer queued = 0;
+      for (
+        ODGenerationService.Result r : ODGenerationService.generateAll(again)
+      ) {
+        Assert.isTrue(r.success, r.message);
+        if (r.status == ODGenerationService.STATUS_QUEUED) {
+          queued++;
+        } else {
+          saved++;
+        }
+      }
+      Assert.isTrue(saved > 0, 'saved ' + saved);
+      Assert.isTrue(queued > 0, 'queued ' + queued);
+      Assert.areEqual(20, saved + queued);
+    }
+  }
 }
