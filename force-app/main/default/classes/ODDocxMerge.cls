@@ -40,23 +40,11 @@ public with sharing class ODDocxMerge {
     if (recordId == null) {
       throw new ODException(ERR_NO_RECORD);
     }
-    ODDocxPackage pkg = ODDocxPackage.open(docx);
-    List<String> names = pkg.partNames();
-    List<String> sources = new List<String>();
-    for (String name : names) {
-      sources.add(ODDocxNormalizer.normalise(pkg.readText(name)));
-    }
-    ODDocxImages images = ODDocxImages.prepare(pkg, names, sources);
-    // Tags in a normalised part sit in element text or quoted attributes, where escaping is enough,
-    // so HTML tracking is skipped ({{{ }}} is escaped too).
-    ODTemplateCompiler.Template tpl = ODTemplateCompiler.compile(
-      String.join(sources, SEPARATOR) + images.source(SEPARATOR),
-      false
-    );
-    sources = null;
-    if (!tpl.isValid()) {
-      throw new ODException(tpl.errors[0].message);
-    }
+    Compiled c = compileFile(docx);
+    ODDocxPackage pkg = c.pkg;
+    List<String> names = c.names;
+    ODDocxImages images = c.images;
+    ODTemplateCompiler.Template tpl = c.tpl;
 
     ODQueryPlanner.Plan plan = ODQueryPlanner.plan(
       rootObject,
@@ -114,6 +102,93 @@ public with sharing class ODDocxMerge {
     r.cpuMs = Limits.getCpuTime() - cpu0;
     r.heapBytes = Limits.getHeapSize();
     return r;
+  }
+
+  /**
+   * The field paths of a Word template's tags (body, headers, footers and picture alt texts), keyed by
+   * loop context as ODTemplateCompiler.Template.collectFieldPaths returns them, for the query plan
+   * stored at publish. Throws ODException as fill does for a file that is not a Word document or whose
+   * tags have errors.
+   */
+  public static Map<String, Set<String>> fieldPaths(Blob docx) {
+    return compileFile(docx).tpl.collectFieldPaths();
+  }
+
+  /**
+   * The latest version of each File (ContentDocument Id) the running user can read, in user mode, by
+   * ContentDocument Id. Blank values, values that are not ContentDocument Ids, and Files that are
+   * missing or not readable are left out. A Word template's file is
+   * Document_Template_Version__c.Source_Docx_Id__c.
+   */
+  public static Map<Id, Blob> loadFiles(Set<String> contentDocumentIds) {
+    Set<Id> ids = new Set<Id>();
+    if (contentDocumentIds != null) {
+      for (String s : contentDocumentIds) {
+        Id did = toDocumentId(s);
+        if (did != null) {
+          ids.add(did);
+        }
+      }
+    }
+    Map<Id, Blob> out = new Map<Id, Blob>();
+    if (ids.isEmpty()) {
+      return out;
+    }
+    for (ContentVersion cv : [
+      SELECT ContentDocumentId, VersionData
+      FROM ContentVersion
+      WHERE ContentDocumentId IN :ids AND IsLatest = TRUE
+      WITH USER_MODE
+    ]) {
+      out.put(cv.ContentDocumentId, cv.VersionData);
+    }
+    return out;
+  }
+
+  /** The value as a ContentDocument Id, or null when it is blank or not one. */
+  public static Id toDocumentId(String value) {
+    if (String.isBlank(value)) {
+      return null;
+    }
+    try {
+      Id did = Id.valueOf(value.trim());
+      return did.getSObjectType() == ContentDocument.SObjectType ? did : null;
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  /** The opened package, its mergeable parts, their picture placeholders and the compiled source. */
+  private class Compiled {
+    ODDocxPackage pkg;
+    List<String> names;
+    ODDocxImages images;
+    ODTemplateCompiler.Template tpl;
+  }
+
+  /**
+   * Opens and normalises the file and compiles its parts once. Throws ODException for a file that is not
+   * a Word document, and with the first compiler error.
+   */
+  private static Compiled compileFile(Blob docx) {
+    Compiled c = new Compiled();
+    c.pkg = ODDocxPackage.open(docx);
+    c.names = c.pkg.partNames();
+    List<String> sources = new List<String>();
+    for (String name : c.names) {
+      sources.add(ODDocxNormalizer.normalise(c.pkg.readText(name)));
+    }
+    c.images = ODDocxImages.prepare(c.pkg, c.names, sources);
+    // Tags in a normalised part sit in element text or quoted attributes, where escaping is enough,
+    // so HTML tracking is skipped ({{{ }}} is escaped too).
+    c.tpl = ODTemplateCompiler.compile(
+      String.join(sources, SEPARATOR) + c.images.source(SEPARATOR),
+      false
+    );
+    if (!c.tpl.isValid()) {
+      throw new ODException(c.tpl.errors[0].message);
+    }
+    return c;
   }
 
   /**

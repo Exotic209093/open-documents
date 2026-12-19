@@ -600,7 +600,16 @@ public static DescribeTarget describeTarget(String objectApiName); // the walk d
 @AuraEnabled public static void saveSettings(Id templateId, Map<String, Object> settings);  // Name, Description__c, Page_Size__c, Orientation__c, Margin_mm__c, File_Name_Pattern__c, Preferred_Renderer__c, Active__c, Locked__c, Required_Permission__c
 @AuraEnabled public static Id saveThumbnail(Id templateId, String base64Png);   // stores the first-page image for the gallery; see Template thumbnails
 @AuraEnabled(cacheable=true) public static List<ObjectOption> listObjects();      // queryable, non-setup objects the user can read: { apiName, label }, sorted by label
+@AuraEnabled public static Id saveSourceDocx(Id versionId, String fileName, String base64Docx); // the Word file of a Draft version (3 MB at most); see Word templates
+@AuraEnabled public static List<ODDocxLint.Finding> validateWord(Id versionId);  // Word templates only; see Word templates
 ```
+
+For a Word template (`Template_Type__c` `Word`; see [Word templates](#word-templates)) these behave differently. Locked templates and Draft-only rules apply as for HTML templates.
+
+- `saveDraft` creates or updates the Draft version as usual but ignores `bodyHtml` and `css`: a new draft has neither, and an existing draft keeps what it had.
+- `saveSourceDocx` stores the file as for an HTML template, after `ODDocxPackage.open` and `check()`: a file that is not a Word document is refused with the `open` message, and a file with an `error` problem with `The Word file can't be used as a template. <problem messages>`. Nothing is saved then.
+- `validateWord(versionId)` returns `ODDocxLint.validateFile(<the version's Word file>, Root_Object__c)` (empty when the file is valid). Errors: version not found or not visible, `ODTemplateController.NOT_WORD_TEMPLATE` (`This is not a Word template.`), and `ODTemplateController.NO_WORD_FILE` (`This version has no Word file. Upload the Word template first.`) when `Source_Docx_Id__c` is blank or its File can't be read.
+- `publish` and `publishVersion` refuse with `NO_WORD_FILE` when there is no file, and with `PUBLISH_ERRORS` followed by up to five `ODDocxLint.describe` lines when `validateFile` has an `error` finding. Otherwise they publish as for HTML and store `Query_Tree__c` from the file's field paths (`ODDocxMerge.fieldPaths`) and the file name pattern. `PublishResult.warnings` are the warning findings as `ODNativeCompat.Warning` with `feature` the finding's code, `message` `ODDocxLint.describe(finding)`, `source` `docx` (`ODTemplateController.WORD_SOURCE`) and `severity` `warning`, without line or column.
 
 Visual mode (`odStudioVisualEditor`, `visualHtml.js` `toVisualFragment`) sanitises template HTML (the source text, then the parsed tree) before it enters the page: it drops `script`, `iframe`, `frame`, `frameset`, `object`, `embed`, `applet`, `base`, `link`, `meta`, `form` and `noscript` elements, every `on*` and `srcdoc` attribute, and attributes whose value is a `javascript:`, `vbscript:` or non-image `data:` URL, keeps `<style>` blocks and merge-tag chips, and shows a warning when anything was dropped (an edit in Visual mode then saves the template without it); Code mode shows the stored HTML unchanged.
 
@@ -998,7 +1007,7 @@ Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 - New template from a Word file: the `odStudioNewTemplate` dialog (a `LightningModal`) has a "Start from" choice, Blank or A Word file. With A Word file it takes one `.docx` (the same 10 MB cap and messages as the import review), fills Name from the file name until the author types one, and hides page size and orientation (the import review applies the file's). Create calls `createTemplate` and closes with `{ id, file }` instead of the Id; `odStudioGallery` passes `file` on in its `open` detail, and Template Studio opens the template and calls `odStudioWordImport.importFile(file)` once it has loaded. Cancelling the review leaves the new, blank template open.
 - `@AuraEnabled ODTemplateController.saveTemplateImage(Id templateId, String fileName, String base64)` → `Id` (ContentVersion). It saves one image as a File linked to the template (`FirstPublishLocationId`), in user mode, so every user who can read the template can read the File. The user needs edit access to the template, and a locked template needs the Manage Locked Templates permission. The type comes from the bytes, not the name: PNG, JPEG, GIF, BMP or WebP; anything else, empty images and images over 3 MB are refused. The File is named `fileName` with the detected extension.
 - After the author confirms an import, Template Studio uploads each distinct image once with `saveTemplateImage` and rewrites every `src` that used it to `/sfc/servlet.shepherd/version/download/<068 Id>`, which every renderer can draw, then saves the draft. An image that can't be uploaded (refused type, over 3 MB, or an error) stays a data URI and the import toast says so. Before Confirm, the import dialog estimates the template HTML after this rewrite and warns when it would still be over the 131,072-character limit.
-- `@AuraEnabled ODTemplateController.saveSourceDocx(Id versionId, String fileName, String base64Docx)` → `Id` (ContentVersion). It stores the original Word file and sets `Document_Template_Version__c.Source_Docx_Id__c` to its ContentDocument Id. Only a Draft version takes a Word file (Template Studio saves the draft first); any other version is refused with `The Word file can only be saved on a draft version.`, so a published version keeps the source it was published with. When the version already has a source file the user can see, the upload becomes a new version of that file instead of a second file. Files over 3 MB are refused.
+- `@AuraEnabled ODTemplateController.saveSourceDocx(Id versionId, String fileName, String base64Docx)` → `Id` (ContentVersion). It stores the original Word file and sets `Document_Template_Version__c.Source_Docx_Id__c` to its ContentDocument Id. Only a Draft version takes a Word file (Template Studio saves the draft first); any other version is refused with `The Word file can only be saved on a draft version.`, so a published version keeps the source it was published with. When the version already has a source file the user can see, the upload becomes a new version of that file instead of a second file. Files over 3 MB are refused. For a Word template the file is the template and is checked first (see [`ODTemplateController`](#odtemplatecontroller-template-studio)).
 
 ### Template thumbnails
 
@@ -1010,7 +1019,7 @@ Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 
 ### Word templates
 
-Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. `ODDocxPackage`, `ODDocxNormalizer`, `ODDocxImages`, `ODDocxMerge`, `ODDocxLint` and `Template_Type__c` exist so far; the rest is planned.
+Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. `ODDocxPackage`, `ODDocxNormalizer`, `ODDocxImages`, `ODDocxMerge`, `ODDocxLint`, `Template_Type__c` and saving, validating and publishing a Word template version (`ODTemplateController`) exist so far; the rest is planned.
 
 - `Document_Template__c.Template_Type__c` (shipped): restricted picklist `HTML` (default), `Word` or `Block` (a content block, see [Content blocks](#content-blocks)), set when the template is created and never changed (`ODTemplateController.saveSettings` refuses it). Existing templates are `HTML`: a blank value reads as `HTML` (`ODMergeService.normaliseTemplateType`; constants `TEMPLATE_TYPE_HTML`, `TEMPLATE_TYPE_WORD`). `ODGenerateController.TemplateOption.templateType` and `ODTemplateController.TemplateDetail.template.templateType` carry it. Open Documents Admin can edit it; Open Documents User can read it. Nothing yet behaves differently for a Word template. A Word template's source of truth is the `.docx` file on its version (`Document_Template_Version__c.Source_Docx_Id__c`); its `Query_Tree__c` is filled from the file's tags at publish, as for HTML.
 - Apex classes:
@@ -1057,7 +1066,7 @@ public static final Integer MAX_METADATA_BYTES = 256 * 1024;     // [Content_Typ
 | `UNREADABLE_PART` | error    | A `.rels` part that is not well-formed XML or declares a DOCTYPE                                                                                                                                                                            | the part                                                              |
 | `EXTERNAL_LINK`   | warning  | A relationship with `TargetMode="External"` that is not a hyperlink (attached template, linked picture; `unknown` when it has no `Type`); one per part. `.rels` parts are parsed as XML, so prefixes, line breaks and spacing do not matter | the part the `.rels` belongs to (`_rels/.rels` for the package's own) |
 
-Upload and publish of a Word template refuse a file with any `error` (#158).
+Upload (`saveSourceDocx`) and publish of a Word template refuse a file with any `error` (see [`ODTemplateController`](#odtemplatecontroller-template-studio)).
 
 - Error code `PDF_NEEDS_RENDERER` (`ODGenerationService.ERR_PDF_NEEDS_RENDERER`), step `resolveTemplates`: a PDF was requested from a Word template with no user present and no hosted renderer, so no Docify conversion is available. The caller should ask for Word output or set up the hosted renderer. The request fails; it never returns a Word file instead. Word output from a Word template needs no renderer and works in every context.
 - PDF from a Word template is the filled `.docx` converted by Docify: `odDocify` in the browser, the hosted renderer otherwise. The native renderer is never used for a Word template.
@@ -1170,6 +1179,14 @@ public static ODDocxMerge.Result fill(Blob docx, String rootObject, Id recordId)
 // don't have access to it.") for a null, deleted or unreadable record; "This template is for <root> records,
 // not <type>." for a record of another object; ERR_PARTS when a block opened in one part (body, header,
 // footer) is closed in another and the parts no longer split.
+
+public static Map<String, Set<String>> fieldPaths(Blob docx);
+// The field paths of the file's tags (step 1 and 2 above), keyed by loop context as
+// ODTemplateCompiler.Template.collectFieldPaths returns them; publish plans them into Query_Tree__c.
+public static Map<Id, Blob> loadFiles(Set<String> contentDocumentIds);
+// The latest version of each File the user can read (user mode, one query), by ContentDocument Id. Blank
+// values, values that are not ContentDocument Ids, and missing or unreadable Files are left out.
+public static Id toDocumentId(String value); // the value as a ContentDocument Id, or null
 ```
 
 `ODMergeEngine.Options.xmlText` (Boolean, default false; `ODDocxMerge` sets it): the output goes into Word XML text, not HTML. With it:
@@ -1202,6 +1219,14 @@ public static List<ODDocxLint.Finding> validate(Blob docx, String rootObject);
 // deleted-text tags; then tags in notes and comments (ODDocxNormalizer.noteFindings); then field warnings
 // no tag explains. Throws ODException: ODDocxPackage.ERR_NOT_ZIP / ERR_NO_DOCUMENT, and the planner's
 // error when rootObject does not exist. The JSON of 10 findings is under 2,000 characters.
+
+public static List<ODDocxLint.Finding> validateFile(Blob docx, String rootObject);
+// The whole check, for upload, validateWord and publish: first ODDocxPackage.check() problems as findings
+// (code MACROS, TOO_MANY_PARTS, PART_TOO_LARGE, TOO_LARGE, UNREADABLE_PART or EXTERNAL_LINK; part is the
+// zip part name or null; tag and near null). When one of them is an error the tags are not read and only
+// those are returned; otherwise validate(docx, rootObject) follows.
+public static Boolean hasErrors(List<ODDocxLint.Finding> findings); // a finding with severity 'error'
+public static String describe(ODDocxLint.Finding f);  // "<tag>: <message> (<part>)", leaving out what is null
 ```
 
 | `code`              | Severity | When                                                                                                                                                                                                                            |

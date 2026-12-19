@@ -8,6 +8,11 @@ public with sharing class ODTemplateController {
   public static final String DRAFT_CONFLICT = 'DRAFT_CONFLICT';
   /** How publishVersion's error starts when the template has errors (ODTemplatesRest answers 422). */
   public static final String PUBLISH_ERRORS = 'Fix the template errors before publishing.';
+  /** A Word template version without a readable Word file (validateWord, publish). */
+  public static final String NO_WORD_FILE = 'This version has no Word file. Upload the Word template first.';
+  public static final String NOT_WORD_TEMPLATE = 'This is not a Word template.';
+  /** ODNativeCompat.Warning.source of the publish warnings of a Word template. */
+  public static final String WORD_SOURCE = 'docx';
   private static final Integer MAX_BODY = 131072;
   /** Word files above this size can't be sent through a Lightning request. */
   @TestVisible
@@ -673,7 +678,13 @@ public with sharing class ODTemplateController {
       if (css != null && css.length() > MAX_BODY) {
         throw new ODException('The CSS is longer than 131,072 characters.');
       }
-      ODTemplateAccess.checkEditable(editableTemplate(templateId));
+      Document_Template__c tpl = editableTemplate(templateId);
+      ODTemplateAccess.checkEditable(tpl);
+      // A Word template's content is its Word file (saveSourceDocx); HTML and CSS are not stored.
+      if (isWord(tpl)) {
+        bodyHtml = null;
+        css = null;
+      }
       List<Document_Template_Version__c> versions = [
         SELECT
           Id,
@@ -696,11 +707,11 @@ public with sharing class ODTemplateController {
       }
       Document_Template_Version__c v;
       if (!versions.isEmpty() && versions[0].Status__c == 'Draft') {
-        v = new Document_Template_Version__c(
-          Id = versions[0].Id,
-          Body_Html__c = bodyHtml,
-          Css__c = css
-        );
+        v = new Document_Template_Version__c(Id = versions[0].Id);
+        if (!isWord(tpl)) {
+          v.Body_Html__c = bodyHtml;
+          v.Css__c = css;
+        }
         Database.update(v, AccessLevel.USER_MODE);
       } else {
         Decimal next = versions.isEmpty() ||
@@ -773,7 +784,8 @@ public with sharing class ODTemplateController {
           Template__r.Locked__c,
           Template__r.Root_Object__c,
           Template__r.Template_Type__c,
-          Template__r.File_Name_Pattern__c
+          Template__r.File_Name_Pattern__c,
+          Source_Docx_Id__c
         FROM Document_Template_Version__c
         WHERE Id = :versionId
         WITH USER_MODE
@@ -788,6 +800,9 @@ public with sharing class ODTemplateController {
       ODTemplateAccess.checkEditable(v.Template__r);
       if (expectedStamp != null && v.SystemModstamp != expectedStamp) {
         throw conflict(v);
+      }
+      if (isWord(v.Template__r)) {
+        return publishWord(v);
       }
       ODTemplateCompiler.Template body = ODTemplateCompiler.compile(
         v.Body_Html__c
@@ -811,48 +826,13 @@ public with sharing class ODTemplateController {
         throw new ODException(PUBLISH_ERRORS + ' ' + String.join(msgs, ' '));
       }
       Map<String, Set<String>> paths = body.collectFieldPaths();
-      String pattern = v.Template__r.File_Name_Pattern__c;
-      ODTemplateCompiler.Template fileTpl = ODTemplateCompiler.compile(
-        String.isBlank(pattern)
-          ? ODMergeService.DEFAULT_FILE_NAME_PATTERN
-          : pattern
-      );
-      if (fileTpl.isValid()) {
-        paths.get('').addAll(fileTpl.collectFieldPaths().get(''));
-      }
+      addFileNamePaths(paths, v.Template__r.File_Name_Pattern__c);
       // A content block has no root object and no query plan of its own.
       ODQueryPlanner.Plan plan = String.isBlank(v.Template__r.Root_Object__c)
         ? null
         : ODQueryPlanner.plan(v.Template__r.Root_Object__c, paths);
 
-      List<Document_Template_Version__c> changes = new List<Document_Template_Version__c>();
-      for (Document_Template_Version__c old : [
-        SELECT Id
-        FROM Document_Template_Version__c
-        WHERE
-          Template__c = :v.Template__c
-          AND Status__c = 'Published'
-          AND Id != :v.Id
-        WITH USER_MODE
-      ]) {
-        changes.add(
-          new Document_Template_Version__c(Id = old.Id, Status__c = 'Archived')
-        );
-      }
-      changes.add(
-        new Document_Template_Version__c(
-          Id = v.Id,
-          Status__c = 'Published',
-          Published_Date__c = Datetime.now(),
-          Query_Tree__c = plan == null ? null : JSON.serialize(plan)
-        )
-      );
-      Database.update(changes, AccessLevel.USER_MODE);
-      recordPublisher(new Set<Id>{ v.Id });
-      Database.update(
-        new Document_Template__c(Id = v.Template__c, Active_Version__c = v.Id),
-        AccessLevel.USER_MODE
-      );
+      markPublished(v, plan);
       PublishResult result = new PublishResult();
       result.versionId = v.Id;
       result.warnings = ODTemplateLint.fieldWarnings(
@@ -869,6 +849,159 @@ public with sharing class ODTemplateController {
         );
       }
       return result;
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /** Adds the field paths of the file name pattern (blank: the default) when it compiles. */
+  private static void addFileNamePaths(
+    Map<String, Set<String>> paths,
+    String pattern
+  ) {
+    ODTemplateCompiler.Template fileTpl = ODTemplateCompiler.compile(
+      String.isBlank(pattern)
+        ? ODMergeService.DEFAULT_FILE_NAME_PATTERN
+        : pattern
+    );
+    if (fileTpl.isValid()) {
+      if (!paths.containsKey('')) {
+        paths.put('', new Set<String>());
+      }
+      paths.get('').addAll(fileTpl.collectFieldPaths().get(''));
+    }
+  }
+
+  /**
+   * Archives the template's other published versions, publishes `v` with the query plan, records the
+   * publisher and makes `v` the template's active version (user mode).
+   */
+  private static void markPublished(
+    Document_Template_Version__c v,
+    ODQueryPlanner.Plan plan
+  ) {
+    List<Document_Template_Version__c> changes = new List<Document_Template_Version__c>();
+    for (Document_Template_Version__c old : [
+      SELECT Id
+      FROM Document_Template_Version__c
+      WHERE
+        Template__c = :v.Template__c
+        AND Status__c = 'Published'
+        AND Id != :v.Id
+      WITH USER_MODE
+    ]) {
+      changes.add(
+        new Document_Template_Version__c(Id = old.Id, Status__c = 'Archived')
+      );
+    }
+    changes.add(
+      new Document_Template_Version__c(
+        Id = v.Id,
+        Status__c = 'Published',
+        Published_Date__c = Datetime.now(),
+        Query_Tree__c = plan == null ? null : JSON.serialize(plan)
+      )
+    );
+    Database.update(changes, AccessLevel.USER_MODE);
+    recordPublisher(new Set<Id>{ v.Id });
+    Database.update(
+      new Document_Template__c(Id = v.Template__c, Active_Version__c = v.Id),
+      AccessLevel.USER_MODE
+    );
+  }
+
+  /** True for a Word template (Template_Type__c Word). */
+  private static Boolean isWord(Document_Template__c t) {
+    return t != null &&
+      ODMergeService.normaliseTemplateType(t.Template_Type__c) ==
+      ODMergeService.TEMPLATE_TYPE_WORD;
+  }
+
+  /**
+   * The version's Word file (Source_Docx_Id__c, user mode). Throws ODException when there is none or
+   * the user can't read it.
+   */
+  private static Blob wordFile(Document_Template_Version__c v) {
+    Id docId = ODDocxMerge.toDocumentId(v.Source_Docx_Id__c);
+    Blob docx = docId == null
+      ? null
+      : ODDocxMerge.loadFiles(new Set<String>{ docId }).get(docId);
+    if (docx == null) {
+      throw new ODException(NO_WORD_FILE);
+    }
+    return docx;
+  }
+
+  /**
+   * Publishes a Word template version: refuses when it has no Word file or the file has an error
+   * finding (ODDocxLint.validateFile), and stores the query plan of the file's tags and the file name
+   * pattern. The warning findings are returned as the publish warnings.
+   */
+  private static PublishResult publishWord(Document_Template_Version__c v) {
+    String root = v.Template__r.Root_Object__c;
+    Blob docx = wordFile(v);
+    List<ODDocxLint.Finding> findings = ODDocxLint.validateFile(docx, root);
+    if (ODDocxLint.hasErrors(findings)) {
+      List<String> msgs = new List<String>();
+      for (ODDocxLint.Finding f : findings) {
+        if (f.severity == ODDocxPackage.SEVERITY_ERROR && msgs.size() < 5) {
+          msgs.add(ODDocxLint.describe(f));
+        }
+      }
+      throw new ODException(PUBLISH_ERRORS + ' ' + String.join(msgs, ' '));
+    }
+    Map<String, Set<String>> paths = ODDocxMerge.fieldPaths(docx);
+    addFileNamePaths(paths, v.Template__r.File_Name_Pattern__c);
+    ODQueryPlanner.Plan plan = String.isBlank(root)
+      ? null
+      : ODQueryPlanner.plan(root, paths);
+    markPublished(v, plan);
+    PublishResult result = new PublishResult();
+    result.versionId = v.Id;
+    for (ODDocxLint.Finding f : findings) {
+      result.warnings.add(
+        new ODNativeCompat.Warning(
+          f.code,
+          ODDocxLint.describe(f),
+          WORD_SOURCE,
+          f.severity
+        )
+      );
+    }
+    return result;
+  }
+
+  /**
+   * Validates a Word template version's file without publishing it: ODDocxLint.validateFile with the
+   * template's root object. Empty when the file is valid. Throws when the version is missing or not
+   * visible, the template is not a Word template, or the version has no Word file.
+   */
+  @AuraEnabled
+  public static List<ODDocxLint.Finding> validateWord(Id versionId) {
+    try {
+      List<Document_Template_Version__c> vs = [
+        SELECT
+          Id,
+          Source_Docx_Id__c,
+          Template__r.Root_Object__c,
+          Template__r.Template_Type__c
+        FROM Document_Template_Version__c
+        WHERE Id = :versionId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+      if (vs.isEmpty()) {
+        throw new ODException(
+          'Version not found, or you don\'t have access to it.'
+        );
+      }
+      if (!isWord(vs[0].Template__r)) {
+        throw new ODException(NOT_WORD_TEMPLATE);
+      }
+      return ODDocxLint.validateFile(
+        wordFile(vs[0]),
+        vs[0].Template__r.Root_Object__c
+      );
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
@@ -1116,7 +1249,8 @@ public with sharing class ODTemplateController {
           Status__c,
           Source_Docx_Id__c,
           Template__r.Name,
-          Template__r.Locked__c
+          Template__r.Locked__c,
+          Template__r.Template_Type__c
         FROM Document_Template_Version__c
         WHERE Id = :versionId
         WITH USER_MODE
@@ -1140,6 +1274,21 @@ public with sharing class ODTemplateController {
       Blob docx = EncodingUtil.base64Decode(base64Docx);
       if (docx.size() > maxDocxBytes) {
         throw new ODException('The Word file is larger than 3 MB.');
+      }
+      if (isWord(vs[0].Template__r)) {
+        // For a Word template the file is the template: refuse one that is unsafe to open.
+        List<String> errors = new List<String>();
+        for (ODDocxPackage.Problem p : ODDocxPackage.open(docx).check()) {
+          if (p.severity == ODDocxPackage.SEVERITY_ERROR) {
+            errors.add(p.message);
+          }
+        }
+        if (!errors.isEmpty()) {
+          throw new ODException(
+            'The Word file can\'t be used as a template. ' +
+            String.join(errors, ' ')
+          );
+        }
       }
       String name = String.isBlank(fileName)
         ? vs[0].Template__r.Name
@@ -1934,7 +2083,7 @@ public with sharing class ODTemplateController {
   /** The template's name and lock state (user mode). Throws when it is missing or not visible. */
   private static Document_Template__c editableTemplate(Id templateId) {
     List<Document_Template__c> ts = [
-      SELECT Id, Name, Locked__c
+      SELECT Id, Name, Locked__c, Template_Type__c
       FROM Document_Template__c
       WHERE Id = :templateId
       WITH USER_MODE
