@@ -1390,7 +1390,14 @@ public with sharing class ODGenerateController {
       Boolean jobDone = job == null
         ? missing.isEmpty()
         : FINISHED_JOB_STATUSES.contains(job.Status);
-      p.finished = jobDone && pending == 0;
+      // A parallel run's job is only its first slice: the other slices' records have no row
+      // until their own jobs end.
+      p.finished =
+        jobDone &&
+        pending == 0 &&
+        (job == null ||
+        missing.isEmpty() ||
+        !slicesOpen(since));
       if (p.finished) {
         String reason = String.isBlank(p.jobError)
           ? 'No document was generated.'
@@ -1453,6 +1460,31 @@ public with sharing class ODGenerateController {
       return jobs.isEmpty() ? null : jobs[0];
     } catch (QueryException e) {
       return null;
+    }
+  }
+
+  /**
+   * Whether an ODGenerationJob the running user enqueued since `since` has yet to finish. A
+   * parallel run (ODBulkRun) enqueues one per slice together with the first, and a slice saves no
+   * row before its first job ends, so its records are waiting, not failed, until then. False when
+   * AsyncApexJob is not readable.
+   */
+  private static Boolean slicesOpen(Datetime since) {
+    Id me = UserInfo.getUserId();
+    try {
+      return [
+          SELECT COUNT()
+          FROM AsyncApexJob
+          WHERE
+            CreatedById = :me
+            AND CreatedDate >= :since
+            AND JobType = 'Queueable'
+            AND ApexClass.Name = 'ODGenerationJob'
+            AND Status NOT IN :FINISHED_JOB_STATUSES
+          WITH USER_MODE
+        ] > 0;
+    } catch (QueryException e) {
+      return false;
     }
   }
 
