@@ -7,6 +7,8 @@ import saveSettings from "@salesforce/apex/ODSetupController.saveSettings";
 import getDeploymentStatus from "@salesforce/apex/ODSetupController.getDeploymentStatus";
 import testHostedConnection from "@salesforce/apex/ODSetupController.testHostedConnection";
 import scheduleMaintenance from "@salesforce/apex/ODSetupController.scheduleMaintenance";
+import getActionPlacement from "@salesforce/apex/ODSetupController.getActionPlacement";
+import addActionToLayouts from "@salesforce/apex/ODSetupController.addActionToLayouts";
 import installSamples from "@salesforce/apex/ODSampleInstaller.installSamples";
 import { loadEngine, engineInfo } from "c/odDocify";
 import {
@@ -29,9 +31,15 @@ export const ACTION_OBJECTS = [
   { apiName: "Case", label: "Case" }
 ];
 
+/** The object's home in Object Manager (its Search Layouts for Salesforce Classic hold the list button). */
+export function objectManagerUrl(objectApiName) {
+  return `/lightning/setup/ObjectManager/${encodeURIComponent(objectApiName)}/view`;
+}
+
 /**
- * Required steps count towards progress (the Generate action can't be detected, so it is
- * checked by hand). The render engine is a step only while it fails to load; otherwise it is
+ * Required steps count towards progress. The Generate action is detected from the standard page
+ * layouts (ODSetupController.getActionPlacement); when they can't be read it is checked by hand.
+ * The render engine is a step only while it fails to load; otherwise it is
  * a status line in the card header. Settings are optional: they read Default or Customised,
  * never Not done.
  */
@@ -101,8 +109,18 @@ export default class OdSetupWizard extends LightningElement {
   brandTag = "{{$Brand.*}}";
   actionObjects = ACTION_OBJECTS.map((o) => ({
     ...o,
-    url: objectLayoutsUrl(o.apiName)
+    url: objectLayoutsUrl(o.apiName),
+    objectUrl: objectManagerUrl(o.apiName)
   }));
+
+  /**
+   * getActionPlacement rows ({ objectName, layoutFullName, layoutName, hasAction }), or null
+   * when they could not be read (no Customize Application, or the call failed).
+   */
+  placements = null;
+  /** Layouts without the action that "Add to selected layouts" covers; all of them by default. */
+  unselectedLayouts = [];
+  addingAction = false;
 
   status;
   statusError;
@@ -160,7 +178,7 @@ export default class OdSetupWizard extends LightningElement {
   async loadStatus() {
     this.loading = true;
     try {
-      const status = await getStatus();
+      const [status] = await Promise.all([getStatus(), this.loadPlacements()]);
       this.status = status || {};
       this.statusError = null;
       this.resetForms();
@@ -170,6 +188,16 @@ export default class OdSetupWizard extends LightningElement {
       this.statusError = reduceError(error);
     } finally {
       this.loading = false;
+    }
+  }
+
+  /** Where the Generate action is. A failure leaves the step to be checked by hand. */
+  async loadPlacements() {
+    try {
+      const rows = await getActionPlacement();
+      this.placements = Array.isArray(rows) ? rows : null;
+    } catch {
+      this.placements = null;
     }
   }
 
@@ -478,7 +506,7 @@ export default class OdSetupWizard extends LightningElement {
     }
   }
 
-  poll(deploymentId, started, attempt) {
+  poll(deploymentId, started, attempt, what = "The settings were not saved") {
     return new Promise((resolve) => {
       const tick = async (n) => {
         let result;
@@ -495,7 +523,7 @@ export default class OdSetupWizard extends LightningElement {
           resolve();
         } else if (text.startsWith("Failed")) {
           this.deployState = "error";
-          this.deployMessage = `The settings were not saved: ${text.replace(/^Failed:?\s*/, "") || "the deployment failed."}`;
+          this.deployMessage = `${what}: ${text.replace(/^Failed:?\s*/, "") || "the deployment failed."}`;
           resolve();
         } else if (n + 1 >= POLL_LIMIT) {
           this.deployState = "error";
@@ -589,6 +617,46 @@ export default class OdSetupWizard extends LightningElement {
     }
   }
 
+  // ---------- Generate action ----------
+
+  handleLayoutCheck(event) {
+    const name = event.target.dataset.layout;
+    const rest = this.unselectedLayouts.filter((n) => n !== name);
+    this.unselectedLayouts = event.target.checked ? rest : [...rest, name];
+  }
+
+  /** Adds the action to the selected layouts in one deployment and polls it like a settings save. */
+  async handleAddAction() {
+    const layoutFullNames = this.selectedLayouts;
+    if (!layoutFullNames.length) {
+      return;
+    }
+    clearTimeout(this._pollTimer);
+    this.addingAction = true;
+    this.savingSection = "action";
+    this.deployState = "saving";
+    this.deployMessage = "Adding the action…";
+    const started = now();
+    try {
+      const deploymentId = await addActionToLayouts({ layoutFullNames });
+      if (deploymentId) {
+        this.deployState = "deploying";
+        this.deployMessage = "Deploying the page layouts…";
+        await this.poll(deploymentId, started, 0, "The action was not added");
+      } else {
+        // Every layout already had it.
+        this.deployState = "done";
+        this.deployMessage = "The layouts already have the action.";
+        await this.loadStatus();
+      }
+    } catch (error) {
+      this.deployState = "error";
+      this.deployMessage = `The action was not added: ${reduceError(error)}`;
+    } finally {
+      this.addingAction = false;
+    }
+  }
+
   // ---------- templates ----------
 
   async handleInstallSamples() {
@@ -654,7 +722,7 @@ export default class OdSetupWizard extends LightningElement {
   }
 
   /**
-   * Required steps: done | todo | manual (the Generate action).
+   * Required steps: done | todo | manual (the Generate action when its layouts can't be read).
    * Settings: default | custom.
    */
   get stepStates() {
@@ -690,7 +758,11 @@ export default class OdSetupWizard extends LightningElement {
       } else if (!step.required) {
         state = custom[step.name] ? "custom" : "default";
       } else if (step.name === "action") {
-        state = "manual";
+        state = this.hasPlacements
+          ? this.placements.every((p) => p.hasAction)
+            ? "done"
+            : "todo"
+          : "manual";
       } else {
         state = done[step.name] ? "done" : "todo";
       }
@@ -721,12 +793,12 @@ export default class OdSetupWizard extends LightningElement {
     ).length;
   }
 
-  /** Every required step is done (the Generate action is checked by hand). */
+  /** Every required step is done (a hand-checked Generate action doesn't count against it). */
   get isComplete() {
     return !!this.status && this.todoCount === 0;
   }
 
-  /** Required steps that can't be detected (the Generate action). */
+  /** Required steps that can't be detected (the Generate action, when its layouts can't be read). */
   get manualCount() {
     return this.stepStates.filter((s) => s.state === "manual").length;
   }
@@ -997,6 +1069,10 @@ export default class OdSetupWizard extends LightningElement {
     return this.savingSection === "email" ? this.deployView : null;
   }
 
+  get actionSaveState() {
+    return this.savingSection === "action" ? this.deployView : null;
+  }
+
   get deployView() {
     if (!this.deployState) {
       return null;
@@ -1010,6 +1086,58 @@ export default class OdSetupWizard extends LightningElement {
           : "od-deploy slds-text-color_weak slds-m-top_x-small",
       state: this.deployState
     };
+  }
+
+  // Generate action view
+
+  /** The standard layouts could be read and at least one exists. */
+  get hasPlacements() {
+    return Array.isArray(this.placements) && this.placements.length > 0;
+  }
+
+  get placementRows() {
+    const unselected = new Set(this.unselectedLayouts);
+    return (this.placements || []).map((p) => ({
+      ...p,
+      hasAction: !!p.hasAction,
+      checked: !p.hasAction && !unselected.has(p.layoutFullName),
+      stateLabel: p.hasAction ? "Added" : "Not added",
+      title: `${p.objectName}: ${p.layoutName}`,
+      checkLabel: `Add the action to ${p.layoutName}`
+    }));
+  }
+
+  get selectedLayouts() {
+    return this.placementRows
+      .filter((r) => r.checked)
+      .map((r) => r.layoutFullName);
+  }
+
+  get hasMissingLayouts() {
+    return this.placementRows.some((r) => !r.hasAction);
+  }
+
+  get addActionDisabled() {
+    return this.addingAction || this.selectedLayouts.length === 0;
+  }
+
+  get actionSummary() {
+    const rows = this.placementRows;
+    const added = rows.filter((r) => r.hasAction).length;
+    return added === rows.length
+      ? `Every listed page layout has the Generate Document action (${rows.length} of ${rows.length}).`
+      : `${added} of ${rows.length} page layouts have the Generate Document action. Add it to the rest in one step:`;
+  }
+
+  /** Without the layouts (no access, or none of the standard names) the manual steps stay open. */
+  get actionManualIntro() {
+    return Array.isArray(this.placements)
+      ? "None of the standard page layouts of Account, Contact, Opportunity or Case were found. Add the Generate Document action to your own layouts by hand:"
+      : "The page layouts could not be checked from here. Add the Generate Document action to each layout your users work with:";
+  }
+
+  get showOtherWays() {
+    return !this.hasPlacements;
   }
 
   // templates view
