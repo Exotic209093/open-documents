@@ -1,10 +1,13 @@
 /**
  * Installs the sample templates from the odSamples static resource: a JSON array of
- * {name, rootObject, description, pageSize, orientation, marginMm, fileNamePattern, bodyHtml, css}.
- * Content blocks carry templateType "Block", name, description and bodyHtml only.
- * installSamples creates each sample not already present (matched by template name) with one
- * published version, skipping samples whose root object doesn't exist in the org. listSamples and
- * createFromSample let Template Studio start one new template, as a draft, from a chosen sample.
+ * {name, templateType, rootObject, description, pageSize, orientation, marginMm, fileNamePattern,
+ * bodyHtml, css}. A content block (templateType Block) carries name, description and bodyHtml
+ * only. A Word sample (templateType Word) has docxBase64, the .docx file, and empty bodyHtml and
+ * css. installSamples creates each sample not already present (matched by template name) with one
+ * published version, blocks first, skipping samples whose root object doesn't exist in the org;
+ * a Word sample's file is stored on its version and published as ODTemplateController publishes
+ * a Word template. listSamples and createFromSample let Template Studio start one new HTML
+ * template, as a draft, from a chosen sample; they leave content blocks and Word samples out.
  */
 public with sharing class ODSampleInstaller {
   public static final String RESOURCE_NAME = 'odSamples';
@@ -43,6 +46,7 @@ public with sharing class ODSampleInstaller {
   private class Sample {
     String name;
     String templateType;
+    String docxBase64;
     String rootObject;
     String description;
     String pageSize;
@@ -85,7 +89,7 @@ public with sharing class ODSampleInstaller {
     try {
       List<SampleInfo> rows = new List<SampleInfo>();
       for (Sample s : readSamples()) {
-        if (s.isBlock() || String.isBlank(s.name)) {
+        if (s.isBlock() || isWord(s) || String.isBlank(s.name)) {
           continue;
         }
         SampleInfo row = new SampleInfo();
@@ -119,6 +123,7 @@ public with sharing class ODSampleInstaller {
       for (Sample s : samples) {
         if (
           !s.isBlock() &&
+          !isWord(s) &&
           String.isNotBlank(s.name) &&
           s.name.trim().equalsIgnoreCase(wanted)
         ) {
@@ -211,6 +216,11 @@ public with sharing class ODSampleInstaller {
     );
   }
 
+  private static Boolean isWord(Sample s) {
+    return ODMergeService.normaliseTemplateType(s.templateType) ==
+      ODMergeService.TEMPLATE_TYPE_WORD;
+  }
+
   /** Names of the sample templates in the odSamples resource. */
   public static Set<String> sampleNames() {
     Set<String> names = new Set<String>();
@@ -262,7 +272,10 @@ public with sharing class ODSampleInstaller {
     return name.trim().replaceAll('\\s', '_').toLowerCase();
   }
 
-  /** One batch for blocks, then one for documents, so includes see published versions. */
+  /**
+   * One batch for blocks, then one for documents, so includes see published versions. Word
+   * samples in the batch are installed one by one after its HTML samples.
+   */
   private static void install(List<Sample> samples, InstallResult res) {
     if (samples.isEmpty()) {
       return;
@@ -288,10 +301,16 @@ public with sharing class ODSampleInstaller {
 
     List<Sample> toCreate = new List<Sample>();
     List<Document_Template__c> templates = new List<Document_Template__c>();
+    List<Sample> words = new List<Sample>();
     for (Sample s : samples) {
-      if (String.isBlank(s.name) || String.isBlank(s.bodyHtml)) {
+      Boolean word = isWord(s);
+      if (
+        String.isBlank(s.name) ||
+        String.isBlank(word ? s.docxBase64 : s.bodyHtml)
+      ) {
         res.skipped.add(
-          (s.name == null ? '(no name)' : s.name) + ': missing name or body.'
+          (s.name == null ? '(no name)' : s.name) +
+          (word ? ': missing name or Word file.' : ': missing name or body.')
         );
         continue;
       }
@@ -310,6 +329,11 @@ public with sharing class ODSampleInstaller {
         );
         continue;
       }
+      if (word) {
+        existing.add(key);
+        words.add(s);
+        continue;
+      }
       ODTemplateCompiler.Template tpl = ODTemplateCompiler.compile(s.bodyHtml);
       List<ODTemplateCompiler.TemplateError> errs = tpl.errors;
       if (errs.isEmpty() && !tpl.includes.isEmpty()) {
@@ -324,9 +348,21 @@ public with sharing class ODSampleInstaller {
       toCreate.add(s);
       templates.add(templateFor(s, name, info));
     }
-    if (templates.isEmpty()) {
-      return;
+    if (!templates.isEmpty()) {
+      installHtml(toCreate, templates, blocks, res);
     }
+    for (Sample s : words) {
+      installWord(s, res);
+    }
+  }
+
+  /** Inserts the HTML sample templates or blocks, each with a published version 1. */
+  private static void installHtml(
+    List<Sample> toCreate,
+    List<Document_Template__c> templates,
+    Boolean blocks,
+    InstallResult res
+  ) {
     Database.insert(templates, AccessLevel.USER_MODE);
 
     List<Document_Template_Version__c> versions = new List<Document_Template_Version__c>();
@@ -371,5 +407,36 @@ public with sharing class ODSampleInstaller {
     }
     Database.update(templates, AccessLevel.USER_MODE);
     res.created += templates.size();
+  }
+
+  /**
+   * Inserts one Word sample template with a Draft version 1, stores its file on the version
+   * (ODTemplateController.saveSourceDocx) and publishes it (ODTemplateController.publishVersion,
+   * which checks the file and plans its fields). When a step fails, nothing of this sample is kept
+   * and it is listed in skipped with the reason.
+   */
+  private static void installWord(Sample s, InstallResult res) {
+    String name = s.name.trim();
+    ODQueryPlanner.ObjectInfo info = ODQueryPlanner.info(s.rootObject);
+    Savepoint sp = Database.setSavepoint();
+    try {
+      Document_Template__c t = templateFor(s, name, info);
+      t.Template_Type__c = ODMergeService.TEMPLATE_TYPE_WORD;
+      t.Output_Format__c = 'DOCX';
+      Database.insert(t, AccessLevel.USER_MODE);
+      Document_Template_Version__c v = new Document_Template_Version__c(
+        Template__c = t.Id,
+        Version_Number__c = 1,
+        Status__c = 'Draft'
+      );
+      Database.insert(v, AccessLevel.USER_MODE);
+      ODTemplateController.saveSourceDocx(v.Id, name + '.docx', s.docxBase64);
+      ODTemplateController.publishVersion(v.Id);
+      res.createdNames.add(t.Name);
+      res.created++;
+    } catch (Exception e) {
+      Database.rollback(sp);
+      res.skipped.add(name + ': ' + e.getMessage());
+    }
   }
 }
