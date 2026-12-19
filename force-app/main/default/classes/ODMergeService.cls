@@ -48,6 +48,9 @@ public with sharing class ODMergeService {
     /** Drafts only: the query plan used, as JSON, to pass back to mergeDraft on the next preview. */
     @AuraEnabled
     public String plan;
+    /** Text the renderer draws diagonally on every page (set by ODGenerationService), or null. */
+    @AuraEnabled
+    public String watermark;
   }
 
   /** Everything needed to merge: template source plus page options. */

@@ -150,6 +150,11 @@ public with sharing class ODMergeEngine {
 
   private static String cachedDecimalSep;
   private static String cachedDecimalLocale;
+  // $User and $Org don't change within a transaction: one query each, as ODBranding does for $Brand.
+  // Both queries run in user mode, so the maps are kept for one user (System.runAs in tests).
+  private static Map<String, Object> cachedUser;
+  private static Map<String, Object> cachedOrg;
+  private static Id cachedGlobalsUserId;
 
   /** Merge output. */
   public class Output {
@@ -230,7 +235,7 @@ public with sharing class ODMergeEngine {
 
   /**
    * Values for the $ variables the template uses: $Org, $User, $Brand, $Today, $Now, $Locale,
-   * $Language. Only the ones in `used` are loaded (each costs at most one query).
+   * $Language. Only the ones in `used` are loaded (each costs at most one query per transaction).
    */
   public static Map<String, Object> defaultGlobals(Set<String> used) {
     return defaultGlobals(used, null);
@@ -273,6 +278,37 @@ public with sharing class ODMergeEngine {
   }
 
   private static Map<String, Object> loadUser() {
+    checkGlobalsUser();
+    if (cachedUser == null) {
+      cachedUser = queryUser();
+    }
+    return cachedUser.clone();
+  }
+
+  private static Map<String, Object> loadOrg() {
+    checkGlobalsUser();
+    if (cachedOrg == null) {
+      cachedOrg = queryOrg();
+    }
+    return cachedOrg.clone();
+  }
+
+  private static void checkGlobalsUser() {
+    Id uid = UserInfo.getUserId();
+    if (cachedGlobalsUserId != uid) {
+      resetGlobalsCache();
+      cachedGlobalsUserId = uid;
+    }
+  }
+
+  @TestVisible
+  private static void resetGlobalsCache() {
+    cachedUser = null;
+    cachedOrg = null;
+    cachedGlobalsUserId = null;
+  }
+
+  private static Map<String, Object> queryUser() {
     Map<String, Object> m = new Map<String, Object>{
       'name' => UserInfo.getName(),
       'firstname' => UserInfo.getFirstName(),
@@ -300,7 +336,7 @@ public with sharing class ODMergeEngine {
     return m;
   }
 
-  private static Map<String, Object> loadOrg() {
+  private static Map<String, Object> queryOrg() {
     Map<String, Object> m = new Map<String, Object>{
       'name' => UserInfo.getOrganizationName(),
       'id' => UserInfo.getOrganizationId()

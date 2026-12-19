@@ -29,7 +29,7 @@ Installation takes about a minute. The package is about 5.5 MB of metadata (most
 
 - Three custom objects (`Document_Template__c`, `Document_Template_Version__c`, `Document_Generation__c`), plus packs (`Document_Pack__c`, `Document_Pack_Item__c`) where your version includes them, and a custom metadata type (`Document_Settings__mdt`).
 - Apex classes starting with `OD`, Lightning web components starting with `od`, static resources starting with `od`, Visualforce pages starting with `OD` (`ODUploadBridge` and the `ODListViewGenerate<Object>` pages behind the list button) and one Visualforce component (`ODListViewRedirect`).
-- A Lightning app, **Open Documents**, with tabs for Home, Template Studio, Document Templates and Document Generations.
+- A Lightning app, **Open Documents**, with four tabs: **Home**, **Template Studio**, **Document Generations** (the generation log) and **Document Packs**. Templates are created and edited in Template Studio. The **Document Templates** tab is still installed but not in the app's navigation bar; users can add it, or tabs such as Accounts and Opportunities, with the pencil icon at the end of the navigation bar.
 - Record pages, a **Generate Document** quick action and a **Generate Documents** list button for Account, Contact, Opportunity and Case.
 - Two permission sets.
 
@@ -130,7 +130,7 @@ The **Generate Document** component can also sit on the page. It shows the templ
 2. Drag **Generate Document** into a region. Optionally add **Generation History**, which lists the documents already generated for this record.
 3. Save and **Activate**.
 
-The app ships record pages for Account, Contact, Opportunity and Case (`OD_*_Record_Page`). They apply inside the Open Documents app only.
+The app ships record pages for Account, Contact, Opportunity and Case (`OD_*_Record_Page`). They apply inside the Open Documents app only, including to records opened from search or a lookup; the app's navigation bar does not need those objects' tabs.
 
 ### The screen flow component
 

@@ -795,6 +795,38 @@ private class ODMergeServiceTest {
   }
 
   @IsTest
+  static void twentyMergesQueryUserAndOrgOnce() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accounts = new List<Account>();
+      for (Integer i = 0; i < 20; i++) {
+        accounts.add(new Account(Name = 'Globals Co ' + i));
+      }
+      insert accounts;
+      ODMergeService.Source src = new ODMergeService.Source();
+      src.rootObject = 'Account';
+      src.templateName = 'Globals';
+      src.cacheKey = 'globals20';
+      src.bodyHtml = '<p>{{Name}} from {{$User.Name}} at {{$Org.Name}}</p>';
+
+      Integer q0 = Limits.getQueries();
+      for (Account a : accounts) {
+        ODMergeService.MergeResult r = ODMergeService.mergeMany(
+            src,
+            new List<Id>{ a.Id }
+          )
+          .get(a.Id);
+        Assert.isTrue(r.html.contains(a.Name + ' from ' + UserInfo.getName()));
+      }
+      Integer queries = Limits.getQueries() - q0;
+      Assert.isTrue(
+        queries <= 22,
+        '20 record queries plus one User and one Organization query, not ' +
+        queries
+      );
+    }
+  }
+
+  @IsTest
   static void mergeSharedUsesOneQuerySetForPartsAndTexts() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = ODTestFactory.accountWithContacts('Shared Co', 3);

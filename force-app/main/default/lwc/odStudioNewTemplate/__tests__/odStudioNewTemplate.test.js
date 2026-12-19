@@ -1,5 +1,8 @@
 import { createElement } from "lwc";
-import OdStudioNewTemplate, { MAX_OBJECT_OPTIONS } from "c/odStudioNewTemplate";
+import OdStudioNewTemplate, {
+  MAX_OBJECT_OPTIONS,
+  nameFromFileName
+} from "c/odStudioNewTemplate";
 import listObjects from "@salesforce/apex/ODTemplateController.listObjects";
 import createTemplate from "@salesforce/apex/ODTemplateController.createTemplate";
 
@@ -22,6 +25,14 @@ jest.mock(
 );
 jest.mock(
   "@salesforce/apex/ODTemplateController.createTemplate",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+
+// The Word file checks come from odStudioWordImport, which loads the engine for its review.
+jest.mock("c/odDocify", () => ({ importDocx: jest.fn(), toBase64: jest.fn() }));
+jest.mock(
+  "@salesforce/apex/ODTemplateController.describeFields",
   () => ({ default: jest.fn() }),
   { virtual: true }
 );
@@ -372,5 +383,148 @@ describe("c-od-studio-new-template", () => {
     await flush();
     $(el, ".od-cancel").dispatchEvent(new CustomEvent("click"));
     expect(mockClose).toHaveBeenCalledWith(undefined);
+  });
+
+  describe("start from a Word file", () => {
+    const docx = (name = "Quote_letter.docx", size = 24 * 1024) => ({
+      name,
+      size
+    });
+
+    async function startFromWord(el) {
+      $(el, ".od-start").dispatchEvent(
+        new CustomEvent("change", { detail: { value: "word" } })
+      );
+      await flush();
+      const input = $(el, ".od-docx");
+      input.setCustomValidity = jest.fn();
+      input.reportValidity = jest.fn();
+      return input;
+    }
+
+    function chooseFile(input, file) {
+      input.dispatchEvent(
+        new CustomEvent("change", { detail: { files: [file] } })
+      );
+    }
+
+    async function pickObject(el, text) {
+      typeObject(el, text);
+      await flush();
+      key($(el, ".od-object"), "Enter");
+      await flush();
+    }
+
+    it("starts blank, with no file input; A Word file shows it and hides page settings", async () => {
+      const el = mount();
+      await flush();
+      expect($(el, ".od-start").value).toBe("blank");
+      expect($(el, ".od-docx")).toBeNull();
+      expect($(el, ".od-page-size")).not.toBeNull();
+
+      await startFromWord(el);
+      expect($(el, ".od-docx").accept).toContain(".docx");
+      expect($(el, ".od-docx-help").textContent).toContain("MERGEFIELD");
+      expect($(el, ".od-page-size")).toBeNull();
+      expect($(el, ".od-orientation")).toBeNull();
+    });
+
+    it("refuses a file that is not .docx or is over 10 MB, with the import's messages", async () => {
+      const el = mount();
+      await flush();
+      const input = await startFromWord(el);
+
+      chooseFile(input, docx("Old letter.doc"));
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith(
+        "Choose a Word document (.docx). Older .doc files need to be saved as .docx first."
+      );
+      expect(input.reportValidity).toHaveBeenCalled();
+      expect($(el, ".od-docx-chosen")).toBeNull();
+      expect($(el, ".od-name").value).toBe("");
+
+      chooseFile(input, docx("Big.docx", 11 * 1024 * 1024));
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith(
+        expect.stringContaining("can be imported.")
+      );
+
+      // Create keeps the reason on the field and creates nothing.
+      typeName(el, "Quote");
+      await pickObject(el, "opp");
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith(
+        expect.stringContaining("can be imported.")
+      );
+      expect(createTemplate).not.toHaveBeenCalled();
+
+      chooseFile(input, docx());
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith("");
+      expect($(el, ".od-docx-chosen").textContent).toContain(
+        "Quote_letter.docx"
+      );
+    });
+
+    it("asks for a file before creating", async () => {
+      const el = mount();
+      await flush();
+      const input = await startFromWord(el);
+      typeName(el, "Quote");
+      await pickObject(el, "opp");
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(input.setCustomValidity).toHaveBeenLastCalledWith(
+        "Choose a Word document (.docx)."
+      );
+      expect(createTemplate).not.toHaveBeenCalled();
+    });
+
+    it("fills Name from the file name until the author types one", async () => {
+      const el = mount();
+      await flush();
+      const input = await startFromWord(el);
+      chooseFile(input, docx("Quote_letter.docx"));
+      await flush();
+      expect($(el, ".od-name").value).toBe("Quote letter");
+
+      chooseFile(input, docx("Invoice.DOCX"));
+      await flush();
+      expect($(el, ".od-name").value).toBe("Invoice");
+
+      typeName(el, "Customer invoice");
+      chooseFile(input, docx("Other.docx"));
+      await flush();
+      expect($(el, ".od-name").value).toBe("Customer invoice");
+    });
+
+    it("creates the template and closes with its Id and the file", async () => {
+      const el = mount();
+      await flush();
+      const input = await startFromWord(el);
+      const file = docx();
+      chooseFile(input, file);
+      await flush();
+      await pickObject(el, "opp");
+      $(el, ".od-create").dispatchEvent(new CustomEvent("click"));
+      await flush();
+      expect(createTemplate).toHaveBeenCalledWith({
+        name: "Quote letter",
+        rootObject: "Opportunity",
+        pageSize: "A4",
+        orientation: "Portrait"
+      });
+      expect(mockClose).toHaveBeenCalledWith({
+        id: "a00000000000009AAA",
+        file
+      });
+    });
+
+    it("suggests names without the extension, capped at 80 characters", () => {
+      expect(nameFromFileName("  Welcome__pack .docx")).toBe("Welcome pack");
+      expect(nameFromFileName(`${"x".repeat(100)}.docx`)).toHaveLength(80);
+      expect(nameFromFileName(undefined)).toBe("");
+    });
   });
 });
