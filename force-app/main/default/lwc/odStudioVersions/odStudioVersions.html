@@ -1,34 +1,28 @@
 <template>
   <template lwc:if={hasVersions}>
-    <ul class="od-versions slds-has-dividers_bottom-space">
+    <ul class="od-versions">
       <template for:each={rows} for:item="v">
-        <li
-          key={v.id}
-          class="slds-item slds-grid slds-grid_vertical-align-center"
-          data-version={v.versionNumber}
-        >
-          <span class="slds-col">{v.label}</span>
-          <template lwc:if={v.isLive}>
-            <span class="slds-badge slds-badge_lightest slds-m-right_x-small"
-              >Live</span
-            >
+        <li key={v.id} class="od-version" data-version={v.versionNumber}>
+          <div class="od-version-head">
+            <strong class="od-version-label">{v.label}</strong>
+            <template lwc:if={v.isLive}>
+              <span class="slds-badge slds-badge_lightest">Live</span>
+            </template>
+            <span class={v.badgeClass}>{v.status}</span>
+          </div>
+          <template lwc:if={v.publishedDate}>
+            <span class="od-version-date">
+              <lightning-formatted-date-time
+                value={v.publishedDate}
+                year="numeric"
+                month="short"
+                day="numeric"
+                hour="2-digit"
+                minute="2-digit"
+              ></lightning-formatted-date-time>
+            </span>
           </template>
-          <span class={v.badgeClass}>{v.status}</span>
-          <span
-            class="slds-m-left_small slds-text-body_small slds-text-color_weak"
-          >
-            <lightning-formatted-date-time
-              value={v.publishedDate}
-              year="numeric"
-              month="short"
-              day="numeric"
-              hour="2-digit"
-              minute="2-digit"
-            ></lightning-formatted-date-time>
-          </span>
-          <span
-            class="od-version-actions slds-m-left_small slds-grid slds-grid_vertical-align-center"
-          >
+          <span class="od-version-actions">
             <lightning-button
               class="od-version-view"
               variant="base"
@@ -38,10 +32,10 @@
               onclick={handleView}
             ></lightning-button>
             <lightning-button-menu
-              class="od-version-compare slds-m-left_x-small"
+              class="od-version-compare"
               label="Compare"
               alternative-text="Compare this version"
-              menu-alignment="right"
+              menu-alignment="auto"
               variant="bare"
               data-id={v.id}
               onselect={handleCompare}
@@ -58,7 +52,7 @@
             </lightning-button-menu>
             <template lwc:if={v.canRestore}>
               <lightning-button
-                class="od-version-restore slds-m-left_x-small"
+                class="od-version-restore"
                 variant="base"
                 label="Restore as draft"
                 title="Copy this version into the draft"
@@ -73,7 +67,7 @@
     </ul>
   </template>
   <template lwc:else>
-    <p class="od-versions-empty slds-text-color_weak slds-p-around_small">
+    <p class="od-versions-empty">
       No versions yet. Your first edit creates a draft.
     </p>
   </template>

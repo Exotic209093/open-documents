@@ -1,0 +1,57 @@
+@import "c/odStudioStyles";
+
+:host {
+  display: block;
+  height: 100%;
+}
+
+/* docs/design/prototype/studio.css `.tabs`: text tabs with a 3 px underline on the selected one. */
+.od-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 1.375rem;
+  height: 100%;
+}
+
+.od-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--od-target-size);
+  padding: 0 1px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--od-ink-weak);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.od-tab:hover,
+.od-tab_on {
+  color: var(--od-action);
+}
+
+.od-tab_on::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--od-action);
+}
+
+.od-tab:focus-visible {
+  outline: 2px solid var(--od-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1200px) {
+  .od-tabs {
+    gap: 0.875rem;
+  }
+}

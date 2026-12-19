@@ -2,6 +2,8 @@ import {
   WORKSPACE_GAP_PX,
   WORKSPACE_MIN_PX,
   fitWorkspace,
+  viewFromUrl,
+  viewUrlState,
   watchWorkspace,
   workspaceHeight
 } from "c/odStudioLayout";
@@ -116,5 +118,40 @@ describe("watchWorkspace", () => {
     ).not.toThrow();
     expect(() => watchWorkspace(null, onChange, fakeWindow())()).not.toThrow();
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("view state in the URL", () => {
+  it("reads the panel and view, with defaults for absent or unknown values", () => {
+    expect(viewFromUrl({ c__panel: "history", c__mode: "css" })).toEqual({
+      panel: "history",
+      view: "css"
+    });
+    expect(viewFromUrl({ c__mode: "html" })).toEqual({
+      panel: "preview",
+      view: "code"
+    });
+    expect(viewFromUrl({ c__panel: "settings", c__mode: "code" })).toEqual({
+      panel: "preview",
+      view: "visual"
+    });
+    expect(viewFromUrl(undefined)).toEqual({
+      panel: "preview",
+      view: "visual"
+    });
+  });
+
+  it("writes only non-default values, and nothing when the URL already matches", () => {
+    expect(viewUrlState("preview", "visual", {})).toBeNull();
+    expect(viewUrlState("details", "code", {})).toEqual({
+      c__panel: "details",
+      c__mode: "html"
+    });
+    expect(
+      viewUrlState("details", "code", { c__panel: "details", c__mode: "html" })
+    ).toBeNull();
+    expect(viewUrlState("preview", "visual", { c__panel: "history" })).toEqual(
+      {}
+    );
   });
 });
