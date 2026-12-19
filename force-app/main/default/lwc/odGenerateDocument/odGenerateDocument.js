@@ -4,6 +4,7 @@ import { CloseActionScreenEvent } from "lightning/actions";
 import { RefreshEvent } from "lightning/refresh";
 import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import getTemplates from "@salesforce/apex/ODGenerateController.getTemplates";
+import getAuthoringInfo from "@salesforce/apex/ODGenerateController.getAuthoringInfo";
 import prepare from "@salesforce/apex/ODGenerateController.prepare";
 import complete from "@salesforce/apex/ODGenerateController.complete";
 import completeUploaded from "@salesforce/apex/ODGenerateController.completeUploaded";
@@ -152,6 +153,9 @@ export default class OdGenerateDocument extends NavigationMixin(
   /** Where focus goes after the next render: "composer" or "email" (the Email button). */
   pendingFocus;
   joinMs = 0;
+
+  /** From getAuthoringInfo, loaded only when the record has no templates. */
+  authoring = null;
 
   prepared;
   preparing = false;
@@ -328,6 +332,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.templatesLoaded = false;
     this.templatesError = null;
     this.presetError = null;
+    this.authoring = null;
     const recordId = this._recordId;
     // Packs are optional: a failure there must not hide the templates.
     const packsPromise = Promise.resolve()
@@ -344,6 +349,9 @@ export default class OdGenerateDocument extends NavigationMixin(
       this.templates = [];
       this.packs = [];
       this.templatesError = reduceError(error);
+    }
+    if (!this.templatesError && !this.templates.length) {
+      this.authoring = await this.loadAuthoring(recordId);
     }
     this.templatesLoaded = true;
     if (this.templatesError) {
@@ -389,6 +397,15 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.selectedTemplateId = id;
     this._waitingTemplateId = id;
     this.previewState = "deferred";
+  }
+
+  /** Whether the user can create templates, for the empty state. A failure offers no link. */
+  async loadAuthoring(recordId) {
+    try {
+      return (await getAuthoringInfo({ recordId })) || null;
+    } catch {
+      return null;
+    }
   }
 
   get hasPreset() {
@@ -1053,7 +1070,12 @@ export default class OdGenerateDocument extends NavigationMixin(
   }
 
   handleOpenStudio() {
-    this[NavigationMixin.Navigate](templateStudioPageRef());
+    this[NavigationMixin.Navigate](
+      templateStudioPageRef(null, {
+        newTemplate: true,
+        objectApiName: this.emptyObjectApiName
+      })
+    );
   }
 
   handleClose() {
@@ -1154,6 +1176,33 @@ export default class OdGenerateDocument extends NavigationMixin(
       !this.presetError &&
       !this.templates.length
     );
+  }
+
+  /** Only users who can create templates are offered Template Studio. */
+  get canCreateTemplates() {
+    return !!(this.authoring && this.authoring.canCreateTemplates);
+  }
+
+  get emptyObjectApiName() {
+    return (
+      (this.authoring && this.authoring.objectApiName) || this.objectApiName
+    );
+  }
+
+  get emptyObjectLabel() {
+    return (
+      (this.authoring && this.authoring.objectLabel) ||
+      this.emptyObjectApiName ||
+      "this object"
+    );
+  }
+
+  get createTemplateLabel() {
+    return `Create a template for ${this.emptyObjectLabel}`;
+  }
+
+  get askAdminMessage() {
+    return `Ask your Open Documents admin to publish a template for ${this.emptyObjectLabel}.`;
   }
 
   /** A preset template (screen flows) replaces the picker. */

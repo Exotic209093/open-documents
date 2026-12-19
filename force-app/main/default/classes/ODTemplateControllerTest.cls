@@ -1921,6 +1921,11 @@ private class ODTemplateControllerTest {
       Assert.isNull(r.draftVersionNumber);
       Assert.isNull(r.activeVersionNumber);
       Assert.areEqual(r.lastModified, r.lastEdited);
+      Assert.areEqual(
+        UserInfo.getUserId(),
+        r.lastEditedById,
+        'with no versions, the template edit is the last edit'
+      );
       Assert.areEqual('DOCX', r.outputFormat);
       Assert.areEqual('Letter', r.pageSize);
       Assert.areEqual('Landscape', r.orientation);
@@ -1960,6 +1965,7 @@ private class ODTemplateControllerTest {
       Assert.areEqual(saved.LastModifiedDate, r.lastModified);
       Assert.areEqual(draft.LastModifiedDate, r.lastEdited);
       Assert.areEqual(editorName, r.lastEditedByName);
+      Assert.areEqual(editor.Id, r.lastEditedById);
       Assert.isTrue(r.hasDraft);
       Assert.areEqual(2, r.draftVersionNumber);
     }
