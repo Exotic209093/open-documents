@@ -351,6 +351,8 @@ private class ODGenerateControllerTest {
       Assert.areEqual(2000, m.slowest[0].durationMs);
       Assert.areEqual('Metrics', m.slowest[0].templateName);
       Assert.isFalse(m.sampled);
+      Assert.areEqual(1, m.failedCount);
+      Assert.areEqual(10, m.recent.size());
       Assert.areEqual(UserInfo.getOrganizationName(), m.orgName);
       Assert.areEqual(
         0,
@@ -446,6 +448,103 @@ private class ODGenerateControllerTest {
         [SELECT Status__c FROM Document_Generation__c WHERE Id = :unsavedPack]
         .Status__c
       );
+    }
+  }
+
+  @IsTest
+  static void metricsRecentGenerationsWithRecordNames() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Acme');
+      insert a;
+      Contact c = new Contact(FirstName = 'Jane', LastName = 'Doe');
+      insert c;
+      List<String> recordIds = new List<String>{
+        null, // cancelled: left out
+        c.Id,
+        'not-an-id',
+        null
+      };
+      for (Integer i = 0; i < 10; i++) {
+        recordIds.add(a.Id);
+      }
+      List<Document_Generation__c> gs = new List<Document_Generation__c>();
+      for (Integer i = 0; i < recordIds.size(); i++) {
+        gs.add(
+          new Document_Generation__c(
+            Renderer__c = 'Native',
+            Status__c = i == 0 ? 'Cancelled' : i == 1 ? 'Failed' : 'Succeeded',
+            Record_Id__c = recordIds[i]
+          )
+        );
+      }
+      // Failed, but before the 30-day window: not in failedCount or recent.
+      gs.add(
+        new Document_Generation__c(
+          Renderer__c = 'Hosted',
+          Status__c = 'Failed',
+          Record_Id__c = a.Id
+        )
+      );
+      insert gs;
+      Datetime now = Datetime.now();
+      for (Integer i = 0; i < recordIds.size(); i++) {
+        Test.setCreatedDate(gs[i].Id, now.addMinutes(-i));
+      }
+      Test.setCreatedDate(gs[gs.size() - 1].Id, now.addDays(-40));
+      // Merged but never saved (the page closed before Generate): left out of recent too.
+      Document_Generation__c prepared = new Document_Generation__c(
+        Renderer__c = 'Native',
+        Status__c = ODGenerationService.STATUS_PREPARED,
+        Record_Id__c = a.Id
+      );
+      insert prepared;
+      Test.setCreatedDate(prepared.Id, now.addMinutes(1));
+
+      ODGenerateController.Metrics m = ODGenerateController.getMetrics();
+      Assert.areEqual(13, m.total);
+      Assert.areEqual(1, m.failedCount);
+      Assert.areEqual(10, m.recent.size());
+      Assert.areEqual(gs[1].Id, m.recent[0].id);
+      Assert.areEqual('Failed', m.recent[0].status);
+      Assert.areEqual(c.Id, m.recent[0].recordId);
+      Assert.areEqual('Jane Doe', m.recent[0].recordName);
+      Assert.isNull(m.recent[1].recordId, 'not an Id');
+      Assert.isNull(m.recent[1].recordName);
+      Assert.isNull(m.recent[2].recordId, 'blank');
+      for (Integer i = 3; i < 10; i++) {
+        Assert.areEqual(a.Id, m.recent[i].recordId);
+        Assert.areEqual('Acme', m.recent[i].recordName);
+      }
+    }
+  }
+
+  @IsTest
+  static void metricsRecordNameBlankWithoutRecordAccess() {
+    // Open Documents User, but no access to Accounts.
+    User u = ODTestFactory.user(
+      new List<String>{ 'Open_Documents_User' },
+      null,
+      null
+    );
+    Account a;
+    System.runAs(ODTestFactory.adminUser()) {
+      a = new Account(Name = 'Hidden Co');
+      insert a;
+      insert new Document_Generation__c(
+        Renderer__c = 'Native',
+        Status__c = 'Failed',
+        Error__c = 'x',
+        Record_Id__c = a.Id,
+        OwnerId = u.Id
+      );
+    }
+    System.runAs(u) {
+      ODGenerateController.Metrics m = ODGenerateController.getMetrics();
+      Assert.areEqual(1, m.failedCount);
+      Assert.areEqual(1, m.recent.size());
+      Assert.areEqual(a.Id, m.recent[0].recordId);
+      Assert.isNull(m.recent[0].recordName);
+      Assert.areEqual('x', m.recent[0].error);
     }
   }
 
