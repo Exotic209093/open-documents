@@ -97,7 +97,7 @@ export default class OdStudioHeader extends LightningElement {
   /** False while the template loads. */
   @api ready = false;
   @api saveState = "idle";
-  /** "visual" or "code". */
+  /** "visual", "code" or "test". */
   @api mode = "visual";
   @api previewOpen = false;
   @api publishing = false;
@@ -142,7 +142,19 @@ export default class OdStudioHeader extends LightningElement {
   }
 
   get isVisual() {
-    return this.mode !== "code";
+    return this.mode !== "code" && this.mode !== "test";
+  }
+
+  get isTest() {
+    return this.mode === "test";
+  }
+
+  get testPressed() {
+    return String(this.isTest);
+  }
+
+  get testClass() {
+    return this.isTest ? "od-mode od-mode_on" : "od-mode";
   }
 
   get isCode() {

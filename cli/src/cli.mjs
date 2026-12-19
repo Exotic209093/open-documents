@@ -1,5 +1,5 @@
 // The od command. main() takes its dependencies so tests can stub sf and fetch.
-import { stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { pull, push, publish } from "./sync.mjs";
 import { exportTemplates, importTemplates } from "./transfer.mjs";
 import { authoring, templatePath, describePath } from "./authoring.mjs";
@@ -28,6 +28,14 @@ import {
 } from "./report.mjs";
 import { DEFAULT_TIMEOUT_SECONDS, generate, SF_ID } from "./generate.mjs";
 import { mcp } from "./mcp.mjs";
+import {
+  folderFromImport,
+  formatImport,
+  isWordFile,
+  loadImporter,
+  loadWordModule
+} from "./word.mjs";
+import { renderPdf } from "./render.mjs";
 
 export const HELP = `od: the Open Documents command-line tool
 
@@ -41,9 +49,12 @@ Commands:
   publish <dir>        Publish the saved draft and show field warnings
   export <name>...     Write templates to a template file for another org
                        (--out <file>, default templates.json)
-  import <file>        Create draft templates from a template file
+  import <file>        Create draft templates from a template file, or turn a
+                       Word file (.docx) into a template folder, offline
+                       (--object <name> --dir <dir>)
   preview <dir|name>   Merge for --record <id> without saving in Salesforce.
-                       --html writes preview.html (or --out <file>)
+                       --html writes preview.html (or --out <file>);
+                       --pdf <file> renders the PDF locally with the engine
   generate <template>  Generate a document from a template (by name) for a
                        record, wait for it if it is queued, and download it
   describe <path>      List the fields and relationships of an object or path,
@@ -83,6 +94,7 @@ never printed or saved.
 const OPTIONS = {
   "target-org": { type: "string", short: "o" },
   html: { type: "boolean" },
+  pdf: { type: "string" },
   "allow-write": { type: "boolean" },
   dir: { type: "string" },
   force: { type: "boolean" },
@@ -113,6 +125,63 @@ async function whoami(values, deps, secrets) {
   return values.json
     ? JSON.stringify(result) + "\n"
     : `Org ID:   ${result.orgId}\nUsername: ${result.username}\n`;
+}
+
+// od import <file.docx> --object <name> --dir <dir>: a Word file becomes a template folder,
+// offline. Any other file is a template file for the org (transfer.mjs).
+async function importFile(values, deps, secrets, context) {
+  const [file] = context.args;
+  if (!isWordFile(file)) {
+    if (values.object !== undefined || values.dir !== undefined)
+      throw new OdError(
+        "--object and --dir are for Word files (.docx, .dotx, .docm, .dotm).",
+        2
+      );
+    return importTemplates(values, deps, secrets, context);
+  }
+  if (!values.object)
+    throw new OdError(
+      "Missing --object: a Word import needs the root object.",
+      2
+    );
+  if (!values.dir)
+    throw new OdError("Missing --dir: the folder to write the template to.", 2);
+  const cwd = deps.cwd || process.cwd();
+  const target = path.resolve(cwd, values.dir);
+  if (!(await isEmptyDir(target)))
+    throw new OdError(
+      `${values.dir} is not empty; choose a new or empty folder.`
+    );
+  let bytes;
+  try {
+    bytes = await readFile(path.resolve(cwd, file));
+  } catch (error) {
+    if (error.code === "ENOENT") throw new OdError(`${file} was not found.`);
+    throw error;
+  }
+  const importDocx = await (deps.loadImporter || loadImporter)();
+  const { templateFromImport } = await loadWordModule();
+  const template = templateFromImport(importDocx(new Uint8Array(bytes)));
+  const name =
+    path.basename(file, path.extname(file)).trim().slice(0, 80) ||
+    "Imported template";
+  await writeTemplateFolder(
+    target,
+    folderFromImport(template, { name, rootObject: values.object })
+  );
+  if (values.json)
+    return (
+      JSON.stringify({
+        dir: values.dir,
+        tags: template.tags,
+        warnings: template.warnings,
+        images: template.images.length,
+        pageSize: template.pageSize,
+        orientation: template.orientation,
+        marginMm: template.marginMm
+      }) + "\n"
+    );
+  return formatImport(values.dir, template);
 }
 
 // Writes template.html, template.css and template.json; refuses a folder that has files.
@@ -172,6 +241,10 @@ async function preview(values, deps, secrets, { args: [source] }) {
     );
   if (values.out !== undefined && !values.html)
     throw new OdError("Use --html with --out.", 2);
+  if (values.pdf !== undefined && values.html)
+    throw new OdError("Use either --html or --pdf.", 2);
+  if (values.pdf !== undefined && !values.pdf.trim())
+    throw new OdError("--pdf needs a file name, such as --pdf quote.pdf.", 2);
   const cwd = deps.cwd || process.cwd();
   const target = path.resolve(cwd, source);
   const info = await stat(target).catch((error) => {
@@ -179,20 +252,42 @@ async function preview(values, deps, secrets, { args: [source] }) {
   });
   const folder = info?.isDirectory() ? await readTemplateFolder(target) : null;
   const call = await authoring(values, deps, secrets);
+  // A folder's page settings come from template.json; a name's from the template in Salesforce.
+  const published = folder ? null : await call(templatePath(source));
   const body = folder
     ? {
         html: folder.html,
         css: folder.css,
         rootObject: folder.settings.rootObject
       }
-    : { templateId: (await call(templatePath(source))).id };
+    : { templateId: published.id };
+  const pdf = values.pdf !== undefined;
   const { out, ...result } = await call("/preview", {
     ...body,
     recordId: values.record,
-    as: values.html ? "html" : "text"
+    as: values.html || pdf ? "html" : "text"
   });
   let stdout = out + "\n";
-  if (values.html) {
+  if (pdf) {
+    const html = redact(out, secrets);
+    const rendered = await renderPdf(html, folder?.settings ?? published, {
+      render: deps.render
+    });
+    result.file = values.pdf;
+    result.pages = rendered.pageCount;
+    result.renderMs = rendered.ms;
+    result.w = [...(result.w || []), ...(rendered.warnings || [])];
+    await writeFile(path.resolve(cwd, result.file), rendered.bytes, {
+      flag: "wx"
+    }).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+      throw new OdError(
+        `${result.file} already exists. Choose another file with --pdf.`
+      );
+    });
+    const pages = `${rendered.pageCount} page${rendered.pageCount === 1 ? "" : "s"}`;
+    stdout = `Saved: ${result.file} (${pages}, rendered locally in ${rendered.ms} ms)\n`;
+  } else if (values.html) {
     result.file = values.out ?? "preview.html";
     await writeFile(path.resolve(cwd, result.file), redact(out, secrets), {
       flag: "wx"
@@ -255,17 +350,18 @@ const COMMANDS = {
     options: ["out"]
   },
   import: {
-    run: importTemplates,
+    run: importFile,
     args: 1,
-    usage: "od import <file> --target-org <alias>",
-    options: []
+    usage:
+      "od import <file> --target-org <alias>\n       od import <file.docx> --object <name> --dir <dir>",
+    options: ["object", "dir"]
   },
   preview: {
     run: preview,
     args: 1,
     usage:
-      "od preview <dir or name> --record <id> --target-org <alias> [--html [--out <file>]]",
-    options: ["record", "html", "out"]
+      "od preview <dir or name> --record <id> --target-org <alias> [--html [--out <file>] | --pdf <file>]",
+    options: ["record", "html", "out", "pdf"]
   },
   generate: {
     run: generate,

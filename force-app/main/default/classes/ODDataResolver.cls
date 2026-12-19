@@ -88,7 +88,7 @@ public with sharing class ODDataResolver {
     Map<Id, List<Map<String, Object>>> index = run.index.get('');
     for (SObject row : rows) {
       Map<String, Object> m = toMap(row);
-      copyNames(m, plan.polys);
+      copyNames(m, plan.polys, run);
       attachSubqueries(row, m, step.subqueries, subs, run);
       run.res.records.put(row.Id, m);
       if (index != null) {
@@ -165,7 +165,7 @@ public with sharing class ODDataResolver {
             run.guard.check(paths[si], 'the ' + c.relationshipName + ' list');
           }
           Map<String, Object> cm = toMap(child);
-          copyNames(cm, c.polys);
+          copyNames(cm, c.polys, run);
           kids.add(cm);
           if (index != null) {
             indexMap(index, child.Id, cm);
@@ -256,7 +256,7 @@ public with sharing class ODDataResolver {
     Integer perParent = ODQueryPlanner.rowsPerParent(g);
     for (SObject row : rows) {
       Map<String, Object> m = toMap(row);
-      copyNames(m, g.polys);
+      copyNames(m, g.polys, run);
       Object pid = m.get(parentKey);
       List<Map<String, Object>> pms = pid == null
         ? null
@@ -324,7 +324,7 @@ public with sharing class ODDataResolver {
         continue;
       }
       Map<String, Object> m = toMap(row);
-      copyNames(m, r.polys);
+      copyNames(m, r.polys, run);
       for (Map<String, Object> target : maps) {
         mergeInto(target, m);
       }
@@ -363,11 +363,13 @@ public with sharing class ODDataResolver {
   /**
    * Gives each polymorphic lookup in `m` loaded with TYPEOF for an object without a Name field
    * (Case) the value of that object's name field (CaseNumber) as `name`, as SOQL gives it for
-   * the lookup loaded plainly.
+   * the lookup loaded plainly. A branch field the query left out because the running user can't
+   * read it (ODQueryPlanner.hiddenField) gets the warning a stripped field gets.
    */
   private static void copyNames(
     Map<String, Object> m,
-    List<ODQueryPlanner.PolyPlan> polys
+    List<ODQueryPlanner.PolyPlan> polys,
+    Run run
   ) {
     if (polys == null) {
       return;
@@ -380,13 +382,24 @@ public with sharing class ODDataResolver {
       Map<String, Object> lm = (Map<String, Object>) v;
       for (ODQueryPlanner.TypePlan t : pp.types) {
         if (
-          t != null &&
-          t.nameField != null &&
-          t.objectName != null &&
-          t.objectName.equalsIgnoreCase((String) lm.get('@type')) &&
-          !lm.containsKey('name')
+          t == null ||
+          t.objectName == null ||
+          !t.objectName.equalsIgnoreCase((String) lm.get('@type'))
         ) {
+          continue;
+        }
+        if (t.nameField != null && !lm.containsKey('name')) {
           lm.put('name', lm.get(t.nameField.toLowerCase()));
+        }
+        for (String f : t.fields == null ? new List<String>() : t.fields) {
+          String hidden = ODQueryPlanner.hiddenField(t.objectName, f);
+          if (hidden != null) {
+            addWarning(
+              run.res,
+              run.warned,
+              'You don\'t have access to ' + hidden + ', so it was left blank.'
+            );
+          }
         }
       }
     }
@@ -476,6 +489,10 @@ public with sharing class ODDataResolver {
     maps.add(m);
   }
 
+  /** Queries that failed in user mode and ran again in system mode with stripInaccessible. */
+  @TestVisible
+  private static Integer fallbackQueries = 0;
+
   private static List<SObject> query(
     String soql,
     Map<String, Object> binds,
@@ -486,6 +503,7 @@ public with sharing class ODDataResolver {
     try {
       return Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE);
     } catch (QueryException e) {
+      fallbackQueries++;
       // Field or relationship not readable in user mode: retry and strip what the user can't read.
       // A fresh describe (not the cached one) reflects the running user's object access.
       List<Schema.DescribeSObjectResult> d = Schema.describeSObjects(
