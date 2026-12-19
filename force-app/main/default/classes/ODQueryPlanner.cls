@@ -78,10 +78,16 @@ public with sharing class ODQueryPlanner {
     public String message;
   }
 
-  /** A child relationship in the plan. */
+  /**
+   * A child relationship in the plan. `via` is the lookup path (relationship names, such as
+   * Account or Account.Parent) from the parent node to the record that owns the list, or null
+   * when the list hangs off the parent node itself. `key` is the lowercase context segment:
+   * the relationship name, after `via` and a dot when there is one (account.contacts).
+   */
   public class ChildPlan {
     public String relationshipName;
     public String key;
+    public String via;
     public String objectName;
     public String parentField;
     public List<String> fields = new List<String>();
@@ -278,6 +284,7 @@ public with sharing class ODQueryPlanner {
     List<Builder> childOrder = new List<Builder>();
     String relationshipName;
     String parentField;
+    String via;
     Integer level;
 
     Builder(ObjectInfo info, Integer level) {
@@ -326,36 +333,7 @@ public with sharing class ODQueryPlanner {
       if (String.isEmpty(ctx)) {
         continue;
       }
-      List<String> segs = ctx.split('\\.');
-      if (segs.size() > MAX_LOOP_DEPTH) {
-        warnLoop(
-          p,
-          ctx,
-          'Loops can be nested at most ten levels deep. {{#each ' +
-            ctx +
-            '}} will be empty.'
-        );
-        badCtx.add(ctx.toLowerCase());
-        continue;
-      }
-      Builder b = root;
-      for (String seg : segs) {
-        Builder next = child(b, seg);
-        if (next == null) {
-          warnLoop(
-            p,
-            ctx,
-            '"' +
-              seg +
-              '" is not a child relationship of ' +
-              b.info.name +
-              '. Its loop will be empty.'
-          );
-          b = null;
-          break;
-        }
-        b = next;
-      }
+      Builder b = walkContext(p, root, ctx);
       if (b == null) {
         badCtx.add(ctx.toLowerCase());
         continue;
@@ -385,10 +363,110 @@ public with sharing class ODQueryPlanner {
     return p;
   }
 
+  /** Start of the warning for a loop nested more than MAX_LOOP_DEPTH levels. */
+  public static final String LOOP_DEPTH_WARNING = 'Loops can be nested at most ten levels deep.';
+
+  /**
+   * The builder for a loop context: each segment is a child relationship (one loop level) or a
+   * lookup on the record before it, and the context ends with a child relationship. Lookups
+   * before a child relationship make it a list on the looked-up record (`via`). Warns and returns
+   * null when the context can't be loaded; then no builder is created for any part of it.
+   */
+  private static Builder walkContext(Plan p, Builder root, String ctx) {
+    String problem = contextProblem(root, ctx);
+    if (problem != null) {
+      warnLoop(p, ctx, problem);
+      return null;
+    }
+    Builder b = root;
+    ObjectInfo cur = root.info;
+    List<String> lookups = new List<String>();
+    for (String seg : ctx.split('\\.')) {
+      Builder next = child(b, lookups, cur, seg);
+      if (next != null) {
+        b = next;
+        cur = next.info;
+        lookups = new List<String>();
+        continue;
+      }
+      Schema.DescribeFieldResult rel = cur.parentRel(seg);
+      lookups.add(rel.getRelationshipName());
+      cur = info(String.valueOf(rel.getReferenceTo()[0]));
+    }
+    return b;
+  }
+
+  /** Why a loop context can't be loaded, or null when it can (see walkContext). */
+  private static String contextProblem(Builder root, String ctx) {
+    Integer level = root.level;
+    ObjectInfo cur = root.info;
+    Integer lookups = 0;
+    String lastLookup;
+    String lookupFrom;
+    for (String seg : ctx.split('\\.')) {
+      if (level >= MAX_LOOP_DEPTH && cur.childRel(seg) != null) {
+        return LOOP_DEPTH_WARNING + ' {{#each ' + ctx + '}} will be empty.';
+      }
+      ObjectInfo childInfo = childObject(cur, seg);
+      if (childInfo != null) {
+        level++;
+        cur = childInfo;
+        lookups = 0;
+        continue;
+      }
+      Schema.DescribeFieldResult rel = cur.parentRel(seg);
+      if (rel == null) {
+        return '"' +
+          seg +
+          '" is not a child relationship of ' +
+          cur.name +
+          '. Its loop will be empty.';
+      }
+      if (lookups >= MAX_PARENT_HOPS) {
+        return '{{#each ' +
+          ctx +
+          '}} goes through more than five lookups. Its loop will be empty.';
+      }
+      List<Schema.SObjectType> refs = rel.getReferenceTo();
+      ObjectInfo target = refs.size() == 1 && !rel.isNamePointing()
+        ? info(String.valueOf(refs[0]))
+        : null;
+      if (target == null) {
+        return '"' +
+          seg +
+          '" can point to more than one object, so its lists can\'t be loaded. Its loop will be empty.';
+      }
+      lookups++;
+      lastLookup = seg;
+      lookupFrom = cur.name;
+      cur = target;
+    }
+    if (lookups > 0) {
+      return '"' +
+        lastLookup +
+        '" is not a child relationship of ' +
+        lookupFrom +
+        '. Its loop will be empty.';
+    }
+    return null;
+  }
+
+  /** The queryable object of child relationship `relName` of `cur`, or null. */
+  private static ObjectInfo childObject(ObjectInfo cur, String relName) {
+    Schema.ChildRelationship cr = cur.childRel(relName);
+    if (cr == null) {
+      return null;
+    }
+    ObjectInfo ci = info(String.valueOf(cr.getChildSObject()));
+    return ci == null || !ci.describe.isQueryable() ? null : ci;
+  }
+
   private static ChildPlan toChildPlan(Builder b) {
     ChildPlan cp = new ChildPlan();
     cp.relationshipName = b.relationshipName;
-    cp.key = b.relationshipName.toLowerCase();
+    cp.via = b.via;
+    cp.key = ((b.via == null ? '' : b.via + '.') + b.relationshipName)
+      .toLowerCase();
     cp.objectName = b.info.name;
     cp.parentField = b.parentField;
     cp.fields = b.fields;
@@ -398,25 +476,39 @@ public with sharing class ODQueryPlanner {
     return cp;
   }
 
-  private static Builder child(Builder parent, String relName) {
-    String k = relName.toLowerCase();
+  /**
+   * The child builder for child relationship `relName` of `cur`: the object of `parent`, or the
+   * record `lookups` (relationship names) lead to from it. Null when `relName` is not a
+   * queryable child relationship there. A list on a looked-up record loads the looked-up
+   * record's Id on the parent, to key its query.
+   */
+  private static Builder child(
+    Builder parent,
+    List<String> lookups,
+    ObjectInfo cur,
+    String relName
+  ) {
+    ObjectInfo ci = childObject(cur, relName);
+    if (ci == null) {
+      return null;
+    }
+    Schema.ChildRelationship cr = cur.childRel(relName);
+    String via = lookups.isEmpty() ? null : String.join(lookups, '.');
+    String k = ((via == null ? '' : via + '.') + cr.getRelationshipName())
+      .toLowerCase();
     if (parent.children.containsKey(k)) {
       return parent.children.get(k);
-    }
-    Schema.ChildRelationship cr = parent.info.childRel(relName);
-    if (cr == null) {
-      return null;
-    }
-    ObjectInfo ci = info(String.valueOf(cr.getChildSObject()));
-    if (ci == null || !ci.describe.isQueryable()) {
-      return null;
     }
     Builder b = new Builder(ci, parent.level + 1);
     b.relationshipName = cr.getRelationshipName();
     b.parentField = String.valueOf(cr.getField());
-    if (b.level >= 2) {
+    b.via = via;
+    if (b.level >= 2 || via != null) {
       // Keyed steps attach rows to their parents by this field.
       b.add(b.parentField);
+    }
+    if (via != null) {
+      parent.add(via + '.Id');
     }
     parent.children.put(k, b);
     parent.childOrder.add(b);
@@ -434,7 +526,10 @@ public with sharing class ODQueryPlanner {
       b.info.parentRel(segs[0]) == null
     ) {
       if (b.info.childRel(segs[0]) != null) {
-        if (b.level >= MAX_LOOP_DEPTH || child(b, segs[0]) == null) {
+        if (
+          b.level >= MAX_LOOP_DEPTH ||
+          child(b, new List<String>(), b.info, segs[0]) == null
+        ) {
           warn(
             p,
             ctx,
