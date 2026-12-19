@@ -6,7 +6,9 @@
  *       "emailTo" (an array, or one string of addresses separated by commas or semicolons),
  *       "emailSubject" and "emailBody" email the file; optional "locale" ("de_DE") formats dates,
  *       numbers and currency; optional "language" ("de") sets {{$Language}}; optional "watermark"
- *       ("DRAFT", at most 50 characters) is drawn diagonally on every page.
+ *       ("DRAFT", at most 50 characters) is drawn diagonally on every page; optional "format" ("PDF" or
+ *       "DOCX"; blank: the template's output format). A Word template makes DOCX with no renderer;
+ *       PDF from a Word template fails with errorCode PDF_NEEDS_RENDERER (422).
  * Response: the generation result as JSON. 200 Succeeded, 202 Queued (read it later with
  * GET /opendocs/v1/generations/{generationId}), 400 for bad input (the message names the field),
  * 404 when the template or record is not found, 422 when generation fails otherwise.
@@ -33,6 +35,7 @@ global with sharing class ODGenerateRest {
       r.locale = ODRest.textField(body, 'locale');
       r.language = ODRest.textField(body, 'language');
       r.watermark = ODRest.textField(body, 'watermark');
+      r.format = formatField(body, 'format');
     } catch (ODRest.FieldException e) {
       respond(res, 400, error(e.getMessage()));
       return;
@@ -106,6 +109,25 @@ global with sharing class ODGenerateRest {
     throw new ODRest.FieldException(
       '"' + key + '" must be "Native" or "Hosted".'
     );
+  }
+
+  /** "PDF" or "DOCX" in any case, as the constant; null when missing or blank. */
+  private static String formatField(Map<String, Object> body, String key) {
+    String v = ODRest.textField(body, key);
+    if (String.isBlank(v)) {
+      return null;
+    }
+    for (
+      String allowed : new List<String>{
+        ODMergeService.FORMAT_PDF,
+        ODMergeService.FORMAT_DOCX
+      }
+    ) {
+      if (allowed.equalsIgnoreCase(v.trim())) {
+        return allowed;
+      }
+    }
+    throw new ODRest.FieldException('"' + key + '" must be "PDF" or "DOCX".');
   }
 
   /** An array of strings, or one string of addresses separated by commas or semicolons. */

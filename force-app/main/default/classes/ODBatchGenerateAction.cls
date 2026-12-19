@@ -100,6 +100,16 @@ public with sharing class ODBatchGenerateAction {
         ODBatchGenerate.Options opts = new ODBatchGenerate.Options();
         opts.zip = i.zip == true;
         opts.combinedPdf = i.combinedPdf == true;
+        if (opts.combinedPdf) {
+          String word = wordTemplateName(i.templateId, i.templateName);
+          if (word != null) {
+            throw new ODException(
+              'Template "' +
+                word +
+                '" is a Word template, so its documents are Word files and can\'t be joined into one combined PDF. Create a ZIP instead, or use an HTML template.'
+            );
+          }
+        }
         opts.linkToId = i.linkToId;
         opts.fileName = i.fileName;
         opts.perRecordFiles = i.perRecordFiles != false;
@@ -133,5 +143,40 @@ public with sharing class ODBatchGenerateAction {
       outs.add(o);
     }
     return outs;
+  }
+
+  /**
+   * The name of the template the run would use when it is a Word template, else null (user mode).
+   * By name, an active template is preferred, then the most recently changed, as generation does.
+   */
+  private static String wordTemplateName(Id templateId, String templateName) {
+    List<Document_Template__c> ts;
+    if (templateId != null) {
+      ts = [
+        SELECT Name, Template_Type__c
+        FROM Document_Template__c
+        WHERE Id = :templateId
+        WITH USER_MODE
+        LIMIT 1
+      ];
+    } else {
+      String name = templateName == null ? null : templateName.trim();
+      ts = [
+        SELECT Name, Template_Type__c
+        FROM Document_Template__c
+        WHERE Name = :name
+        WITH USER_MODE
+        ORDER BY Active__c DESC, LastModifiedDate DESC
+        LIMIT 1
+      ];
+    }
+    if (
+      !ts.isEmpty() &&
+      ODMergeService.normaliseTemplateType(ts[0].Template_Type__c) ==
+      ODMergeService.TEMPLATE_TYPE_WORD
+    ) {
+      return ts[0].Name;
+    }
+    return null;
   }
 }
