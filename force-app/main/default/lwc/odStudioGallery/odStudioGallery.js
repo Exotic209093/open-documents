@@ -1,6 +1,7 @@
 import { LightningElement, api } from "lwc";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
 import userId from "@salesforce/user/Id";
+import getImage from "@salesforce/apex/ODFileImageController.getImage";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import { reduceError } from "c/odUtils";
 
@@ -71,11 +72,24 @@ function writePrefs(prefs) {
   }
 }
 
+/** Thumbnails requested at once. */
+const MAX_THUMBNAIL_REQUESTS = 3;
+
+/**
+ * Thumbnails loaded on this page, by ContentVersion Id: a data URI, or null
+ * when the image could not be loaded (the card keeps its placeholder). Shared
+ * by every gallery on the page, so reopening the gallery requests nothing.
+ */
+const thumbnailCache = new Map();
+
 /**
  * Template Studio gallery: every template as its first page in a grid, with
- * search, object and status filters, sort and New template. Loads `listTemplates` and nothing else (no
- * rendering engine). `@api refresh()` reloads; fires `open` with { id } when a
- * card is opened or a new template is created.
+ * search, object and status filters, sort and New template. Loads
+ * `listTemplates` and nothing else (no rendering engine). `@api refresh()`
+ * reloads; `@api focus()` focuses the search; fires `open` with { id } (plus
+ * `file` for a template started from a Word file) when a card is opened or a
+ * new template is created. Thumbnails are loaded with
+ * `ODFileImageController.getImage` only for cards in view, a few at a time.
  */
 export default class OdStudioGallery extends LightningElement {
   templates = [];
@@ -85,10 +99,20 @@ export default class OdStudioGallery extends LightningElement {
   objectFilter = "";
   statusFilter = "";
   sort = DEFAULT_SORT;
+  /** Thumbnails loaded by this gallery, by version Id (re-renders the cards). */
+  thumbnails = {};
 
   stencils = STENCILS;
   statusOptions = STATUS_OPTIONS;
   sortOptions = SORT_OPTIONS;
+
+  observer;
+  /** Card cells being watched for scrolling into view. */
+  observed = new Set();
+  /** Version Ids of cards in view, waiting for a request slot. */
+  queue = [];
+  /** Version Ids being requested. */
+  requesting = new Set();
 
   connectedCallback() {
     const prefs = readPrefs();
@@ -104,10 +128,32 @@ export default class OdStudioGallery extends LightningElement {
     this.load();
   }
 
+  renderedCallback() {
+    this.observeCards();
+  }
+
+  disconnectedCallback() {
+    if (this.observer) {
+      this.observer.disconnect();
+      this.observer = null;
+    }
+    this.observed.clear();
+    this.queue = [];
+  }
+
   /** Reloads the templates (after saving settings or publishing). */
   @api
   async refresh() {
     await this.load();
+  }
+
+  /** Focuses the search box (the Studio calls it when a template is closed). */
+  @api
+  focus() {
+    const search = this.template.querySelector(".od-search");
+    if (search) {
+      search.focus();
+    }
   }
 
   async load() {
@@ -161,7 +207,8 @@ export default class OdStudioGallery extends LightningElement {
 
   /**
    * Templates on the chosen object, in the chosen status, whose name, object
-   * or description contains the search, in the chosen order.
+   * or description contains the search, in the chosen order, each with its
+   * `thumbnail` once that has loaded.
    */
   get items() {
     const term = this.term;
@@ -176,7 +223,90 @@ export default class OdStudioGallery extends LightningElement {
             .filter(Boolean)
             .some((value) => String(value).toLowerCase().includes(term)))
     );
-    return items.sort(this.sort === "name" ? byName : byEdited);
+    const loaded = this.thumbnails;
+    return items.sort(this.sort === "name" ? byName : byEdited).map((t) => {
+      const id = t.thumbnailVersionId;
+      const thumbnail = id && (loaded[id] || thumbnailCache.get(id));
+      return thumbnail ? { ...t, thumbnail } : t;
+    });
+  }
+
+  /**
+   * Watches the card cells that still need a thumbnail; stops watching cells
+   * that are gone or whose thumbnail is settled. Without IntersectionObserver
+   * the cards keep their placeholders.
+   */
+  observeCards() {
+    if (typeof IntersectionObserver !== "function") {
+      return;
+    }
+    for (const cell of this.observed) {
+      if (!cell.isConnected || thumbnailCache.has(cell.dataset.thumbnail)) {
+        this.observer.unobserve(cell);
+        this.observed.delete(cell);
+      }
+    }
+    const cells = this.template.querySelectorAll("li[data-thumbnail]");
+    for (const cell of cells) {
+      if (
+        this.observed.has(cell) ||
+        thumbnailCache.has(cell.dataset.thumbnail)
+      ) {
+        continue;
+      }
+      if (!this.observer) {
+        this.observer = new IntersectionObserver((entries) =>
+          this.handleIntersect(entries)
+        );
+      }
+      this.observer.observe(cell);
+      this.observed.add(cell);
+    }
+  }
+
+  /** Queues the thumbnails of cards that came into view; drops those that left. */
+  handleIntersect(entries) {
+    for (const entry of entries) {
+      const versionId = entry.target.dataset.thumbnail;
+      const queued = this.queue.indexOf(versionId);
+      if (entry.isIntersecting) {
+        if (
+          queued < 0 &&
+          !this.requesting.has(versionId) &&
+          !thumbnailCache.has(versionId)
+        ) {
+          this.queue.push(versionId);
+        }
+      } else if (queued >= 0) {
+        this.queue.splice(queued, 1);
+      }
+    }
+    this.requestThumbnails();
+  }
+
+  requestThumbnails() {
+    while (this.requesting.size < MAX_THUMBNAIL_REQUESTS && this.queue.length) {
+      this.requestThumbnail(this.queue.shift());
+    }
+  }
+
+  async requestThumbnail(versionId) {
+    this.requesting.add(versionId);
+    let thumbnail = null;
+    try {
+      const image = await getImage({ fileId: versionId });
+      if (image && image.base64 && /^image\//.test(image.mimeType || "")) {
+        thumbnail = `data:${image.mimeType};base64,${image.base64}`;
+      }
+    } catch {
+      // The card keeps its placeholder.
+    }
+    thumbnailCache.set(versionId, thumbnail);
+    this.requesting.delete(versionId);
+    if (thumbnail) {
+      this.thumbnails = { ...this.thumbnails, [versionId]: thumbnail };
+    }
+    this.requestThumbnails();
   }
 
   get ready() {
@@ -278,18 +408,24 @@ export default class OdStudioGallery extends LightningElement {
   }
 
   async handleNew() {
-    const id = await OdStudioNewTemplate.open({
+    const result = await OdStudioNewTemplate.open({
       size: "small",
       label: "New template",
       description: "Create a document template"
     });
+    // The dialog closes with an Id, or with { id, file } when started from a Word file.
+    const id = result && typeof result === "object" ? result.id : result;
     if (id) {
       await this.load();
-      this.fireOpen(id);
+      this.fireOpen(
+        id,
+        result && typeof result === "object" ? result.file : null
+      );
     }
   }
 
-  fireOpen(id) {
-    this.dispatchEvent(new CustomEvent("open", { detail: { id } }));
+  fireOpen(id, file) {
+    const detail = file ? { id, file } : { id };
+    this.dispatchEvent(new CustomEvent("open", { detail }));
   }
 }

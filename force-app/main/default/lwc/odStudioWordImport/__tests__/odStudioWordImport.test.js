@@ -2,23 +2,19 @@ import { createElement } from "lwc";
 import OdStudioWordImport, { RECOGNISED_STYLES } from "c/odStudioWordImport";
 import OdStudioWordImportReview from "c/odStudioWordImportReview";
 
-jest.mock(
-  "c/odStudioWordImportReview",
-  () => ({
-    __esModule: true,
-    default: { open: jest.fn() },
-    MAX_DOCX_BYTES: 10485760,
-    MAX_TEMPLATE_HTML: 131072,
-    bodyOf: jest.fn(),
-    canStoreImage: jest.fn(),
-    matchField: jest.fn(),
-    projectedLength: jest.fn(),
-    renameTag: jest.fn(),
-    storeImages: jest.fn(),
-    usesImage: jest.fn()
-  }),
-  { virtual: true }
-);
+jest.mock("c/odStudioWordImportReview", () => ({
+  __esModule: true,
+  default: { open: jest.fn() },
+  MAX_DOCX_BYTES: 10485760,
+  MAX_TEMPLATE_HTML: 131072,
+  bodyOf: jest.fn(),
+  canStoreImage: jest.fn(),
+  matchField: jest.fn(),
+  projectedLength: jest.fn(),
+  renameTag: jest.fn(),
+  storeImages: jest.fn(),
+  usesImage: jest.fn()
+}));
 
 const DETAIL = {
   html: "<p>{{FirstName}}</p>",
