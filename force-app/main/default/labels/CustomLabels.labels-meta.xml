@@ -1,6 +1,581 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <CustomLabels xmlns="http://soap.sforce.com/2006/04/metadata">
     <labels>
+        <fullName>OD_Bulk_Another</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: button after the run.</shortDescription>
+        <value>Generate with another template</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_BuildingBoth</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: documents done, ZIP and combined PDF being built.</shortDescription>
+        <value
+    >The documents are done. Building the ZIP and combined PDF; you can leave this page.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_BuildingCombined</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: documents done, combined PDF being built.</shortDescription>
+        <value
+    >The documents are done. Building the combined PDF; you can leave this page.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_BuildingZip</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: documents done, ZIP being built.</shortDescription>
+        <value
+    >The documents are done. Building the ZIP; you can leave this page.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_CheckAgain</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: button shown when polling stopped.</shortDescription>
+        <value>Check progress again</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Checking</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: running with skip. {0} is the record count.</shortDescription>
+        <value
+    >Checking {0} records and generating the documents that changed. You can leave this page; each file is saved to its record. Unchanged records are counted when the run ends.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_CheckingOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: running with skip, one record. {0} is the count.</shortDescription>
+        <value
+    >Checking {0} record and generating the documents that changed. You can leave this page; each file is saved to its record. Unchanged records are counted when the run ends.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Combined</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Bulk generate: checkbox.</shortDescription>
+        <value>Also make one combined PDF</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_CombinedPdf</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: the run's combined PDF in the results.</shortDescription>
+        <value>Combined PDF</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_CombinedPdfCount</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: the run's combined PDF. {0} is the record count.</shortDescription>
+        <value>Combined PDF ({0} records)</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_CombinedPdfOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: the run's combined PDF, one record. {0} is the count.</shortDescription>
+        <value>Combined PDF ({0} record)</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_DownloadCombined</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: link to the run's combined PDF.</shortDescription>
+        <value>Download combined PDF</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_DownloadZip</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: link to the run's ZIP.</shortDescription>
+        <value>Download ZIP</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Failed</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: progress count heading.</shortDescription>
+        <value>Failed</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Failures</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: heading of the failure list.</shortDescription>
+        <value>Failures</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_FinishedAll</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: {0} is the document count.</shortDescription>
+        <value>Finished: all {0} documents were generated.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_FinishedFailed</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: {0} succeeded count, {1} failed count.</shortDescription>
+        <value>Finished: {0} succeeded, {1} failed.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_FinishedSkipped</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: {0} generated count, {1} skipped count.</shortDescription>
+        <value>Finished: {0} generated, {1} unchanged and skipped.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_FinishedSkippedFailed</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: {0} generated, {1} skipped, {2} failed.</shortDescription>
+        <value
+    >Finished: {0} generated, {1} unchanged and skipped, {2} failed.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Generate</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: button. {0} is the record count.</shortDescription>
+        <value>Generate {0} documents</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_GenerateOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: button for one record. {0} is the count.</shortDescription>
+        <value>Generate {0} document</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Generating</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: running. {0} is the document count.</shortDescription>
+        <value
+    >Generating {0} documents. You can leave this page; each file is saved to its record.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_GeneratingBoth</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: running with ZIP and PDF. {0} document count.</shortDescription>
+        <value
+    >Generating {0} documents, then a ZIP and a combined PDF of them. You can leave this page; each file is saved to its record, and the ZIP and combined PDF to your own files.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_GeneratingBothOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: running with ZIP and PDF, one record. {0} count.</shortDescription>
+        <value
+    >Generating {0} document, then a ZIP and a combined PDF of them. You can leave this page; each file is saved to its record, and the ZIP and combined PDF to your own files.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_GeneratingCombined</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: running with a combined PDF. {0} document count.</shortDescription>
+        <value
+    >Generating {0} documents, then a combined PDF of them. You can leave this page; each file is saved to its record, and the combined PDF to your own files.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_GeneratingCombinedOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: running with a combined PDF, one record. {0} count.</shortDescription>
+        <value
+    >Generating {0} document, then a combined PDF of them. You can leave this page; each file is saved to its record, and the combined PDF to your own files.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_GeneratingOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: running, one record. {0} is the count.</shortDescription>
+        <value
+    >Generating {0} document. You can leave this page; each file is saved to its record.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_GeneratingZip</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: running with a ZIP. {0} is the document count.</shortDescription>
+        <value
+    >Generating {0} documents, then a ZIP of them. You can leave this page; each file is saved to its record, and the ZIP to your own files.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_GeneratingZipOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: running with a ZIP, one record. {0} is the count.</shortDescription>
+        <value
+    >Generating {0} document, then a ZIP of them. You can leave this page; each file is saved to its record, and the ZIP to your own files.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Intro</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: text under the template picker.</shortDescription>
+        <value
+    >One document per record is generated in the background and saved to the record's Files.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_LoadingTemplates</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: spinner text while templates load.</shortDescription>
+        <value>Loading templates</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_MoreFailures</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: {0} failures listed, {1} failures in all.</shortDescription>
+        <value
+    >Showing the first {0} of {1} failures. See the Document Generations tab for the rest.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_MoreOutputs</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: {0} files listed, {1} files generated.</shortDescription>
+        <value
+    >Showing the first {0} of {1} files. See the generation log for the rest.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_NoRecords</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: shown when the page opens without records.</shortDescription>
+        <value
+    >No records were selected. Go back to a list view, select the records and press Generate Documents.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_NoTemplates</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: {0} is the object name.</shortDescription>
+        <value
+    >There are no active templates for {0} records that you can use. Ask your admin to publish one.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_OneFile</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: heading of the ZIP and combined PDF options and results.</shortDescription>
+        <value>One file for the whole run</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_OpenFileFor</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: accessible name of a file link. {0} is the record name.</shortDescription>
+        <value>Open file for {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_OutputsSummary</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: heading of the file list. {0} is how many are listed.</shortDescription>
+        <value>Generated files ({0})</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_ProgressError</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Bulk generate: {0} is the error.</shortDescription>
+        <value>Progress could not be loaded: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Queued</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: progress count heading.</shortDescription>
+        <value>Queued</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Skip</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Bulk generate: checkbox.</shortDescription>
+        <value>Skip records whose document is unchanged</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_SkipNote</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: explains the skip checkbox.</shortDescription>
+        <value
+    >A record is skipped when its document would be the same as the last file generated for it from this template. If that file was deleted, the document is generated again.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Skipped</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: progress count heading.</shortDescription>
+        <value>Skipped</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Succeeded</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: progress count heading.</shortDescription>
+        <value>Succeeded</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Summary</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: {0} is the record count, {1} the object name.</shortDescription>
+        <value>{0} {1} records selected.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_SummaryOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: one record. {0} is the count, {1} the object name.</shortDescription>
+        <value>{0} {1} record selected.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Template</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: label of the template picker.</shortDescription>
+        <value>Template</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_TemplateColon</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: before the template name on the progress view.</shortDescription>
+        <value>Template:</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_TemplatePlaceholder</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: placeholder of the template picker.</shortDescription>
+        <value>Choose a template</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_TemplateWord</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: picker option for a Word template. {0} is its name.</shortDescription>
+        <value>{0} (Word)</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_TemplatesError</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Bulk generate: {0} is the error.</shortDescription>
+        <value>Templates could not be loaded: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Title</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Bulk generate: card title.</shortDescription>
+        <value>Generate Documents</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_TooMany</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: {0} is the count selected, {1} the limit.</shortDescription>
+        <value>You selected {0} records. Select at most {1} at a time.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_ViewLog</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: button after the run.</shortDescription>
+        <value>View in generation log</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_WordNoCombined</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: why the combined PDF box is disabled.</shortDescription>
+        <value
+    >A combined PDF needs an HTML template. This is a Word template, so only the ZIP is available.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_Zip</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Bulk generate: checkbox.</shortDescription>
+        <value>Also make one ZIP</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_ZipAll</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: the run's ZIP in the results.</shortDescription>
+        <value>ZIP of all files</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_ZipAllCount</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: the run's ZIP. {0} is the record count.</shortDescription>
+        <value>ZIP of all files ({0} records)</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_ZipAllOne</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: the run's ZIP, one record. {0} is the count.</shortDescription>
+        <value>ZIP of all files ({0} record)</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_ZipTooMany</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: {0} is the ZIP limit, {1} the count selected.</shortDescription>
+        <value
+    >One ZIP holds at most {0} records, and you selected {1}. Select fewer records to make a ZIP.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Bulk_ZipTooManyWord</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Bulk generate: {0} ZIP limit, {1} count; Word template chosen.</shortDescription>
+        <value
+    >One ZIP holds at most {0} records, and you selected {1}. Select fewer records to make a ZIP. A combined PDF needs an HTML template, and this is a Word template.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Common_BackToList</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Button that returns to the list view the user came from.</shortDescription>
+        <value>Back to list</value>
+    </labels>
+    <labels>
         <fullName>OD_Common_Cancel</fullName>
         <categories>Open Documents</categories>
         <language>en_US</language>
