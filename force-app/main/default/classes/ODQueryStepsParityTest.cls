@@ -447,7 +447,11 @@ private class ODQueryStepsParityTest {
     ];
     List<Map<String, Object>> out = new List<Map<String, Object>>();
     for (Object s : (List<Object>) JSON.deserializeUntyped(r.Body.toString())) {
-      out.add((Map<String, Object>) s);
+      Map<String, Object> sample = (Map<String, Object>) s;
+      // HTML samples only: a Word sample has a .docx file instead of bodyHtml.
+      if (sample.get('templateType') != ODMergeService.TEMPLATE_TYPE_WORD) {
+        out.add(sample);
+      }
     }
     return out;
   }

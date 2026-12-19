@@ -448,9 +448,16 @@ On results of `mergeVersion`, `mergeDraft`, `mergeMany` and `mergeShared`, `html
 ```apex
 // ODSampleInstaller
 @AuraEnabled public static InstallResult installSamples();
-// Creates the sample templates that don't exist yet (matched by name) and publishes them.
+// Creates the sample templates that don't exist yet (matched by name) and publishes them. A Word sample
+// (templateType Word, docxBase64 the .docx) becomes a Word template (Template_Type__c Word, Output_Format__c
+// DOCX) with a Draft version 1; its file is stored with saveSourceDocx and the version published with
+// publishVersion. When either fails, that sample is rolled back and listed in skipped with the message.
 @AuraEnabled(cacheable=true) public static List<SampleInfo> listSamples();
-// The samples in the odSamples resource, in resource order (samples without a name are left out).
+// The HTML samples in the odSamples resource, in resource order (samples without a name and Word samples
+// are left out, so createFromSample never sees a Word sample: `Sample "<name>" was not found.`).
+// odSamples (built by scripts/seed/build-samples.mjs from samples/templates/) is a JSON array of
+// { name, templateType ('HTML' or 'Word'), rootObject, description, pageSize, orientation, marginMm,
+//   fileNamePattern, bodyHtml, css }; a Word sample has docxBase64 (the .docx) and empty bodyHtml and css.
 @AuraEnabled public static Id createFromSample(String sampleName, String name);
 // Creates one template named `name` (blank: the sample's name; duplicates allowed, as with createTemplate)
 // from the sample called `sampleName` (any case), with settings from the sample and a Draft version 1 holding
