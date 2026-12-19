@@ -31,6 +31,7 @@ const PENDING = new Set([
   "odStudioTabs",
   "odStudioTagMenu",
   "odStudioTemplateCard",
+  "odStudioTest",
   "odStudioVersions",
   "odStudioVisualEditor",
   "odStudioWordImport",
