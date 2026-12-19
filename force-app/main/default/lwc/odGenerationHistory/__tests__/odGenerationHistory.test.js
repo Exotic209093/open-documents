@@ -3,6 +3,7 @@ import OdGenerationHistory from "c/odGenerationHistory";
 import getHistory from "@salesforce/apex/ODGenerateController.getHistory";
 import { registerRefreshHandler } from "lightning/refresh";
 import { refreshApex } from "@salesforce/apex";
+import { CurrentPageReference } from "lightning/navigation";
 
 jest.mock(
   "@salesforce/apex/ODGenerateController.getHistory",
@@ -76,6 +77,23 @@ describe("c-od-generation-history", () => {
       limitSize: 50
     });
     expect(el.shadowRoot.querySelector("lightning-spinner")).not.toBeNull();
+  });
+
+  it("lists the record named in the URL when opened as a page (View all)", async () => {
+    const el = createElement("c-od-generation-history", {
+      is: OdGenerationHistory
+    });
+    document.body.appendChild(el);
+    CurrentPageReference.emit({
+      type: "standard__component",
+      attributes: { componentName: "c__odGenerationHistory" },
+      state: { c__recordId: "006000000000002AAA" }
+    });
+    await flush();
+    expect(getHistory.getLastConfig()).toEqual({
+      recordId: "006000000000002AAA",
+      limitSize: 50
+    });
   });
 
   it("shows the rows with renderer labels, durations and file links", async () => {

@@ -1,0 +1,18 @@
+.od-recent {
+  margin-top: var(--slds-g-spacing-4, 1rem);
+  padding-top: var(--slds-g-spacing-3, 0.75rem);
+  border-top: 1px solid var(--slds-g-color-border-1, var(--lwc-colorBorder));
+}
+
+.od-recent-list {
+  margin-top: var(--slds-g-spacing-1, 0.25rem);
+}
+
+.od-recent-row {
+  min-height: 1.75rem;
+}
+
+.od-recent-when {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

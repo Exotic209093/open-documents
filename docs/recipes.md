@@ -1,11 +1,12 @@
 # Flow recipes
 
-Four ways to use Open Documents from Flow without writing code:
+Five ways to use Open Documents from Flow without writing code:
 
 1. [Generate a document when a record changes](#generate-a-document-when-a-record-changes)
 2. [Send the generated file for e-signature](#send-the-generated-file-for-e-signature) (DocuSign or Adobe Acrobat Sign)
 3. [Review and approve a document before it is sent](#review-and-approve-a-document-before-it-is-sent)
 4. [Generate and email documents on a schedule](#generate-and-email-documents-on-a-schedule) (monthly statements)
+5. [Generate a Word contract from a Flow](#generate-a-word-contract-from-a-flow)
 
 Recipes 1, 3 and 4 come with example metadata in [`samples/flows/`](../samples/flows/). It is not part of the package: deploy it only if you want it.
 
@@ -260,3 +261,28 @@ To generate without emailing, or to get one ZIP or one combined PDF of the whole
 ### Checked
 
 15 December 2026, Developer Edition scratch org, API 68.0, no hosted renderer. The sample deployed as Draft. A copy activated with the start time three minutes ahead and the day in `IsStatementDay` set to that day ran on time: three accounts with `Type` starting `Customer` each got a Succeeded `Document_Generation__c` row (Native renderer, 463 to 630 ms) and a PDF named `Statement - <account name>` in their Files; the two with a contact email were emailed (`Emailed_To__c` set), the one without was not; a `Prospect` account got nothing. A `Monthly` frequency and a formula entry condition were both rejected on deploy, which is why the sample runs daily with a decision.
+
+## Generate a Word contract from a Flow
+
+Example: when an opportunity reaches **Negotiation/Review**, fill your contract's Word template and save the Word file to the opportunity, so the account manager can open it in Word, make any last changes and send it. A [Word template](user-guide.md#word-templates) is filled in Apex with no renderer, so this works the same from a Flow as from the button, with or without the hosted renderer.
+
+### Build it
+
+Build it as [recipe 1](#generate-a-document-when-a-record-changes), with these changes:
+
+1. **Condition requirements**: `StageName` Equals `Negotiation/Review`, and run only when a record is updated to meet the condition requirements.
+2. In the **Generate Document** action, set:
+   - **Template Name**: your Word template's name. To try it out, use the sample **Opportunity Proposal (Word)**.
+   - **Record Id**: `{!$Record.Id}`.
+   - **Format**: `DOCX`. A Word template already makes Word files by default; setting the format makes the flow say so, and a `PDF` here fails with error code `PDF_NEEDS_RENDERER`, because a PDF from a Word template is not available yet.
+3. Save and activate.
+
+Keep the action on the **Run Asynchronously** path: the file is made after the opportunity is saved, so a slow merge never holds up the user's save, and a failure never rolls it back.
+
+### Use the result
+
+The action returns the same outputs as in recipe 1. The file is named from the template's file name pattern with `.docx` (`Proposal - <opportunity name>.docx` for the sample), and `downloadUrl` downloads it. To send it for signature, pass `contentDocumentId` on as in [recipe 2](#send-the-generated-file-for-e-signature); DocuSign and Adobe Acrobat Sign both accept Word files.
+
+### Checked
+
+19 December 2026, Developer Edition scratch org, API 68.0, no hosted renderer, sample templates installed. A record-triggered flow built as above (asynchronous path, **Template Name** `Opportunity Proposal (Word)`, **Format** `DOCX`) ran when an opportunity with two products and a description was updated to Negotiation/Review: one `Document_Generation__c` row, Succeeded, Native renderer, DOCX, 523 ms, and the file `Proposal - Northwind Rollout.docx` in the opportunity's Files. It opened in Microsoft Word as one page with the logo, one table row per product, the total, the description paragraph and "Page 1 of 1" in the footer.

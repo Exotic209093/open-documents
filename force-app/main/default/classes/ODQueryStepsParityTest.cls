@@ -447,7 +447,16 @@ private class ODQueryStepsParityTest {
     ];
     List<Map<String, Object>> out = new List<Map<String, Object>>();
     for (Object s : (List<Object>) JSON.deserializeUntyped(r.Body.toString())) {
-      out.add((Map<String, Object>) s);
+      Map<String, Object> sample = (Map<String, Object>) s;
+      // HTML document samples only: a content block has no root object and no query plan of
+      // its own, and a Word sample has a .docx file instead of bodyHtml.
+      String sampleType = (String) sample.get('templateType');
+      if (
+        !ODContentBlocks.isBlock(sampleType) &&
+        sampleType != ODMergeService.TEMPLATE_TYPE_WORD
+      ) {
+        out.add(sample);
+      }
     }
     return out;
   }
@@ -620,14 +629,16 @@ private class ODQueryStepsParityTest {
         new Set<Id>{ f.opportunity.Id },
         1
       );
-      // Planner warnings (an eleventh level, a missing relationship, a long lookup chain) leave
+      // Planner warnings (an eleventh level, a missing relationship, a 51-lookup chain) leave
       // the rest of the plan to resolve the same way.
       ODQueryPlanner.Plan warned = plan(
         'Account',
         '{{Bogus__c}}{{#each Widgets}}{{Name}}{{/each}}' +
           '{{#each Contacts}}{{#each Cases}}{{Subject}}{{/each}}{{/each}}' +
           '{{#each Contacts.Cases.CaseComments.A.B.C.D.E.F.G.H}}{{X}}{{/each}}' +
-          '{{Owner.Manager.Manager.Manager.Manager.Manager.Name}}'
+          '{{Owner.' +
+          'Manager.'.repeat(50) +
+          'Name}}'
       );
       Assert.isFalse(warned.warnings.isEmpty());
       assertParity('Plan with warnings', warned, one, 2);
