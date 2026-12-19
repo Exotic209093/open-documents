@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Flow xmlns="http://soap.sforce.com/2006/04/metadata">
+    <actionCalls>
+        <description
+    >Generates the account statement with the Open Documents Generate Document action, saves it to the account's Files and emails it when a recipient was found.</description>
+        <name>Generate_Statement</name>
+        <label>Generate Statement</label>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <actionName>ODGenerateDocumentAction</actionName>
+        <actionType>apex</actionType>
+        <flowTransactionModel>CurrentTransaction</flowTransactionModel>
+        <inputParameters>
+            <name>recordId</name>
+            <value>
+                <elementReference>$Record.Id</elementReference>
+            </value>
+        </inputParameters>
+        <inputParameters>
+            <name>templateName</name>
+            <value>
+                <elementReference>TemplateName</elementReference>
+            </value>
+        </inputParameters>
+        <inputParameters>
+            <name>emailTo</name>
+            <value>
+                <elementReference>Recipients</elementReference>
+            </value>
+        </inputParameters>
+        <nameSegment>ODGenerateDocumentAction</nameSegment>
+        <storeOutputAutomatically>true</storeOutputAutomatically>
+    </actionCalls>
+    <apiVersion>68.0</apiVersion>
+    <assignments>
+        <name>Add_Recipient</name>
+        <label>Add Recipient</label>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <assignmentItems>
+            <assignToReference>Recipients</assignToReference>
+            <operator>Add</operator>
+            <value>
+                <elementReference>Get_Contact.Email</elementReference>
+            </value>
+        </assignmentItems>
+        <connector>
+            <targetReference>Generate_Statement</targetReference>
+        </connector>
+    </assignments>
+    <constants>
+        <name>TemplateName</name>
+        <dataType>String</dataType>
+        <value>
+            <stringValue>Account Statement</stringValue>
+        </value>
+    </constants>
+    <decisions>
+        <description
+    >Flow schedules run once, daily or weekly, so the flow runs daily and stops here on every day but the first of the month.</description>
+        <name>First_Of_Month</name>
+        <label>First of the Month?</label>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <defaultConnectorLabel>Not today</defaultConnectorLabel>
+        <rules>
+            <name>Statement_Day</name>
+            <conditionLogic>and</conditionLogic>
+            <conditions>
+                <leftValueReference>IsStatementDay</leftValueReference>
+                <operator>EqualTo</operator>
+                <rightValue>
+                    <booleanValue>true</booleanValue>
+                </rightValue>
+            </conditions>
+            <connector>
+                <targetReference>Get_Contact</targetReference>
+            </connector>
+            <label>Statement Day</label>
+        </rules>
+    </decisions>
+    <decisions>
+        <name>Has_Recipient</name>
+        <label>Has Recipient?</label>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <defaultConnector>
+            <targetReference>Generate_Statement</targetReference>
+        </defaultConnector>
+        <defaultConnectorLabel>No contact email</defaultConnectorLabel>
+        <rules>
+            <name>Contact_Email_Found</name>
+            <conditionLogic>and</conditionLogic>
+            <conditions>
+                <leftValueReference>Get_Contact.Email</leftValueReference>
+                <operator>IsBlank</operator>
+                <rightValue>
+                    <booleanValue>false</booleanValue>
+                </rightValue>
+            </conditions>
+            <connector>
+                <targetReference>Add_Recipient</targetReference>
+            </connector>
+            <label>Contact Email Found</label>
+        </rules>
+    </decisions>
+    <description
+  >Open Documents sample: runs daily and, on the first day of each month, generates the Account Statement for every customer account (Type starts with Customer), saves it to the account's Files and emails it to the account's oldest contact with an email address. See docs/recipes.md.</description>
+    <environments>Default</environments>
+    <formulas>
+        <description
+    >True on the day statements go out: the first of the month. Change 1 to use another day.</description>
+        <name>IsStatementDay</name>
+        <dataType>Boolean</dataType>
+        <expression>DAY({!$Flow.CurrentDate}) = 1</expression>
+    </formulas>
+    <interviewLabel
+  >OD Monthly Account Statements {!$Flow.CurrentDateTime}</interviewLabel>
+    <label>OD Monthly Account Statements</label>
+    <processMetadataValues>
+        <name>BuilderType</name>
+        <value>
+            <stringValue>LightningFlowBuilder</stringValue>
+        </value>
+    </processMetadataValues>
+    <processMetadataValues>
+        <name>CanvasMode</name>
+        <value>
+            <stringValue>AUTO_LAYOUT_CANVAS</stringValue>
+        </value>
+    </processMetadataValues>
+    <processMetadataValues>
+        <name>OriginBuilderType</name>
+        <value>
+            <stringValue>LightningFlowBuilder</stringValue>
+        </value>
+    </processMetadataValues>
+    <processType>AutoLaunchedFlow</processType>
+    <recordLookups>
+        <description
+    >The account's oldest contact with an email address: the statement recipient.</description>
+        <name>Get_Contact</name>
+        <label>Get Contact</label>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <assignNullValuesIfNoRecordsFound
+    >false</assignNullValuesIfNoRecordsFound>
+        <connector>
+            <targetReference>Has_Recipient</targetReference>
+        </connector>
+        <filterLogic>and</filterLogic>
+        <filters>
+            <field>AccountId</field>
+            <operator>EqualTo</operator>
+            <value>
+                <elementReference>$Record.Id</elementReference>
+            </value>
+        </filters>
+        <filters>
+            <field>Email</field>
+            <operator>IsNull</operator>
+            <value>
+                <booleanValue>false</booleanValue>
+            </value>
+        </filters>
+        <getFirstRecordOnly>true</getFirstRecordOnly>
+        <object>Contact</object>
+        <queriedFields>Id</queriedFields>
+        <queriedFields>Email</queriedFields>
+        <sortField>CreatedDate</sortField>
+        <sortOrder>Asc</sortOrder>
+        <storeOutputAutomatically>true</storeOutputAutomatically>
+    </recordLookups>
+    <start>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <connector>
+            <targetReference>First_Of_Month</targetReference>
+        </connector>
+        <filterLogic>and</filterLogic>
+        <filters>
+            <field>Type</field>
+            <operator>StartsWith</operator>
+            <value>
+                <stringValue>Customer</stringValue>
+            </value>
+        </filters>
+        <object>Account</object>
+        <schedule>
+            <frequency>Daily</frequency>
+            <startDate>2027-01-01</startDate>
+            <startTime>06:00:00.000Z</startTime>
+        </schedule>
+        <triggerType>Scheduled</triggerType>
+    </start>
+    <status>Draft</status>
+    <variables>
+        <name>Recipients</name>
+        <dataType>String</dataType>
+        <isCollection>true</isCollection>
+        <isInput>false</isInput>
+        <isOutput>false</isOutput>
+    </variables>
+</Flow>

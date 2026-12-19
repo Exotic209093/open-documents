@@ -1,0 +1,49 @@
+<template>
+  <article
+    class="od-card"
+    data-id={item.id}
+    data-page-size={pageSize}
+    data-orientation={orientation}
+  >
+    <a class="od-open" href="#" onclick={handleOpen}>
+      <span class="od-stage">
+        <span class={sheetClass} style={sheetStyle}>
+          <span class="od-placeholder" aria-hidden="true">
+            <span class="od-placeholder-name">{item.name}</span>
+            <span class="od-rule"></span>
+            <span class="od-rule"></span>
+            <span class="od-rule od-rule_short"></span>
+          </span>
+          <template lwc:if={showThumbnail}>
+            <img
+              class="od-thumbnail"
+              src={item.thumbnail}
+              alt=""
+              onload={handleThumbnailLoad}
+              onerror={handleThumbnailError}
+            />
+          </template>
+        </span>
+      </span>
+      <span class="od-name">{item.name}</span>
+    </a>
+    <p class="od-meta od-object">{objectLabel}</p>
+    <ul class="od-meta od-states" role="list" aria-label="State">
+      <template for:each={states} for:item="state">
+        <li key={state.key} class="od-state" data-state={state.key}>
+          <lightning-icon
+            icon-name={state.icon}
+            size="xx-small"
+            alternative-text=""
+          ></lightning-icon>
+          <span>{state.label}</span>
+        </li>
+      </template>
+    </ul>
+    <template lwc:if={edited}>
+      <p class="od-meta od-edited">
+        <time datetime={edited.iso} title={edited.full}>{edited.text}</time>
+      </p>
+    </template>
+  </article>
+</template>
