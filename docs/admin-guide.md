@@ -440,7 +440,7 @@ Checked on 14 December 2026 in a scratch org with probabilistic encryption on Ac
 
 ### "The document engine could not load"
 
-The Home page check **Render engine loads** shows the load time, or the error. The engine is a WebAssembly file in the `odDocify` static resource, about 4 MB.
+On the Home page, the header of the **Set up Open Documents** card shows how long the render engine took to load. If it fails to load, the card adds a required **Render engine** step that shows the error. The engine is a WebAssembly file in the `odDocify` static resource, about 4 MB.
 
 - **Hard refresh** the page. A half-loaded static resource can be cached.
 - Check that **Lightning Web Security** is on (Setup, Session Settings).
