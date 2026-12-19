@@ -415,13 +415,22 @@ public with sharing class ODGenerateController {
     }
   }
 
+  /**
+   * Server-side render with the native renderer (the Generate card's fallback). `watermark` is the
+   * card's draft watermark text (blank: none), drawn as for ODGenerationService.Request.watermark.
+   */
   @AuraEnabled
-  public static CompleteResult generateNative(Id templateId, Id recordId) {
+  public static CompleteResult generateNative(
+    Id templateId,
+    Id recordId,
+    String watermark
+  ) {
     try {
       ODGenerationService.Request req = new ODGenerationService.Request();
       req.templateId = templateId;
       req.recordId = recordId;
       req.renderer = ODGenerationService.RENDERER_NATIVE;
+      req.watermark = watermark;
       ODGenerationService.Result res = ODGenerationService.generate(req);
       if (res.success != true || res.contentDocumentId == null) {
         throw new ODException(res.message);

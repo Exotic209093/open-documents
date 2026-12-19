@@ -311,7 +311,7 @@ private class ODTemplateAccessTest {
       assertRefused(err, noAccess);
       err = null;
       try {
-        ODGenerateController.generateNative(restricted.Id, a.Id);
+        ODGenerateController.generateNative(restricted.Id, a.Id, null);
       } catch (Exception e) {
         err = e;
       }
