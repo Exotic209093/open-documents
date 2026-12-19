@@ -736,6 +736,125 @@ describe("c-od-docify", () => {
     });
   });
 
+  describe("pack bookmarks", () => {
+    /** The vendored pdf-lib, read from the odPdfLib static resource (a zip). */
+    function vendoredPdfLib() {
+      const fs = require("fs");
+      const path = require("path");
+      const zlib = require("zlib");
+      const zip = fs.readFileSync(
+        path.join(__dirname, "../../../staticresources/odPdfLib.resource")
+      );
+      // Central directory entries: find pdf-lib.min.js, then inflate its data.
+      for (let i = 0; i < zip.length - 46; i++) {
+        if (zip.readUInt32LE(i) !== 0x02014b50) {
+          continue;
+        }
+        const method = zip.readUInt16LE(i + 10);
+        const size = zip.readUInt32LE(i + 20);
+        const nameLength = zip.readUInt16LE(i + 28);
+        const local = zip.readUInt32LE(i + 42);
+        const name = zip.toString("utf8", i + 46, i + 46 + nameLength);
+        if (name !== "pdf-lib.min.js") {
+          continue;
+        }
+        const start =
+          local +
+          30 +
+          zip.readUInt16LE(local + 26) +
+          zip.readUInt16LE(local + 28);
+        const data = zip.subarray(start, start + size);
+        const code = (method === 8 ? zlib.inflateRawSync(data) : data).toString(
+          "utf8"
+        );
+        const module = { exports: {} };
+        // eslint-disable-next-line no-new-func
+        new Function("module", "exports", code)(module, module.exports);
+        return module.exports;
+      }
+      throw new Error("pdf-lib.min.js not found in odPdfLib.resource");
+    }
+
+    let PDFLib;
+    beforeAll(() => {
+      PDFLib = vendoredPdfLib();
+      window.PDFLib = PDFLib;
+    });
+    afterAll(() => {
+      delete window.PDFLib;
+    });
+
+    async function pdfWithPages(count) {
+      const doc = await PDFLib.PDFDocument.create();
+      for (let i = 0; i < count; i++) {
+        doc.addPage();
+      }
+      return doc.save();
+    }
+
+    function outline(doc) {
+      const { PDFName, PDFDict, PDFArray } = PDFLib;
+      if (!doc.catalog.get(PDFName.of("Outlines"))) {
+        return null;
+      }
+      const root = doc.catalog.lookup(PDFName.of("Outlines"), PDFDict);
+      const pageRefs = doc.getPages().map((p) => p.ref.toString());
+      const items = [];
+      let item = root.lookup(PDFName.of("First"), PDFDict);
+      while (item) {
+        const dest = item.lookup(PDFName.of("Dest"), PDFArray);
+        items.push({
+          title: item.lookup(PDFName.of("Title")).decodeText(),
+          page: pageRefs.indexOf(dest.get(0).toString()),
+          fit: dest.get(1).toString()
+        });
+        item = item.lookup(PDFName.of("Next"));
+      }
+      return {
+        items,
+        count: root.get(PDFName.of("Count")).asNumber(),
+        pageMode: String(doc.catalog.get(PDFName.of("PageMode")))
+      };
+    }
+
+    it("adds one bookmark per part at its first page", async () => {
+      const bytes = await mergePdfs(
+        [await pdfWithPages(2), await pdfWithPages(3)],
+        {},
+        { titles: ["Cover letter", "Terms – Übersicht"] }
+      );
+      const doc = await PDFLib.PDFDocument.load(bytes);
+      expect(doc.getPageCount()).toBe(5);
+      expect(outline(doc)).toEqual({
+        items: [
+          { title: "Cover letter", page: 0, fit: "/Fit" },
+          { title: "Terms – Übersicht", page: 2, fit: "/Fit" }
+        ],
+        count: 2,
+        pageMode: "/UseOutlines"
+      });
+    });
+
+    it("names untitled parts and adds no outline without titles", async () => {
+      const titled = await PDFLib.PDFDocument.load(
+        await mergePdfs(
+          [await pdfWithPages(1), await pdfWithPages(1)],
+          {},
+          { titles: ["  ", "Terms"] }
+        )
+      );
+      expect(outline(titled).items.map((i) => i.title)).toEqual([
+        "Part 1",
+        "Terms"
+      ]);
+      const plain = await PDFLib.PDFDocument.load(
+        await mergePdfs([await pdfWithPages(1), await pdfWithPages(1)], {})
+      );
+      expect(plain.getPageCount()).toBe(2);
+      expect(outline(plain)).toBeNull();
+    });
+  });
+
   it("returns a single PDF unchanged and rejects an empty pack", async () => {
     const one = new Uint8Array([1, 2, 3]);
     await expect(mergePdfs([one], {})).resolves.toBe(one);

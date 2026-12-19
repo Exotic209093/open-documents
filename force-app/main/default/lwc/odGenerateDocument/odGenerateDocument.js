@@ -1002,7 +1002,10 @@ export default class OdGenerateDocument extends NavigationMixin(
     let bytes;
     const joinStarted = now();
     try {
-      bytes = await mergePdfs(outputs, this);
+      // One bookmark per part, titled like its timeline row.
+      bytes = await mergePdfs(outputs, this, {
+        titles: this.parts.map((p) => p.label)
+      });
       if (!bytes || !bytes.length) {
         throw new Error("the joined PDF is empty");
       }
