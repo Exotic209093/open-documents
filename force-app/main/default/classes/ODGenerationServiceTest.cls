@@ -89,6 +89,112 @@ private class ODGenerationServiceTest {
   }
 
   @IsTest
+  static void storesContentHashOfMergedOutput() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Hash Co');
+      insert a;
+      Document_Template__c t = ODTestFactory.template(
+        'Hashed',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      Document_Template__c timed = ODTestFactory.template(
+        'Dated',
+        'Account',
+        '<p>{{Name}} on {{date $Today}}</p>'
+      );
+      Document_Template__c nowTpl = ODTestFactory.template(
+        'Timed',
+        'Account',
+        '<p>{{Name}}{{#if $Now}} at a time{{/if}}</p>'
+      );
+      Document_Template__c datedName = ODTestFactory.template(
+        'Dated name',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      update new Document_Template__c(
+        Id = datedName.Id,
+        File_Name_Pattern__c = '{{Name}} {{date $Today}}'
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      List<ODGenerationService.Result> first = ODGenerationService.generateAll(
+        new List<ODGenerationService.Request>{
+          req(t.Id, null, a.Id),
+          req(t.Id, null, a.Id),
+          req(timed.Id, null, a.Id),
+          req(nowTpl.Id, null, a.Id),
+          req(datedName.Id, null, a.Id)
+        }
+      );
+      ODGenerationService.rendererOverride = new EmptyRenderer();
+      ODGenerationService.Result failed = ODGenerationService.generate(
+        req(t.Id, null, a.Id)
+      );
+      ODGenerationService.rendererOverride = new ODTestFactory.FakeRenderer();
+      a.Name = 'Hash Co Renamed';
+      update a;
+      ODGenerationService.Result changed = ODGenerationService.generate(
+        req(t.Id, null, a.Id)
+      );
+      Map<Id, Document_Generation__c> rows = new Map<Id, Document_Generation__c>(
+        [
+          SELECT Id, Status__c, Content_Hash__c
+          FROM Document_Generation__c
+        ]
+      );
+      String h1 = rows.get(first[0].generationId).Content_Hash__c;
+      String h2 = rows.get(first[1].generationId).Content_Hash__c;
+      Assert.areEqual('Succeeded', rows.get(first[0].generationId).Status__c);
+      Assert.areEqual(64, h1.length(), 'hex SHA-256');
+      Assert.areEqual(h1, h2, 'equal inputs give equal hashes');
+      Assert.areNotEqual(
+        h1,
+        rows.get(changed.generationId).Content_Hash__c,
+        'a changed field changes the hash'
+      );
+      Assert.isTrue(first[2].success, first[2].message);
+      Assert.isNull(
+        rows.get(first[2].generationId).Content_Hash__c,
+        '$Today templates store no hash'
+      );
+      for (Integer i = 3; i < 5; i++) {
+        Assert.isTrue(first[i].success, first[i].message);
+        Assert.isNull(
+          rows.get(first[i].generationId).Content_Hash__c,
+          'a $Now body or a $Today file name stores no hash: request ' + i
+        );
+      }
+      Assert.areEqual('Failed', rows.get(failed.generationId).Status__c);
+      Assert.isNull(
+        rows.get(failed.generationId).Content_Hash__c,
+        'Failed rows store no hash'
+      );
+      String html = '<p>x</p>';
+      Assert.areNotEqual(
+        ODGenerationService.contentHash(html, 'PDF', 'Native'),
+        ODGenerationService.contentHash(html, 'DOCX', 'Native'),
+        'the output format is part of the hash'
+      );
+      Assert.areNotEqual(
+        ODGenerationService.contentHash(html, 'PDF', 'Native'),
+        ODGenerationService.contentHash(html, 'PDF', 'Hosted'),
+        'the renderer is part of the hash'
+      );
+      Assert.areNotEqual(
+        ODGenerationService.contentHash(html, 'PDF', 'Native'),
+        ODGenerationService.contentHash(html, 'PDF', 'Native', 'DRAFT'),
+        'the watermark is part of the hash'
+      );
+      Assert.areEqual(
+        ODGenerationService.contentHash(html, 'PDF', 'Native'),
+        ODGenerationService.contentHash(html, 'PDF', 'Native', ' '),
+        'a blank watermark hashes as none'
+      );
+    }
+  }
+
+  @IsTest
   static void reportsEveryInputProblemAsFailedGeneration() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'Problems');
