@@ -100,7 +100,22 @@
             </div>
           </aside>
 
-          <section class="od-canvas od-region" aria-label="Editor">
+          <section
+            class="od-canvas od-region"
+            aria-label="Editor"
+            data-view={activeTab}
+          >
+            <template lwc:if={codeActive}>
+              <div class="od-canvas-head">
+                <c-od-studio-tabs
+                  class="od-code-views"
+                  label="Source"
+                  tabs={codeViews}
+                  value={activeTab}
+                  onselect={handleCodeView}
+                ></c-od-studio-tabs>
+              </div>
+            </template>
             <div class="od-region-body od-canvas-body slds-is-relative">
               <template lwc:if={loadingTemplate}>
                 <lightning-spinner
@@ -122,96 +137,40 @@
                 </div>
               </template>
               <template lwc:if={hasTemplate}>
-                <lightning-tabset
-                  variant="default"
-                  active-tab-value={activeTab}
-                >
-                  <lightning-tab
-                    label="Visual"
-                    value="visual"
-                    onactive={handleTabActive}
-                  >
-                    <c-od-studio-visual-editor
-                      lwc:ref="visual"
-                      read-only={readOnly}
-                      root-object={rootObject}
-                      field-warnings={fieldWarnings}
-                      value={bodyHtml}
-                      onedit={handleBodyChange}
-                    ></c-od-studio-visual-editor>
-                  </lightning-tab>
-                  <lightning-tab
-                    label={codeTabLabel}
-                    value="code"
-                    onactive={handleTabActive}
-                  >
-                    <c-od-studio-code-editor
-                      lwc:ref="code"
-                      label="Template HTML"
-                      read-only={readOnly}
-                      root-object={rootObject}
-                      value={bodyHtml}
-                      errors={errors}
-                      warnings={htmlWarnings}
-                      onedit={handleBodyChange}
-                    ></c-od-studio-code-editor>
-                  </lightning-tab>
-                  <lightning-tab
-                    label="CSS"
-                    value="css"
-                    onactive={handleTabActive}
-                  >
-                    <c-od-studio-code-editor
-                      class="od-css-editor"
-                      lwc:ref="css"
-                      label="Template CSS"
-                      language="css"
-                      read-only={readOnly}
-                      value={css}
-                      warnings={cssWarnings}
-                      onedit={handleCssChange}
-                    ></c-od-studio-code-editor>
-                  </lightning-tab>
-                  <lightning-tab
-                    label="Settings"
-                    value="settings"
-                    onactive={handleTabActive}
-                  >
-                    <c-od-studio-settings
-                      template-info={template}
-                      onpagesettings={handleSettingsChange}
-                      onsaved={handleSettingsSaved}
-                    ></c-od-studio-settings>
-                  </lightning-tab>
-                  <lightning-tab
-                    label="Versions"
-                    value="versions"
-                    onactive={handleTabActive}
-                  >
-                    <c-od-studio-versions
-                      versions={versions}
-                      draft-id={draftId}
-                      draft-version-number={draftVersionNumber}
-                      active-version-id={activeVersionId}
-                      read-only={readOnly}
-                      busy={versionsBusy}
-                      onview={handleVersionView}
-                      oncompare={handleVersionCompare}
-                      onrestore={handleVersionRestore}
-                    ></c-od-studio-versions>
-                    <template lwc:if={hasVersionPanel}>
-                      <c-od-studio-diff
-                        class="slds-m-top_small"
-                        title={versionPanel.title}
-                        loading={versionPanel.loading}
-                        error={versionPanel.error}
-                        sources={versionPanel.sources}
-                        view={versionPanel.view}
-                        onclose={handleCloseVersionPanel}
-                      ></c-od-studio-diff>
-                    </template>
-                  </lightning-tab>
-                </lightning-tabset>
+                <div class={viewClass.visual}>
+                  <c-od-studio-visual-editor
+                    lwc:ref="visual"
+                    read-only={readOnly}
+                    root-object={rootObject}
+                    field-warnings={fieldWarnings}
+                    value={bodyHtml}
+                    onedit={handleBodyChange}
+                  ></c-od-studio-visual-editor>
+                </div>
+                <div class={viewClass.code}>
+                  <c-od-studio-code-editor
+                    lwc:ref="code"
+                    label="Template HTML"
+                    read-only={readOnly}
+                    root-object={rootObject}
+                    value={bodyHtml}
+                    errors={errors}
+                    warnings={htmlWarnings}
+                    onedit={handleBodyChange}
+                  ></c-od-studio-code-editor>
+                </div>
+                <div class={viewClass.css}>
+                  <c-od-studio-code-editor
+                    class="od-css-editor"
+                    lwc:ref="css"
+                    label="Template CSS"
+                    language="css"
+                    read-only={readOnly}
+                    value={css}
+                    warnings={cssWarnings}
+                    onedit={handleCssChange}
+                  ></c-od-studio-code-editor>
+                </div>
                 <template lwc:if={hasValidationWarnings}>
                   <div
                     class="od-validation-warnings slds-text-body_small slds-m-top_x-small"
@@ -261,24 +220,80 @@
                 </template>
               </template>
             </div>
+
+            <!-- History's View and Compare open over the editor (#142). -->
+            <template lwc:if={hasVersionPanel}>
+              <div class="od-compare" role="region" aria-label="Version">
+                <div class="od-compare-bar">
+                  <button
+                    class="slds-button od-back-to-editing"
+                    type="button"
+                    onclick={handleCloseVersionPanel}
+                  >
+                    <lightning-icon
+                      icon-name="utility:chevronleft"
+                      size="x-small"
+                      alternative-text=""
+                    ></lightning-icon>
+                    Back to editing
+                  </button>
+                </div>
+                <div class="od-compare-body">
+                  <c-od-studio-diff
+                    title={versionPanel.title}
+                    loading={versionPanel.loading}
+                    error={versionPanel.error}
+                    sources={versionPanel.sources}
+                    view={versionPanel.view}
+                    onclose={handleCloseVersionPanel}
+                  ></c-od-studio-diff>
+                </div>
+              </div>
+            </template>
           </section>
 
-          <template lwc:if={previewOpen}>
-            <aside class="od-panel od-region" aria-labelledby="od-panel-title">
-              <h2 class="od-region-head" id="od-panel-title">Preview</h2>
-              <div class="od-region-body">
+          <template lwc:if={panelOpen}>
+            <aside class="od-panel od-region" aria-label="Side panel">
+              <c-od-studio-right-panel
+                lwc:ref="panel"
+                panel={panel}
+                onselect={handlePanelSelect}
+                onhide={handlePanelHide}
+              >
                 <template lwc:if={hasTemplate}>
-                  <c-od-studio-preview
-                    lwc:ref="preview"
-                    root-object={rootObject}
-                    body-html={bodyHtml}
-                    css={css}
-                    page-size={previewPageSize}
-                    orientation={previewOrientation}
-                    margin-mm={previewMargin}
-                    onjump={handlePreviewJump}
-                    onrendered={handlePreviewRendered}
-                  ></c-od-studio-preview>
+                  <template lwc:if={panelShown.preview}>
+                    <c-od-studio-preview
+                      lwc:ref="preview"
+                      root-object={rootObject}
+                      body-html={bodyHtml}
+                      css={css}
+                      page-size={previewPageSize}
+                      orientation={previewOrientation}
+                      margin-mm={previewMargin}
+                      onjump={handlePreviewJump}
+                      onrendered={handlePreviewRendered}
+                    ></c-od-studio-preview>
+                  </template>
+                  <template lwc:if={panelShown.details}>
+                    <c-od-studio-settings
+                      template-info={template}
+                      onpagesettings={handleSettingsChange}
+                      onsaved={handleSettingsSaved}
+                    ></c-od-studio-settings>
+                  </template>
+                  <template lwc:if={panelShown.history}>
+                    <c-od-studio-versions
+                      versions={versions}
+                      draft-id={draftId}
+                      draft-version-number={draftVersionNumber}
+                      active-version-id={activeVersionId}
+                      read-only={readOnly}
+                      busy={versionsBusy}
+                      onview={handleVersionView}
+                      oncompare={handleVersionCompare}
+                      onrestore={handleVersionRestore}
+                    ></c-od-studio-versions>
+                  </template>
                 </template>
                 <template lwc:else>
                   <p
@@ -287,7 +302,7 @@
                     {previewNote}
                   </p>
                 </template>
-              </div>
+              </c-od-studio-right-panel>
             </aside>
           </template>
         </div>

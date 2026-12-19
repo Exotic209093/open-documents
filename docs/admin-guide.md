@@ -52,7 +52,7 @@ sf org assign permset --name Open_Documents_Admin --target-org <your-org>
 
 ## Locked and restricted templates
 
-Two settings on each template, in Template Studio's **Settings** tab (or on the Document Template record), control who can change it and who can use it.
+Two settings on each template, in Template Studio's **Details** tab (or on the Document Template record), control who can change it and who can use it.
 
 **Locked.** Lock a template to protect its layout and branding. Only users with the **Manage Locked Templates** custom permission can then edit its drafts, publish versions, change its settings, import a Word file into it, or unlock it. Only they can lock a template in the first place. Everyone else sees a **Locked** badge, and Template Studio opens the template read-only. The rule is enforced in Apex and by validation rules on `Document_Template__c` and `Document_Template_Version__c`, so it also applies to record pages, data loads and the API. Locking does not stop users from generating documents from the template, and it does not stop deletion: control that with the object's Delete permission.
 
@@ -227,7 +227,7 @@ Open Documents sends one email per request with the file attached, and logs the 
 Without a From address, an email comes from the user who sends it. For automation that is whoever started the Flow, batch or agent session, which is rarely what customers should see. To send quotes and statements from a shared address such as billing@ or sales@:
 
 1. Setup, **Organization-Wide Addresses**. Add the address, choose which profiles may use it (or allow all profiles), and click the link in the verification email Salesforce sends to it.
-2. Enter the address as the default **From address** in the setup wizard's **Email** step, or per template in Template Studio, **Settings**, **Email from**. A template's address wins over the default.
+2. Enter the address as the default **From address** in the setup wizard's **Email** step, or per template in Template Studio, **Details**, **Email from**. A template's address wins over the default.
 3. In Template Studio, press **Send test email**. It sends a short message to you from the address in the form, so you can check it before saving.
 
 If the address is not an Org-Wide Email Address, is not verified yet, or the sender's profile may not use it, the email still goes out, from the sender, and the result message says why (for example `The org-wide address "billing@example.com" is not verified yet, so the email was sent from your own address.`). The email panel shows the From address before a user sends, or `From: you (...)` with the reason when the configured address can't be used.

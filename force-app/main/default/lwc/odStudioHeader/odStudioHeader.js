@@ -217,6 +217,15 @@ export default class OdStudioHeader extends LightningElement {
     }
   }
 
+  /** Focus for the Preview button, used after the side panel is hidden. */
+  @api
+  focusPreview() {
+    const button = this.refs.preview;
+    if (button) {
+      button.focus();
+    }
+  }
+
   get chip() {
     return stateChip({
       liveVersion: this.liveVersion,

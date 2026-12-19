@@ -69,3 +69,42 @@ export function watchWorkspace(element, onChange, win = globalThis.window) {
   observer.observe(element);
   return () => observer.disconnect();
 }
+
+/** Right panel tabs (#142); the first is the default. */
+export const PANELS = ["preview", "details", "history"];
+
+/** Editor views ("code" is the HTML) and their c__mode URL values; the first is the default. */
+const VIEW_PARAMS = { visual: "visual", code: "html", css: "css" };
+
+/**
+ * The panel and editor view a page reference's state asks for (c__panel, c__mode),
+ * falling back to Preview and Visual for absent or unknown values.
+ */
+export function viewFromUrl(state) {
+  const s = state || {};
+  const view = Object.keys(VIEW_PARAMS).find(
+    (key) => VIEW_PARAMS[key] === s.c__mode
+  );
+  return {
+    panel: PANELS.includes(s.c__panel) ? s.c__panel : PANELS[0],
+    view: view || "visual"
+  };
+}
+
+/**
+ * The c__panel and c__mode state for a panel and view; defaults are left out so plain
+ * links stay plain. Returns null when `current` (the page state) already says the same.
+ */
+export function viewUrlState(panel, view, current) {
+  const state = {};
+  if (panel !== PANELS[0]) {
+    state.c__panel = panel;
+  }
+  if (view !== "visual") {
+    state.c__mode = VIEW_PARAMS[view];
+  }
+  const now = current || {};
+  return now.c__panel === state.c__panel && now.c__mode === state.c__mode
+    ? null
+    : state;
+}
