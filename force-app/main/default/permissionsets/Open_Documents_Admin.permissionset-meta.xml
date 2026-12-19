@@ -692,6 +692,10 @@
         <visibility>Visible</visibility>
     </tabSettings>
     <tabSettings>
+        <tab>OD_Data_Models</tab>
+        <visibility>Visible</visibility>
+    </tabSettings>
+    <tabSettings>
         <tab>Document_Template__c</tab>
         <visibility>Visible</visibility>
     </tabSettings>
