@@ -18,6 +18,7 @@ import { pageThumbnail } from "./thumbnail";
 import { storeImages } from "c/odStudioWordImport";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import OdStudioPublish from "c/odStudioPublish";
+import OdStudioCommands, { studioCommands } from "c/odStudioCommands";
 import { summarize } from "c/odStudioDiff";
 import { DraftSession, normalizeTemplate } from "c/odStudioDraft";
 import {
@@ -155,6 +156,8 @@ export default class OdTemplateStudio extends NavigationMixin(
   _hostKey;
   /** True while the New template dialog that a link (c__new) asked for is open. */
   _newFromLink = false;
+  /** True while the command palette is open, so Ctrl/Cmd+K does not stack a second one. */
+  _commandsOpen = false;
   /** Set once the gallery has been shown; it then stays mounted (hidden while a template is open). */
   _galleryMounted = false;
   /** Studio undo and redo over the HTML and CSS (plan row A8). */
@@ -352,22 +355,27 @@ export default class OdTemplateStudio extends NavigationMixin(
     this._newFromLink = true;
     try {
       this[NavigationMixin.Navigate](templateStudioPageRef(), true);
-      const result = await OdStudioNewTemplate.open({
-        size: "small",
-        label: "New template",
-        description: "Create a document template",
-        objectApiName: objectApiName || undefined
-      });
-      // The dialog closes with an Id, or with { id, file } when started from a Word file.
-      const id = result && typeof result === "object" ? result.id : result;
-      if (id) {
-        this._galleryStale = true;
-        const file =
-          result && typeof result === "object" ? result.file : undefined;
-        this.handleTemplateSelect({ detail: file ? { id, file } : { id } });
-      }
+      await this.newTemplate(objectApiName);
     } finally {
       this._newFromLink = false;
+    }
+  }
+
+  /** Opens the New template dialog and then the template it creates. */
+  async newTemplate(objectApiName) {
+    const result = await OdStudioNewTemplate.open({
+      size: "small",
+      label: "New template",
+      description: "Create a document template",
+      objectApiName: objectApiName || undefined
+    });
+    // The dialog closes with an Id, or with { id, file } when started from a Word file.
+    const id = result && typeof result === "object" ? result.id : result;
+    if (id) {
+      this._galleryStale = true;
+      const file =
+        result && typeof result === "object" ? result.file : undefined;
+      this.handleTemplateSelect({ detail: file ? { id, file } : { id } });
     }
   }
 
@@ -1264,11 +1272,20 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   handleKeydown(event) {
     const mod = event.ctrlKey || event.metaKey;
-    // The shortcuts act on an open template; in the gallery the browser keeps them.
-    if (!mod || !this.templateId) {
+    if (!mod) {
       return;
     }
     const key = event.key.toLowerCase();
+    // Ctrl/Cmd+K opens the command palette, in the gallery too (#210).
+    if (key === "k" && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      this.openCommands();
+      return;
+    }
+    // The other shortcuts act on an open template; in the gallery the browser keeps them.
+    if (!this.templateId) {
+      return;
+    }
     if ((key === "z" || key === "y") && !event.altKey) {
       // In the editors the Studio's history replaces the browser's undo, which cannot
       // follow inserts, restores and imports. Other fields keep their own undo.
@@ -1294,11 +1311,80 @@ export default class OdTemplateStudio extends NavigationMixin(
     } else if (event.key === "\\") {
       // Ctrl/Cmd+\ shows or hides the right panel (#200).
       event.preventDefault();
-      if (this.panelOpen) {
-        this.setPanelOpen(false);
-      } else {
-        this.openPanel(this.panel);
+      this.togglePanel();
+    }
+  }
+
+  /** Hides the right panel, or shows it on its last tab. */
+  togglePanel() {
+    if (this.panelOpen) {
+      this.setPanelOpen(false);
+    } else {
+      this.openPanel(this.panel);
+    }
+  }
+
+  // ---------- command palette ----------
+
+  /** What the command palette needs to know to list and disable commands (#210). */
+  get commandState() {
+    return {
+      open: !!this.templateId,
+      readOnly: this.readOnly,
+      canUndo: this._history.canUndo,
+      canRedo: this._history.canRedo,
+      panelOpen: this.panelOpen,
+      previewShown: !!this.refs.preview,
+      hasDraft: this.hasDraft,
+      hasLive: !!this.liveVersionId
+    };
+  }
+
+  /** Opens the command palette and runs the enabled command it closes with. */
+  async openCommands() {
+    if (this._commandsOpen) {
+      return;
+    }
+    this._commandsOpen = true;
+    try {
+      const commands = studioCommands(this.commandState);
+      const id = await OdStudioCommands.open({
+        size: "small",
+        label: "Command palette",
+        commands
+      });
+      if (commands.some((c) => c.id === id && !c.disabled)) {
+        this.runCommand(id);
       }
+    } finally {
+      this._commandsOpen = false;
+    }
+  }
+
+  /** Runs one palette command by its id (odStudioCommands studioCommands). */
+  runCommand(id) {
+    const actions = {
+      visual: () => this.showTab("visual"),
+      html: () => this.showTab("code"),
+      css: () => this.showTab("css"),
+      undo: () => this.undoRedo(false),
+      redo: () => this.undoRedo(true),
+      save: () => this._draft.forceSave(),
+      refresh: () => this.handleRefreshPreview(),
+      panel: () => this.togglePanel(),
+      download: () => this.refs.preview.downloadPdf(),
+      publish: () => this.handlePublish(),
+      compare: () =>
+        this._versions.open(this.liveVersionId, "compare", "draft"),
+      problems: () => this.refs.status.openProblems(),
+      details: () => this.openPanel("details"),
+      history: () => this.openPanel("history"),
+      word: () => this.handleImportWordChoose(),
+      back: () => this.handleBack(),
+      new: () => this.newTemplate()
+    };
+    if (actions[id]) {
+      actions[id]();
     }
   }
 

@@ -226,6 +226,10 @@ export default class OdStudioHeader extends LightningElement {
     this.fire("refresh");
   }
 
+  handleCommands() {
+    this.fire("commands");
+  }
+
   handleHistory() {
     this.fire("history");
   }
