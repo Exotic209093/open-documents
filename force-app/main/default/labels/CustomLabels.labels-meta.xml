@@ -142,4 +142,309 @@
     >Generation history card title; {0} is the number of documents</shortDescription>
         <value>Generated documents ({0})</value>
     </labels>
+    <labels>
+        <fullName>OD_Home_ActivityError</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home activity card: load error; {0} = error message</shortDescription>
+        <value>Activity could not be loaded: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_ActivityLoading</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home activity card: spinner text while the numbers load</shortDescription>
+        <value>Loading activity</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_ActivityTitle</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home: title of the activity card when the org name is unknown</shortDescription>
+        <value>Activity</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_ActivityTitleOrg</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home: title of the activity card; {0} = org name</shortDescription>
+        <value>Activity in {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_ByRenderer</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home performance details: heading of the counts by renderer</shortDescription>
+        <value>By renderer</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_ByStatus</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home performance details: heading of the counts by status</shortDescription>
+        <value>By status</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_Dashboard</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home toolbar: button that opens the generations dashboard</shortDescription>
+        <value>Dashboard</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_DocsLink</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home toolbar: link to the documentation</shortDescription>
+        <value>Documentation on GitHub</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_DocumentFallback</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home activity list: name shown for a row with no template name</shortDescription>
+        <value>Document</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_FailedReason</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home activity list: tooltip of a failed row; {0} = error message</shortDescription>
+        <value>Failed: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_NewTemplate</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home toolbar: button that starts a new template</shortDescription>
+        <value>New template</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_NoDocuments</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home activity card: shown before any document is generated</shortDescription>
+        <value>No documents generated yet.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_NoDocumentsHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home activity card: how to generate the first document</shortDescription>
+        <value
+    >Open an Account, Contact, Opportunity or Case record and use the Generate Document action. Documents appear here after that.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_OpenFileAria</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home: screen reader text of a file link; {0} = template name</shortDescription>
+        <value>Open the {0} file</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_OpenStudio</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home toolbar: button that opens Template Studio</shortDescription>
+        <value>Open Template Studio</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_PerfAverage</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home performance details: average generation time</shortDescription>
+        <value>Average</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_PerfP95</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home performance details: 95th percentile generation time</shortDescription>
+        <value>p95</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_PerformanceDetails</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home activity card: heading that expands the performance section</shortDescription>
+        <value>Performance details</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_RecentDocuments</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home activity card: heading of the recent documents list</shortDescription>
+        <value>Recent documents</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_RecentDraft</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home: badge on a recently edited template with a draft</shortDescription>
+        <value>Draft</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_RecentEdited</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home: before the time a template was edited (Edited 2 hours ago)</shortDescription>
+        <value>Edited</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_RecentObjectEdited</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home: {0} = template's object; the time it was edited follows</shortDescription>
+        <value>{0}, edited</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_RecentOpenAria</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home: screen reader text of a recent template; {0} = template name</shortDescription>
+        <value>Open {0} in Template Studio</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_RecentTitle</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home: title of the recently edited templates card</shortDescription>
+        <value>Continue editing</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_SampledNote</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home performance details: note when percentiles use a sample</shortDescription>
+        <value>Percentiles use the most recent 10,000 documents.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_Slowest</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home performance details: heading of the five slowest documents</shortDescription>
+        <value>Slowest 5</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_StatDocuments</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home activity tile: number of documents generated</shortDescription>
+        <value>Documents</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_StatFailed</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home activity tile: number of failed documents</shortDescription>
+        <value>Failed</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_StatFailedAria</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home: screen reader text of the Failed tile link; {0} = count</shortDescription>
+        <value>{0} failed, open the Failed list</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_StatMedian</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home activity tile: median generation time</shortDescription>
+        <value>Median time</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_TabOverview</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Home: name of the Overview tab</shortDescription>
+        <value>Overview</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_TabSettings</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Home: name of the Settings tab</shortDescription>
+        <value>Settings</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_Unknown</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home performance details: a count with no renderer or status</shortDescription>
+        <value>Unknown</value>
+    </labels>
+    <labels>
+        <fullName>OD_Home_WindowDays</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Home activity card: the period the numbers cover; {0} = days</shortDescription>
+        <value>Last {0} days</value>
+    </labels>
 </CustomLabels>
