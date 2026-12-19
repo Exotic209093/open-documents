@@ -167,14 +167,34 @@ private class ODQueryPlannerTest {
     System.runAs(ODTestFactory.adminUser()) {
       ODQueryPlanner.Plan p = plan(
         'Case',
-        '{{Owner.Name}}{{Owner.Email}}{{Owner.Department}}{{Owner}}'
+        '{{Owner.Name}}{{Owner.Email}}{{Owner.No_Such_Field__c}}{{Owner}}'
       );
       Set<String> fields = new Set<String>(p.fields);
       Assert.isTrue(fields.contains('Owner.Name'));
       Assert.isTrue(fields.contains('Owner.Email'));
+      Assert.isNull(p.polys);
       Assert.isTrue(
         String.join(p.warnings, ' ').contains('only its Name is available'),
         String.valueOf(p.warnings)
+      );
+
+      // A field some of the objects have loads with TYPEOF (docs/contracts.md, Data resolution).
+      ODQueryPlanner.Plan d = plan(
+        'Case',
+        '{{Owner.Name}}{{Owner.Email}}{{Owner.Department}}'
+      );
+      Assert.isTrue(d.warnings.isEmpty(), String.valueOf(d.warnings));
+      Assert.isFalse(new Set<String>(d.fields).contains('Owner.Name'));
+      Assert.areEqual(1, d.polys.size());
+      Assert.areEqual(
+        new List<String>{ 'Id', 'Email', 'Name' },
+        d.polys[0].elseFields
+      );
+      Assert.areEqual(1, d.polys[0].types.size());
+      Assert.areEqual('User', d.polys[0].types[0].objectName);
+      Assert.isTrue(
+        d.polys[0].types[0].fields.contains('Department'),
+        String.valueOf(d.polys[0].types[0].fields)
       );
 
       ODQueryPlanner.Plan t = plan('Task', '{{What.Name}}{{Who.Name}}');

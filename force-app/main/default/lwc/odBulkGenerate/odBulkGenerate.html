@@ -66,6 +66,42 @@
                 One document per record is generated in the background and saved
                 to the record's Files.
               </p>
+              <fieldset
+                class="slds-form-element slds-m-top_small slds-m-bottom_small od-extras"
+              >
+                <legend
+                  class="slds-form-element__legend slds-form-element__label"
+                >
+                  One file for the whole run
+                </legend>
+                <div class="slds-form-element__control">
+                  <lightning-input
+                    class="od-zip"
+                    type="checkbox"
+                    name="zip"
+                    label="Also make one ZIP"
+                    checked={wantsZip}
+                    disabled={zipDisabled}
+                    onchange={handleZipChange}
+                  ></lightning-input>
+                  <lightning-input
+                    class="od-combined"
+                    type="checkbox"
+                    name="combinedPdf"
+                    label="Also make one combined PDF"
+                    checked={wantsCombined}
+                    disabled={combinedDisabled}
+                    onchange={handleCombinedChange}
+                  ></lightning-input>
+                </div>
+                <template lwc:if={consolidatedNote}>
+                  <p
+                    class="od-extras-note slds-text-body_small slds-text-color_weak slds-m-top_xx-small"
+                  >
+                    {consolidatedNote}
+                  </p>
+                </template>
+              </fieldset>
               <lightning-button
                 class="od-generate slds-m-top_small"
                 variant="brand"
@@ -132,6 +168,34 @@
                   {moreFailures}
                 </p>
               </template>
+            </template>
+            <template lwc:if={hasConsolidated}>
+              <h3 class="slds-text-heading_small slds-m-top_medium">
+                One file for the whole run
+              </h3>
+              <ul class="od-consolidated slds-has-dividers_bottom-space">
+                <template for:each={consolidated} for:item="c">
+                  <li key={c.key} class="slds-item">
+                    <div class="slds-grid slds-grid_vertical-align-center">
+                      <span class="od-consolidated-label slds-truncate"
+                        >{c.label}</span
+                      >
+                      <template lwc:if={c.downloadUrl}>
+                        <a
+                          class="od-consolidated-download slds-col_bump-left slds-p-left_small"
+                          href={c.downloadUrl}
+                          >{c.downloadLabel}</a
+                        >
+                      </template>
+                    </div>
+                    <template lwc:if={c.message}>
+                      <p class="od-consolidated-message slds-text-body_small">
+                        {c.message}
+                      </p>
+                    </template>
+                  </li>
+                </template>
+              </ul>
             </template>
             <template lwc:if={hasOutputs}>
               <details class="od-outputs slds-m-top_medium" open>

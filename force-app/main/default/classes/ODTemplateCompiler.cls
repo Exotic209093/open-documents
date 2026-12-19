@@ -69,7 +69,8 @@ public with sharing class ODTemplateCompiler {
     'lines' => new List<Integer>{ 1, 1 },
     'value' => new List<Integer>{ 1, 1 },
     'yesno' => new List<Integer>{ 1, 3 },
-    'chart' => new List<Integer>{ 4, 4 }
+    'chart' => new List<Integer>{ 4, 4 },
+    'typeof' => new List<Integer>{ 0, 1 }
   };
 
   /** Helper name => integer code used by ODMergeEngine's dispatch (cheaper than string switches). */
@@ -115,7 +116,8 @@ public with sharing class ODTemplateCompiler {
     'lines' => 39,
     'value' => 40,
     'yesno' => 41,
-    'chart' => 42
+    'chart' => 42,
+    'typeof' => 43
   };
 
   // Correctly cased names of the camel-case helpers, for argument count errors.
@@ -124,7 +126,8 @@ public with sharing class ODTemplateCompiler {
     'groupby' => 'groupBy',
     'adddays' => 'addDays',
     'addmonths' => 'addMonths',
-    'daysbetween' => 'daysBetween'
+    'daysbetween' => 'daysBetween',
+    'typeof' => 'typeOf'
   };
 
   /** Helpers that take a child list and return a list (docs/contracts.md, Child list helpers). */
@@ -1325,7 +1328,7 @@ public with sharing class ODTemplateCompiler {
         throw new ParseException('Empty expression');
       }
       Expr result;
-      if (items.size() == 1) {
+      if (items.size() == 1 && !isBareHelper(items[0])) {
         result = items[0];
       } else {
         result = makeCall(items);
@@ -1600,6 +1603,23 @@ public with sharing class ODTemplateCompiler {
         throw new ParseException('Missing )');
       }
       return items;
+    }
+
+    /**
+     * True for a tag that is only the name of a helper that takes no arguments ({{typeOf}}), which
+     * is a call, not a field.
+     */
+    private Boolean isBareHelper(Expr e) {
+      if (
+        e.kind != EXPR_PATH ||
+        e.pathType != PATH_DATA ||
+        e.up != 0 ||
+        e.segs.size() != 1
+      ) {
+        return false;
+      }
+      List<Integer> arity = HELPERS.get(e.rawPath.toLowerCase());
+      return arity != null && arity[0] == 0;
     }
 
     private Expr makeCall(List<Expr> items) {

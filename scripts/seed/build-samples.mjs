@@ -221,7 +221,8 @@ const HELPERS = new Set([
   "lines",
   "value",
   "yesno",
-  "chart"
+  "chart",
+  "typeOf"
 ]);
 const BLOCKS = new Set(["each", "if", "unless"]);
 
