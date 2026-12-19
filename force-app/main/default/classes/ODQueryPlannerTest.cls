@@ -129,7 +129,9 @@ private class ODQueryPlannerTest {
           '{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}' +
           '{{#each ChildAccounts}}{{#each ChildAccounts}}{{#each ChildAccounts}}{{Name}}' +
           '{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}{{/each}}' +
-          '{{Owner.Manager.Manager.Manager.Manager.Manager.Name}}'
+          '{{Owner.' +
+          'Manager.'.repeat(50) +
+          'Name}}'
       );
       String all = String.join(p.warnings, '\n');
       Assert.isTrue(
@@ -151,7 +153,7 @@ private class ODQueryPlannerTest {
       );
       Assert.isTrue(all.contains('at most ten levels deep'), all);
       Assert.isFalse(all.contains('CaseComments'), 'three levels load: ' + all);
-      Assert.isTrue(all.contains('more than five lookups'), all);
+      Assert.isTrue(all.contains('more than 50 lookups'), all);
       Assert.isTrue(p.invalidPaths.contains('bogus__c'));
       Assert.isFalse(
         String.join(p.fields, ',').contains('Bogus'),

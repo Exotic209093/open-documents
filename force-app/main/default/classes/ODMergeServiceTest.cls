@@ -137,12 +137,18 @@ private class ODMergeServiceTest {
         res.Body.toString()
       );
       Assert.isTrue(samples.size() >= 5, 'every sample is checked');
+      // Publishes the sample content blocks, which a sample document may include.
+      ODSampleInstaller.installSamples();
       String otherCss = 'h1 { color: red; } a::after { content: "</STYLE>"; }';
       String otherInDoc = 'h1 { color: red; } a::after { content: "<\\/style>"; }';
       String tail = '</body></html>';
       for (Object item : samples) {
         Map<String, Object> s = (Map<String, Object>) item;
         String name = (String) s.get('name');
+        if (ODContentBlocks.isBlock((String) s.get('templateType'))) {
+          // A block has no stylesheet or page of its own: it merges inside a document.
+          continue;
+        }
         String css = (String) s.get('css');
         Assert.isFalse(String.isBlank(css), name + ' has CSS');
         Assert.isFalse(css.containsIgnoreCase('</style'), name);

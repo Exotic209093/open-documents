@@ -611,7 +611,8 @@ private class ODGenerateControllerTest {
       try {
         insert new Account();
       } catch (DmlException e) {
-        AuraHandledException ae = ODGenerateController.auraError(e);
+        Exception ae = ODGenerateController.auraError(e);
+        Assert.isInstanceOfType(ae, AuraHandledException.class);
         Assert.isTrue(
           ae.getMessage().contains('Required fields are missing'),
           ae.getMessage()
@@ -619,6 +620,34 @@ private class ODGenerateControllerTest {
       }
       AuraHandledException original = new AuraHandledException('x');
       Assert.areEqual(original, ODGenerateController.auraError(original));
+    }
+  }
+
+  /**
+   * Apex can't create an AuraHandledException in a REST request (an uncatchable LimitException,
+   * which a test can't reproduce), so there the readable error is an ODException.
+   */
+  @IsTest
+  static void auraErrorIsAnODExceptionInARestRequest() {
+    System.runAs(ODTestFactory.adminUser()) {
+      RestContext.request = new RestRequest();
+      try {
+        insert new Account();
+      } catch (DmlException e) {
+        Exception re = ODGenerateController.auraError(e);
+        Assert.isInstanceOfType(re, ODException.class);
+        Assert.isTrue(
+          re.getMessage().contains('Required fields are missing'),
+          re.getMessage()
+        );
+      }
+      ODException readable = new ODException('Readable.');
+      Assert.areEqual(readable, ODGenerateController.auraError(readable));
+      Exception other = ODGenerateController.auraError(
+        new IllegalArgumentException('Bad argument.')
+      );
+      Assert.isInstanceOfType(other, ODException.class);
+      Assert.areEqual('Bad argument.', other.getMessage());
     }
   }
 

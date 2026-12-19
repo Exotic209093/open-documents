@@ -43,7 +43,10 @@ private class ODFindTemplatesActionTest {
       Assert.areEqual(2, outs[0].count);
       Assert.areEqual(inv.Id, outs[0].templateIds[0]);
       Assert.isTrue(
-        outs[0].summary.startsWith('Invoice: Monthly invoice with totals'),
+        outs[0]
+          .summary.startsWith(
+            'Invoice [HTML, PDF]: Monthly invoice with totals'
+          ),
         outs[0].summary
       );
       Assert.areEqual(new List<String>{ 'Invoice' }, outs[1].templateNames);
