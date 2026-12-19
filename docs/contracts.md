@@ -148,7 +148,9 @@ Text in quotes, `true`, `false` and `null` are never a field path or a number. I
 
 ### Content blocks
 
-A content block is a named, versioned piece of HTML template markup (HTML plus tags) that other HTML templates include with `{{> Name}}`, so a standard header, terms or footer is written once. Issue #29 ships the tag, storage, validation and merge. Still to do: Template Studio lists blocks and inserts the tag (#377), the generation log records the block versions used (#378), and a sample block (#379).
+A content block is a named, versioned piece of HTML template markup (HTML plus tags) that other HTML templates include with `{{> Name}}`, so a standard header, terms or footer is written once. The Project Brief sample includes `{{> Project_Terms}}`. Still to do: Template Studio lists blocks and inserts the tag (#377) and the generation log records the block versions used (#378).
+
+**Sample installation.** In `odSamples`, a block has `templateType: "Block"`, a name, description and body HTML. It needs no root object, page settings or stylesheet; the sample block styles itself inline, because a block's `Css__c` is not used. The sample builder checks includes against the bundled blocks. `ODSampleInstaller.installSamples` publishes missing blocks before installing documents, regardless of resource order. It preserves existing records and skips a document if its includes cannot be resolved. Only documents appear in the sample picker and count towards the setup check. Starting a draft from an including sample installs its missing sample block first, leaving the document itself in Draft.
 
 - **Storage.** A block is a `Document_Template__c` with `Template_Type__c = 'Block'` (`ODContentBlocks.TEMPLATE_TYPE_BLOCK`) and a blank `Root_Object__c` (validation rule `Block_Has_No_Root_Object`), so it can't generate a document on its own. Its versions are ordinary `Document_Template_Version__c` rows: drafts, publish, archive and restore work as for templates. The block's content is the `Body_Html__c` of its `Active_Version__c` (the published version); its `Css__c` is not used. `Active__c` does not matter for a block.
 - **Name.** `{{> Standard_Terms}}` names the block whose `Name`, trimmed and with each white-space character written as `_`, equals `Standard_Terms`, ignoring case: it matches a block named `Standard Terms` or `standard_terms`. The name after `>` is letters, digits and `_`, starting with a letter; anything else is a template error (`Write a block name after {{>, for example {{> Standard_Terms}}`).
@@ -450,13 +452,14 @@ On results of `mergeVersion`, `mergeDraft`, `mergeMany` and `mergeShared`, `html
 ```apex
 // ODSampleInstaller
 @AuraEnabled public static InstallResult installSamples();
-// Creates the sample templates that don't exist yet (matched by name) and publishes them.
+// Publishes missing sample blocks first, then missing document templates (matched by name).
 @AuraEnabled(cacheable=true) public static List<SampleInfo> listSamples();
-// The samples in the odSamples resource, in resource order (samples without a name are left out).
+// Named document samples in resource order, excluding content blocks.
 @AuraEnabled public static Id createFromSample(String sampleName, String name);
 // Creates one template named `name` (blank: the sample's name; duplicates allowed, as with createTemplate)
 // from the sample called `sampleName` (any case), with settings from the sample and a Draft version 1 holding
-// its HTML and CSS, in user mode. Does not publish. Errors: `Sample "<name>" was not found.`,
+// its HTML and CSS, in user mode. Publishes missing sample block dependencies only.
+// Errors: `Sample "<name>" was not found.`, an unresolved include,
 // `Object <object> is not available in this org.`, and the user-mode DML error without create access.
 ```
 
@@ -646,7 +649,7 @@ Shapes (all `@AuraEnabled` fields):
 - `GenerationRow`: `id, name, templateName, renderer, status, durationMs, createdDate, createdByName, contentDocumentId, fileTitle, error`, plus `recordId, recordName` (filled in `Metrics.recent` only). `getHistory` fills `fileTitle` with the file's name (`ContentDocument.Title` plus `.` and `FileExtension`, unless the title already ends with it) from one user-mode query; it is null when there is no file or the user can't see it. `odGenerationHistory` uses it as the file link text, falling back to "Open file", and marks rows with `emailedTo` as "Emailed" with the `emailedAt` date (the addresses are not shown).
 - `Metrics`: `orgName` (`UserInfo.getOrganizationName()`, for the odHome heading), `days` (30), `total`, `counts` (list of `CountRow`), `averageMs`, `p50Ms`, `p95Ms`, `sampled` (percentiles from the latest 10,000 rows only), `slowest` (top 5 `GenerationRow` by `durationMs`), `failedCount` (Failed generations in the window), `recent` (the 10 latest `GenerationRow` the user can see, at any date, Cancelled and Prepared left out, newest first; `recordId` is blank when `Record_Id__c` isn't an Id, and `recordName` comes from the record's name field, one user-mode query per object, blank when the user can't read the object, the field or the record), `dashboardId` (the [generations dashboard](#reports-and-dashboard), null when the user cannot see it)
 - `CountRow`: `renderer`, `status` (picklist API values), `count`; one row per renderer and status pair
-- `InstallResult`: `created`, `createdNames`, `skipped`
+- `InstallResult`: `created` and `createdNames` count and list all new records, `createdBlocks` counts the blocks among them, and `skipped` lists names and reasons.
 - `SampleInfo`: `name`, `rootObject`, `description`, `pageSize` (default `A4`), `orientation` (default `Portrait`), `available` (false when the root object does not exist in the org)
 
 ### Reports and dashboard

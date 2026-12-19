@@ -1,0 +1,80 @@
+{{!-- Opportunity. A one-page brief: replace the work plan and the two lists with your own scope.
+     The review terms come from the Project Terms content block, so every template that includes it shares one copy. --}}
+<div class="od-header">
+  <table class="chrome"><tr>
+    <td class="brand">{{$Brand.CompanyName}}</td>
+    <td class="right">PROJECT BRIEF &nbsp; / &nbsp; {{upper (date $Today "d MMM yyyy")}}</td>
+  </tr></table>
+</div>
+<div class="od-footer">
+  <table class="chrome"><tr>
+    <td>Project brief &nbsp; / &nbsp; {{Name}}</td>
+    <td class="right">Page <span class="od-page"></span> of <span class="od-pages"></span></td>
+  </tr></table>
+</div>
+
+<div class="brief">
+  <div class="cover" style="border-top: 4px solid {{$Brand.PrimaryColor}}">
+    <div class="label">PROJECT BRIEF</div>
+    <h1>{{Name}}</h1>
+    {{#if Account.Name}}<div class="client">Prepared for {{Account.Name}}</div>{{/if}}
+  </div>
+  <table class="facts"><tr>
+    <td>
+      <div class="label">ESTIMATED FEE</div>
+      <div class="value">{{#if Amount}}{{currency Amount}}{{else}}To be agreed{{/if}}</div>
+    </td>
+    <td class="divided">
+      <div class="label">TARGET DECISION</div>
+      <div class="value">{{date CloseDate "d MMMM yyyy"}}</div>
+    </td>
+    <td class="divided">
+      <div class="label">PREPARED BY</div>
+      <div class="value">{{$User.Name}}</div>
+    </td>
+  </tr></table>
+
+  <h2>Our objective</h2>
+  <p>{{#if Description}}{{lines Description}}{{else}}Agree on the priorities, cost and timing of the work before committing to a detailed design. We will bring the project team together for a workshop and turn its decisions into a delivery plan.{{/if}}</p>
+
+  <h2>Work plan</h2>
+  <table class="plan">
+    <tr>
+      <th style="color: {{$Brand.PrimaryColor}}">01</th>
+      <td class="stage">Discovery</td>
+      <td>Review the existing plans and interview the project leads. Record constraints and questions for the workshop.</td>
+    </tr>
+    <tr>
+      <th style="color: {{$Brand.PrimaryColor}}">02</th>
+      <td class="stage">Workshop</td>
+      <td>Compare options with the team. Choose a direction and agree on what the first phase must deliver.</td>
+    </tr>
+    <tr>
+      <th style="color: {{$Brand.PrimaryColor}}">03</th>
+      <td class="stage">Handover</td>
+      <td>Deliver a written plan with milestones, named owners, cost estimates and a record of decisions.</td>
+    </tr>
+  </table>
+
+  <table class="scope"><tr>
+    <td>
+      <h2>What is included</h2>
+      <ul>
+        <li>A half-day workshop for up to eight people</li>
+        <li>A written plan with milestones and costs</li>
+        <li>One round of revisions to the plan</li>
+      </ul>
+    </td>
+    <td class="gap"></td>
+    <td>
+      <h2>What we need from you</h2>
+      <ul>
+        <li>Your existing plans, budgets and schedules</li>
+        <li>A named lead who can make decisions</li>
+        <li>Time with the people who will use the result</li>
+      </ul>
+    </td>
+  </tr></table>
+
+  {{> Project_Terms}}
+</div>
