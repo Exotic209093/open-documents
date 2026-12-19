@@ -2,9 +2,9 @@
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>Bulk_Parallel_Jobs__c</fullName>
     <description
-  >Most background jobs one bulk generation run may use at the same time, from 1 to 40. Blank or below 1 means 1; above 40 means 40. The jobs share the org's asynchronous Apex capacity and daily allowance with everything else in the org. Default 1.</description>
+  >Most background jobs one bulk generation run may use at the same time, from 1 to 40. Blank or below 1 means 1; above 40 means 40. The jobs share the org's asynchronous Apex capacity and daily allowance with everything else in the org. The shipped setting is 10.</description>
     <inlineHelpText
-  >Most background jobs one bulk run may use at once (1 to 40). They share the org's asynchronous Apex capacity and daily allowance. Default 1.</inlineHelpText>
+  >Most background jobs one bulk run may use at once (1 to 40). They share the org's asynchronous Apex capacity and daily allowance. Shipped as 10; 1 runs one batch job.</inlineHelpText>
     <fieldManageability>SubscriberControlled</fieldManageability>
     <label>Bulk Parallel Jobs</label>
     <precision>2</precision>
