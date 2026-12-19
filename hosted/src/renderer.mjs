@@ -1,5 +1,11 @@
 import { readFileSync } from "node:fs";
 import * as glue from "../engine/docifyGlue.mjs";
+import {
+  docxTimestamp,
+  documentProperties,
+  hasDocumentProperties,
+  withDocxProperties
+} from "../engine/docxProperties.mjs";
 import { chartDrawer } from "./charts.mjs";
 import {
   chromeBox,
@@ -18,6 +24,7 @@ const {
   WasmFont,
   WasmLaidOut,
   WasmPageOptions,
+  WasmPdfOptions,
   WasmRenderOptions,
   WasmWatermarkOptions
 } = glue;
@@ -72,7 +79,7 @@ export function createRenderer(allowRemoteImages) {
   };
 
   async function layout(
-    { html, format, watermark, ...opts },
+    { html, format, watermark, properties, ...opts },
     started,
     allowRemote
   ) {
@@ -95,10 +102,12 @@ export function createRenderer(allowRemoteImages) {
     const warnings = [...charts.warnings, ...loaded.warnings];
     const { size, landscape, margin } = pageSettings(opts);
 
+    const props = documentProperties(properties);
     let doc = new WasmDocument(parts.html);
     let page;
     let options;
     let mark;
+    let pdfOptions;
     let laid;
     try {
       if (parts.css) doc = doc.withCss(parts.css);
@@ -131,8 +140,22 @@ export function createRenderer(allowRemoteImages) {
       }
 
       laid = doc.layout(options);
+      let bytes;
+      if (format === "docx") {
+        // The engine writes only the dates in docProps/core.xml, so the properties are added after.
+        bytes = withDocxProperties(laid.toDocx(), props, docxTimestamp());
+      } else if (hasDocumentProperties(props)) {
+        pdfOptions = new WasmPdfOptions();
+        if (props.title) pdfOptions.setTitle(props.title);
+        if (props.author) pdfOptions.addAuthor(props.author);
+        if (props.subject) pdfOptions.setSubject(props.subject);
+        if (props.lang) pdfOptions.setLang(props.lang);
+        bytes = laid.toPdfWithOptions(pdfOptions);
+      } else {
+        bytes = laid.toPdf();
+      }
       return {
-        bytes: format === "docx" ? laid.toDocx() : laid.toPdf(),
+        bytes,
         pageCount: laid.pageCount(),
         ms: Math.round(performance.now() - started),
         warnings,
@@ -140,6 +163,7 @@ export function createRenderer(allowRemoteImages) {
       };
     } finally {
       laid?.free();
+      pdfOptions?.free();
       mark?.free();
       options?.free();
       page?.free();

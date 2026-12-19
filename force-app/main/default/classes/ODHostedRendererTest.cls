@@ -43,6 +43,38 @@ private class ODHostedRendererTest {
       Assert.areEqual(15, body.get('marginMm'));
       Assert.areEqual('Doc.pdf', body.get('fileName'));
       Assert.isTrue(((String) body.get('html')).contains('<p>x</p>'));
+      // Document properties: the title is the file name without its extension; author and
+      // language fall back to the running user's; no template name, so no subject.
+      Assert.areEqual('Doc', body.get('title'));
+      Assert.areEqual(UserInfo.getName(), body.get('author'));
+      Assert.areEqual(ODMergeService.documentLanguage(null), body.get('lang'));
+      Assert.isFalse(body.containsKey('subject'));
+    }
+  }
+
+  @IsTest
+  static void sendsTheMergeResultsDocumentProperties() {
+    System.runAs(ODTestFactory.adminUser()) {
+      ODSettings.testOverride = ODTestFactory.hostedSettings();
+      ODTestFactory.HostedMock mock = new ODTestFactory.HostedMock();
+      Test.setMock(HttpCalloutMock.class, mock);
+      ODMergeService.MergeResult m = merged();
+      m.fileName = 'Quote Q-1.docx';
+      m.outputFormat = ODMergeService.FORMAT_DOCX;
+      m.templateName = 'Quote';
+      m.author = 'Zo\u00eb Example';
+      m.language = 'de-CH';
+      Test.startTest();
+      new ODHostedRenderer().render(m);
+      Test.stopTest();
+      Map<String, Object> body = (Map<String, Object>) JSON.deserializeUntyped(
+        mock.lastRequest.getBody()
+      );
+      Assert.areEqual('Quote Q-1', body.get('title'));
+      Assert.areEqual('Zo\u00eb Example', body.get('author'));
+      Assert.areEqual('Quote', body.get('subject'));
+      Assert.areEqual('de-CH', body.get('lang'));
+      Assert.areEqual('docx', body.get('format'));
     }
   }
 

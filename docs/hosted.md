@@ -119,6 +119,8 @@ GitHub Actions can't run on this account, so releases are built locally with `ho
 
 `POST /v1/convert` turns a filled Word file into a PDF without a browser. Send JSON with `docxBase64` (the `.docx` bytes as Base64) and an optional `fileName`. The service imports the file as written, keeps its page size, orientation, headers, footers, page numbers and embedded pictures, and lays it out with the same engine and fonts as `/v1/render`. Linked pictures are never downloaded, whatever `OD_ALLOW_REMOTE_IMAGES` says. The layout is Docify's, so line breaks, fonts and page counts can differ from Word. A body that is not a Word package returns `400`, and an engine build without the Word importer returns `501`. Authentication, the rate limit, `OD_MAX_BODY_BYTES` (which counts the Base64 text) and the worker pool are shared with `/v1/render`.
 
+Services that list `properties` in `features` (after 1.2.0) also take the optional `title`, `author`, `subject` and `lang` (a BCP 47 tag such as `en-GB`), and write them into the file as its document properties: the PDF Info dictionary, XMP metadata and `/Lang`, or a Word file's core properties. Each must be a string. Values are trimmed and cut to 500 characters, and a `lang` that is not a language tag is ignored. Salesforce sends the file name without its extension, the user's name, the template name and the document's language. Older versions ignore these keys.
+
 `watermark` (at most 50 characters, for example `DRAFT`) is drawn diagonally across every page, in PDF and DOCX output, and the response then carries `X-Watermark: applied`. Salesforce warns when a watermark was asked for and that header is missing, which happens with service versions from before watermarks.
 
 ### Charts

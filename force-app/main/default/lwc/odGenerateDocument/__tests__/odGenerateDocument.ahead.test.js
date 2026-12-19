@@ -241,7 +241,10 @@ describe("c-od-generate-document: file rendered ahead of the click", () => {
     // Opening the quick action is intent: the preview is drawn, then the PDF is rendered.
     expect(renderPngPages).toHaveBeenCalledTimes(1);
     expect(renderPdf).toHaveBeenCalledTimes(1);
-    expect(renderPdf).toHaveBeenCalledWith(QUOTE.merge.html, OPTIONS);
+    expect(renderPdf).toHaveBeenCalledWith(
+      QUOTE.merge.html,
+      expect.objectContaining(OPTIONS)
+    );
     expect(renderPngPages.mock.invocationCallOrder[0]).toBeLessThan(
       renderPdf.mock.invocationCallOrder[0]
     );
@@ -323,12 +326,18 @@ describe("c-od-generate-document: file rendered ahead of the click", () => {
     choose(el, TEMPLATE.id);
     await settle();
     expect(renderPdf).toHaveBeenCalledTimes(1);
-    expect(renderPdf).toHaveBeenLastCalledWith(QUOTE.merge.html, OPTIONS);
+    expect(renderPdf).toHaveBeenLastCalledWith(
+      QUOTE.merge.html,
+      expect.objectContaining(OPTIONS)
+    );
 
     choose(el, TEMPLATE_2.id);
     await settle();
     expect(renderPdf).toHaveBeenCalledTimes(2);
-    expect(renderPdf).toHaveBeenLastCalledWith(INVOICE.merge.html, OPTIONS);
+    expect(renderPdf).toHaveBeenLastCalledWith(
+      INVOICE.merge.html,
+      expect.objectContaining(OPTIONS)
+    );
 
     clickGenerate(el);
     await settle();
@@ -354,7 +363,10 @@ describe("c-od-generate-document: file rendered ahead of the click", () => {
     );
     await settle();
     expect(renderDocx).toHaveBeenCalledTimes(1);
-    expect(renderDocx).toHaveBeenCalledWith(QUOTE.merge.html, OPTIONS);
+    expect(renderDocx).toHaveBeenCalledWith(
+      QUOTE.merge.html,
+      expect.objectContaining(OPTIONS)
+    );
 
     clickGenerate(el);
     await settle();
@@ -383,10 +395,10 @@ describe("c-od-generate-document: file rendered ahead of the click", () => {
     // The preview is redrawn with the mark, then the file is rendered again with it.
     expect(renderPngPages).toHaveBeenCalledTimes(2);
     expect(renderPdf).toHaveBeenCalledTimes(2);
-    expect(renderPdf).toHaveBeenLastCalledWith(QUOTE.merge.html, {
-      ...OPTIONS,
-      watermark: "DRAFT"
-    });
+    expect(renderPdf).toHaveBeenLastCalledWith(
+      QUOTE.merge.html,
+      expect.objectContaining({ ...OPTIONS, watermark: "DRAFT" })
+    );
 
     clickGenerate(el);
     await settle();
@@ -411,7 +423,10 @@ describe("c-od-generate-document: file rendered ahead of the click", () => {
       recordId: RECORD_2
     });
     expect(renderPdf).toHaveBeenCalledTimes(2);
-    expect(renderPdf).toHaveBeenLastCalledWith(QUOTE_2.merge.html, OPTIONS);
+    expect(renderPdf).toHaveBeenLastCalledWith(
+      QUOTE_2.merge.html,
+      expect.objectContaining(OPTIONS)
+    );
 
     clickGenerate(el);
     await settle();

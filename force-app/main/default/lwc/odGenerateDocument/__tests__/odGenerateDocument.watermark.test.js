@@ -235,7 +235,10 @@ describe("c-od-generate-document draft watermark", () => {
 
     clickGenerate(el);
     await settle();
-    expect(renderPdf).toHaveBeenCalledWith(PREPARED.merge.html, DRAFT_OPTS);
+    expect(renderPdf).toHaveBeenCalledWith(
+      PREPARED.merge.html,
+      expect.objectContaining(DRAFT_OPTS)
+    );
     expect(complete).toHaveBeenCalled();
   });
 
@@ -249,7 +252,10 @@ describe("c-od-generate-document draft watermark", () => {
     await tick(el);
     clickGenerate(el);
     await settle();
-    expect(renderDocx).toHaveBeenCalledWith(PREPARED.merge.html, DRAFT_OPTS);
+    expect(renderDocx).toHaveBeenCalledWith(
+      PREPARED.merge.html,
+      expect.objectContaining(DRAFT_OPTS)
+    );
   });
 
   it("sends it to the basic renderer when the engine is unavailable", async () => {
@@ -287,8 +293,14 @@ describe("c-od-generate-document draft watermark", () => {
     await tick(el);
     clickGenerate(el);
     await settle(6);
-    expect(renderPdf).toHaveBeenCalledWith("<p>one</p>", DRAFT_OPTS);
-    expect(renderPdf).toHaveBeenCalledWith("<p>two</p>", DRAFT_OPTS);
+    expect(renderPdf).toHaveBeenCalledWith(
+      "<p>one</p>",
+      expect.objectContaining(DRAFT_OPTS)
+    );
+    expect(renderPdf).toHaveBeenCalledWith(
+      "<p>two</p>",
+      expect.objectContaining(DRAFT_OPTS)
+    );
   });
 
   it("is not offered for Word templates, which are filled on the server", async () => {

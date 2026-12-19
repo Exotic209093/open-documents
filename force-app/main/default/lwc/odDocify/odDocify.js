@@ -27,6 +27,12 @@ import {
   joinSplitTags,
   templateFromImport
 } from "./wordImport";
+import {
+  docxTimestamp,
+  documentProperties,
+  hasDocumentProperties,
+  withDocxProperties
+} from "./docxProperties";
 
 // The Word import helpers are plain functions in ./wordImport, shared with the od CLI.
 export {
@@ -614,21 +620,30 @@ function layout(doc, options) {
 /**
  * Renders merged HTML to a PDF.
  * @param {string} html full HTML document from ODMergeService
- * @param {{pageSize?: string, orientation?: string, marginMm?: number, title?: string, watermark?: string}} opts
- *   watermark: text drawn diagonally on every page (blank: none); renderDocx and the previews take it too
+ * @param {{pageSize?: string, orientation?: string, marginMm?: number, watermark?: string,
+ *   title?: string, author?: string, subject?: string, lang?: string}} opts
+ *   watermark: text drawn diagonally on every page (blank: none); renderDocx and the previews take it too.
+ *   title, author, subject, lang: document properties (see documentProperties); renderDocx takes them too
  * @returns {Promise<{bytes: Uint8Array, pageCount: number, ms: number, diagnostics: string[], warnings: string[]}>}
  */
 export async function renderPdf(html, opts = {}) {
   const started = now();
+  const props = documentProperties(opts);
   const { doc, options, warnings } = await buildDocument(html, opts);
   const laid = layout(doc, options);
   try {
     let bytes;
-    if (opts.title) {
+    if (hasDocumentProperties(props)) {
       const pdfOptions = new WasmPdfOptions();
-      pdfOptions.setTitle(opts.title);
-      bytes = laid.toPdfWithOptions(pdfOptions);
-      pdfOptions.free();
+      try {
+        if (props.title) pdfOptions.setTitle(props.title);
+        if (props.author) pdfOptions.addAuthor(props.author);
+        if (props.subject) pdfOptions.setSubject(props.subject);
+        if (props.lang) pdfOptions.setLang(props.lang);
+        bytes = laid.toPdfWithOptions(pdfOptions);
+      } finally {
+        pdfOptions.free();
+      }
     } else {
       bytes = laid.toPdf();
     }
@@ -650,11 +665,13 @@ export async function renderPdf(html, opts = {}) {
  */
 export async function renderDocx(html, opts = {}) {
   const started = now();
+  const props = documentProperties(opts);
   const { doc, options, warnings } = await buildDocument(html, opts);
   const laid = layout(doc, options);
   try {
+    // The engine writes only the dates in docProps/core.xml, so the properties are added after.
     return {
-      bytes: laid.toDocx(),
+      bytes: withDocxProperties(laid.toDocx(), props, docxTimestamp()),
       pageCount: laid.pageCount(),
       ms: Math.round(now() - started),
       diagnostics: laid.diagnostics(),
@@ -694,13 +711,15 @@ let pdfLibPromise;
  * Joins several PDFs into one, in order. pdf-lib (MIT) is loaded from the odPdfLib static
  * resource the first time this runs, so pages that never build a pack don't pay for it.
  * With `titles`, the joined PDF gets one bookmark per part (a document outline pointing at
- * the part's first page) and opens with the bookmarks shown. One part is returned unchanged.
+ * the part's first page) and opens with the bookmarks shown. With `properties` ({ title,
+ * author, subject, lang }, as renderPdf takes them), the joined PDF carries them. One part is
+ * returned unchanged, with its own properties.
  * @param {Uint8Array[]} parts
  * @param {object} host the calling component (needed by loadScript)
- * @param {{titles?: string[]}} [options] one bookmark title per part; blank: "Part n"
+ * @param {{titles?: string[], properties?: object}} [options] titles: one bookmark title per part; blank: "Part n"
  * @returns {Promise<Uint8Array>}
  */
-export async function mergePdfs(parts, host, { titles } = {}) {
+export async function mergePdfs(parts, host, { titles, properties } = {}) {
   if (!parts || parts.length === 0) {
     throw new Error("Nothing to merge.");
   }
@@ -729,6 +748,11 @@ export async function mergePdfs(parts, host, { titles } = {}) {
   if (Array.isArray(titles) && titles.length) {
     addOutline(PDFLib, merged, starts, titles);
   }
+  const props = documentProperties(properties);
+  if (props.title) merged.setTitle(props.title);
+  if (props.author) merged.setAuthor(props.author);
+  if (props.subject) merged.setSubject(props.subject);
+  if (props.lang) merged.setLanguage(props.lang);
   return merged.save();
 }
 

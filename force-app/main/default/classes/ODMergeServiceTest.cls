@@ -919,6 +919,55 @@ private class ODMergeServiceTest {
   }
 
   @IsTest
+  static void documentLanguageAndProperties() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Assert.areEqual(
+        'en-GB',
+        ODMergeService.documentLanguage(ODLocale.resolve('en_GB', null))
+      );
+      Assert.areEqual(
+        'de',
+        ODMergeService.documentLanguage(ODLocale.resolve('de', null))
+      );
+      Assert.areEqual(
+        'fr',
+        ODMergeService.documentLanguage(ODLocale.resolve('de_CH', 'fr')),
+        'a language other than the locale\'s has no region'
+      );
+      String userLanguage = ODMergeService.documentLanguage(null);
+      Assert.isTrue(
+        Pattern.matches('[a-z]{2,3}(-[A-Z]{2})?', userLanguage),
+        userLanguage
+      );
+
+      ODMergeService.MergeResult m = new ODMergeService.MergeResult();
+      m.fileName = ' Quote Q-1.PDF ';
+      m.templateName = 'Quote';
+      m.author = 'Zo\u00eb Example';
+      m.language = 'de-CH';
+      Assert.areEqual(
+        new Map<String, String>{
+          'title' => 'Quote Q-1',
+          'author' => 'Zo\u00eb Example',
+          'subject' => 'Quote',
+          'lang' => 'de-CH'
+        },
+        ODMergeService.documentProperties(m)
+      );
+      ODMergeService.MergeResult bare = new ODMergeService.MergeResult();
+      Assert.areEqual(
+        new Map<String, String>{
+          'author' => UserInfo.getName(),
+          'lang' => userLanguage
+        },
+        ODMergeService.documentProperties(bare),
+        'blank values are left out; author and lang fall back to the running user'
+      );
+      Assert.isTrue(ODMergeService.documentProperties(null).isEmpty());
+    }
+  }
+
+  @IsTest
   static void mergeSharedUsesOneQuerySetForPartsAndTexts() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = ODTestFactory.accountWithContacts('Shared Co', 3);
@@ -961,6 +1010,10 @@ private class ODMergeServiceTest {
       );
       Assert.areEqual('Shared Co.pdf', parts[0].fileName);
       Assert.areEqual('Two Shared Co.docx', parts[1].fileName);
+      // Document properties for the renderers: the running user and their language.
+      Assert.areEqual(UserInfo.getName(), parts[1].author);
+      Assert.areEqual(ODMergeService.documentLanguage(null), parts[1].language);
+      Assert.isNotNull(parts[1].language);
       Map<String, String> texts = s.texts.get(a.Id);
       Assert.areEqual(
         'Hi Shared Co & co',

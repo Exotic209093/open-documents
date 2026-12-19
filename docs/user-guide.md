@@ -14,6 +14,8 @@ Some features below are marked **(next release)**. They are in the project's con
 
 Warnings appear above the preview in plain words: a field you cannot read printed blank, an image could not load, or the template uses CSS the engine did not understand. A warning does not stop the document. Tell the template's author if it needs fixing.
 
+The file's properties (what a PDF viewer shows under Document Properties, and what Word shows under File > Info) are filled in for you. The title is the file name, the author is you, the subject is the template's name, and the language is the document's language. PDFs from the basic renderer have no properties.
+
 The **Generation History** panel (if your admin added it) lists the documents already generated for this record, with who made them, how long each took, and a link to the file.
 
 ### Generate documents for many records

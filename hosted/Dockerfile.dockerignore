@@ -17,6 +17,7 @@
 !force-app/main/default/lwc/
 !force-app/main/default/lwc/odDocify/
 !force-app/main/default/lwc/odDocify/docifyGlue.js
+!force-app/main/default/lwc/odDocify/docxProperties.js
 !vendor/
 !vendor/docify/
 !vendor/docify/VERSION
