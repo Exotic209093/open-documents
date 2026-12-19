@@ -479,6 +479,7 @@ public with sharing class ODGenerationService {
     public String locale; // optional: de_DE, de-DE or de. Blank = the running user's locale
     public String language; // optional: de or de_DE, for {{$Language}}. Blank = the locale's language
     public String watermark; // optional: text drawn diagonally on every page, e.g. DRAFT. See "Watermark"
+    public String format; // optional: PDF | DOCX (any case). Blank = the template's Output_Format__c
   }
   public class Result { // all fields @AuraEnabled
     public Boolean success; // true for Succeeded and Queued
@@ -512,8 +513,9 @@ public with sharing class ODGenerationService {
 | `RENDER_FAILED`         | `renderAll`        | The renderer failed (for the hosted renderer, often temporary)                                                                     | try again later  |
 | `SAVE_FAILED`           | `saveAll`          | The file could not be saved                                                                                                        | try again later  |
 | `QUEUE_FAILED`          | `queueRemainder`   | Work beyond the transaction budget could not be queued (no background job could be started)                                        | try again later  |
+| `PDF_NEEDS_RENDERER`    | `resolveTemplates` | A PDF was asked for from a Word template; see [Word templates](#word-templates)                                                    | ask for DOCX     |
 
-**Content hash.** Each `Succeeded` generation from `ODGenerationService` stores `Document_Generation__c.Content_Hash__c` (Text 64): `contentHash(html, format, renderer, watermark)`, the lower-case hex SHA-256 of `<format>\n<renderer>\n<merged HTML>`, with the output format and renderer actually used (a DOCX that the native renderer turned into a PDF hashes as `PDF`). When the request has a watermark (see [Watermark](#watermark)), the line `Watermark: <trimmed text>\n` goes before the merged HTML; a blank watermark hashes as none, so `contentHash(html, format, renderer)` is the same as passing `null`. Equal hashes mean the same merged HTML, format, renderer and watermark. The hash does not cover what the HTML only refers to: an image from Files is referenced by Id, so a new version of that file keeps the hash, and the Docify or hosted engine version is not included. A part whose body or file name pattern uses `{{$Now}}` or `{{$Today}}` (`MergeResult.timeBased`) stores none, and so do Queued, Failed and in-browser (`ODGenerateController`) generations. Nothing reads the hash yet.
+**Content hash.** Each `Succeeded` generation from `ODGenerationService` stores `Document_Generation__c.Content_Hash__c` (Text 64): `contentHash(html, format, renderer, watermark)`, the lower-case hex SHA-256 of `<format>\n<renderer>\n<merged HTML>`, with the output format and renderer actually used (a DOCX that the native renderer turned into a PDF hashes as `PDF`). When the request has a watermark (see [Watermark](#watermark)), the line `Watermark: <trimmed text>\n` goes before the merged HTML; a blank watermark hashes as none, so `contentHash(html, format, renderer)` is the same as passing `null`. Equal hashes mean the same merged HTML, format, renderer and watermark. The hash does not cover what the HTML only refers to: an image from Files is referenced by Id, so a new version of that file keeps the hash, and the Docify or hosted engine version is not included. A part whose body or file name pattern uses `{{$Now}}` or `{{$Today}}` (`MergeResult.timeBased`) stores none, and so do Word template generations (no merged HTML), Queued, Failed and in-browser (`ODGenerateController`) generations. Nothing reads the hash yet.
 
 Queued results have `status` `Queued`, `success` true and no file Ids; the finished document is announced by a `Document_Generation_Event__e` (see [Generation events](#generation-events)) and can be read with `GET /opendocs/v1/generations/{id}`.
 
@@ -1071,7 +1073,8 @@ public static final Integer MAX_METADATA_BYTES = 256 * 1024;     // [Content_Typ
 
 Upload (`saveSourceDocx`) and publish of a Word template refuse a file with any `error` (see [`ODTemplateController`](#odtemplatecontroller-template-studio)).
 
-- Error code `PDF_NEEDS_RENDERER` (`ODGenerationService.ERR_PDF_NEEDS_RENDERER`), step `resolveTemplates`: a PDF was requested from a Word template with no user present and no hosted renderer, so no Docify conversion is available. The caller should ask for Word output or set up the hosted renderer. The request fails; it never returns a Word file instead. Word output from a Word template needs no renderer and works in every context.
+- Error code `PDF_NEEDS_RENDERER` (`ODGenerationService.ERR_PDF_NEEDS_RENDERER`), step `resolveTemplates`: a PDF was requested from a Word template with no user present and no hosted renderer, so no Docify conversion is available. The caller should ask for Word output or set up the hosted renderer. The request fails; it never returns a Word file instead. Word output from a Word template needs no renderer and works in every context. Until the hosted renderer converts Word templates (#219), `ODGenerationService` returns it for every PDF request on a Word template, whether or not the hosted renderer is set up. Message: `Template "<name>" is a Word template: here it makes Word (DOCX) files. A PDF from a Word template needs the Generate card in the browser or the hosted renderer. Ask for DOCX output instead.`
+- Word output in `ODGenerationService` (shipped): a request whose template is a Word template and whose format (`Request.format`, else the template's `Output_Format__c`) is `DOCX` is filled with `ODDocxMerge` and saved as a File, with no renderer: `Document_Generation__c.Renderer__c` `Native`, `Output_Format__c` `DOCX`, no `Content_Hash__c`. The file name is `Request.fileName` or the merged `File_Name_Pattern__c` (blank: `{{Name}}`), with `.docx`. `Request.renderer` is ignored, and a watermark is not drawn (warning `Watermarks are drawn on PDF pages only, so the Word file has none.`). The email subject and body merge as for HTML templates. Requests for one template version share one compile (`ODDocxMerge.prepare`: the file, the file name pattern and the email texts) and one query set (`ODDocxMerge.resolve`); the version and its file are read in two user-mode queries. A version without a readable file fails with `MERGE_FAILED` (`Template "<name>" has no Word file that you can read.`). Before each record after the first, the rest of the call is queued (as for HTML) when CPU would pass 70% of the limit (current use plus twice the last record's CPU), heap would pass 60% (current use plus twice the last filled file's size), or the queries left would not cover the last record's queries plus those kept for saving. Word items in a pack are filled one by one in the same way.
 - PDF from a Word template is the filled `.docx` converted by Docify: `odDocify` in the browser, the hosted renderer otherwise. The native renderer is never used for a Word template.
 
 `ODDocxNormalizer` (shipped: joining split tags, moving block tags, reporting tags in places that are not filled):
@@ -1182,6 +1185,17 @@ public static ODDocxMerge.Result fill(Blob docx, String rootObject, Id recordId)
 // don't have access to it.") for a null, deleted or unreadable record; "This template is for <root> records,
 // not <type>." for a record of another object; ERR_PARTS when a block opened in one part (body, header,
 // footer) is closed in another and the parts no longer split.
+
+public static ODDocxMerge.Prepared prepare(Blob docx, String rootObject, String fileNamePattern,
+  Map<String, String> plainTexts, Map<String, String> htmlTexts);
+// Steps 1 and 2 once, and the plan (Prepared.plan) of the file's tags, the file name pattern (null: no file
+// name; blank: {{Name}}; with errors: a warning and {{Name}}) and the texts: plainTexts merge without escaping
+// (an email subject), htmlTexts escaped as HTML (an email body); a text with errors is returned as it is.
+public static ODDataResolver.Result resolve(ODDocxMerge.Prepared p, Set<Id> recordIds); // one query set
+public static ODDocxMerge.Result render(ODDocxMerge.Prepared p, ODDataResolver.Result data, Id recordId, ODLocale locale);
+// Steps 4 and 5 for one record of data (null locale: the running user's). Result.fileName is the merged
+// pattern with .docx; Result.texts the merged texts by key. Throws ERR_NO_RECORD when the record is not in
+// data. fill(docx, rootObject, recordId) is prepare (no file name or texts), resolve and render.
 
 public static Map<String, Set<String>> fieldPaths(Blob docx);
 // The field paths of the file's tags (step 1 and 2 above), keyed by loop context as

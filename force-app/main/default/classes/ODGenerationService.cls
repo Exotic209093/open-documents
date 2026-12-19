@@ -51,6 +51,8 @@ public with sharing class ODGenerationService {
   public static final String ERR_RENDER_FAILED = 'RENDER_FAILED';
   public static final String ERR_SAVE_FAILED = 'SAVE_FAILED';
   public static final String ERR_QUEUE_FAILED = 'QUEUE_FAILED';
+  /** A PDF was asked for from a Word template, and no Docify conversion is available here. */
+  public static final String ERR_PDF_NEEDS_RENDERER = 'PDF_NEEDS_RENDERER';
 
   @TestVisible
   private static ODRenderer rendererOverride;
@@ -99,6 +101,8 @@ public with sharing class ODGenerationService {
     public String language;
     /** Optional text drawn diagonally on every page, for example DRAFT. Blank = none. */
     public String watermark;
+    /** Optional output format: PDF or DOCX (any case). Blank = the template's Output_Format__c. */
+    public String format;
   }
 
   public class Result {
@@ -163,6 +167,19 @@ public with sharing class ODGenerationService {
     ODLocale locale;
     /** True when the error is worth retrying with the same request (render, save or queue failures). */
     Boolean retryable = false;
+    /** A Word template: filled with ODDocxMerge (Word output, no renderer). */
+    Boolean word = false;
+    /** The compiled Word template and the records of its group. */
+    WordGroup wordGroup;
+    /** Warnings of a Word item (HTML items keep theirs on `merged`). */
+    List<String> warnings = new List<String>();
+  }
+
+  /** One Word template version compiled once, with the records of every item that uses it. */
+  private class WordGroup {
+    ODDocxMerge.Prepared prepared;
+    ODDataResolver.Result data;
+    Map<String, String> emailTexts = new Map<String, String>();
   }
 
   public static Result generate(Request req) {
@@ -311,7 +328,8 @@ public with sharing class ODGenerationService {
           Root_Object__c,
           Preferred_Renderer__c,
           Output_Format__c,
-          Required_Permission__c
+          Required_Permission__c,
+          Template_Type__c
         FROM Document_Template__c
         WHERE Id IN :ids OR Name IN :names
         WITH USER_MODE
@@ -409,6 +427,14 @@ public with sharing class ODGenerationService {
           'The watermark can be at most ' + MAX_WATERMARK_CHARS + ' characters.'
         );
       }
+      if (
+        it.error == null &&
+        String.isNotBlank(r.format) &&
+        !ODMergeService.FORMAT_PDF.equalsIgnoreCase(r.format.trim()) &&
+        !ODMergeService.FORMAT_DOCX.equalsIgnoreCase(r.format.trim())
+      ) {
+        fail(it, ERR_INVALID_REQUEST, 'The format must be PDF or DOCX.');
+      }
       if (it.error == null) {
         try {
           it.locale = ODLocale.resolve(r.locale, r.language);
@@ -416,7 +442,13 @@ public with sharing class ODGenerationService {
           fail(it, ERR_INVALID_LOCALE, e.getMessage());
         }
       }
-      if (it.error == null) {
+      if (
+        it.error == null &&
+        ODMergeService.normaliseTemplateType(it.tpl.Template_Type__c) ==
+        ODMergeService.TEMPLATE_TYPE_WORD
+      ) {
+        resolveWord(it);
+      } else if (it.error == null) {
         it.renderer = chooseRenderer(r.renderer, it.tpl.Preferred_Renderer__c);
         if (
           it.renderer == RENDERER_HOSTED &&
@@ -467,6 +499,35 @@ public with sharing class ODGenerationService {
     );
   }
 
+  /**
+   * A Word template makes Word output in Apex, with no renderer. A PDF needs the Docify conversion (the
+   * Generate card in the browser, or the hosted renderer), which this service does not do yet.
+   */
+  private static void resolveWord(Item it) {
+    it.word = true;
+    it.renderer = RENDERER_NATIVE;
+    it.format = ODMergeService.normaliseFormat(
+      String.isNotBlank(it.req.format)
+        ? it.req.format.trim()
+        : it.tpl.Output_Format__c
+    );
+    if (it.format == ODMergeService.FORMAT_PDF) {
+      fail(
+        it,
+        ERR_PDF_NEEDS_RENDERER,
+        'Template "' +
+          it.tpl.Name +
+          '" is a Word template: here it makes Word (DOCX) files. A PDF from a Word template needs the Generate card in the browser or the hosted renderer. Ask for DOCX output instead.'
+      );
+      return;
+    }
+    if (String.isNotBlank(it.req.watermark)) {
+      it.warnings.add(
+        'Watermarks are drawn on PDF pages only, so the Word file has none.'
+      );
+    }
+  }
+
   /** Marks the item Failed with a Result.errorCode and a readable message. */
   private static void fail(Item it, String code, String message) {
     it.error = message;
@@ -492,8 +553,13 @@ public with sharing class ODGenerationService {
     // Parts of one pack for one record merge together (one query set); other items group by version.
     Map<String, List<Item>> groups = new Map<String, List<Item>>();
     Set<Id> versionIds = new Set<Id>();
+    List<Item> words = new List<Item>();
     for (Item it : items) {
       if (it.error != null) {
+        continue;
+      }
+      if (it.word) {
+        words.add(it);
         continue;
       }
       // Requests with different locales merge separately.
@@ -507,6 +573,7 @@ public with sharing class ODGenerationService {
       groups.get(key).add(it);
       versionIds.add(it.versionId);
     }
+    prepareWords(words);
     if (groups.isEmpty()) {
       return;
     }
@@ -622,13 +689,154 @@ public with sharing class ODGenerationService {
     }
   }
 
+  /**
+   * Compiles each Word template version once (its file, file name pattern and the email texts) and
+   * reads the records of all its items in one query set. Files are loaded in one query (user mode).
+   */
+  private static void prepareWords(List<Item> words) {
+    if (words.isEmpty()) {
+      return;
+    }
+    Map<Id, List<Item>> byVersion = new Map<Id, List<Item>>();
+    for (Item it : words) {
+      if (!byVersion.containsKey(it.versionId)) {
+        byVersion.put(it.versionId, new List<Item>());
+      }
+      byVersion.get(it.versionId).add(it);
+    }
+    Map<Id, Document_Template_Version__c> versions;
+    Map<Id, Blob> files;
+    try {
+      versions = new Map<Id, Document_Template_Version__c>(
+        [
+          SELECT
+            Id,
+            Source_Docx_Id__c,
+            Template__r.Root_Object__c,
+            Template__r.File_Name_Pattern__c,
+            Template__r.Email_Subject__c,
+            Template__r.Email_Body__c
+          FROM Document_Template_Version__c
+          WHERE Id IN :byVersion.keySet()
+          WITH USER_MODE
+        ]
+      );
+      Set<String> docIds = new Set<String>();
+      for (Document_Template_Version__c v : versions.values()) {
+        if (v.Source_Docx_Id__c != null) {
+          docIds.add(v.Source_Docx_Id__c);
+        }
+      }
+      files = ODDocxMerge.loadFiles(docIds);
+    } catch (Exception e) {
+      for (Item it : words) {
+        fail(it, ERR_MERGE_FAILED, e.getMessage());
+      }
+      return;
+    }
+    for (Id vid : byVersion.keySet()) {
+      List<Item> grp = byVersion.get(vid);
+      try {
+        Document_Template_Version__c v = versions.get(vid);
+        if (v == null) {
+          throw new ODException(
+            'Template version not found, or you don\'t have access to it.'
+          );
+        }
+        Id docId = ODDocxMerge.toDocumentId(v.Source_Docx_Id__c);
+        Blob docx = docId == null ? null : files.get(docId);
+        if (docx == null) {
+          throw new ODException(
+            'Template "' +
+              grp[0].tpl.Name +
+              '" has no Word file that you can read.'
+          );
+        }
+        Boolean email = false;
+        Set<Id> recordIds = new Set<Id>();
+        for (Item it : grp) {
+          recordIds.add(it.req.recordId);
+          email = email || wantsEmail(it.req);
+        }
+        // The email subject and body merge in the same query set as the document.
+        Map<String, String> plain = new Map<String, String>();
+        Map<String, String> html = new Map<String, String>();
+        if (email) {
+          putIfTagged(plain, 'subject', v.Template__r.Email_Subject__c);
+          putIfTagged(html, 'body', v.Template__r.Email_Body__c);
+        }
+        WordGroup wg = new WordGroup();
+        wg.emailTexts.put('subject', v.Template__r.Email_Subject__c);
+        wg.emailTexts.put('body', v.Template__r.Email_Body__c);
+        wg.prepared = ODDocxMerge.prepare(
+          docx,
+          v.Template__r.Root_Object__c,
+          v.Template__r.File_Name_Pattern__c == null
+            ? ''
+            : v.Template__r.File_Name_Pattern__c,
+          plain,
+          html
+        );
+        wg.data = ODDocxMerge.resolve(wg.prepared, recordIds);
+        for (Item it : grp) {
+          if (!wg.data.records.containsKey(it.req.recordId)) {
+            fail(it, ERR_RECORD_NOT_FOUND, recordMissing(it.req.recordId));
+          } else {
+            it.wordGroup = wg;
+            it.mergeMs = wg.data.queryMs / Math.max(1, grp.size());
+          }
+        }
+      } catch (Exception e) {
+        for (Item it : grp) {
+          fail(it, ERR_MERGE_FAILED, e.getMessage());
+        }
+      }
+    }
+  }
+
+  /** Fills one Word item's file from its group's compiled template and records. */
+  private static void fillWord(Item it) {
+    Long t0 = System.currentTimeMillis();
+    try {
+      ODDocxMerge.Result r = ODDocxMerge.render(
+        it.wordGroup.prepared,
+        it.wordGroup.data,
+        it.req.recordId,
+        it.locale
+      );
+      it.pdf = r.docx;
+      it.warnings.addAll(r.warnings);
+      it.fileName = String.isNotBlank(it.req.fileName)
+        ? ODMergeService.safeFileName(
+            it.req.fileName,
+            ODMergeService.FORMAT_DOCX
+          )
+        : r.fileName;
+      if (wantsEmail(it.req)) {
+        it.emailSubject = String.isNotBlank(it.req.emailSubject)
+          ? it.req.emailSubject
+          : textOr(r.texts, 'subject', it.wordGroup.emailTexts.get('subject'));
+        it.emailBody = String.isNotBlank(it.req.emailBody)
+          ? it.req.emailBody
+          : textOr(r.texts, 'body', it.wordGroup.emailTexts.get('body'));
+      }
+    } catch (Exception e) {
+      fail(it, ERR_MERGE_FAILED, e.getMessage());
+    }
+    it.mergeMs += (Integer) (System.currentTimeMillis() - t0);
+  }
+
   private static void applyMerge(Item it, ODMergeService.MergeResult m) {
     it.merged = m;
     it.mergeMs = m.queryMs + m.mergeMs;
-    it.format = ODMergeService.normaliseFormat(m.outputFormat);
+    it.format = ODMergeService.normaliseFormat(
+      String.isNotBlank(it.req.format) ? it.req.format.trim() : m.outputFormat
+    );
     it.fileName = String.isNotBlank(it.req.fileName)
       ? ODMergeService.safeFileName(it.req.fileName, it.format)
-      : m.fileName;
+      : (it.format == ODMergeService.normaliseFormat(m.outputFormat)
+          ? m.fileName
+          : ODMergeService.safeFileName(m.fileName, it.format));
   }
 
   private static String recordMissing(Id recordId) {
@@ -684,8 +892,34 @@ public with sharing class ODGenerationService {
     Integer hostedMs = 0;
     // Most SOQL queries one render has used (Files images cost up to 3).
     Integer renderQueries = 0;
+    // Size of the last filled Word file; the next one is estimated at twice this in the heap.
+    Integer lastWordBytes = 0;
     for (Item it : items) {
       if (it.error != null) {
+        continue;
+      }
+      if (it.word) {
+        Boolean overCount =
+          maxSyncDocuments != null &&
+          rendered >= maxSyncDocuments;
+        if (
+          overCount ||
+          (rendered > 0 &&
+          (Limits.getCpuTime() + 2 * lastCpu > cpuLimit * cpuBudgetRatio ||
+          Limits.getHeapSize() + 2 * lastWordBytes > heapLimit * 0.6 ||
+          Limits.getQueries() + renderQueries + reservedQueries >
+          Limits.getLimitQueries()))
+        ) {
+          it.queued = true;
+          continue;
+        }
+        Integer c0 = Limits.getCpuTime();
+        Integer q0 = Limits.getQueries();
+        fillWord(it);
+        lastWordBytes = it.pdf == null ? lastWordBytes : it.pdf.size();
+        lastCpu = Math.max(Limits.getCpuTime() - c0, 10);
+        renderQueries = Math.max(renderQueries, Limits.getQueries() - q0);
+        rendered++;
         continue;
       }
       Boolean hosted = it.renderer == RENDERER_HOSTED;
@@ -1086,6 +1320,7 @@ public with sharing class ODGenerationService {
     r.locale = it.req.locale;
     r.language = it.req.language;
     r.watermark = it.req.watermark;
+    r.format = it.req.format;
     return r;
   }
 
@@ -1323,6 +1558,7 @@ public with sharing class ODGenerationService {
     if (it.merged != null && it.merged.warnings != null) {
       r.warnings.addAll(it.merged.warnings);
     }
+    r.warnings.addAll(it.warnings);
     if (it.error != null) {
       r.success = false;
       r.status = STATUS_FAILED;
