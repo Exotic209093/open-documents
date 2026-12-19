@@ -532,6 +532,15 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 - Ids: the listbox has `role="listbox"`; each option has `role="option"`, `aria-selected` and an id built from `option-` and the item id (whitespace becomes `_`), stable across renders. LWC may add a suffix when it renders ids, so editors take ids from `listboxId`, `activeItem().optionId` or the event below, never build them.
 - Events: `activechange` (`{ id, optionId }`) after a render that changes the active option, for `aria-activedescendant` (this reference into the menu's shadow root works under synthetic shadow only; check with a screen reader in an org when an editor adopts the menu); `choose` (`{ id, item }`) when an option is clicked. Pressing an option does not move focus out of the editor.
 
+### Template Studio visual editor chips
+
+`odStudioVisualEditor` shows each merge tag in text as a non-editable chip, `<span class="od-tag" contenteditable="false" data-od-tag="{{…}}">`. `data-od-tag` holds the raw tag and is the only part `fromVisual` writes back, so the HTML is byte-identical whatever the chip shows.
+
+- Simple value tags (`{{Path}}`, `{{{Path}}}`, and `currency`, `date`, `percent` or `number` of one path with literal arguments) show the field's label, with the helper in brackets: `{{date CloseDate "d MMMM yyyy"}}` shows "Close Date (date)". A lookup path adds its relationship path: "Account: Billing City". Inside `{{#each Rel}}` a path is read on the child relationship. Before the labels load, for `$`, `@` and `../` paths, inside a loop over a list helper, and for unknown paths, the chip shows the path. Class `od-tag_field`.
+- Comment tags (`{{! … }}`, `{{!-- … --}}`) show "Note" (class `od-tag_note`). Other tags show their text (class `od-tag_tag`). Every chip has the raw tag in `title`.
+- Labels come from `odStudioFields.loadFields` for the object path the tag ends on (`Opportunity`, `Opportunity.Account`, `Opportunity.OpportunityLineItems`), loaded when a chip first needs it.
+- Properties: `root-object` (the template's root object) and `field-warnings` (located [field warnings](#field-warnings), `{ message, line, column }`, for the current value). A chip whose tag a warning points into gets class `od-tag_warning` (dotted underline) and the message before the tag in `title`.
+
 ### Template Studio style roles
 
 `c/odStudioStyles` is a CSS-only module. A Studio stylesheet imports it with `@import "c/odStudioStyles";` and uses these custom properties instead of colour values; children inherit them. Each maps an SLDS 2 global styling hook to an SLDS 1 fallback, so the Studio follows the org's theme and dark mode. No hex colour belongs in an `odStudio*` or `odTemplateStudio` stylesheet.

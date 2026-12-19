@@ -2,6 +2,7 @@
  * Converts template HTML to and from the visual editor's DOM.
  *
  * - Merge tags in text become non-editable chips: <span class="od-tag" data-od-tag="{{Name}}">.
+ *   A chip shows the field's label where it can (decorateChips); data-od-tag keeps the tag.
  * - Merge tags that sit directly inside table structure (for example {{#each}} between <tbody>
  *   and <tr>) would be moved out of the table by the HTML parser. They are kept as comments
  *   (<!--od:{{#each Lines}}-->) while in the visual editor and restored on the way out.
@@ -56,18 +57,190 @@ export function restoreTableTags(html) {
   );
 }
 
+// A merge path: Name, Account.Name, $Org.Name, @index, ../Name.
+const PATH_SRC = "(?:\\.\\.\\/)*[A-Za-z_$@][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*";
+const LITERAL_SRC = "\"[^\"{}]*\"|'[^'{}]*'|-?\\d+(?:\\.\\d+)?";
+// {{Path}}, and {{helper Path literal…}} for the formatting helpers that take one field.
+const VALUE_TAG_RE = new RegExp(
+  `^\\{\\{\\s*(?:(currency|date|percent|number)\\s+)?(${PATH_SRC})((?:\\s+(?:${LITERAL_SRC}))*)\\s*\\}\\}$`
+);
+const RAW_VALUE_TAG_RE = new RegExp(
+  `^\\{\\{\\{\\s*(${PATH_SRC})\\s*\\}\\}\\}$`
+);
+const BLOCK_RE = /^\{\{\s*([#/])\s*([\w-]+)\s*([\s\S]*?)\s*\}\}$/;
+const LOOP_LIST_RE = /^[A-Za-z_][\w]*$/;
+const KEYWORDS = new Set(["else", "this"]);
+
 /**
- * Builds a chip element for one merge tag.
+ * What a chip shows for a merge tag. A simple value tag ({{Path}}, {{{Path}}}, or currency,
+ * date, percent or number of one path) shows the field's label, or its path when the label
+ * is not known, with the helper in words: "Close Date (date)". A comment tag shows a note
+ * marker. Any other tag shows its text.
+ * @param {string} tag the raw tag, e.g. {{date CloseDate "d MMMM yyyy"}}
+ * @param {function(string): (string|null|undefined)} [labelFor] field label by merge path
+ * @returns {{kind: "field"|"note"|"tag", text: string, path?: string}}
+ */
+export function describeTag(tag, labelFor) {
+  const raw = String(tag || "");
+  if (/^\{\{!/.test(raw)) {
+    return { kind: "note", text: "Note" };
+  }
+  const value = VALUE_TAG_RE.exec(raw);
+  const rawValue = value ? null : RAW_VALUE_TAG_RE.exec(raw);
+  const helper = value ? value[1] : null;
+  const path = value ? value[2] : rawValue && rawValue[1];
+  const hasArgs = !!(value && value[3]);
+  if (!path || KEYWORDS.has(path) || (hasArgs && !helper)) {
+    return { kind: "tag", text: raw };
+  }
+  const label = (labelFor && labelFor(path)) || path;
+  return {
+    kind: "field",
+    text: helper ? `${label} (${helper})` : label,
+    path
+  };
+}
+
+/**
+ * The loop context a block tag opens: the child relationship path of {{#each Rel}} inside
+ * the current context, the same context for other blocks ({{#if}}, {{#unless}}), or null
+ * (unknown) for a loop over anything but a relationship name.
+ * @param {string|null} context "" at the root, "Rel" or "Rel.Child" in loops, null unknown
+ * @param {string} name block helper name
+ * @param {string} args the rest of the tag
+ */
+function innerContext(context, name, args) {
+  if (name !== "each") {
+    return context;
+  }
+  if (context === null || !LOOP_LIST_RE.test(args)) {
+    return null;
+  }
+  return context ? `${context}.${args}` : args;
+}
+
+function setIfChanged(el, name, value) {
+  if (el.getAttribute(name) !== value) {
+    el.setAttribute(name, value);
+  }
+}
+
+/**
+ * Sets a chip's text, tooltip and classes from its tag. The stored tag (data-od-tag) is
+ * what fromVisual writes back, so the shown text never reaches the template HTML.
+ * @param {HTMLElement} chip
+ * @param {function(string): (string|null|undefined)} [labelFor] field label by merge path
+ * @param {string} [warning] field warning text for this tag
+ */
+export function decorateChip(chip, labelFor, warning) {
+  const tag = chip.getAttribute("data-od-tag") || "";
+  const shown = describeTag(tag, labelFor);
+  if (chip.textContent !== shown.text) {
+    chip.textContent = shown.text;
+  }
+  setIfChanged(chip, "title", warning ? `${warning}\n${tag}` : tag);
+  setIfChanged(
+    chip,
+    "class",
+    `od-tag od-tag_${shown.kind}${warning ? " od-tag_warning" : ""}`
+  );
+}
+
+/**
+ * Decorates every chip under root in document order, following the {{#each}} blocks (chips
+ * and the comments protectTableTags leaves) so a path inside a loop is read on the child
+ * relationship. Run it after the chips change place and when labels or warnings change.
+ * @param {Element} root the visual editor surface
+ * @param {{labelFor?: function(string, string): (string|null|undefined),
+ *   warnings?: Map<string, string>}} [options] labelFor(path, context) gives a field label
+ *   (context "" at the root, "OpportunityLineItems" in that loop); warnings by raw tag
+ */
+export function decorateChips(root, options) {
+  if (!root) {
+    return;
+  }
+  const opts = options || {};
+  const doc = root.ownerDocument || root;
+  const walker = doc.createTreeWalker(
+    root,
+    1 | 128 /* NodeFilter.SHOW_ELEMENT | SHOW_COMMENT */
+  );
+  const stack = [];
+  let context = "";
+  const labelFor = (path) => {
+    return opts.labelFor && context !== null
+      ? opts.labelFor(path, context)
+      : null;
+  };
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    let tag = null;
+    if (node.nodeType === 8) {
+      const m = /^od:([\s\S]*)$/.exec(node.nodeValue);
+      tag = m ? m[1].replace(/\\-\\-/g, "--") : null;
+    } else if (node.hasAttribute("data-od-tag")) {
+      tag = node.getAttribute("data-od-tag");
+      decorateChip(node, labelFor, opts.warnings && opts.warnings.get(tag));
+    }
+    const block = tag && BLOCK_RE.exec(tag);
+    if (block && block[1] === "#") {
+      stack.push(context);
+      context = innerContext(context, block[2], block[3]);
+    } else if (block && stack.length) {
+      context = stack.pop();
+    }
+  }
+}
+
+/**
+ * Maps located field warnings to the raw text of the merge tag each one points into.
+ * @param {string} html the template HTML the warnings were found in
+ * @param {{message: string, line?: number, column?: number}[]} warnings
+ * @returns {Map<string, string>} warning text by raw tag (several joined by new lines)
+ */
+export function tagWarnings(html, warnings) {
+  const result = new Map();
+  const source = String(html || "");
+  const located = (warnings || []).filter((w) => w && w.line > 0);
+  if (!located.length) {
+    return result;
+  }
+  const lineStarts = [0];
+  for (let i = source.indexOf("\n"); i >= 0; i = source.indexOf("\n", i + 1)) {
+    lineStarts.push(i + 1);
+  }
+  const spans = [];
+  source.replace(TAG_RE, (tag, offset) => {
+    spans.push({ tag, start: offset, end: offset + tag.length });
+    return tag;
+  });
+  located.forEach((w) => {
+    if (w.line > lineStarts.length) {
+      return;
+    }
+    const offset = lineStarts[w.line - 1] + Math.max(1, w.column || 1) - 1;
+    const span = spans.find((s) => offset >= s.start && offset < s.end);
+    if (span && w.message) {
+      const before = result.get(span.tag);
+      if (!before || !before.split("\n").includes(w.message)) {
+        result.set(span.tag, before ? `${before}\n${w.message}` : w.message);
+      }
+    }
+  });
+  return result;
+}
+
+/**
+ * Builds a chip element for one merge tag. It shows the field path until decorateChips
+ * gives it a label.
  * @param {Document} doc
  * @param {string} tag
  * @returns {HTMLElement}
  */
 export function createChip(doc, tag) {
   const chip = doc.createElement("span");
-  chip.className = "od-tag";
   chip.setAttribute("contenteditable", "false");
   chip.setAttribute("data-od-tag", tag);
-  chip.textContent = tag;
+  decorateChip(chip);
   return chip;
 }
 
