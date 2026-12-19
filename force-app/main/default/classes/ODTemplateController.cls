@@ -92,6 +92,9 @@ public with sharing class ODTemplateController {
     public Id lastEditedById;
     @AuraEnabled
     public String outputFormat;
+    /** HTML or Word (ODMergeService.normaliseTemplateType); null when the user can't read the type. */
+    @AuraEnabled
+    public String templateType;
     @AuraEnabled
     public String pageSize;
     @AuraEnabled
@@ -282,6 +285,7 @@ public with sharing class ODTemplateController {
     Document_Template__c.Locked__c,
     Document_Template__c.Required_Permission__c,
     Document_Template__c.Output_Format__c,
+    Document_Template__c.Template_Type__c,
     Document_Template__c.Page_Size__c,
     Document_Template__c.Orientation__c,
     Document_Template__c.Thumbnail_Version_Id__c
@@ -376,6 +380,11 @@ public with sharing class ODTemplateController {
             Document_Template__c.Output_Format__c
           )
           ? ODMergeService.normaliseFormat(t.Output_Format__c)
+          : null;
+        r.templateType = readable.contains(
+            Document_Template__c.Template_Type__c
+          )
+          ? ODMergeService.normaliseTemplateType(t.Template_Type__c)
           : null;
         r.pageSize = readable.contains(Document_Template__c.Page_Size__c)
           ? t.Page_Size__c
@@ -582,6 +591,54 @@ public with sharing class ODTemplateController {
       Database.insert(v, AccessLevel.USER_MODE);
       return t.Id;
     } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /**
+   * Creates a Word template (Template_Type__c Word, Output_Format__c DOCX) for `rootObject` with a
+   * Draft version 1 whose Word file is `base64Docx` (saveSourceDocx, which refuses a file that is
+   * unsafe to open). When the file is refused nothing is kept and the server's reason is thrown.
+   * Runs in user mode. Returns the new template Id.
+   */
+  @AuraEnabled
+  public static Id createWordTemplate(
+    String name,
+    String rootObject,
+    String fileName,
+    String base64Docx
+  ) {
+    Savepoint sp = Database.setSavepoint();
+    try {
+      if (String.isBlank(name)) {
+        throw new ODException('Give the template a name.');
+      }
+      if (String.isBlank(base64Docx)) {
+        throw new ODException('Choose a Word document (.docx).');
+      }
+      String objectName = readableObject(rootObject);
+      Document_Template__c t = new Document_Template__c(
+        Name = name.trim().left(80),
+        Root_Object__c = objectName,
+        Template_Type__c = ODMergeService.TEMPLATE_TYPE_WORD,
+        Output_Format__c = ODMergeService.FORMAT_DOCX,
+        Page_Size__c = 'A4',
+        Orientation__c = 'Portrait',
+        Margin_mm__c = 20,
+        Preferred_Renderer__c = 'Auto',
+        Active__c = true
+      );
+      Database.insert(t, AccessLevel.USER_MODE);
+      Document_Template_Version__c v = new Document_Template_Version__c(
+        Template__c = t.Id,
+        Version_Number__c = 1,
+        Status__c = 'Draft'
+      );
+      Database.insert(v, AccessLevel.USER_MODE);
+      saveSourceDocx(v.Id, fileName, base64Docx);
+      return t.Id;
+    } catch (Exception e) {
+      Database.rollback(sp);
       throw ODGenerateController.auraError(e);
     }
   }

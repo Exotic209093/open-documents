@@ -23,6 +23,11 @@ module.exports = {
     "^c/odStudioStyles$":
       "<rootDir>/force-app/main/default/lwc/odStudioStyles/odStudioStyles.css"
   },
+  // Adds the @sa11y/jest toBeAccessible() matcher.
+  setupFilesAfterEnv: [
+    ...(jestConfig.setupFilesAfterEnv || []),
+    "<rootDir>/scripts/jest/sa11ySetup.js"
+  ],
   modulePathIgnorePatterns: ["<rootDir>/.localdevserver"],
   // The browser extension has its own node:test suite (node --test "extension/test/*.test.mjs").
   testPathIgnorePatterns: ["/node_modules/", "<rootDir>/extension/"]

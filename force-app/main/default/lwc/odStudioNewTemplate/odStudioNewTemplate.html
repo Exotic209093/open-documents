@@ -1,8 +1,62 @@
 <template>
   <lightning-modal-header label={heading}></lightning-modal-header>
   <lightning-modal-body>
-    <lightning-radio-group
+    <fieldset
       lwc:if={isNew}
+      class="od-kind slds-form-element slds-m-bottom_small"
+    >
+      <legend class="od-kind-legend slds-form-element__label">
+        Template type
+      </legend>
+      <div class="od-kind-options">
+        <template for:each={kindOptions} for:item="kind">
+          <label key={kind.value} class={kind.className}>
+            <input
+              class="od-kind-input"
+              type="radio"
+              name="od-kind"
+              value={kind.value}
+              checked={kind.checked}
+              data-kind={kind.value}
+              onchange={handleKind}
+            />
+            <span class="od-kind-text">
+              <span class="od-kind-label">{kind.label}</span>
+              <span class="od-kind-description">{kind.description}</span>
+            </span>
+          </label>
+        </template>
+      </div>
+    </fieldset>
+
+    <template lwc:if={isWordTemplate}>
+      <div class="slds-m-bottom_small">
+        <lightning-input
+          class="od-word-file"
+          type="file"
+          label={wordTemplateFileLabel}
+          required
+          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          onchange={handleFile}
+        ></lightning-input>
+        <template lwc:if={fileSummary}>
+          <p
+            class="od-word-file-chosen slds-text-body_regular slds-m-top_xx-small"
+          >
+            <lightning-icon
+              icon-name="doctype:word"
+              size="x-small"
+              alternative-text="Word document"
+              class="slds-m-right_x-small"
+            ></lightning-icon>
+            {fileSummary}
+          </p>
+        </template>
+      </div>
+    </template>
+
+    <lightning-radio-group
+      lwc:if={isHtmlTemplate}
       class="od-start slds-m-bottom_small"
       label="Start from"
       type="button"

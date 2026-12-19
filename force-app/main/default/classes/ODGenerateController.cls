@@ -63,7 +63,7 @@ public with sharing class ODGenerateController {
     public Id contentDocumentId;
     @AuraEnabled
     public Integer durationMs;
-    /** The saved file's name (generateWord only; null from the other methods). */
+    /** The saved file's name (generateWord and generateInBackground; null from the other methods). */
     @AuraEnabled
     public String fileName;
     /** generateInBackground only: Queued or Succeeded. */
@@ -470,19 +470,24 @@ public with sharing class ODGenerateController {
    * doesn't fit this transaction; when it fits after all, the file is saved now. Returns status and
    * message, and the file Ids when Succeeded. Throws with the service's message on failure.
    * `watermark` is the card's draft watermark text (blank: none), as for generateNative; a
-   * queued document keeps it.
+   * queued document keeps it. `format` is the format chosen on the card (PDF or DOCX; blank: the
+   * template's output format); a queued document keeps it too. When the file is saved now,
+   * `fileName` is its name, which shows the format it was saved in (the native renderer saves
+   * a PDF when Word output was asked for from an HTML template).
    */
   @AuraEnabled
   public static CompleteResult generateInBackground(
     Id templateId,
     Id recordId,
-    String watermark
+    String watermark,
+    String format
   ) {
     try {
       ODGenerationService.Request req = new ODGenerationService.Request();
       req.templateId = templateId;
       req.recordId = recordId;
       req.watermark = watermark;
+      req.format = String.isBlank(format) ? null : format;
       ODGenerationService.Result res = ODGenerationService.generate(req);
       if (res.success != true) {
         throw new ODException(res.message);
@@ -494,6 +499,17 @@ public with sharing class ODGenerateController {
       r.durationMs = res.durationMs;
       r.status = res.status;
       r.message = res.message;
+      if (res.contentVersionId != null) {
+        for (ContentVersion cv : [
+          SELECT PathOnClient
+          FROM ContentVersion
+          WHERE Id = :res.contentVersionId
+          WITH USER_MODE
+          LIMIT 1
+        ]) {
+          r.fileName = cv.PathOnClient;
+        }
+      }
       return r;
     } catch (Exception e) {
       throw auraError(e);

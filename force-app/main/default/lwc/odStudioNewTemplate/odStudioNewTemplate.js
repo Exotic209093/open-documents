@@ -2,8 +2,9 @@ import { api } from "lwc";
 import LightningModal from "lightning/modal";
 import listObjects from "@salesforce/apex/ODTemplateController.listObjects";
 import createTemplate from "@salesforce/apex/ODTemplateController.createTemplate";
+import createWordTemplate from "@salesforce/apex/ODTemplateController.createWordTemplate";
 import duplicateTemplate from "@salesforce/apex/ODTemplateController.duplicateTemplate";
-import { formatBytes, reduceError } from "c/odUtils";
+import { BASE64_LIMIT_BYTES, formatBytes, reduceError } from "c/odUtils";
 import { RECOGNISED_STYLES, docxFileError } from "c/odStudioWordImport";
 
 export const MAX_OBJECT_OPTIONS = 200;
@@ -20,6 +21,51 @@ const NAME_REQUIRED = "Give the template a name.";
 const OBJECT_REQUIRED = "Choose the object the template is for.";
 const FILE_REQUIRED = "Choose a Word document (.docx).";
 const MAX_NAME_LENGTH = 80;
+/** BASE64_LIMIT_BYTES in words. */
+const WORD_TEMPLATE_LIMIT = "3 MB";
+/** The two kinds of template, each with its one line (issue #162). */
+export const TEMPLATE_KINDS = [
+  {
+    value: "word",
+    label: "Word template",
+    description:
+      "Design it in Word. Type tags like {{Account.Name}} where the values go. Get a Word file back."
+  },
+  {
+    value: "html",
+    label: "HTML template",
+    description:
+      "Design it here. Best for precise layouts, automation and templates written by agents."
+  }
+];
+
+/**
+ * Why `file` can't be a Word template, or "" when it can: a .docx of at most 3 MB, the size
+ * ODTemplateController.saveSourceDocx accepts.
+ */
+export function wordTemplateFileError(file) {
+  if (!/\.docx$/i.test((file && file.name) || "")) {
+    return "Choose a Word document (.docx). Older .doc files need to be saved as .docx first.";
+  }
+  if (file.size > BASE64_LIMIT_BYTES) {
+    return `${file.name} is ${formatBytes(file.size)}. A Word template can be up to ${WORD_TEMPLATE_LIMIT}.`;
+  }
+  return "";
+}
+
+/** The file's contents as base64, without the data: URL prefix. */
+export function readBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result || "");
+      resolve(url.slice(url.indexOf(",") + 1));
+    };
+    reader.onerror = () =>
+      reject(reader.error || new Error(`${file.name} could not be read.`));
+    reader.readAsDataURL(file);
+  });
+}
 
 /** Template name suggested by a Word file's name: without the extension, at most 80 characters. */
 export function nameFromFileName(fileName) {
@@ -33,8 +79,11 @@ export function nameFromFileName(fileName) {
 
 /**
  * "New template" dialog. Closes with the new template's Id, or undefined when cancelled.
- * Started from a Word file, it closes with `{ id, file }` so Template Studio can open the
- * template and pass the file to odStudioWordImport.importFile (see docs/contracts.md).
+ * The author first chooses a Word template or an HTML template. A Word template takes the
+ * object and a .docx, and Create calls createWordTemplate, which saves the file on the draft
+ * (a refused file shows the server's reason and nothing is created). An HTML template starts
+ * blank, or from a Word file: then the dialog closes with `{ id, file }` so Template Studio
+ * can open the template and pass the file to odStudioWordImport.importFile (docs/contracts.md).
  *
  * The object is chosen with one searchable combobox (SLDS combobox blueprint, ARIA 1.2
  * pattern): typing filters by label or API name, the arrow keys move through the list,
@@ -54,6 +103,7 @@ export default class OdStudioNewTemplate extends LightningModal {
   objectsError;
   loadingObjects = true;
 
+  kind = "html";
   startFrom = "blank";
   file;
   fileError = "";
@@ -307,16 +357,48 @@ export default class OdStudioNewTemplate extends LightningModal {
     return "";
   }
 
+  get isHtmlTemplate() {
+    return this.isNew && this.kind === "html";
+  }
+
+  get isWordTemplate() {
+    return this.isNew && this.kind === "word";
+  }
+
+  get kindOptions() {
+    return TEMPLATE_KINDS.map((k) => ({
+      ...k,
+      checked: k.value === this.kind,
+      className: `od-kind-option${k.value === this.kind ? " od-kind-option_selected" : ""}`
+    }));
+  }
+
   get isWordStart() {
-    return this.isNew && this.startFrom === "word";
+    return this.isHtmlTemplate && this.startFrom === "word";
   }
 
   get isBlankStart() {
-    return this.isNew && !this.isWordStart;
+    return this.isHtmlTemplate && !this.isWordStart;
+  }
+
+  get wordTemplateFileLabel() {
+    return `Word document (.docx, up to ${WORD_TEMPLATE_LIMIT})`;
   }
 
   get fileSummary() {
     return this.file ? `${this.file.name}, ${formatBytes(this.file.size)}` : "";
+  }
+
+  handleKind(event) {
+    const kind = event.target.value;
+    if (kind === this.kind) {
+      return;
+    }
+    this.kind = kind;
+    // The file inputs differ (a Word template's file must be smaller), so start again.
+    this.file = undefined;
+    this.fileError = "";
+    this.error = null;
   }
 
   handleStartFrom(event) {
@@ -331,7 +413,9 @@ export default class OdStudioNewTemplate extends LightningModal {
     if (!file) {
       return;
     }
-    const problem = docxFileError(file);
+    const problem = this.isWordTemplate
+      ? wordTemplateFileError(file)
+      : docxFileError(file);
     this.fileError = problem;
     input.setCustomValidity(problem);
     input.reportValidity();
@@ -473,9 +557,12 @@ export default class OdStudioNewTemplate extends LightningModal {
 
   /** Shows required-field errors on the fields and focuses the first one; true when valid. */
   validate(name) {
-    const fileInput = this.isWordStart
-      ? this.template.querySelector(".od-docx")
-      : null;
+    let fileInput = null;
+    if (this.isWordStart) {
+      fileInput = this.template.querySelector(".od-docx");
+    } else if (this.isWordTemplate) {
+      fileInput = this.template.querySelector(".od-word-file");
+    }
     if (fileInput) {
       fileInput.setCustomValidity(
         this.file ? "" : this.fileError || FILE_REQUIRED
@@ -521,6 +608,16 @@ export default class OdStudioNewTemplate extends LightningModal {
     this.saving = true;
     this.error = null;
     try {
+      if (this.isWordTemplate) {
+        const id = await createWordTemplate({
+          name,
+          rootObject: this.rootObject,
+          fileName: this.file.name,
+          base64Docx: await readBase64(this.file)
+        });
+        this.close(id);
+        return;
+      }
       const id = await createTemplate({
         name,
         rootObject: this.rootObject,
