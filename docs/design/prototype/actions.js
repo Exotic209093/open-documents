@@ -246,7 +246,7 @@ function goPage(n) {
   activePage = +n || 1;
   let p = $('[data-p="' + activePage + '"]', desk);
   if (p) desk.scrollTop = p.offsetTop;
-  if (!preview()) {
+  if (!preview() && !testing()) {
     part = "page";
     rightTab = "Page";
     selected = -1;
@@ -329,6 +329,7 @@ const commands = [
   ["mode:HTML", "code", "Edit HTML"],
   ["mode:CSS", "braces", "Edit CSS"],
   ["mode:Preview", "eye", "Preview record"],
+  ["mode:Test", "checkup-list", "Test template"],
   ["search", "search", "Search fields"],
   ["add:repeat", "repeat", "Insert repeating table"],
   ["add:condition", "git-branch", "Insert condition"],
@@ -346,7 +347,7 @@ const commands = [
 ];
 const shortcuts = [
   ["Command palette", "Ctrl / ⌘ + K"],
-  ["Search fields", "/"],
+  ["Search fields or test records", "/"],
   ["Next region", "F6"],
   ["Previous region", "Shift + F6"],
   ["Preview or edit", "Ctrl / ⌘ + Enter"],
@@ -550,6 +551,7 @@ function publish() {
         : "This becomes the first live version.") +
       "</p>" +
       summary +
+      studioTests.publishReview() +
       (!s.active && !errors
         ? toggle("activateOnPublish", "Make available for generation", true)
         : "") +
