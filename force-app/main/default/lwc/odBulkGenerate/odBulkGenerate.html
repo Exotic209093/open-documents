@@ -102,6 +102,22 @@
                   </p>
                 </template>
               </fieldset>
+              <lightning-input
+                class="od-skip"
+                type="checkbox"
+                name="skipUnchanged"
+                label="Skip records whose document is unchanged"
+                checked={skipChecked}
+                disabled={starting}
+                onchange={handleSkipChange}
+              ></lightning-input>
+              <p
+                class="od-skip-note slds-text-body_small slds-text-color_weak slds-m-bottom_small"
+              >
+                A record is skipped when its document would be the same as the
+                last file generated for it from this template. If that file was
+                deleted, the document is generated again.
+              </p>
               <lightning-button
                 class="od-generate slds-m-top_small"
                 variant="brand"
@@ -123,15 +139,21 @@
               size="large"
             ></lightning-progress-bar>
             <dl class="od-counts slds-grid slds-wrap slds-m-vertical_small">
-              <div class="slds-col slds-size_1-of-3 od-count-succeeded">
+              <div class={countClasses.succeeded}>
                 <dt class="slds-text-title">Succeeded</dt>
                 <dd class="slds-text-heading_medium">{succeeded}</dd>
               </div>
-              <div class="slds-col slds-size_1-of-3 od-count-failed">
+              <template lwc:if={runSkip}>
+                <div class={countClasses.skipped}>
+                  <dt class="slds-text-title">Skipped</dt>
+                  <dd class="slds-text-heading_medium">{skipped}</dd>
+                </div>
+              </template>
+              <div class={countClasses.failed}>
                 <dt class="slds-text-title">Failed</dt>
                 <dd class="slds-text-heading_medium">{failed}</dd>
               </div>
-              <div class="slds-col slds-size_1-of-3 od-count-queued">
+              <div class={countClasses.queued}>
                 <dt class="slds-text-title">Queued</dt>
                 <dd class="slds-text-heading_medium">{queued}</dd>
               </div>

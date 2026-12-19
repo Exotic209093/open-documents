@@ -25,6 +25,8 @@ The **Generation History** panel (if your admin added it) lists the documents al
 
 The page shows how many documents have **succeeded**, **failed** and are still **queued**, and updates every few seconds. You can leave it; the work carries on. Each failure links to its record and to its Document Generation, with the reason. Press **Back to list** to return to the list view, or **Generate with another template** to run the same records again.
 
+**Running the same records again.** Tick **Skip records whose document is unchanged** before you press **Generate**. A record is then left alone when its document would be the same as the last file generated for it from this template, so only the documents that changed are made. The page counts the rest as **skipped** when the run ends. If a record's last file was deleted, its document is generated again. A template that prints today's date or the time gives a different document every day, so its records are never skipped.
+
 Documents made this way are drawn on the server, by the hosted renderer if your admin turned it on, otherwise by Salesforce's own PDF engine. A template that uses modern CSS can look different from the button on a record page.
 
 ### Email a document **(next release)**
