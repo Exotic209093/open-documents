@@ -1158,12 +1158,16 @@ export default class OdTemplateStudio extends NavigationMixin(
     return this.activeTab === "css" ? "code" : this.mode;
   }
 
-  /** The status bar's problems: validation errors and warnings, and the preview's error. */
+  /**
+   * The status bar's problems: validation errors and warnings, and the preview's error. A
+   * preview that is not showing is not rendered and can't say its error is gone, so its
+   * error is listed only while the preview shows.
+   */
   get problems() {
     return problemList({
       errors: this.errors,
       warnings: this.validationWarnings,
-      previewError: this.previewError
+      previewError: this.previewOpen ? this.previewError : null
     });
   }
 

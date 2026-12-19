@@ -2522,6 +2522,25 @@ describe("c-od-template-studio", () => {
       expect($(el, ".od-problems").textContent).toContain("No problems");
     });
 
+    it("drops the preview's error from Problems while the preview is not showing", async () => {
+      const el = await mountOpen();
+      const message = "The merge failed: Line 1, column 4: Unknown helper";
+      $(el, "c-od-studio-preview").dispatchEvent(
+        new CustomEvent("problem", {
+          detail: { error: { message, line: 1, column: 4 } }
+        })
+      );
+      await drain();
+      expect($(el, ".od-problems").textContent).toContain("1 problem");
+      // On Details the preview is gone, so it can never report that the error was fixed.
+      await showPanel(el, "details");
+      expect($(el, "c-od-studio-preview")).toBeNull();
+      expect($(el, ".od-problems").textContent).toContain("No problems");
+      $(el, "c-od-studio-right-panel").dispatchEvent(new CustomEvent("hide"));
+      await drain();
+      expect($(el, ".od-problems").textContent).toContain("No problems");
+    });
+
     it("shows the preview's page count and the caret of the code view", async () => {
       const el = await mountOpen();
       const bar = $(el, "c-od-studio-status-bar");
