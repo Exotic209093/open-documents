@@ -40,6 +40,7 @@
           prefix-icon-name="utility:clock"
         ></lightning-menu-item>
         <lightning-menu-item
+          lwc:if={showEditorControls}
           value="importword"
           label="Import Word…"
           title="Replace the draft with a Word document (.docx, up to 10 MB)"
@@ -62,7 +63,12 @@
       </span>
     </div>
 
-    <div class="od-modes" role="group" aria-label="Editor view">
+    <div
+      lwc:if={showEditorControls}
+      class="od-modes"
+      role="group"
+      aria-label="Editor view"
+    >
       <button
         class={visualClass}
         data-mode="visual"
@@ -121,6 +127,7 @@
         ></lightning-icon>
       </button>
       <button
+        lwc:if={showEditorControls}
         class="slds-button od-icon-button od-refresh-preview"
         title="Refresh preview (Ctrl+Enter)"
         onclick={handleRefresh}
@@ -144,6 +151,7 @@
       </button>
       <span class="od-divide" aria-hidden="true"></span>
       <button
+        lwc:if={showEditorControls}
         lwc:ref="preview"
         class={previewClass}
         aria-pressed={previewPressed}

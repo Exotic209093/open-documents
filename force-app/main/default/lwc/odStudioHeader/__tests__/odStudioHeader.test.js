@@ -248,4 +248,31 @@ describe("c-od-studio-header", () => {
     expect($(el, ".od-publish").disabled).toBe(true);
     expect($(el, ".od-publish").title).toMatch(/locked/);
   });
+
+  it("leaves out the view switch, preview controls and Import Word for a Word template", () => {
+    const el = mount({ wordTemplate: true, hasDraft: true });
+    expect($(el, ".od-modes")).toBeNull();
+    expect($(el, ".od-preview-toggle")).toBeNull();
+    expect($(el, ".od-refresh-preview")).toBeNull();
+    expect($(el, 'lightning-menu-item[data-value="importword"]')).toBeNull();
+    expect(
+      Array.from(el.shadowRoot.querySelectorAll("lightning-menu-item")).map(
+        (i) => i.value
+      )
+    ).toEqual(["settings", "history"]);
+    expect($(el, ".od-history")).not.toBeNull();
+    expect($(el, ".od-publish").disabled).toBe(false);
+  });
+
+  it("keeps Publish off for a reason given by the Studio", () => {
+    const el = mount({
+      wordTemplate: true,
+      hasDraft: true,
+      publishBlocked: "Fix the errors in the Word file first."
+    });
+    expect($(el, ".od-publish").disabled).toBe(true);
+    expect($(el, ".od-publish").title).toBe(
+      "Fix the errors in the Word file first."
+    );
+  });
 });

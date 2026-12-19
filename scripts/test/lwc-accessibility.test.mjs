@@ -15,6 +15,7 @@ const PENDING = new Set([
   "odBulkGenerate",
   "odStudioBlocks",
   "odStudioCodeEditor",
+  "odStudioCodeMirror",
   "odStudioCommands",
   "odStudioDiff",
   "odStudioFieldPicker",

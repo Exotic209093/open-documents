@@ -1,9 +1,9 @@
 /**
  * Data Models controller (Data Models PR 15): list, read, create, duplicate, rename, delete, save
- * a draft (with DRAFT_CONFLICT), validate, publish and bind a template to a model. Every query
- * and DML runs in user mode, so object permissions, field-level security and sharing apply: Open
- * Documents User can read models, only Open Documents Admin can change them. See
- * docs/contracts.md, Data models.
+ * a draft (with DRAFT_CONFLICT), validate, preview data, estimate the budget, publish and bind a
+ * template to a model. Every query and DML runs in user mode, so object permissions, field-level
+ * security and sharing apply: Open Documents User can read models, only Open Documents Admin can
+ * change them. See docs/contracts.md, Data models.
  */
 public with sharing class ODDataModelController {
   public static final String DRAFT_CONFLICT = ODTemplateController.DRAFT_CONFLICT;
@@ -15,6 +15,8 @@ public with sharing class ODDataModelController {
   private static final Integer MAX_MODELS = 2000;
   private static final Integer MAX_VERSIONS = 500;
   private static final Integer MAX_DEPENDANTS = 1000;
+  /** Dependant template versions whose field warnings publish checks. */
+  public static final Integer MAX_CHECKED = 10;
 
   // ------------------------------------------------------------------ types
 
@@ -117,6 +119,12 @@ public with sharing class ODDataModelController {
     public Id modelVersionId;
     @AuraEnabled
     public Integer modelVersionNumber;
+    /**
+     * publish only: the field warnings this template version would have with the published
+     * version (empty for none). Null when it was not checked (beyond MAX_CHECKED versions).
+     */
+    @AuraEnabled
+    public List<String> fieldWarnings;
   }
 
   public class ModelDetail {
@@ -764,13 +772,7 @@ public with sharing class ODDataModelController {
       checkDefinition(definition, v.Data_Model__r.Root_Object__c);
       List<ODDataModel.Issue> issues = ODDataModel.validate(definition);
       if (ODDataModel.hasErrors(issues)) {
-        List<String> msgs = new List<String>();
-        for (ODDataModel.Issue i : issues) {
-          if (i.severity == ODDataModel.SEVERITY_ERROR && msgs.size() < 5) {
-            msgs.add(i.message);
-          }
-        }
-        throw new ODException(MODEL_ERRORS + ' ' + String.join(msgs, ' '));
+        throw new ODException(MODEL_ERRORS + ' ' + errorMessages(issues));
       }
       if (trimmed != null) {
         Map<String, Object> raw = ODDataModel.parse(definition).raw;
@@ -822,10 +824,119 @@ public with sharing class ODDataModelController {
       r.versionNumber = v.Version_Number__c?.intValue();
       r.issues = issues;
       r.dependants = dependants(v.Data_Model__c);
+      checkDependants(r.dependants, ODDataModel.parse(definition));
       return r;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
+  }
+
+  /**
+   * Sets the field warnings of the first MAX_CHECKED dependants with model `d`. A template version
+   * that can't be read or compiled gets its message as its only warning.
+   */
+  private static void checkDependants(
+    List<Dependant> deps,
+    ODDataModel.Definition d
+  ) {
+    Integer checked = 0;
+    for (Dependant dep : deps) {
+      if (checked == MAX_CHECKED) {
+        break;
+      }
+      checked++;
+      try {
+        dep.fieldWarnings = ODDataModelPreview.fieldWarnings(
+          d,
+          dep.templateVersionId
+        );
+      } catch (Exception e) {
+        dep.fieldWarnings = new List<String>{ e.getMessage() };
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ dry runs
+
+  /**
+   * The data `definition` loads for record `recordId`, without saving anything (user mode, so
+   * the rows are the caller's own visible data). Lists are cut to `maxRowsPerList` rows per
+   * parent row (default 25, at most 200). Each step's SOQL is returned only to users who can
+   * edit models. Refused for a definition with errors (MODEL_ERRORS).
+   */
+  @AuraEnabled
+  public static ODDataModelPreview.Preview previewData(
+    String definition,
+    Id recordId,
+    Integer maxRowsPerList
+  ) {
+    try {
+      return ODDataModelPreview.run(
+        runnable(definition),
+        recordId,
+        maxRowsPerList,
+        canEdit()
+      );
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /**
+   * The data budget of `definition` for `recordCount` records generated in the foreground (see
+   * ODBudget.estimate): for the fields template version `templateVersionId` uses, or (null) the
+   * model's own fields.
+   */
+  @AuraEnabled
+  public static ODBudget.Estimate estimate(
+    String definition,
+    Id templateVersionId,
+    Integer recordCount
+  ) {
+    try {
+      return ODDataModelPreview.estimate(
+        runnable(definition),
+        templateVersionId,
+        recordCount
+      );
+    } catch (Exception e) {
+      throw ODGenerateController.auraError(e);
+    }
+  }
+
+  /**
+   * The parsed definition, for a dry run: refuses unreadable JSON (its code first), an object
+   * the user can't read, and errors (MODEL_ERRORS, then up to five messages).
+   */
+  private static ODDataModel.Definition runnable(String definition) {
+    if (definition != null && definition.length() > MAX_DEFINITION) {
+      throw new ODException(
+        'The data model definition is longer than 131,072 characters.'
+      );
+    }
+    ODDataModel.Definition d;
+    try {
+      d = ODDataModel.parse(definition);
+    } catch (ODDataModel.ModelException e) {
+      throw new ODException(e.code + ': ' + e.getMessage());
+    }
+    d.root = readableObject(d.root);
+    List<ODDataModel.Issue> issues = ODDataModel.validate(definition);
+    if (ODDataModel.hasErrors(issues)) {
+      throw new ODException(MODEL_ERRORS + ' ' + errorMessages(issues));
+    }
+    return d;
+  }
+
+  /** Up to five error messages of `issues`, joined by spaces. */
+  private static String errorMessages(List<ODDataModel.Issue> issues) {
+    List<String> msgs = new List<String>();
+    for (ODDataModel.Issue i : issues) {
+      if (i.severity == ODDataModel.SEVERITY_ERROR && msgs.size() < 5) {
+        msgs.add(i.message);
+      }
+    }
+    return String.join(msgs, ' ');
   }
 
   /**
@@ -1086,41 +1197,12 @@ public with sharing class ODDataModelController {
       WHERE Id = :pick
       WITH USER_MODE
     ];
-    if (String.isNotBlank(v.Source_Docx_Id__c)) {
-      Id docId = ODDocxMerge.toDocumentId(v.Source_Docx_Id__c);
-      Blob docx = docId == null
-        ? null
-        : ODDocxMerge.loadFiles(new Set<String>{ docId }).get(docId);
-      if (docx != null) {
-        addAllPaths(src.paths, ODDocxMerge.fieldPaths(docx));
-      }
-    } else if (String.isNotBlank(v.Body_Html__c)) {
-      addAllPaths(
-        src.paths,
-        ODTemplateCompiler.compile(v.Body_Html__c).collectFieldPaths()
-      );
-    }
-    if (String.isNotBlank(ts[0].File_Name_Pattern__c)) {
-      ODTemplateCompiler.Template fileTpl = ODTemplateCompiler.compile(
-        ts[0].File_Name_Pattern__c
-      );
-      if (fileTpl.isValid()) {
-        addAllPaths(src.paths, fileTpl.collectFieldPaths());
-      }
-    }
+    src.paths = ODDataModelPreview.sourcePaths(
+      v.Body_Html__c,
+      v.Source_Docx_Id__c,
+      ts[0].File_Name_Pattern__c
+    );
     return src;
-  }
-
-  private static void addAllPaths(
-    Map<String, Set<String>> target,
-    Map<String, Set<String>> extra
-  ) {
-    for (String k : extra.keySet()) {
-      if (!target.containsKey(k)) {
-        target.put(k, new Set<String>());
-      }
-      target.get(k).addAll(extra.get(k));
-    }
   }
 
   private static ODException conflict(Document_Data_Model_Version__c v) {

@@ -10,7 +10,8 @@ private class ODGenerateControllerTest {
       Assert.isTrue(info.canCreateTemplates, 'admins can author templates');
       Assert.areEqual('Account', info.objectApiName);
       Assert.areEqual(
-        Account.SObjectType.getDescribe().getLabel(),
+        Account.SObjectType.getDescribe(SObjectDescribeOptions.DEFERRED)
+          .getLabel(),
         info.objectLabel
       );
     }

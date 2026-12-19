@@ -1,0 +1,74 @@
+<template>
+  <section class="od-builder" aria-labelledby="od-model-name">
+    <header class="od-header">
+      <a class="od-back" href="#" onclick={handleBack}>
+        <lightning-icon
+          icon-name="utility:chevronleft"
+          size="x-small"
+          alternative-text=""
+        ></lightning-icon>
+        Data models
+      </a>
+      <template lwc:if={ready}>
+        <span class="od-sep" aria-hidden="true"></span>
+        <span class={tile.className}>
+          <lightning-icon
+            icon-name={tile.icon}
+            size="x-small"
+            alternative-text=""
+          ></lightning-icon>
+        </span>
+        <h2 id="od-model-name" class="od-name">{model.name}</h2>
+        <small class="od-object">{model.rootObject}</small>
+        <span class={stateClass}>{stateLabel}</span>
+        <small class="od-saved">{savedLabel}</small>
+      </template>
+    </header>
+
+    <template lwc:if={loading}>
+      <lightning-spinner
+        alternative-text="Loading data model"
+        size="small"
+      ></lightning-spinner>
+    </template>
+    <template lwc:if={error}>
+      <p class="od-message" role="alert">{error}</p>
+    </template>
+
+    <template lwc:if={ready}>
+      <div class="od-body">
+        <section class="od-panel" aria-labelledby="od-definition-heading">
+          <h3 id="od-definition-heading" class="od-panel-heading">
+            Definition <small>{versionLabel}</small>
+          </h3>
+          <pre class="od-json" tabindex="0">{definitionText}</pre>
+        </section>
+        <aside class="od-side">
+          <section class="od-panel" aria-labelledby="od-problems-heading">
+            <h3 id="od-problems-heading" class="od-panel-heading">
+              Problems <small>{problemsLabel}</small>
+            </h3>
+            <ul class="od-problems">
+              <template for:each={issues} for:item="i">
+                <li key={i.key}>
+                  <lightning-icon
+                    icon-name={i.icon}
+                    size="xx-small"
+                    alternative-text={i.label}
+                  ></lightning-icon>
+                  <span>
+                    {i.message}
+                    <small>{i.where} · {i.code}</small>
+                  </span>
+                </li>
+              </template>
+            </ul>
+          </section>
+          <section class="od-panel">
+            <p>{dependantsLabel}</p>
+          </section>
+        </aside>
+      </div>
+    </template>
+  </section>
+</template>

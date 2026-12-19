@@ -94,6 +94,9 @@ export default class OdTemplateStudio extends NavigationMixin(
   _carets = { code: { line: 1, column: 1 }, css: { line: 1, column: 1 } };
   publishing = false;
   importing = false;
+  /** The Word template view's last check ({ hasFile, errors, warnings, findings }). */
+  wordCheck;
+  wordReplacing = false;
   pageSettings = {};
   /** Version whose body is loaded when the template has no draft (getTemplate returns draft: null). */
   baseVersionId;
@@ -530,6 +533,13 @@ export default class OdTemplateStudio extends NavigationMixin(
       this.lastTestRun = null;
     }
     this.template = normalizeTemplate(d.template, id);
+    this.wordCheck = undefined;
+    if (this.isWordTemplate) {
+      // The URL may have named a view (c__mode) before the template said it is Word.
+      this.activeTab = "visual";
+      this.mode = "visual";
+      this.testMounted = false;
+    }
     const draft = d.draft || {};
     this._draft.load(d);
     this._versions.close();
@@ -586,7 +596,8 @@ export default class OdTemplateStudio extends NavigationMixin(
       return;
     }
     this.bodyHtml = event.detail.value;
-    this.remember();
+    // A replace from the find bar is its own undo step (`step: true`).
+    this.remember(this._historyStep || !!event.detail.step);
     this.markDirty();
     this.scheduleValidate();
   }
@@ -596,7 +607,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       return;
     }
     this.css = event.detail.value;
-    this.remember();
+    this.remember(this._historyStep || !!event.detail.step);
     this.markDirty();
     this.scheduleValidate();
   }
@@ -715,12 +726,15 @@ export default class OdTemplateStudio extends NavigationMixin(
     );
   }
 
+  /** HTML and CSS checks; a Word template is checked by its view (checkWord) instead. */
   scheduleValidate() {
-    this._validator.schedule();
+    if (!this.isWordTemplate) {
+      this._validator.schedule();
+    }
   }
 
   validateNow() {
-    return this._validator.now();
+    return this.isWordTemplate ? Promise.resolve() : this._validator.now();
   }
 
   // ---------- inserting from the field picker ----------
@@ -780,6 +794,10 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   /** @param {boolean} record also record the view in the URL (false when it came from there) */
   showTab(value, record = true) {
+    if (this.isWordTemplate && value !== "visual") {
+      // A Word template has one view, which odStudioWordTemplate fills.
+      return;
+    }
     if (this._pendingJump && this._pendingJump.tab !== value) {
       this._pendingJump = null;
     }
@@ -957,7 +975,10 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   get codeActive() {
-    return this.activeTab === "code" || this.activeTab === "css";
+    return (
+      !this.isWordTemplate &&
+      (this.activeTab === "code" || this.activeTab === "css")
+    );
   }
 
   get testActive() {
@@ -983,6 +1004,106 @@ export default class OdTemplateStudio extends NavigationMixin(
   handleTestJump(event) {
     const { line, column } = event.detail || {};
     this.jumpToSource("html", line, column);
+  }
+
+  // ---------- Word templates (#163) ----------
+
+  /** A Word template's content is its Word file: odStudioWordTemplate replaces the editors. */
+  get isWordTemplate() {
+    return !!(this.template && this.template.templateType === "Word");
+  }
+
+  get showWordView() {
+    return this.hasTemplate && this.isWordTemplate;
+  }
+
+  /** The field and block rail inserts into the editors, so a Word template has none. */
+  get showRail() {
+    return !this.isWordTemplate;
+  }
+
+  get wordPreviewNote() {
+    return this.isWordTemplate && !!this.panelShown.preview;
+  }
+
+  /** The draft, else the live version, else the latest one: the version whose file shows. */
+  get wordVersionId() {
+    if (this.draftId) {
+      return this.draftId;
+    }
+    if (this.activeVersionId) {
+      return this.activeVersionId;
+    }
+    const latest = [...(this.versions || [])].sort(
+      (a, b) => (b.versionNumber || 0) - (a.versionNumber || 0)
+    )[0];
+    return latest ? latest.id : undefined;
+  }
+
+  /** Why Publish is off for this Word template's file, or "" (the header's other reasons still apply). */
+  get wordPublishBlocked() {
+    if (!this.isWordTemplate) {
+      return "";
+    }
+    const check = this.wordCheck;
+    if (!check || this.wordReplacing) {
+      return "Checking the Word file…";
+    }
+    if (!check.hasFile) {
+      return "Upload the Word file first.";
+    }
+    return check.errors ? "Fix the errors in the Word file first." : "";
+  }
+
+  handleWordChecked(event) {
+    this.wordCheck = event.detail;
+  }
+
+  /**
+   * Stores a new Word file on the draft (making the draft first when the template has none), then
+   * checks it again. A refused file keeps the old one and says why.
+   */
+  async handleWordReplace(event) {
+    if (this.readOnly || this.wordReplacing) {
+      return;
+    }
+    const { fileName, base64Docx } = event.detail || {};
+    this.wordReplacing = true;
+    try {
+      let draftId = this.draftId;
+      if (!draftId) {
+        draftId = await this._draft.forceSave();
+      }
+      if (!draftId) {
+        throw new Error(`The draft could not be saved: ${this.saveError}`);
+      }
+      await saveSourceDocx({ versionId: draftId, fileName, base64Docx });
+      // Storing the file changed the version, so take its new stamp.
+      await this.reloadDetail(true);
+      this.toast(
+        "Word file replaced",
+        `${fileName} is the draft's file.`,
+        "success"
+      );
+    } catch (error) {
+      this.toast("Word file not replaced", reduceError(error), "error");
+    } finally {
+      this.wordReplacing = false;
+      this.wordCheck = undefined;
+      const word = this.refs.word;
+      if (word) {
+        word.refresh();
+      }
+    }
+  }
+
+  /** "<tag>: <message> (<part>)" for a Word finding, as ODDocxLint.describe writes it. */
+  wordFindingText(f) {
+    return (
+      (f.tag ? `${f.tag}: ` : "") +
+      (f.message || "") +
+      (f.part ? ` (${f.part})` : "")
+    );
   }
 
   // ---------- settings ----------
@@ -1157,7 +1278,13 @@ export default class OdTemplateStudio extends NavigationMixin(
     try {
       await this.saveNow();
       this._draft.assertSaved("publish");
-      await this.validateNow();
+      if (this.isWordTemplate) {
+        if (this.wordPublishBlocked) {
+          throw new Error(this.wordPublishBlocked);
+        }
+      } else {
+        await this.validateNow();
+      }
       if (!this.draftId) {
         throw new Error("There are no changes to publish.");
       }
@@ -1216,6 +1343,24 @@ export default class OdTemplateStudio extends NavigationMixin(
    * the draft differs at all. A live version that can't load counts as no changes listed.
    */
   async publishReview() {
+    if (this.isWordTemplate) {
+      // The file is the content: no line counts, and the problems are the file's findings.
+      const findings = (this.wordCheck && this.wordCheck.findings) || [];
+      return {
+        templateName: this.template.name,
+        versionNumber: this.draftVersionNumber,
+        liveVersionNumber: this.activeVersionId ? this.liveVersionNumber : null,
+        changes: [],
+        errors: findings
+          .filter((f) => f.severity === "error")
+          .map((f) => this.wordFindingText(f)),
+        warnings: findings
+          .filter((f) => f.severity === "warning")
+          .map((f) => this.wordFindingText(f)),
+        showActivate: !this.templateActive,
+        nothingToPublish: false
+      };
+    }
     const content = this.content;
     const liveId = this.activeVersionId;
     let changes = [];
@@ -1383,7 +1528,8 @@ export default class OdTemplateStudio extends NavigationMixin(
       previewShown: !!this.refs.preview,
       hasDraft: this.hasDraft,
       hasLive: !!this.liveVersionId,
-      testing: this.testActive
+      testing: this.testActive,
+      wordTemplate: this.isWordTemplate
     };
   }
 
@@ -1415,6 +1561,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       html: () => this.showTab("code"),
       css: () => this.showTab("css"),
       test: () => this.showTab("test"),
+      find: () => this.openFind(),
       undo: () => this.undoRedo(false),
       redo: () => this.undoRedo(true),
       save: () => this._draft.forceSave(),
@@ -1433,6 +1580,22 @@ export default class OdTemplateStudio extends NavigationMixin(
     };
     if (actions[id]) {
       actions[id]();
+    }
+  }
+
+  /** Opens find and replace in the code editor shown, or the last one (HTML or CSS). */
+  openFind() {
+    const tab =
+      this.activeTab === "code" || this.activeTab === "css"
+        ? this.activeTab
+        : this._codeView || "code";
+    if (this.activeTab !== tab) {
+      this.showTab(tab);
+    }
+    const editor = tab === "css" ? this.refs.css : this.refs.code;
+    if (editor) {
+      // After the switch renders, so the bar's field can take focus.
+      Promise.resolve().then(() => editor.openFind());
     }
   }
 
@@ -1522,11 +1685,34 @@ export default class OdTemplateStudio extends NavigationMixin(
    * error is listed only while the preview shows.
    */
   get problems() {
+    if (this.isWordTemplate) {
+      // The Word file's findings: no line to go to, so they are listed only.
+      const findings = (this.wordCheck && this.wordCheck.findings) || [];
+      return problemList({
+        warnings: findings.map((f) => ({
+          severity: ["error", "warning"].includes(f.severity)
+            ? f.severity
+            : "info",
+          message: this.wordFindingText(f),
+          source: "word"
+        }))
+      });
+    }
     return problemList({
       errors: this.errors,
       warnings: this.validationWarnings,
       previewError: this.previewOpen ? this.previewError : null
     });
+  }
+
+  /** The problems the HTML editor marks in its text. */
+  get htmlProblems() {
+    return this.problems.filter((p) => p.source === "html");
+  }
+
+  /** The problems the CSS editor marks in its text. */
+  get cssProblems() {
+    return this.problems.filter((p) => p.source === "css");
   }
 
   /** Line and column in the HTML or CSS editor; none in Visual. */
@@ -1604,7 +1790,7 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   get importDisabled() {
-    return this.importing || this.readOnly;
+    return this.importing || this.readOnly || this.isWordTemplate;
   }
 
   /** Located field and relationship warnings, shown on the visual editor's chips. */

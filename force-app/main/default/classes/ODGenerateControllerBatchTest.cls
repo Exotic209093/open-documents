@@ -427,7 +427,10 @@ private class ODGenerateControllerBatchTest {
         'Account',
         '<p>{{Name}}</p>'
       );
-      String prefix = Account.SObjectType.getDescribe().getKeyPrefix();
+      String prefix = Account.SObjectType.getDescribe(
+          SObjectDescribeOptions.DEFERRED
+        )
+        .getKeyPrefix();
       List<Id> ids = new List<Id>();
       for (Integer i = 0; i <= ODBatchGenerate.MAX_CONSOLIDATED_RECORDS; i++) {
         ids.add(Id.valueOf(prefix + String.valueOf(i).leftPad(12, '0')));
