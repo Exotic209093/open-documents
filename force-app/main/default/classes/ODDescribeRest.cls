@@ -77,7 +77,11 @@ global with sharing class ODDescribeRest {
     );
   }
 
-  private static Compact compact(
+  /**
+   * The compact describe for a walked path. `q` is lower case or null. Shared with
+   * ODDescribeFieldsAction.
+   */
+  public static Compact compact(
     ODTemplateController.DescribeTarget target,
     String q,
     Boolean children,

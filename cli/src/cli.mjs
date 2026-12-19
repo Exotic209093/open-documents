@@ -1,8 +1,26 @@
 // The od command. main() takes its dependencies so tests can stub sf and fetch.
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { OdError, getSession, redact, request, runSf } from "./auth.mjs";
-import { isEmptyDir, starterTemplate, writeTemplateFolder } from "./format.mjs";
+import {
+  OdError,
+  checkTargetOrg,
+  getSession,
+  redact,
+  request,
+  runSf
+} from "./auth.mjs";
+import {
+  isEmptyDir,
+  readTemplateFolder,
+  starterTemplate,
+  writeTemplateFolder
+} from "./format.mjs";
+import {
+  formatDescribe,
+  formatGrammar,
+  formatLint,
+  lintProblems
+} from "./report.mjs";
 import { DEFAULT_TIMEOUT_SECONDS, generate } from "./generate.mjs";
 
 export const HELP = `od: the Open Documents command-line tool
@@ -14,11 +32,17 @@ Commands:
   init <dir>           Write a starter template folder (needs --object)
   generate <template>  Generate a document from a template (by name) for a
                        record, wait for it if it is queued, and download it
+  describe <path>      List the fields and relationships of an object or path,
+                       such as Opportunity or Opportunity.OpportunityLineItems
+  lint <dir>           Check a template folder; prints file:line:col: messages
+                       and exits 1 when the template has errors
+  grammar              Show the helpers, blocks and globals of the tag language
   help                 Show this help
 
 Options:
   -o, --target-org <alias>  sf CLI alias or username (required for org commands)
       --object <name>       Root object API name for init, such as Opportunity
+      --q <text>            describe: keep only names containing the text
       --json                Print the result as JSON
   -h, --help                Show this help
 
@@ -41,6 +65,7 @@ never printed or saved.
 const OPTIONS = {
   "target-org": { type: "string", short: "o" },
   object: { type: "string" },
+  q: { type: "string" },
   json: { type: "boolean", default: false },
   record: { type: "string", short: "r" },
   out: { type: "string" },
@@ -81,6 +106,62 @@ async function init(values, deps, secrets, { args: [dir] }) {
   return `Wrote a starter ${values.object} template to ${dir} (template.html, template.css, template.json)\n`;
 }
 
+// Apex REST base path of the package's resources.
+export const API = "/services/apexrest/opendocs/v1";
+
+async function orgRequest(values, deps, secrets, apiPath, body) {
+  const session = await getSession(values["target-org"], {
+    run: deps.runSf,
+    secrets
+  });
+  return request(session, API + apiPath, { fetchFn: deps.fetch, body });
+}
+
+// An object API name, optionally followed by relationship names: Opportunity.Account.
+const DESCRIBE_PATH = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$/;
+
+async function describe(values, deps, secrets, { args: [objectPath] }) {
+  if (!DESCRIBE_PATH.test(objectPath)) {
+    throw new OdError(
+      `${objectPath} is not an object or path; use API names such as Opportunity or Opportunity.Account`,
+      2
+    );
+  }
+  const query = values.q ? `?q=${encodeURIComponent(values.q)}` : "";
+  const result = await orgRequest(
+    values,
+    deps,
+    secrets,
+    `/describe/${objectPath}${query}`
+  );
+  return values.json ? JSON.stringify(result) + "\n" : formatDescribe(result);
+}
+
+// Posts the folder's HTML, CSS and rootObject to the lint endpoint. Errors set exit code 1.
+async function lint(values, deps, secrets, { args: [dir] }) {
+  checkTargetOrg(values["target-org"]);
+  const folder = await readTemplateFolder(
+    path.resolve(deps.cwd || process.cwd(), dir)
+  );
+  const result = await orgRequest(values, deps, secrets, "/lint?verbose=1", {
+    html: folder.html,
+    css: folder.css,
+    rootObject: folder.settings.rootObject
+  });
+  const report = lintProblems(dir, result);
+  return {
+    stdout: values.json
+      ? JSON.stringify(report) + "\n"
+      : formatLint(dir, report),
+    code: report.ok ? 0 : 1
+  };
+}
+
+async function grammar(values, deps, secrets) {
+  const result = await orgRequest(values, deps, secrets, "/grammar");
+  return values.json ? JSON.stringify(result) + "\n" : formatGrammar(result);
+}
+
 // args: how many positional arguments the command takes; usage: printed when some are
 // missing (a command without usage checks its own arguments); options: the OPTIONS it
 // accepts besides target-org, json and help.
@@ -96,7 +177,20 @@ const COMMANDS = {
     run: generate,
     args: 1,
     options: ["record", "out", "locale", "language", "timeout", "template-id"]
-  }
+  },
+  describe: {
+    run: describe,
+    args: 1,
+    usage: "od describe <object or path> --target-org <alias> [--q <text>]",
+    options: ["q"]
+  },
+  lint: {
+    run: lint,
+    args: 1,
+    usage: "od lint <dir> --target-org <alias>",
+    options: []
+  },
+  grammar: { run: grammar, args: 0, options: [] }
 };
 const COMMON_OPTIONS = ["target-org", "json", "help"];
 

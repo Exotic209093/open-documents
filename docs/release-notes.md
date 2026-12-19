@@ -21,5 +21,6 @@ Changes that affect existing templates or documents. Each package version's note
 - Date arithmetic: `addDays`, `addMonths`, `daysBetween` (#89).
 - Text: `truncate`, `replace`, `trim`, `capitalize`, `lines` (#92).
 - Picklists and checkboxes: `value`, `yesno` (#86). The field picker inserts `{{yesno Field "Yes" "No"}}` for a checkbox.
+- Content blocks: `{{> Name}}` includes a shared, versioned piece of template markup (#29). See the [user guide](user-guide.md#content-blocks-next-release).
 
 See the [user guide](user-guide.md#tags-every-one-with-an-example) and [contracts](contracts.md#template-language).

@@ -114,6 +114,10 @@ export const HELPER_GROUPS = [
       {
         label: "Group with subtotals (groupBy)",
         text: '{{#each (groupBy OpportunityLineItems "Product2.Family")}}\n  {{Key}}: {{Count}} lines, {{currency (sum Rows "TotalPrice")}}\n  {{#each Rows}}{{Product2.Name}}{{/each}}\n{{/each}}'
+      },
+      {
+        label: "Chart (bar, line or pie)",
+        text: '{{chart OpportunityLineItems "bar" "Product2.Name" "TotalPrice"}}'
       }
     ]
   },
