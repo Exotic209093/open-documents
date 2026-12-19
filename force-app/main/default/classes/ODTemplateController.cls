@@ -66,7 +66,7 @@ public with sharing class ODTemplateController {
     public Boolean hasDraft;
     @AuraEnabled
     public Integer draftVersionNumber;
-    /** The later of the template's and its latest version's LastModifiedDate. */
+    /** The later of the template's and its latest version's LastModifiedDate; saveThumbnail changes neither. */
     @AuraEnabled
     public Datetime lastEdited;
     @AuraEnabled
@@ -131,6 +131,9 @@ public with sharing class ODTemplateController {
     /** True when the user can lock and unlock templates and edit locked ones. */
     @AuraEnabled
     public Boolean canManageLocked;
+    /** ContentVersion Id of the gallery thumbnail (saveThumbnail), or null. */
+    @AuraEnabled
+    public String thumbnailVersionId;
   }
 
   public class DraftInfo {
@@ -300,6 +303,16 @@ public with sharing class ODTemplateController {
           ' FROM Versions__r ORDER BY Version_Number__c DESC LIMIT 1)'
         );
       }
+      // The thumbnail File comes from the same query, so listing stays one query round.
+      fields.add(
+        '(SELECT ContentDocument.LatestPublishedVersionId FROM ContentDocumentLinks' +
+          ' WHERE ContentDocument.Title = \'' +
+          THUMBNAIL_TITLE +
+          '\' AND ContentDocument.FileExtension IN (\'' +
+          String.join(THUMBNAIL_EXTENSIONS, '\', \'') +
+          '\')' +
+          ' ORDER BY ContentDocument.ContentModifiedDate DESC, ContentDocumentId DESC LIMIT 1)'
+      );
       String soql =
         'SELECT ' +
         String.join(fields, ', ') +
@@ -351,6 +364,9 @@ public with sharing class ODTemplateController {
           )
           ? t.Thumbnail_Version_Id__c
           : null;
+        for (ContentDocumentLink l : t.ContentDocumentLinks) {
+          r.thumbnailVersionId = l.ContentDocument.LatestPublishedVersionId;
+        }
         r.hasDraft = false;
         if (activeNumber) {
           r.activeVersionNumber = t.Active_Version__r
@@ -401,7 +417,8 @@ public with sharing class ODTemplateController {
           Email_Body__c,
           Email_From_Address__c,
           Locked__c,
-          Required_Permission__c
+          Required_Permission__c,
+          Thumbnail_Version_Id__c
         FROM Document_Template__c
         WHERE Id = :templateId
         WITH USER_MODE
@@ -435,6 +452,14 @@ public with sharing class ODTemplateController {
       i.requiredPermission = t.Required_Permission__c;
       i.canEdit = ODTemplateAccess.canEdit(t);
       i.canManageLocked = ODTemplateAccess.canManageLocked();
+      ContentDocument thumb = thumbnailDocuments(new Set<Id>{ t.Id }).get(t.Id);
+      // The field is only a fallback for older thumbnails, and only while its File still exists, so
+      // the Studio captures a new thumbnail when that File was deleted.
+      i.thumbnailVersionId = thumb != null
+        ? thumb.LatestPublishedVersionId
+        : thumbnailDocument(t.Thumbnail_Version_Id__c) != null
+            ? t.Thumbnail_Version_Id__c
+            : null;
       d.template = i;
       // List versions without their bodies (up to 128 KB each), then load one body.
       Id draftId;
@@ -1186,10 +1211,12 @@ public with sharing class ODTemplateController {
   private static Integer maxImageBytes = 3 * 1024 * 1024;
 
   /**
-   * Stores the image of the template's first page for the template gallery and sets
-   * Thumbnail_Version_Id__c to its ContentVersion Id, which it returns. The first save creates a
-   * File linked to the template; later saves add a version to that File while the user can see
-   * it. The type and access checks of saveTemplateImage apply; images over 500 KB are refused.
+   * Stores the image of the template's first page for the template gallery and returns its
+   * ContentVersion Id. The first save creates a File named Thumbnail linked to the template; later
+   * saves add a version to that File while the user can see it. The template record is not
+   * updated, so saving a thumbnail doesn't change its last-edited date. Thumbnail_Version_Id__c is
+   * only read, for thumbnails saved before this. The type and access checks of saveTemplateImage
+   * apply; images over 500 KB are refused.
    */
   @AuraEnabled
   public static Id saveThumbnail(Id templateId, String base64Png) {
@@ -1210,22 +1237,23 @@ public with sharing class ODTemplateController {
       checkCanChange(t);
       Blob bytes = decodeImage(base64Png, maxThumbnailBytes, '500 KB');
       ContentVersion cv = new ContentVersion(
-        Title = 'Thumbnail',
+        Title = THUMBNAIL_TITLE,
         PathOnClient = 'Thumbnail.' +
           imageExtension(base64Png.deleteWhitespace()),
         VersionData = bytes
       );
-      Id existing = thumbnailDocument(t.Thumbnail_Version_Id__c);
+      ContentDocument linked = thumbnailDocuments(new Set<Id>{ t.Id })
+        .get(t.Id);
+      Id existing = linked != null
+        ? linked.Id
+        : thumbnailDocument(t.Thumbnail_Version_Id__c);
       if (existing != null) {
         cv.ContentDocumentId = existing;
       } else {
         cv.FirstPublishLocationId = t.Id;
       }
+      // The template record is not updated, so its last-edited date and user stay as they were.
       Database.insert(cv, AccessLevel.USER_MODE);
-      Database.update(
-        new Document_Template__c(Id = t.Id, Thumbnail_Version_Id__c = cv.Id),
-        AccessLevel.USER_MODE
-      );
       return cv.Id;
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
@@ -1235,6 +1263,46 @@ public with sharing class ODTemplateController {
   /** Thumbnails above this size are refused by saveThumbnail. */
   @TestVisible
   private static Integer maxThumbnailBytes = 500 * 1024;
+
+  /**
+   * The thumbnail File (an image File titled THUMBNAIL_TITLE) linked to each template the user
+   * can see, by template Id, in one query in user mode. Where a template has more than one, the
+   * most recently changed wins, as in listTemplates.
+   */
+  private static Map<Id, ContentDocument> thumbnailDocuments(
+    Set<Id> templateIds
+  ) {
+    Map<Id, ContentDocument> out = new Map<Id, ContentDocument>();
+    if (templateIds.isEmpty()) {
+      return out;
+    }
+    for (ContentDocumentLink l : [
+      SELECT
+        LinkedEntityId,
+        ContentDocument.Id,
+        ContentDocument.LatestPublishedVersionId
+      FROM ContentDocumentLink
+      WHERE
+        LinkedEntityId IN :templateIds
+        AND ContentDocument.Title = :THUMBNAIL_TITLE
+        AND ContentDocument.FileExtension IN :THUMBNAIL_EXTENSIONS
+      WITH USER_MODE
+      ORDER BY ContentDocument.ContentModifiedDate ASC, ContentDocumentId ASC
+    ]) {
+      out.put(l.LinkedEntityId, l.ContentDocument);
+    }
+    return out;
+  }
+
+  private static final String THUMBNAIL_TITLE = 'Thumbnail';
+  /** The extensions saveThumbnail writes (imageExtension), so other Files named Thumbnail are ignored. */
+  private static final List<String> THUMBNAIL_EXTENSIONS = new List<String>{
+    'png',
+    'jpg',
+    'gif',
+    'bmp',
+    'webp'
+  };
 
   /** The ContentDocument Id of a ContentVersion Id that is valid and visible to the user, else null. */
   private static Id thumbnailDocument(String versionId) {
@@ -1640,6 +1708,9 @@ public with sharing class ODTemplateController {
 
   /**
    * Up to 20 records of the object whose name matches `term` (most recently changed first).
+   * A blank `term` lists the records the user most recently viewed first (RecentlyViewed, for
+   * objects with LastViewedDate), then the most recently changed, so the preview defaults to a
+   * record the author has just looked at.
    * An encrypted name field (Shield Platform Encryption) is searched with SOSL and sorted in Apex.
    * A `term` that is a record Id of the object returns that record, if the user can read it.
    */
@@ -1677,6 +1748,16 @@ public with sharing class ODTemplateController {
       } else {
         String soql = 'SELECT Id, ' + nameField + ' FROM ' + info.name;
         Map<String, Object> binds = new Map<String, Object>();
+        // A blank term starts with the user's recently viewed records (from RecentlyViewed, a
+        // short per-user list, so large objects are not sorted by LastViewedDate).
+        List<SObject> recent = String.isBlank(term) &&
+          info.field('LastViewedDate') != null
+          ? recentlyViewed(info.name, nameField)
+          : new List<SObject>();
+        if (!recent.isEmpty()) {
+          soql += ' WHERE Id NOT IN :recent';
+          binds.put('recent', recent);
+        }
         if (recordId != null) {
           soql += ' WHERE Id = :recordId';
           binds.put('recordId', recordId);
@@ -1687,8 +1768,13 @@ public with sharing class ODTemplateController {
         if (sorted) {
           soql += ' ORDER BY LastModifiedDate DESC';
         }
-        soql += ' LIMIT 20';
-        rows = Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE);
+        rows = recent;
+        if (recent.size() < 20) {
+          soql += ' LIMIT ' + (20 - recent.size());
+          rows.addAll(
+            Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE)
+          );
+        }
       }
       List<RecordOption> out = new List<RecordOption>();
       for (SObject s : rows) {
@@ -1702,6 +1788,44 @@ public with sharing class ODTemplateController {
     } catch (Exception e) {
       throw ODGenerateController.auraError(e);
     }
+  }
+
+  /**
+   * Up to 20 records of the object the user viewed most recently, latest first, read in user mode
+   * (records the user can no longer read are left out).
+   */
+  private static List<SObject> recentlyViewed(
+    String objectName,
+    String nameField
+  ) {
+    List<Id> ids = new List<Id>();
+    for (RecentlyViewed r : [
+      SELECT Id
+      FROM RecentlyViewed
+      WHERE Type = :objectName
+      WITH USER_MODE
+      ORDER BY LastViewedDate DESC
+      LIMIT 20
+    ]) {
+      ids.add(r.Id);
+    }
+    if (ids.isEmpty()) {
+      return new List<SObject>();
+    }
+    Map<Id, SObject> byId = new Map<Id, SObject>(
+      Database.queryWithBinds(
+        'SELECT Id, ' + nameField + ' FROM ' + objectName + ' WHERE Id IN :ids',
+        new Map<String, Object>{ 'ids' => ids },
+        AccessLevel.USER_MODE
+      )
+    );
+    List<SObject> out = new List<SObject>();
+    for (Id i : ids) {
+      if (byId.containsKey(i)) {
+        out.add(byId.get(i));
+      }
+    }
+    return out;
   }
 
   /** Queryable, non-setup objects the user can read, sorted by label. */

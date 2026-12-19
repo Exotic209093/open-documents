@@ -1,15 +1,55 @@
 import { createElement } from "lwc";
 import OdStudioVisualEditor from "c/odStudioVisualEditor";
+import { clearFieldCache } from "c/odStudioFields";
+import describeFields from "@salesforce/apex/ODTemplateController.describeFields";
 import {
+  decorateChips,
+  describeTag,
+  tagWarnings,
+  breakBlockLines,
   fromVisual,
   isSafeImageUrl,
   isUnsafeUrl,
+  paragraphInWrapper,
   protectTableTags,
   restoreTableTags,
   sanitizeVisualMarkup,
   stripUnsafeSource,
   toVisualFragment
 } from "../visualHtml";
+
+jest.mock(
+  "@salesforce/apex/ODTemplateController.describeFields",
+  () => ({ default: jest.fn() }),
+  { virtual: true }
+);
+
+const FIELDS = {
+  Opportunity: [
+    { apiName: "Amount", label: "Amount", type: "currency", path: "Amount" },
+    {
+      apiName: "CloseDate",
+      label: "Close Date",
+      type: "date",
+      path: "CloseDate"
+    },
+    { apiName: "Name", label: "Opportunity Name", path: "Name" },
+    {
+      apiName: "OpportunityLineItems",
+      label: "Opportunity Product (OpportunityLineItems)",
+      type: "child",
+      path: "OpportunityLineItems",
+      isChild: true
+    }
+  ],
+  "Opportunity.Account": [
+    { apiName: "Name", label: "Account Name", path: "Account.Name" }
+  ],
+  "Opportunity.OpportunityLineItems": [
+    { apiName: "Name", label: "Product Name", path: "Name" },
+    { apiName: "Quantity", label: "Quantity", path: "Quantity" }
+  ]
+};
 
 // Built at runtime so the linter does not flag a script URL literal.
 const SCRIPT_URL = ["javascript", "alert(1)"].join(":");
@@ -32,7 +72,9 @@ describe("visualHtml", () => {
     expect(chips).toHaveLength(2);
     expect(chips[0].getAttribute("contenteditable")).toBe("false");
     expect(chips[0].dataset.odTag).toBe("{{Contact.FirstName}}");
-    expect(chips[1].textContent).toBe("{{currency Amount}}");
+    expect(chips[1].dataset.odTag).toBe("{{currency Amount}}");
+    expect(chips[1].textContent).toBe("Amount (currency)");
+    expect(chips[1].getAttribute("title")).toBe("{{currency Amount}}");
     // tags in attributes stay as they are
     expect(div.querySelector("img").getAttribute("src")).toBe(
       "{{Logo_Url__c}}"
@@ -399,12 +441,283 @@ describe("visualHtml", () => {
     });
   });
 
+  describe("Enter in a wrapper div", () => {
+    const WRAPPED =
+      '<div class="doc" style="color: {{$Brand.TextColor}}">\n' +
+      "  <h1>Quote</h1>\n" +
+      "  <p>Thanks.</p>\n" +
+      "</div>";
+
+    function caretIn(container, offset) {
+      const range = document.createRange();
+      range.setStart(container, offset);
+      range.collapse(true);
+      return range;
+    }
+
+    it("adds a paragraph inside the wrapper at the end of the document", () => {
+      const { div } = roundTrip(WRAPPED);
+      const doc = div.querySelector(".doc");
+      const caret = paragraphInWrapper(
+        div,
+        caretIn(doc, doc.childNodes.length)
+      );
+      expect(caret.startContainer.nodeName).toBe("P");
+      expect(fromVisual(div)).toBe(
+        '<div class="doc" style="color: {{$Brand.TextColor}}">\n' +
+          "  <h1>Quote</h1>\n" +
+          "  <p>Thanks.</p>\n" +
+          "  <p><br></p>\n" +
+          "</div>"
+      );
+    });
+
+    it("moves text after the caret into a new paragraph in the same wrapper", () => {
+      const { div } = roundTrip(
+        '<div class="doc"><table><tbody><tr><td>A</td></tr></tbody></table>Total value: {{currency Amount}} due</div>'
+      );
+      const doc = div.querySelector(".doc");
+      const text = doc.lastChild; // " due"
+      const caret = paragraphInWrapper(div, caretIn(text, 0));
+      expect(caret.startContainer.textContent).toBe(" due");
+      const html = fromVisual(div);
+      expect(html.match(/class="doc"/g)).toHaveLength(1);
+      expect(html).toContain(
+        "</table>Total value: {{currency Amount}}\n  <p> due</p>\n</div>"
+      );
+    });
+
+    it("keeps the line above when Enter is pressed at the start of it", () => {
+      const { div } = roundTrip('<div class="doc"><h1>Quote</h1>Note</div>');
+      const doc = div.querySelector(".doc");
+      paragraphInWrapper(div, caretIn(doc.lastChild, 0));
+      expect(fromVisual(div)).toBe(
+        '<div class="doc"><h1>Quote</h1>\n  <p><br></p>\n  <p>Note</p>\n</div>'
+      );
+    });
+
+    it("keeps a page count placeholder after the caret", () => {
+      const { div } = roundTrip(
+        '<div class="od-footer">Page <span class="od-page"></span> of <span class="od-pages"></span></div>'
+      );
+      const footer = div.querySelector(".od-footer");
+      const of = footer.querySelector(".od-page").nextSibling; // " of "
+      paragraphInWrapper(div, caretIn(of, of.nodeValue.length));
+      expect(fromVisual(div)).toBe(
+        '<div class="od-footer">Page <span class="od-page"></span> of \n  <p><span class="od-pages"></span></p>\n</div>'
+      );
+    });
+
+    it("keeps an HTML comment after the caret", () => {
+      const { div } = roundTrip(
+        '<div class="doc"><h1>Quote</h1>Text<!-- keep me --></div>'
+      );
+      const text = div.querySelector("h1").nextSibling;
+      paragraphInWrapper(div, caretIn(text, 4));
+      expect(fromVisual(div)).toContain(
+        "Text\n  <p><!-- keep me --><br></p>\n</div>"
+      );
+    });
+
+    it("keeps the template's own indents and its line break after the moved text", () => {
+      const { div } = roundTrip(
+        '<div class="doc">\n\t<h1>Quote</h1>\n\tNote more\n</div>'
+      );
+      const text = div.querySelector("h1").nextSibling; // "\n\tNote more\n"
+      paragraphInWrapper(div, caretIn(text, 6));
+      expect(fromVisual(div)).toBe(
+        '<div class="doc">\n\t<h1>Quote</h1>\n\tNote\n  <p> more</p>\n</div>'
+      );
+    });
+
+    it("adds a paragraph after a single-line styled div at the end of the wrapper", () => {
+      const { div } = roundTrip(
+        '<div class="doc">\n  <p>Body</p>\n  <div class="note muted">Closed cases are not listed.</div>\n</div>'
+      );
+      const note = div.querySelector(".note");
+      const caret = paragraphInWrapper(
+        div,
+        caretIn(note.firstChild, note.firstChild.nodeValue.length)
+      );
+      expect(caret.startContainer.nodeName).toBe("P");
+      expect(fromVisual(div)).toBe(
+        '<div class="doc">\n  <p>Body</p>\n  <div class="note muted">Closed cases are not listed.</div>\n  <p><br></p>\n</div>'
+      );
+    });
+
+    it("leaves Enter in paragraphs and single-line styled divs to the browser", () => {
+      const { div } = roundTrip(
+        '<div class="doc"><p>Para</p><div class="title">Title</div></div>'
+      );
+      expect(
+        paragraphInWrapper(div, caretIn(div.querySelector("p").firstChild, 2))
+      ).toBeNull();
+      expect(
+        paragraphInWrapper(
+          div,
+          caretIn(div.querySelector(".title").firstChild, 2)
+        )
+      ).toBeNull();
+    });
+  });
+
+  it("puts inserted blocks and table loop tags on their own lines", () => {
+    const { div } = roundTrip('<div class="doc">\n  <p>One</p>\n</div>');
+    const doc = div.querySelector(".doc");
+    const table = toVisualFragment(
+      "<table><tbody>{{#each Lines}}<tr><td>{{Name}}</td></tr>{{/each}}</tbody></table>"
+    ).firstChild;
+    doc.insertBefore(table, doc.lastChild);
+    breakBlockLines(div, table);
+    expect(fromVisual(div)).toBe(
+      '<div class="doc">\n' +
+        "  <p>One</p>\n" +
+        "  <table>\n" +
+        "    <tbody>\n" +
+        "      {{#each Lines}}\n" +
+        "      <tr>\n" +
+        "        <td>{{Name}}</td>\n" +
+        "      </tr>\n" +
+        "      {{/each}}\n" +
+        "    </tbody>\n" +
+        "  </table>\n" +
+        "</div>"
+    );
+  });
+
+  it("does not add line breaks inside preformatted text", () => {
+    const { div } = roundTrip("<pre><p>a</p><p>b</p></pre>");
+    breakBlockLines(div, div.querySelector("p"));
+    expect(fromVisual(div)).toBe("<pre><p>a</p><p>b</p></pre>");
+  });
+
   it("accepts only safe image URLs", () => {
     expect(isSafeImageUrl("https://example.com/a.png")).toBe(true);
     expect(isSafeImageUrl("/resource/logo")).toBe(true);
     expect(isSafeImageUrl("{{Logo_Url__c}}")).toBe(true);
     expect(isSafeImageUrl(SCRIPT_URL)).toBe(false);
     expect(isSafeImageUrl("//evil.example/x.png")).toBe(false);
+  });
+});
+
+describe("chip labels", () => {
+  const labels = new Map([
+    ["Amount", "Amount"],
+    ["CloseDate", "Close Date"]
+  ]);
+  const labelFor = (path) => labels.get(path);
+
+  it("shows the label of simple value tags, with the helper in words", () => {
+    expect(describeTag("{{Amount}}", labelFor)).toEqual({
+      kind: "field",
+      text: "Amount",
+      path: "Amount"
+    });
+    expect(describeTag("{{currency Amount}}", labelFor).text).toBe(
+      "Amount (currency)"
+    );
+    expect(describeTag('{{date CloseDate "d MMMM yyyy"}}', labelFor).text).toBe(
+      "Close Date (date)"
+    );
+    expect(describeTag("{{percent Amount}}", labelFor).text).toBe(
+      "Amount (percent)"
+    );
+    expect(describeTag("{{number Amount 2}}", labelFor).text).toBe(
+      "Amount (number)"
+    );
+    expect(describeTag("{{{Amount}}}", labelFor).text).toBe("Amount");
+  });
+
+  it("falls back to the path when the label is not known", () => {
+    expect(describeTag("{{Account.Name}}", labelFor).text).toBe("Account.Name");
+    expect(describeTag("{{currency Amount}}").text).toBe("Amount (currency)");
+    expect(describeTag("{{$Org.Name}}", labelFor).text).toBe("$Org.Name");
+  });
+
+  it("keeps the text of other tags and marks comments as notes", () => {
+    [
+      "{{#if Description}}",
+      "{{else}}",
+      "{{/if}}",
+      "{{#each OpportunityLineItems}}",
+      '{{date (addDays $Today 30) "d MMMM yyyy"}}',
+      "{{count OpportunityLineItems}}",
+      '{{yesno IsWon "Yes" "No"}}',
+      '{{Name "x"}}'
+    ].forEach((tag) => {
+      expect(describeTag(tag, labelFor)).toEqual({ kind: "tag", text: tag });
+    });
+    expect(describeTag("{{!-- Internal note --}}").kind).toBe("note");
+    expect(describeTag("{{! short }}").text).toBe("Note");
+  });
+
+  it("reads paths inside a loop on the child relationship", () => {
+    const html =
+      "<p>{{Name}}</p><table><tbody>{{#each OpportunityLineItems}}<tr><td>{{Name}}</td>" +
+      '<td>{{#each (where Children "X" 1)}}{{Name}}{{/each}}</td></tr>{{/each}}</tbody></table>' +
+      "<p>{{Name}}</p>";
+    const div = document.createElement("div");
+    div.appendChild(toVisualFragment(html));
+    const calls = [];
+    decorateChips(div, {
+      labelFor: (path, context) => {
+        calls.push(`${context}|${path}`);
+        return context ? `Child ${path}` : `Root ${path}`;
+      }
+    });
+    const names = Array.from(div.querySelectorAll(".od-tag_field")).map(
+      (c) => c.textContent
+    );
+    expect(names).toEqual(["Root Name", "Child Name", "Name", "Root Name"]);
+    expect(calls).toEqual(["|Name", "OpportunityLineItems|Name", "|Name"]);
+    expect(fromVisual(div)).toBe(html);
+  });
+
+  it("maps located field warnings to their tags", () => {
+    const html = "<p>{{Name}}</p>\n<p>{{Acount.Name}} {{date Clse}}</p>";
+    const map = tagWarnings(html, [
+      { message: "No field Acount", line: 2, column: 6 },
+      { message: "No field Clse", line: 2, column: 30 },
+      { message: "Whole template", line: null },
+      { message: "Out of range", line: 9, column: 1 }
+    ]);
+    expect(Array.from(map.entries())).toEqual([
+      ["{{Acount.Name}}", "No field Acount"],
+      ["{{date Clse}}", "No field Clse"]
+    ]);
+
+    const div = document.createElement("div");
+    div.appendChild(toVisualFragment(html));
+    decorateChips(div, { warnings: map });
+    const chip = div.querySelectorAll(".od-tag")[1];
+    expect(chip.classList.contains("od-tag_warning")).toBe(true);
+    expect(chip.getAttribute("title")).toBe("No field Acount\n{{Acount.Name}}");
+    expect(fromVisual(div)).toBe(html);
+  });
+
+  it("round-trips every sample template byte for byte", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const dir = path.resolve(__dirname, "../../../../../../samples/templates");
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".html"));
+    expect(files.length).toBeGreaterThan(0);
+    files.forEach((file) => {
+      const html = fs.readFileSync(path.join(dir, file), "utf8");
+      const div = document.createElement("div");
+      div.appendChild(toVisualFragment(html));
+      decorateChips(div, {
+        labelFor: (p) => `Label of ${p}`,
+        warnings: new Map([["{{Name}}", "Check"]])
+      });
+      // The template's own serialisation, before chips, is the baseline.
+      const plain = new DOMParser().parseFromString(
+        `<!doctype html><html><body>${protectTableTags(html)}</body></html>`,
+        "text/html"
+      );
+      // eslint-disable-next-line @lwc/lwc/no-inner-html
+      const expected = restoreTableTags(plain.body.innerHTML);
+      expect({ file, html: fromVisual(div) }).toEqual({ file, html: expected });
+    });
   });
 });
 
@@ -415,21 +728,91 @@ describe("c-od-studio-visual-editor", () => {
     }
   });
 
-  function mount(value) {
+  function mount(value, props) {
     const el = createElement("c-od-studio-visual-editor", {
       is: OdStudioVisualEditor
     });
+    Object.assign(el, props || {});
     el.value = value;
     document.body.appendChild(el);
     return el;
   }
+
+  it("shows field labels once the fields load, and keeps the HTML unchanged", async () => {
+    clearFieldCache();
+    describeFields.mockReset();
+    describeFields.mockImplementation(({ objectApiName }) =>
+      Promise.resolve(FIELDS[objectApiName] || [])
+    );
+    const html =
+      '<p>{{currency Amount}} {{date CloseDate "d MMMM yyyy"}} {{Account.Name}} {{Unknown__c}}</p>' +
+      "<table><tbody>{{#each OpportunityLineItems}}<tr><td>{{Name}}</td></tr>{{/each}}</tbody></table>";
+    const el = mount(html, { rootObject: "Opportunity" });
+    await flush();
+    await flush();
+    const surface = el.shadowRoot.querySelector(".od-surface");
+    const shown = Array.from(surface.querySelectorAll(".od-tag_field")).map(
+      (c) => c.textContent
+    );
+    expect(shown).toEqual([
+      "Amount (currency)",
+      "Close Date (date)",
+      "Account: Account Name",
+      "Unknown__c",
+      "Product Name"
+    ]);
+    expect(
+      describeFields.mock.calls.map((c) => c[0].objectApiName).sort()
+    ).toEqual([
+      "Opportunity",
+      "Opportunity.Account",
+      "Opportunity.OpportunityLineItems"
+    ]);
+
+    // Typing serialises the stored tags, not the labels.
+    const handler = jest.fn();
+    el.addEventListener("edit", handler);
+    surface.dispatchEvent(new CustomEvent("input"));
+    expect(handler.mock.calls[0][0].detail.value).toBe(html);
+  });
+
+  it("shows paths when the fields can't be loaded", async () => {
+    clearFieldCache();
+    describeFields.mockReset();
+    describeFields.mockImplementation(() => Promise.reject(new Error("x")));
+    const el = mount("<p>{{Amount}}</p>", { rootObject: "Opportunity" });
+    await flush();
+    await flush();
+    const chip = el.shadowRoot.querySelector(".od-tag");
+    expect(chip.textContent).toBe("Amount");
+    expect(chip.getAttribute("title")).toBe("{{Amount}}");
+  });
+
+  it("underlines chips with field warnings", async () => {
+    clearFieldCache();
+    describeFields.mockReset();
+    describeFields.mockResolvedValue([]);
+    const el = mount("<p>{{Name}} {{Acount.Name}}</p>");
+    await flush();
+    el.fieldWarnings = [
+      { message: "Acount is not a lookup", line: 1, column: 15 }
+    ];
+    const chips = el.shadowRoot.querySelectorAll(".od-tag");
+    expect(chips[0].classList.contains("od-tag_warning")).toBe(false);
+    expect(chips[1].classList.contains("od-tag_warning")).toBe(true);
+    expect(chips[1].getAttribute("title")).toBe(
+      "Acount is not a lookup\n{{Acount.Name}}"
+    );
+    el.fieldWarnings = [];
+    expect(chips[1].classList.contains("od-tag_warning")).toBe(false);
+  });
 
   it("shows the template with chips", async () => {
     const el = mount("<p>Hello {{Name}}</p>");
     await flush();
     const surface = el.shadowRoot.querySelector(".od-surface");
     expect(surface.getAttribute("contenteditable")).toBe("true");
-    expect(surface.querySelector(".od-tag").textContent).toBe("{{Name}}");
+    expect(surface.querySelector(".od-tag").dataset.odTag).toBe("{{Name}}");
   });
 
   it("does not run script from the template and warns that markup was dropped", async () => {
@@ -443,7 +826,7 @@ describe("c-od-studio-visual-editor", () => {
     expect(surface.querySelector("script")).toBeNull();
     surface.querySelector("img").dispatchEvent(new CustomEvent("error"));
     expect(window.__od).toBeUndefined();
-    expect(surface.querySelector(".od-tag").textContent).toBe("{{Name}}");
+    expect(surface.querySelector(".od-tag").dataset.odTag).toBe("{{Name}}");
     expect(el.shadowRoot.querySelector(".od-unsafe-warning")).not.toBeNull();
 
     // A clean template clears the warning.
@@ -538,6 +921,79 @@ describe("c-od-studio-visual-editor", () => {
     expect(html).toContain('<div style="page-break-after: always"></div>');
     expect(html).toContain('<div class="od-header">');
     expect(html).toContain('<span class="od-page"></span>');
+  });
+
+  it("adds a paragraph inside the wrapper when Enter is pressed at the end", async () => {
+    const template =
+      '<div class="doc" style="color: red">\n  <h1>Quote {{Name}}</h1>\n  <p>Thanks.</p>\n</div>';
+    const el = mount(template);
+    await flush();
+    const handler = jest.fn();
+    el.addEventListener("edit", handler);
+    const surface = el.shadowRoot.querySelector(".od-surface");
+    const doc = surface.querySelector(".doc");
+    const range = document.createRange();
+    range.setStart(doc, doc.childNodes.length);
+    range.collapse(true);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true
+    });
+    surface.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(surface.querySelectorAll(".doc")).toHaveLength(1);
+    expect(handler.mock.calls[0][0].detail.value).toBe(
+      '<div class="doc" style="color: red">\n  <h1>Quote {{Name}}</h1>\n  <p>Thanks.</p>\n  <p><br></p>\n</div>'
+    );
+  });
+
+  it("puts a paragraph the browser splits with Enter on its own line", async () => {
+    const el = mount('<div class="doc">\n  <p>One</p>\n</div>');
+    await flush();
+    const handler = jest.fn();
+    el.addEventListener("edit", handler);
+    const surface = el.shadowRoot.querySelector(".od-surface");
+    const p = surface.querySelector("p");
+    const range = document.createRange();
+    range.setStart(p.firstChild, 3);
+    range.collapse(true);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true
+    });
+    surface.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(false);
+    // What the browser does: split the paragraph and put the caret in the new one.
+    const next = document.createElement("p");
+    next.appendChild(document.createElement("br"));
+    p.after(next);
+    const caret = document.createRange();
+    caret.setStart(next, 0);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(caret);
+    surface.dispatchEvent(new CustomEvent("input"));
+    expect(handler.mock.calls[0][0].detail.value).toBe(
+      '<div class="doc">\n  <p>One</p>\n  <p><br></p>\n</div>'
+    );
+  });
+
+  it("inserts tables on their own lines", async () => {
+    const el = mount("<p>Hello</p>");
+    await flush();
+    const handler = jest.fn();
+    el.addEventListener("edit", handler);
+    el.shadowRoot
+      .querySelector('[data-cmd="table"]')
+      .dispatchEvent(new CustomEvent("click"));
+    const html = handler.mock.calls[0][0].detail.value;
+    expect(html).toContain("<p>Hello</p>\n<table");
+    expect(html).toContain("\n  <thead>\n    <tr>\n      <th>Column 1</th>");
   });
 
   it("validates image URLs before inserting", async () => {

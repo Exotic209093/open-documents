@@ -4,11 +4,11 @@ Open Documents ships three invocable Apex actions that an Agentforce agent (or a
 
 ## What the actions do
 
-| Action (label)              | Apex class                 | What it does                                                                                                                                                                                            |
-| --------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Find Records by Name**    | `ODFindRecordsAction`      | Finds records of an object whose name contains some text, and returns their Ids and names. The agent uses it when the user names a record ("the Acme opportunity") but gives no Id.                     |
-| **Find Document Templates** | `ODFindTemplatesAction`    | Lists the active templates (with a published version) for a record's object, with names, Ids and descriptions. The agent uses it to pick a template or to answer "which templates can I use".           |
-| **Generate Document**       | `ODGenerateDocumentAction` | Generates a PDF for a record from a template, saves it to the record's Files, logs a `Document_Generation__c` row, and returns the file Id and a download link. It can also email the file (see below). |
+| Action (label)              | Apex class                 | What it does                                                                                                                                                                                                                                                     |
+| --------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Find Records by Name**    | `ODFindRecordsAction`      | Finds records of an object whose name contains some text, and returns their Ids and names. The agent uses it when the user names a record ("the Acme opportunity") but gives no Id.                                                                              |
+| **Find Document Templates** | `ODFindTemplatesAction`    | Lists the active templates (with a published version) for a record's object, with names, Ids and descriptions. The agent uses it to pick a template or to answer "which templates can I use".                                                                    |
+| **Generate Document**       | `ODGenerateDocumentAction` | Generates a document (PDF, or Word when the template and renderer allow) for a record from a template, saves it to the record's Files, logs a `Document_Generation__c` row, and returns the file Id and a download link. It can also email the file (see below). |
 
 All three run as the user the agent acts for, with CRUD and field-level security enforced (user mode). The user needs the `Open_Documents_User` permission set (or `Open_Documents_Admin`), which grants access to all three classes.
 
