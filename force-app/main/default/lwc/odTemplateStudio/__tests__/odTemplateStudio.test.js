@@ -194,7 +194,15 @@ async function mountOpen() {
   return el;
 }
 
-const $ = (el, sel) => el.shadowRoot.querySelector(sel);
+/** Finds in the Studio, then in its header (odStudioHeader renders the name, state and actions). */
+const $ = (el, sel) => {
+  const hit = el.shadowRoot.querySelector(sel);
+  if (hit) {
+    return hit;
+  }
+  const header = el.shadowRoot.querySelector("c-od-studio-header");
+  return header ? header.shadowRoot.querySelector(sel) : null;
+};
 /** True when the gallery is on screen (mounted and not hidden behind an open template). */
 const galleryShown = (el) => {
   const view = $(el, ".od-gallery-view");
@@ -287,8 +295,12 @@ describe("c-od-template-studio", () => {
     const el = await mountOpen();
     expect(getTemplate).toHaveBeenCalledWith({ templateId: TEMPLATE_ID });
     expect($(el, ".od-title").textContent).toContain("Quote");
-    expect($(el, ".od-subtitle").textContent).toContain(
-      "Opportunity · v1 live"
+    const header = $(el, "c-od-studio-header");
+    expect(header.objectName).toBe("Opportunity");
+    expect(header.liveVersion).toBe(1);
+    expect(header.hasDraft).toBe(true);
+    expect($(el, ".od-state-chip").textContent).toContain(
+      "Draft changes · v1 live"
     );
     expect($(el, "c-od-studio-visual-editor").value).toBe(
       "<p>Hello {{Name}}</p>"
@@ -346,7 +358,9 @@ describe("c-od-template-studio", () => {
       css: "p { margin: 0 }",
       expectedStamp: STAMP
     });
-    expect($(el, ".od-save-state").textContent).toContain("Saved");
+    // the header gets the save time, so it shows when the draft was saved
+    expect($(el, ".od-save-state").textContent).toContain("Saved just now");
+    expect($(el, ".od-save-state").title).toMatch(/^Draft saved \S/);
     // the visual editor sees the code edit
     expect($(el, "c-od-studio-visual-editor").value).toBe("<p>AB</p>");
   });
@@ -814,6 +828,84 @@ describe("c-od-template-studio", () => {
     });
   });
 
+  describe("header", () => {
+    const header = (el) => $(el, "c-od-studio-header");
+    const tabValue = (el) => $(el, "lightning-tabset").activeTabValue;
+
+    it("passes the template state to the header", async () => {
+      const el = await mountOpen();
+      const h = header(el);
+      expect(h.templateName).toBe("Quote");
+      expect(h.active).toBe(true);
+      expect(h.ready).toBe(true);
+      expect(h.saveState).toBe("idle");
+      expect(h.mode).toBe("visual");
+      expect(h.previewOpen).toBe(true);
+      expect(h.baseVersion).toBeNull();
+    });
+
+    it("switches Visual and Code from the header", async () => {
+      const el = await mountOpen();
+      header(el).dispatchEvent(
+        new CustomEvent("mode", { detail: { mode: "code" } })
+      );
+      await drain();
+      expect(tabValue(el)).toBe("code");
+      expect(header(el).mode).toBe("code");
+      header(el).dispatchEvent(
+        new CustomEvent("mode", { detail: { mode: "visual" } })
+      );
+      await drain();
+      expect(tabValue(el)).toBe("visual");
+    });
+
+    it("opens Settings and Versions from the header", async () => {
+      const el = await mountOpen();
+      header(el).dispatchEvent(new CustomEvent("settings"));
+      await drain();
+      expect(tabValue(el)).toBe("settings");
+      header(el).dispatchEvent(new CustomEvent("history"));
+      await drain();
+      expect(tabValue(el)).toBe("versions");
+      // The switch still shows the last editor view.
+      expect(header(el).mode).toBe("visual");
+    });
+
+    it("hides the preview and shows it again from Refresh", async () => {
+      const el = await mountOpen();
+      header(el).dispatchEvent(
+        new CustomEvent("preview", { detail: { open: false } })
+      );
+      await drain();
+      expect($(el, "c-od-studio-preview")).toBeNull();
+      expect(header(el).previewOpen).toBe(false);
+      header(el).dispatchEvent(new CustomEvent("refresh"));
+      await drain();
+      expect($(el, "c-od-studio-preview")).not.toBeNull();
+      expect(header(el).previewOpen).toBe(true);
+    });
+
+    it("publishes from the header", async () => {
+      const el = await mountOpen();
+      header(el).dispatchEvent(new CustomEvent("publish"));
+      await drain(30);
+      expect(publishVersion).toHaveBeenCalledWith({
+        versionId: DETAIL.draft.id,
+        expectedStamp: STAMP
+      });
+    });
+
+    it("opens the Word file picker from the template menu", async () => {
+      const el = await mountOpen();
+      const importer = $(el, "c-od-studio-word-import");
+      expect(importer.buttonless).toBe(true);
+      const input = importer.shadowRoot.querySelector(".od-file-input");
+      const click = jest.spyOn(input, "click").mockImplementation(() => {});
+      header(el).dispatchEvent(new CustomEvent("importword"));
+      expect(click).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("shows save failures with a retry", async () => {
     saveDraft.mockRejectedValueOnce({ body: { message: "Row locked" } });
     const el = await mountOpen();
@@ -822,9 +914,8 @@ describe("c-od-template-studio", () => {
       new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true })
     );
     await drain();
-    expect($(el, ".od-save-state").textContent).toContain(
-      "Save failed: Row locked"
-    );
+    expect($(el, ".od-save-state").textContent).toContain("Not saved");
+    expect($(el, ".od-save-state").title).toBe("Not saved: Row locked");
     $(el, ".od-retry-save").dispatchEvent(new CustomEvent("click"));
     await drain();
     expect(saveDraft).toHaveBeenCalledTimes(2);
@@ -849,7 +940,8 @@ describe("c-od-template-studio", () => {
       "<p>Published body</p>"
     );
     expect($(el, ".od-css-editor").value).toBe("h1 { margin: 0 }");
-    expect($(el, ".od-base-note").textContent).toContain(
+    expect($(el, ".od-save-state").textContent).toContain("Showing v1");
+    expect($(el, ".od-save-state").title).toBe(
       "Showing version 1. Your first change starts a new draft."
     );
     expect(validate).toHaveBeenLastCalledWith({
@@ -1076,8 +1168,7 @@ describe("c-od-template-studio", () => {
       expect(galleryShown(el)).toBe(false);
 
       const back = $(el, ".od-back");
-      expect(back.label).toBe("Templates");
-      expect(back.iconName).toBe("utility:chevronleft");
+      expect(back.textContent).toContain("Templates");
       back.dispatchEvent(new CustomEvent("click"));
       // Navigates without the parameter (a new history entry, so Forward reopens).
       expect(mockNavigate).toHaveBeenLastCalledWith(STUDIO, undefined);
@@ -2028,6 +2119,112 @@ describe("c-od-template-studio", () => {
       await drain(20);
       expect(pageThumbnail).not.toHaveBeenCalled();
       expect(saveThumbnail).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("workspace", () => {
+    it("lays out the rail, canvas, preview panel and status bar", async () => {
+      const el = await mountOpen();
+      const body = $(el, ".od-body");
+      expect(
+        body.querySelector("aside.od-rail c-od-studio-field-picker")
+      ).not.toBeNull();
+      expect(body.querySelector(".od-canvas lightning-tabset")).not.toBeNull();
+      expect(
+        body.querySelector("aside.od-panel c-od-studio-preview")
+      ).not.toBeNull();
+      expect($(el, ".od-statusbar")).not.toBeNull();
+      // Regions are separated by hairlines, not cards.
+      expect(el.shadowRoot.querySelector(".slds-card")).toBeNull();
+    });
+
+    it("drops the preview panel when the preview is hidden", async () => {
+      const el = await mountOpen();
+      $(el, "c-od-studio-header").dispatchEvent(
+        new CustomEvent("preview", { detail: { open: false } })
+      );
+      await drain();
+      expect($(el, ".od-panel")).toBeNull();
+      expect($(el, ".od-canvas")).not.toBeNull();
+    });
+
+    it("sizes the workspace to the viewport and again on resize", async () => {
+      const height = window.innerHeight;
+      try {
+        const el = await mountOpen();
+        const workspace = $(el, ".od-workspace");
+        // jsdom has no layout: getBoundingClientRect().top is 0.
+        expect(workspace.style.getPropertyValue("--od-workspace-height")).toBe(
+          `${Math.max(480, height - 12)}px`
+        );
+        window.innerHeight = 1200;
+        window.dispatchEvent(new CustomEvent("resize"));
+        expect(workspace.style.getPropertyValue("--od-workspace-height")).toBe(
+          "1188px"
+        );
+      } finally {
+        window.innerHeight = height;
+      }
+    });
+
+    it("fits again when content above moves the workspace", async () => {
+      const observers = [];
+      window.IntersectionObserver = class {
+        constructor(callback) {
+          this.callback = callback;
+          this.disconnect = jest.fn();
+          observers.push(this);
+        }
+        observe() {}
+      };
+      try {
+        const el = await mountOpen();
+        const workspace = $(el, ".od-workspace");
+        expect(observers).toHaveLength(1);
+        // An org banner arrives and pushes the workspace 48 px down.
+        workspace.getBoundingClientRect = () => ({ top: 48 });
+        observers[0].callback([{ intersectionRatio: 0.9 }]);
+        expect(workspace.style.getPropertyValue("--od-workspace-height")).toBe(
+          `${Math.max(480, window.innerHeight - 48 - 12)}px`
+        );
+        document.body.removeChild(el);
+        expect(observers[0].disconnect).toHaveBeenCalled();
+      } finally {
+        delete window.IntersectionObserver;
+      }
+    });
+
+    it("stops listening for resize once removed", async () => {
+      const el = await mountOpen();
+      const remove = jest.spyOn(window, "removeEventListener");
+      document.body.removeChild(el);
+      expect(remove).toHaveBeenCalledWith("resize", expect.any(Function));
+      remove.mockRestore();
+    });
+
+    it("shows the problem count and page setup in the status bar", async () => {
+      const el = await mountOpen();
+      expect($(el, ".od-status-problems").textContent).toContain("No problems");
+      expect($(el, ".od-status-page").textContent).toBe(
+        "A4 portrait, 18 mm margins"
+      );
+      jest.useFakeTimers();
+      validate.mockResolvedValue({
+        valid: false,
+        errors: [{ message: "Unclosed {{#if}}", line: 1, column: 4 }],
+        warnings: ["Unknown field Foo", "Unknown field Bar"]
+      });
+      $(el, "c-od-studio-code-editor").dispatchEvent(
+        editEvent("<p>{{#if Name}}</p>")
+      );
+      jest.advanceTimersByTime(500);
+      await drain();
+      expect($(el, ".od-status-problems").textContent).toContain(
+        "1 error · 2 warnings"
+      );
+      expect($(el, ".od-status-problems lightning-icon").iconName).toBe(
+        "utility:error"
+      );
     });
   });
 });

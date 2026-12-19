@@ -66,10 +66,10 @@ public with sharing class ODTemplateLint {
       }
       uses.get(k).add(u);
     }
-    Set<String> badLoops = new Set<String>();
+    Map<String, String> badLoops = new Map<String, String>();
     for (ODQueryPlanner.PathWarning pw : plan.pathWarnings) {
-      if (pw.isLoop) {
-        badLoops.add(pw.context);
+      if (pw.isLoop && !badLoops.containsKey(pw.context)) {
+        badLoops.put(pw.context, pw.message);
       }
     }
 
@@ -78,7 +78,7 @@ public with sharing class ODTemplateLint {
     Set<String> unlocated = new Set<String>();
     List<ODNativeCompat.Warning> rest = new List<ODNativeCompat.Warning>();
     for (ODQueryPlanner.PathWarning pw : plan.pathWarnings) {
-      if (pw.isLoop && underBadLoop(pw.context, badLoops)) {
+      if (pw.isLoop && underBadLoop(pw.context, pw.message, badLoops)) {
         continue;
       }
       String feature = pw.isLoop ? FEATURE_RELATIONSHIP : FEATURE_FIELD;
@@ -116,12 +116,26 @@ public with sharing class ODTemplateLint {
     return (isLoop ? 'L|' : 'F|') + context + '|' + (path == null ? '' : path);
   }
 
-  /** True when a loop that contains `context` already has a relationship warning. */
-  private static Boolean underBadLoop(String context, Set<String> badLoops) {
+  /**
+   * True when a loop that contains `context` already has a relationship warning for the same
+   * problem: the same message, or the outer loop is already too deep. A context that only starts
+   * with a bad context's text (Account.Contactz after Account) is a list on a looked-up record,
+   * not a loop inside it, and keeps its own warning.
+   */
+  private static Boolean underBadLoop(
+    String context,
+    String message,
+    Map<String, String> badLoops
+  ) {
     Integer dot = context.lastIndexOf('.');
     while (dot > 0) {
       context = context.left(dot);
-      if (badLoops.contains(context)) {
+      String outerMessage = badLoops.get(context);
+      if (
+        outerMessage != null &&
+        (outerMessage == message ||
+        outerMessage.startsWith(ODQueryPlanner.LOOP_DEPTH_WARNING))
+      ) {
         return true;
       }
       dot = context.lastIndexOf('.');

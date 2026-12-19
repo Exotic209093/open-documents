@@ -584,13 +584,11 @@ public with sharing class ODMergeService {
     ) {
       return false;
     }
+    Map<String, ODQueryPlanner.ChildPlan> nodes = ODQueryGraph.nodes(p);
     for (String ctx : paths.keySet()) {
       List<String> have = p.fields;
       if (String.isNotEmpty(ctx)) {
-        ODQueryPlanner.ChildPlan c = childPlan(
-          p.children,
-          ctx.toLowerCase().split('\\.')
-        );
+        ODQueryPlanner.ChildPlan c = nodes.get(ctx.toLowerCase());
         if (c == null) {
           return false;
         }
@@ -609,33 +607,9 @@ public with sharing class ODMergeService {
     return true;
   }
 
-  private static ODQueryPlanner.ChildPlan childPlan(
-    List<ODQueryPlanner.ChildPlan> children,
-    List<String> segs
-  ) {
-    ODQueryPlanner.ChildPlan found = null;
-    List<ODQueryPlanner.ChildPlan> level = children;
-    for (String seg : segs) {
-      if (level == null) {
-        return null;
-      }
-      found = null;
-      for (ODQueryPlanner.ChildPlan c : level) {
-        if (c.key == seg) {
-          found = c;
-          break;
-        }
-      }
-      if (found == null) {
-        return null;
-      }
-      level = found.children;
-    }
-    return found;
-  }
-
   /**
-   * True when every name the SOQL is built from is a plain (dotted) API name, at most
+   * True when every name the SOQL is built from (and every lookup path a list hangs off) is a
+   * plain (dotted) API name, at most
    * ODQueryPlanner.MAX_LOOP_DEPTH loop levels, with no null lists or entries.
    */
   private static Boolean plainNames(
@@ -664,7 +638,10 @@ public with sharing class ODMergeService {
       if (
         c == null ||
         c.relationshipName == null ||
-        !c.relationshipName.toLowerCase().equals(c.key) ||
+        (c.via != null && !PLAN_NAME.matcher(c.via).matches()) ||
+        !((c.via == null ? '' : c.via + '.') + c.relationshipName)
+          .toLowerCase()
+          .equals(c.key) ||
         !PLAN_NAME.matcher(c.relationshipName).matches() ||
         c.objectName == null ||
         !PLAN_NAME.matcher(c.objectName).matches() ||

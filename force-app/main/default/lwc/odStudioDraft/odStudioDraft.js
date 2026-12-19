@@ -83,56 +83,6 @@ export function formatWhen(value) {
     : `${d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })} ${time}`;
 }
 
-/**
- * The save state in words.
- * @param {object} state a DraftSession state
- */
-export function saveLabel(state) {
-  switch (state.saveState) {
-    case "dirty":
-      return "Unsaved changes";
-    case "saving":
-      return "Saving…";
-    case "saved":
-      return `Saved ${state.savedAt ? state.savedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : ""}`.trim();
-    case "error":
-      return `Save failed: ${state.saveError}`;
-    case "conflict":
-      return "Not saved: changed elsewhere";
-    default:
-      return state.draftId ? "Draft" : "No unpublished changes";
-  }
-}
-
-/** The utility icon for a save state. */
-export function saveIcon(saveState) {
-  switch (saveState) {
-    case "saved":
-      return "utility:check";
-    case "error":
-      return "utility:error";
-    case "conflict":
-      return "utility:warning";
-    case "saving":
-      return "utility:sync";
-    case "dirty":
-      return "utility:edit";
-    default:
-      return "utility:file";
-  }
-}
-
-/** The icon variant for a save state. */
-export function saveIconVariant(saveState) {
-  if (saveState === "error") {
-    return "error";
-  }
-  if (saveState === "conflict") {
-    return "warning";
-  }
-  return saveState === "saved" ? "success" : "";
-}
-
 const EMPTY = Object.freeze({
   templateId: null,
   draftId: null,

@@ -2,7 +2,8 @@
  * Compiles a query plan's node tree into ordered query steps (Plan v2), one level of the data
  * tree at a time. Each step is one SOQL statement that runs once for every record in the run:
  * the root step (root fields, parent paths and one subquery per first-level child list), then
- * keyed steps, each keyed by the Ids loaded for its parent node. A keyed step carries the next
+ * keyed steps, each keyed by the Ids loaded for its parent node (or for the record a lookup on it
+ * leads to, for a list on a looked-up record). A keyed step carries the next
  * level of child lists as subqueries, so two levels cost one query. Steps name nodes only; the
  * SOQL is built from the node tree when a step runs, so a stored plan's steps can't change what
  * is queried (docs/contracts.md, Data resolution).
@@ -35,6 +36,12 @@ public with sharing class ODQueryGraph {
     public String node;
     /** Keyed steps: the node whose loaded Ids are the bind keys. */
     public String keyNode;
+    /**
+     * Keyed steps for a list on a looked-up record: the lowercase lookup path from each map of
+     * `keyNode` to the record that owns the list (account), whose Ids are the bind keys. Null
+     * when the list hangs off `keyNode` itself.
+     */
+    public String via;
     /**
      * The child nodes of `node` fetched as subqueries of this step, in plan order: the first
      * level for the root step, the level below `node` for a keyed step.
@@ -110,6 +117,7 @@ public with sharing class ODQueryGraph {
         s.kind = KIND_KEYED;
         s.node = path;
         s.keyNode = parent.path;
+        s.via = String.isBlank(c.via) ? null : c.via.toLowerCase();
         s.subqueries = subqueryPaths(path, c.children, level + 1, maxLevel);
         steps.add(s);
         queue.add(new Loaded(path, c.children, level, s.subqueries));
@@ -118,7 +126,10 @@ public with sharing class ODQueryGraph {
     return steps;
   }
 
-  /** Paths of the first MAX_SUBQUERIES child nodes, or none when `level` is past maxLevel. */
+  /**
+   * Paths of the first MAX_SUBQUERIES child nodes that hang off the node itself (a list on a
+   * looked-up record is never a subquery), or none when `childLevel` is past maxLevel.
+   */
   private static List<String> subqueryPaths(
     String prefix,
     List<ODQueryPlanner.ChildPlan> level,
@@ -133,12 +144,27 @@ public with sharing class ODQueryGraph {
       if (out.size() >= subqueryLimit) {
         break;
       }
-      out.add(join(prefix, c.key));
+      if (String.isBlank(c.via)) {
+        out.add(join(prefix, c.key));
+      }
     }
     return out;
   }
 
-  /** Every child node of the plan by its node path (see Step.node). */
+  /**
+   * The key of a node's list on the map that owns it: the lowercase relationship name (the
+   * node's key without its lookups).
+   */
+  public static String listKey(ODQueryPlanner.ChildPlan c) {
+    return c.relationshipName == null
+      ? c.key
+      : c.relationshipName.toLowerCase();
+  }
+
+  /**
+   * Every child node of the plan by its node path (see Step.node), which is the lowercase
+   * context key of its loop.
+   */
   public static Map<String, ODQueryPlanner.ChildPlan> nodes(
     ODQueryPlanner.Plan plan
   ) {

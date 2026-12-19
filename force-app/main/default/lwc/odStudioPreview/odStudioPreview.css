@@ -1,7 +1,6 @@
 .od-pages {
   min-height: 12rem;
-  max-height: 75vh;
-  overflow: auto;
+  overflow-x: auto;
   padding: 0.5rem;
   background: var(
     --slds-g-color-surface-container-2,
@@ -20,6 +19,12 @@
   height: auto;
   background: var(--slds-g-color-surface-1, var(--lwc-colorBackgroundAlt));
   box-shadow: var(--slds-g-shadow-2, var(--lwc-shadowDrag));
+}
+
+/* The preview panel can be narrow (244 px at 1024 px): timings wrap instead of scrolling. */
+.od-timings {
+  flex-wrap: wrap;
+  row-gap: 0.125rem;
 }
 
 .od-timings strong {

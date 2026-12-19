@@ -17,13 +17,7 @@ import saveThumbnail from "@salesforce/apex/ODTemplateController.saveThumbnail";
 import { pageThumbnail } from "./thumbnail";
 import { storeImages } from "c/odStudioWordImport";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
-import {
-  DraftSession,
-  normalizeTemplate,
-  saveIcon,
-  saveIconVariant,
-  saveLabel
-} from "c/odStudioDraft";
+import { DraftSession, normalizeTemplate } from "c/odStudioDraft";
 import {
   Validator,
   fieldWarningPrompt,
@@ -34,6 +28,7 @@ import {
   warningItems,
   warningsFor
 } from "c/odStudioProblems";
+import { fitWorkspace, watchWorkspace } from "c/odStudioLayout";
 import { formatMs, now, reduceError, templateStudioPageRef } from "c/odUtils";
 
 const EDITOR_TABS = new Set(["visual", "code"]);
@@ -54,6 +49,8 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   activeTab = "visual";
   mode = "visual";
+  /** The header's Preview toggle; a hidden preview is not rendered, so it calls no Apex. */
+  previewOpen = true;
 
   errors = [];
   validationWarnings = [];
@@ -117,6 +114,8 @@ export default class OdTemplateStudio extends NavigationMixin(
   _newFromLink = false;
   /** Set once the gallery has been shown; it then stays mounted (hidden while a template is open). */
   _galleryMounted = false;
+  /** Stops the workspace fit watcher (watchWorkspace). */
+  _unwatchWorkspace = () => {};
   /** Set when a template changed (draft save, publish, settings, new), so the gallery reloads when shown again. */
   _galleryStale = false;
   /** Where focus goes after the next render: "back" (a template opened) or "gallery" (one closed). */
@@ -163,15 +162,43 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.validateNow();
   }
 
+  connectedCallback() {
+    this._onResize = () => this.fitWorkspace();
+    window.addEventListener("resize", this._onResize);
+  }
+
   disconnectedCallback() {
+    window.removeEventListener("resize", this._onResize);
+    this._unwatchWorkspace();
     this._validator.stop();
     this._draft.dispose();
+  }
+
+  /**
+   * The workspace fills the viewport below its top edge; only its regions scroll.
+   * Measured when the workspace mounts, on resize, and when content above it moves it
+   * (watchWorkspace), not on every render, so typing never forces a layout read.
+   */
+  fitWorkspace(force = true) {
+    const workspace = this.refs && this.refs.workspace;
+    if (!force && workspace === this._fittedWorkspace) {
+      return;
+    }
+    if (workspace !== this._fittedWorkspace) {
+      this._unwatchWorkspace();
+      this._unwatchWorkspace = watchWorkspace(workspace, () =>
+        this.fitWorkspace()
+      );
+    }
+    this._fittedWorkspace = workspace;
+    fitWorkspace(workspace);
   }
 
   renderedCallback() {
     if (!this._galleryMounted && !this.templateId) {
       this._galleryMounted = true;
     }
+    this.fitWorkspace(false);
     this.moveFocus();
     this.startPendingImport();
     if (this._pendingInsert && EDITOR_TABS.has(this.activeTab)) {
@@ -222,10 +249,10 @@ export default class OdTemplateStudio extends NavigationMixin(
   moveFocus() {
     const target = this._focusAfterRender;
     if (target === "back" && this.templateId) {
-      const back = this.refs.back;
-      if (back) {
+      const header = this.refs.header;
+      if (header) {
         this._focusAfterRender = null;
-        back.focus();
+        header.focusBack();
       }
     } else if (target === "gallery" && !this.templateId) {
       const gallery = this.refs.gallery;
@@ -569,7 +596,23 @@ export default class OdTemplateStudio extends NavigationMixin(
   // ---------- tabs ----------
 
   handleTabActive(event) {
-    const value = event.target.value;
+    this.showTab(event.target.value);
+  }
+
+  /** The header's Visual / Code switch. */
+  handleModeChange(event) {
+    this.showTab(event.detail.mode);
+  }
+
+  handleShowSettings() {
+    this.showTab("settings");
+  }
+
+  handleShowHistory() {
+    this.showTab("versions");
+  }
+
+  showTab(value) {
     if (this._pendingJump && this._pendingJump.tab !== value) {
       this._pendingJump = null;
     }
@@ -577,6 +620,10 @@ export default class OdTemplateStudio extends NavigationMixin(
     if (EDITOR_TABS.has(value)) {
       this.mode = value;
     }
+  }
+
+  handlePreviewToggle(event) {
+    this.previewOpen = !!event.detail.open;
   }
 
   // ---------- settings ----------
@@ -673,6 +720,14 @@ export default class OdTemplateStudio extends NavigationMixin(
       this.toast("Import not saved", reduceError(error), "error");
     } finally {
       this.importing = false;
+    }
+  }
+
+  /** The header's template menu: Import Word… opens the file picker. */
+  handleImportWordChoose() {
+    const importer = this.refs.wordImport;
+    if (importer && !this.importDisabled) {
+      importer.choose();
     }
   }
 
@@ -879,7 +934,12 @@ export default class OdTemplateStudio extends NavigationMixin(
     }
   }
 
+  /** Refreshes the preview; a hidden preview opens instead, and renders as it mounts. */
   handleRefreshPreview() {
+    if (!this.previewOpen) {
+      this.previewOpen = true;
+      return;
+    }
     const preview = this.refs.preview;
     if (preview) {
       preview.refresh();
@@ -912,21 +972,71 @@ export default class OdTemplateStudio extends NavigationMixin(
     return this.template ? this.template.name : "";
   }
 
-  get subtitle() {
+  /** Number of the live (active) version, or null. */
+  get liveVersionNumber() {
     if (!this.template) {
-      return "Design document templates";
+      return null;
     }
     const live = this.versions.find(
       (v) => v.id === this.template.activeVersionId
     );
-    const status = live ? `v${live.versionNumber} live` : "Not published";
-    return `${this.template.rootObject} · ${status}`;
+    return live ? live.versionNumber : null;
   }
 
-  get baseNote() {
+  get templateActive() {
+    return !!this.template && this.template.active;
+  }
+
+  get hasDraft() {
+    return !!this.draftId;
+  }
+
+  /** The version shown while no draft exists yet; the header says the first change starts one. */
+  get baseNoteVersion() {
     return this.baseLoaded && !this.draftId && this.saveState === "idle"
-      ? `Showing version ${this.baseVersionNumber}. Your first change starts a new draft.`
-      : "";
+      ? this.baseVersionNumber
+      : null;
+  }
+
+  /** The header's Visual / Code switch: CSS counts as Code. */
+  get editorMode() {
+    return this.activeTab === "css" ? "code" : this.mode;
+  }
+
+  /** Status bar placeholder: the problem count until #202 adds the problems list. */
+  get problemsSummary() {
+    const errors = this.errors.length;
+    const warnings = this.validationWarnings.length;
+    const parts = [];
+    if (errors) {
+      parts.push(`${errors} ${errors === 1 ? "error" : "errors"}`);
+    }
+    if (warnings) {
+      parts.push(`${warnings} ${warnings === 1 ? "warning" : "warnings"}`);
+    }
+    return parts.length ? parts.join(" · ") : "No problems";
+  }
+
+  get problemsIcon() {
+    if (this.errors.length) {
+      return "utility:error";
+    }
+    return this.validationWarnings.length
+      ? "utility:warning"
+      : "utility:success";
+  }
+
+  /** Status bar: page size, orientation and margin, as the preview renders them. */
+  get pageSetupText() {
+    const { pageSize, orientation, marginMm } = this.pageSettings;
+    if (!pageSize) {
+      return "";
+    }
+    const parts = [`${pageSize} ${(orientation || "portrait").toLowerCase()}`];
+    if (marginMm !== undefined && marginMm !== null && marginMm !== "") {
+      parts.push(`${marginMm} mm margins`);
+    }
+    return parts.join(", ");
   }
 
   // Draft state (DraftSession); reading _draftView makes the template re-render on changes.
@@ -947,24 +1057,13 @@ export default class OdTemplateStudio extends NavigationMixin(
     return this._draftView.saveError;
   }
 
+  /** When the draft was last saved; the header shows it as a relative time. */
+  get savedAt() {
+    return this._draftView.savedAt;
+  }
+
   get conflict() {
     return this._draftView.conflict;
-  }
-
-  get saveLabel() {
-    return saveLabel(this._draftView);
-  }
-
-  get saveIcon() {
-    return saveIcon(this.saveState);
-  }
-
-  get saveIconVariant() {
-    return saveIconVariant(this.saveState);
-  }
-
-  get isSaveError() {
-    return this.saveState === "error";
   }
 
   /** True when the template is locked and the user lacks Manage Locked Templates. */
@@ -978,20 +1077,6 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   get importDisabled() {
     return this.importing || this.readOnly;
-  }
-
-  get publishDisabled() {
-    return (
-      this.readOnly ||
-      this.publishing ||
-      this.saveState === "conflict" ||
-      !this.templateId ||
-      (!this.draftId && this.saveState !== "dirty")
-    );
-  }
-
-  get publishLabel() {
-    return this.publishing ? "Publishing…" : "Publish";
   }
 
   get codeTabLabel() {

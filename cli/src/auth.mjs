@@ -190,12 +190,15 @@ function httpError(session, response, url, text) {
     response.status === 401 || response.status === 403
       ? " The session may have expired: run sf org login web for this org."
       : "";
-  return new OdError(
+  const error = new OdError(
     redact(
       `Salesforce returned ${response.status} for ${url.pathname}${detail ? ` (${redact(detail, [session.accessToken]).slice(0, 200)})` : ""}.${hint}`,
       [session.accessToken]
     )
   );
+  // Lets a caller tell one failure from another, such as a 409 conflict.
+  error.status = response.status;
+  return error;
 }
 
 // Calls a path on the org (defaults to GET, or POST when `body` is given) and returns the parsed JSON body.
