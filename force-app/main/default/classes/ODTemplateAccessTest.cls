@@ -43,6 +43,7 @@ private class ODTemplateAccessTest {
         ODTemplateController.TemplateRow r : ODTemplateController.listTemplates()
       ) {
         listed = listed || (r.id == locked.Id && r.locked == true);
+        Assert.areEqual(r.id != locked.Id, r.canEdit, r.name);
       }
       Assert.isTrue(listed, 'the list shows the lock');
 
@@ -218,6 +219,9 @@ private class ODTemplateAccessTest {
       Assert.isTrue(d.template.locked);
       Assert.isTrue(d.template.canEdit);
       Assert.isTrue(d.template.canManageLocked);
+      ODTemplateController.TemplateRow row = ODTemplateController.listTemplates()[0];
+      Assert.isTrue(row.locked);
+      Assert.isTrue(row.canEdit, 'a manager can edit a locked template');
 
       Id draftId = ODTemplateController.saveDraft(tid, BODY, null);
       ODTemplateController.saveSourceDocx(
