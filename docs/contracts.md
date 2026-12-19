@@ -192,7 +192,7 @@ The query plan is derived from the template's tags automatically. Authors never 
 
 Limits: child lists are capped per relationship at `Document_Settings__mdt.Max_Child_Rows__c` (default 5,000; warning if truncated). Loops nest at most ten levels deep (`MAX_LOOP_DEPTH`); an eleventh level is a loop warning and its loop is empty, and a child list used as a value at level ten (`{{#if Cases}}`) is "nested too deeply". The plan is cached on `Document_Template_Version__c.Query_Tree__c` (JSON) at publish, from the body and the file name pattern of that moment.
 
-The file name pattern lives on `Document_Template__c` and can be edited after publish. `ODMergeService.mergeShared` uses the stored plan only while it covers every field the current pattern uses (or already reported it as invalid); otherwise it plans the body and pattern again for that merge. Plain root fields are checked by name without describes, so a template whose pattern has not changed stays on the stored plan. A stored plan that fails to query (schema changed since publish) is also planned again.
+The file name pattern lives on `Document_Template__c` and can be edited after publish. `ODMergeService.mergeShared` uses the stored plan only while it covers every field the current pattern uses (or already reported it as invalid); otherwise it plans the body and pattern again for that merge. Plain root fields are checked by name without describes, so a template whose pattern has not changed stays on the stored plan. A stored plan is used only when every name in it is a plain API name, as the planner writes them (the check a caller's draft plan gets); any other plan is planned again. A stored plan that fails to query (schema changed since publish) is also planned again.
 
 ### Query steps
 
@@ -224,7 +224,7 @@ The file name pattern lives on `Document_Template__c` and can be edited after pu
   The data's share of each limit: queries, the limit minus 15 (`RESERVED_QUERIES`); rows, 80%; heap, 40%; CPU, 70%. The current context uses its live limits; the other uses 100 queries, 6,000,000 bytes and 10,000 ms (synchronous) or 200, 12,000,000 and 60,000 (asynchronous), with 50,000 rows in both. The estimate only sizes work and informs; it never refuses a generation. The guard does.
 
 - **Guard.** `ODDataResolver.resolve` checks an `ODBudget.Guard` made at its start:
-  - before each query: queries used + 1 at most the limit − 15, query rows used at most 80% of the limit, and heap at most the lower of the heap at the start + 40% of the limit and 60% of the limit;
+  - before each query: queries used + 1 at most the limit − 15, query rows used at most 80% of the limit, and heap at most the lower of the heap at the start + 40% of the limit and 60% of the limit. The root and re-root queries, which have no `LIMIT`, also need room for one row per Id they are given, so they stop before they run instead of ending in a `LimitException`;
   - a keyed step's `:lim` is also at most the rows that fit the rows and heap left (`HEAP_PER_ROW` + `HEAP_PER_FIELD` × the node's fields per row). When that bound is lower than the row cap × keys + 1 and the query fills it, the step stops instead of truncating;
   - while attaching subquery rows (every 100 rows) and after each step: rows and heap again.
 
