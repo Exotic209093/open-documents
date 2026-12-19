@@ -17,6 +17,7 @@ import init, {
   WasmDocument,
   WasmFont,
   WasmPageOptions,
+  WasmRenderBudget,
   WasmRenderOptions,
   WasmPdfOptions,
   WasmWatermarkOptions
@@ -37,6 +38,40 @@ export {
 };
 
 const PX_PER_MM = 96 / 25.4;
+
+/**
+ * Limits on one render in this browser, so an oversized document fails with a message instead
+ * of crashing the tab. The same defaults as the hosted service (hosted/src/config.mjs), well
+ * above the measured worst cases: the 5,000-line benchmark quote is 359 pages, and a 5,000-row
+ * table is 65,025 DOM nodes.
+ */
+export const RENDER_BUDGET = Object.freeze({
+  maxPages: 2000,
+  maxDomNodes: 1000000,
+  maxImagePixels: 50000000
+});
+const BUDGET_LABELS = {
+  pages: "pages",
+  domNodes: "HTML elements",
+  imagePixels: "image pixels"
+};
+const BUDGET_ERROR =
+  /render budget exceeded: (\w+) is (\d+), over the limit of (\d+)/;
+
+/**
+ * A plain message for the engine's "render budget exceeded" error, or null for any other error:
+ * "The document is too large to render in the browser: 2,001 pages, over the limit of 2,000."
+ */
+export function renderBudgetMessage(error) {
+  const match = BUDGET_ERROR.exec(String((error && error.message) || error));
+  if (!match) {
+    return null;
+  }
+  const count = (digits) => Number(digits).toLocaleString("en-US");
+  return `The document is too large to render in the browser: ${count(match[2])} ${
+    BUDGET_LABELS[match[1]] || match[1]
+  }, over the limit of ${count(match[3])}.`;
+}
 const PAGE_SIZES = { A4: "a4", LETTER: "letter", LEGAL: "legal" };
 const IMAGE_FETCH_TIMEOUT_MS = 8000;
 
@@ -579,6 +614,16 @@ async function buildDocument(html, opts) {
   });
   const options = new WasmRenderOptions();
   options.setPage(pageOptions(opts));
+  // setBudget copies the limits, so the budget is freed here.
+  const budget = new WasmRenderBudget();
+  try {
+    budget.setMaxPages(RENDER_BUDGET.maxPages);
+    budget.setMaxDomNodes(RENDER_BUDGET.maxDomNodes);
+    budget.setMaxImagePixels(RENDER_BUDGET.maxImagePixels);
+    options.setBudget(budget);
+  } finally {
+    budget.free();
+  }
   if (parts.header) {
     options.setHeader(chromeBox(parts.header, opts), true);
   }
@@ -605,6 +650,9 @@ async function buildDocument(html, opts) {
 function layout(doc, options) {
   try {
     return doc.layout(options);
+  } catch (error) {
+    const message = renderBudgetMessage(error);
+    throw message ? new Error(message) : error;
   } finally {
     doc.free();
     options.free();
