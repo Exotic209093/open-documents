@@ -4,7 +4,7 @@ The short version of [contracts.md](contracts.md) for agents that write template
 
 ## Tags
 
-- `{{Name}}`, `{{Account.Owner.Name}}`: field, formatted for its type and locale, HTML-escaped. Paths are relative to the current context (the record, or the row inside `#each`). At most five lookups.
+- `{{Name}}`, `{{Account.Owner.Name}}`: field, formatted for its type and locale, HTML-escaped. Paths are relative to the current context (the record, or the row inside `#each`). At most 50 lookups.
 - `{{{Description}}}`: unescaped, sanitised. Rich text fields only.
 - `{{#each OpportunityLineItems}}…{{else}}…{{/each}}`: one row per child record; `{{else}}` when there are none. `{{../Name}}` is the parent context.
 - `{{@index}}` (0-based), `{{@number}}` (1-based), `{{@first}}`, `{{@last}}`: loop variables.

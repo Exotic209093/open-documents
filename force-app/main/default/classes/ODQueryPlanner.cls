@@ -12,7 +12,12 @@ public with sharing class ODQueryPlanner {
   public static final Integer CHILD_ROW_CAP = 5000;
   @TestVisible
   private static Integer childRowCap;
-  private static final Integer MAX_PARENT_HOPS = 5;
+  /** Lookups a field path, or the lookups before a list, may go through (docs/contracts.md). */
+  public static final Integer MAX_PARENT_HOPS = 50;
+  /** Lookups SOQL follows in one field path; longer paths are re-rooted every SOQL_HOPS. */
+  public static final Integer SOQL_HOPS = 5;
+  /** Nodes in one data model (Data Models, PR 10 onwards); published by the grammar. */
+  public static final Integer MAX_MODEL_NODES = 100;
   /** Loops nest at most this many levels deep (docs/contracts.md, Data resolution). */
   public static final Integer MAX_LOOP_DEPTH = 10;
   private static final Set<String> COMPOUND_PARTS = new Set<String>{
@@ -65,6 +70,22 @@ public with sharing class ODQueryPlanner {
     public List<PathWarning> pathWarnings = new List<PathWarning>();
     /** The query steps, in the order they run. Null in plans stored before Plan v2. */
     public List<ODQueryGraph.Step> steps;
+    /** Lookup paths longer than SOQL_HOPS from the root, continued from the hop-5 records. */
+    public List<RerootPlan> reroots = new List<RerootPlan>();
+  }
+
+  /**
+   * The rest of field paths longer than SOQL_HOPS lookups: `path` (SOQL_HOPS relationship names
+   * from the node or re-root it belongs to) leads to records of `objectName`, which are queried
+   * again by Id for `fields` (relative to them). Deeper paths continue in `reroots`.
+   */
+  public class RerootPlan {
+    public String path;
+    /** Lowercase `path`. */
+    public String key;
+    public String objectName;
+    public List<String> fields = new List<String>();
+    public List<RerootPlan> reroots = new List<RerootPlan>();
   }
 
   /**
@@ -92,6 +113,8 @@ public with sharing class ODQueryPlanner {
     public String parentField;
     public List<String> fields = new List<String>();
     public List<ChildPlan> children = new List<ChildPlan>();
+    /** Lookup paths longer than SOQL_HOPS from this node (see RerootPlan). */
+    public List<RerootPlan> reroots = new List<RerootPlan>();
   }
 
   /** Cached describe data for one object. */
@@ -286,6 +309,14 @@ public with sharing class ODQueryPlanner {
     String parentField;
     String via;
     Integer level;
+    // Re-roots of this node (or re-root), by lowercase path, and the path of a re-root builder.
+    Map<String, Builder> reroots = new Map<String, Builder>();
+    List<Builder> rerootOrder = new List<Builder>();
+    String path;
+    // Paths of SOQL_HOPS lookups or more on a child node, split once it is known whether the
+    // node is fetched as a subquery (where SOQL allows one lookup fewer).
+    List<List<String>> longSegs = new List<List<String>>();
+    List<List<ObjectInfo>> longObjs = new List<List<ObjectInfo>>();
 
     Builder(ObjectInfo info, Integer level) {
       this.info = info;
@@ -297,6 +328,13 @@ public with sharing class ODQueryPlanner {
       ) {
         add('CurrencyIsoCode');
       }
+    }
+
+    /** A re-root builder: the records `path` leads to, queried again by Id. */
+    Builder(ObjectInfo info, String path) {
+      this.info = info;
+      this.path = path;
+      add('Id');
     }
 
     void add(String soqlField) {
@@ -355,9 +393,19 @@ public with sharing class ODQueryPlanner {
     }
 
     p.fields = root.fields;
+    Integer subqueries = 0;
     for (Builder c : root.childOrder) {
-      p.children.add(toChildPlan(c));
+      // Mirrors ODQueryGraph.compile: the root step fetches the first ODQueryGraph.subqueryLimit()
+      // lists that hang off the root as subqueries.
+      Boolean asSubquery =
+        c.via == null &&
+        subqueries < ODQueryGraph.subqueryLimit();
+      if (asSubquery) {
+        subqueries++;
+      }
+      p.children.add(toChildPlan(c, asSubquery));
     }
+    p.reroots = toRerootPlans(root);
     p.v = ODQueryGraph.PLAN_FORMAT;
     p.steps = ODQueryGraph.compile(p);
     return p;
@@ -381,17 +429,20 @@ public with sharing class ODQueryPlanner {
     Builder b = root;
     ObjectInfo cur = root.info;
     List<String> lookups = new List<String>();
+    List<ObjectInfo> lookupObjs = new List<ObjectInfo>();
     for (String seg : ctx.split('\\.')) {
-      Builder next = child(b, lookups, cur, seg);
+      Builder next = child(b, lookups, lookupObjs, cur, seg);
       if (next != null) {
         b = next;
         cur = next.info;
         lookups = new List<String>();
+        lookupObjs = new List<ObjectInfo>();
         continue;
       }
       Schema.DescribeFieldResult rel = cur.parentRel(seg);
       lookups.add(rel.getRelationshipName());
       cur = info(String.valueOf(rel.getReferenceTo()[0]));
+      lookupObjs.add(cur);
     }
     return b;
   }
@@ -425,7 +476,7 @@ public with sharing class ODQueryPlanner {
       if (lookups >= MAX_PARENT_HOPS) {
         return '{{#each ' +
           ctx +
-          '}} goes through more than five lookups. Its loop will be empty.';
+          '}} goes through more than 50 lookups. Its loop will be empty.';
       }
       List<Schema.SObjectType> refs = rel.getReferenceTo();
       ObjectInfo target = refs.size() == 1 && !rel.isNamePointing()
@@ -461,7 +512,95 @@ public with sharing class ODQueryPlanner {
     return ci == null || !ci.describe.isQueryable() ? null : ci;
   }
 
-  private static ChildPlan toChildPlan(Builder b) {
+  private static List<RerootPlan> toRerootPlans(Builder b) {
+    List<RerootPlan> out = new List<RerootPlan>();
+    for (Builder r : b.rerootOrder) {
+      RerootPlan rp = new RerootPlan();
+      rp.path = r.path;
+      rp.key = r.path.toLowerCase();
+      rp.objectName = r.info.name;
+      rp.fields = r.fields;
+      rp.reroots = toRerootPlans(r);
+      out.add(rp);
+    }
+    return out;
+  }
+
+  /**
+   * Adds a resolved field path (`segs`: relationship names, then the field) to `b`. `objs` holds
+   * the object after each lookup. Paths short enough for any query are added now. On a child
+   * node, a path of SOQL_HOPS lookups or more waits for toChildPlan, which knows whether the node
+   * is a subquery; on the root and on re-roots it is split now.
+   */
+  private static void addResolved(
+    Builder b,
+    List<String> segs,
+    List<ObjectInfo> objs
+  ) {
+    if (segs.size() - 1 < SOQL_HOPS) {
+      b.add(String.join(segs, '.'));
+    } else if (b.level == null || b.level == 0) {
+      splitResolved(b, segs, objs, SOQL_HOPS);
+    } else {
+      b.longSegs.add(segs);
+      b.longObjs.add(objs);
+    }
+  }
+
+  /**
+   * Adds `segs` to `b` within `hops` lookups (SOQL_HOPS, or one fewer in a subquery, where the
+   * child relationship counts as a level): a path that fits is one field; a longer one loads the
+   * Id at hop `hops` and continues in a re-root of that path (a query of its own, so SOQL_HOPS
+   * again), shared by every path through the same lookups.
+   */
+  private static void splitResolved(
+    Builder b,
+    List<String> segs,
+    List<ObjectInfo> objs,
+    Integer hops
+  ) {
+    if (segs.size() - 1 <= hops) {
+      b.add(String.join(segs, '.'));
+      return;
+    }
+    List<String> head = new List<String>();
+    for (Integer i = 0; i < hops; i++) {
+      head.add(segs[i]);
+    }
+    String path = String.join(head, '.');
+    b.add(path + '.Id');
+    String k = path.toLowerCase();
+    Builder r = b.reroots.get(k);
+    if (r == null) {
+      r = new Builder(objs[hops - 1], path);
+      b.reroots.put(k, r);
+      b.rerootOrder.add(r);
+    }
+    List<String> restSegs = new List<String>();
+    List<ObjectInfo> restObjs = new List<ObjectInfo>();
+    for (Integer i = hops; i < segs.size(); i++) {
+      restSegs.add(segs[i]);
+    }
+    for (Integer i = hops; i < objs.size(); i++) {
+      restObjs.add(objs[i]);
+    }
+    splitResolved(r, restSegs, restObjs, SOQL_HOPS);
+  }
+
+  /**
+   * The plan node for `b`. `asSubquery` says whether ODQueryGraph.compile fetches it as a
+   * subquery; its long field paths are split with one lookup fewer then. A subquery node's
+   * children get keyed steps; a keyed node's first lists that hang off it are its subqueries.
+   */
+  private static ChildPlan toChildPlan(Builder b, Boolean asSubquery) {
+    for (Integer i = 0; i < b.longSegs.size(); i++) {
+      splitResolved(
+        b,
+        b.longSegs[i],
+        b.longObjs[i],
+        asSubquery ? SOQL_HOPS - 1 : SOQL_HOPS
+      );
+    }
     ChildPlan cp = new ChildPlan();
     cp.relationshipName = b.relationshipName;
     cp.via = b.via;
@@ -470,8 +609,17 @@ public with sharing class ODQueryPlanner {
     cp.objectName = b.info.name;
     cp.parentField = b.parentField;
     cp.fields = b.fields;
+    cp.reroots = toRerootPlans(b);
+    Integer subqueries = 0;
     for (Builder c : b.childOrder) {
-      cp.children.add(toChildPlan(c));
+      Boolean childSubquery =
+        !asSubquery &&
+        c.via == null &&
+        subqueries < ODQueryGraph.subqueryLimit();
+      if (childSubquery) {
+        subqueries++;
+      }
+      cp.children.add(toChildPlan(c, childSubquery));
     }
     return cp;
   }
@@ -485,6 +633,7 @@ public with sharing class ODQueryPlanner {
   private static Builder child(
     Builder parent,
     List<String> lookups,
+    List<ObjectInfo> lookupObjs,
     ObjectInfo cur,
     String relName
   ) {
@@ -508,7 +657,9 @@ public with sharing class ODQueryPlanner {
       b.add(b.parentField);
     }
     if (via != null) {
-      parent.add(via + '.Id');
+      List<String> idPath = new List<String>(lookups);
+      idPath.add('Id');
+      addResolved(parent, idPath, lookupObjs);
     }
     parent.children.put(k, b);
     parent.childOrder.add(b);
@@ -528,7 +679,13 @@ public with sharing class ODQueryPlanner {
       if (b.info.childRel(segs[0]) != null) {
         if (
           b.level >= MAX_LOOP_DEPTH ||
-          child(b, new List<String>(), b.info, segs[0]) == null
+          child(
+            b,
+            new List<String>(),
+            new List<ObjectInfo>(),
+            b.info,
+            segs[0]
+          ) == null
         ) {
           warn(
             p,
@@ -540,18 +697,24 @@ public with sharing class ODQueryPlanner {
         return;
       }
     }
-    String soql = resolveField(p, b.info, segs, ctx, path);
+    List<ObjectInfo> objs = new List<ObjectInfo>();
+    String soql = resolveField(p, b.info, segs, ctx, path, objs);
     if (soql != null) {
-      b.add(soql);
+      addResolved(b, soql.split('\\.'), objs);
     }
   }
 
+  /**
+   * The field path `segs` resolved from `start` as SOQL relationship names and a field, or null
+   * (with a warning). `objs` receives the object after each lookup (null past a polymorphic one).
+   */
   private static String resolveField(
     Plan p,
     ObjectInfo start,
     List<String> segs,
     String ctx,
-    String path
+    String path,
+    List<ObjectInfo> objs
   ) {
     List<String> out = new List<String>();
     ObjectInfo cur = start;
@@ -660,16 +823,18 @@ public with sharing class ODQueryPlanner {
           path,
           '{{' +
             path +
-            '}} goes through more than five lookups. It will be blank.'
+            '}} goes through more than 50 lookups. It will be blank.'
         );
         return null;
       }
       List<Schema.SObjectType> refs = rel.getReferenceTo();
       if (refs.size() != 1 || rel.isNamePointing()) {
         polymorphic = true;
+        objs.add(null);
         continue;
       }
       cur = info(String.valueOf(refs[0]));
+      objs.add(cur);
       if (cur == null) {
         warn(
           p,
@@ -761,6 +926,15 @@ public with sharing class ODQueryPlanner {
       ' WHERE ' +
       c.parentField +
       ' IN :parentIds LIMIT :lim';
+  }
+
+  /** A re-root step's query: the re-root's fields of the records `:ids`. */
+  public static String rerootSoql(RerootPlan r) {
+    return 'SELECT ' +
+      String.join(r.fields, ', ') +
+      ' FROM ' +
+      r.objectName +
+      ' WHERE Id IN :ids';
   }
 
   private static String selectList(
