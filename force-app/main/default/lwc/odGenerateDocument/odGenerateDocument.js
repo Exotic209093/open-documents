@@ -1227,7 +1227,8 @@ export default class OdGenerateDocument extends NavigationMixin(
     try {
       const res = await generateInBackground({
         templateId: this.selectedTemplateId,
-        recordId: this._recordId
+        recordId: this._recordId,
+        watermark: this.watermark || null
       });
       if (res && res.status === "Queued") {
         this._completed = true;

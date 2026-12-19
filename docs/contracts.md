@@ -238,7 +238,7 @@ The file name pattern lives on `Document_Template__c` and can be edited after pu
   A request queued for its data has `Request.startSmall`, kept in `Request_Json__c`. Its group then starts with one record and doubles the chunk after each that fits, so every background transaction generates, or fails as too large, at least one record and the queue always shrinks. A pack (one record) behaves as one record. Each chunk runs the plan's queries once. An HTML chunk's data is released after it is merged; a Word group keeps its data until its files are filled.
 
 - **Batch scope.** `ODBatchGenerate.scopeFor(Id templateId)` is the estimate of the template's published plan for 20 records in an asynchronous transaction, `recordsPerTransaction` clamped to 1 to `DEFAULT_SCOPE` (10); `DEFAULT_SCOPE` when it can't be estimated. `run(templateId, recordIds, null)` and `run(templateId, recordIds, null, options)` use it (except for a combined PDF only, see [Consolidated bulk output](#consolidated-bulk-output)). An explicit scope is honoured as before.
-- **Generate card.** When `prepare` is stopped by the guard, it returns `{ generationId: null, background: true, message }` and inserts no generation. The card shows the message in place of the preview (no engine is loaded for it), and Generate reads **Generate in background** and calls `ODGenerateController.generateInBackground(templateId, recordId)`, which runs `ODGenerationService` with the default renderer: the document is `Queued` (or saved at once when it fits after all).
+- **Generate card.** When `prepare` is stopped by the guard, it returns `{ generationId: null, background: true, message }` and inserts no generation. The card shows the message in place of the preview (no engine is loaded for it), and Generate reads **Generate in background** and calls `ODGenerateController.generateInBackground(templateId, recordId, watermark)` (`watermark` is the card's Draft watermark text, blank for none, kept by a queued document), which runs `ODGenerationService` with the default renderer: the document is `Queued` (or saved at once when it fits after all).
 
 ### Upcoming: deeper data and data models
 
@@ -454,7 +454,7 @@ On results of `mergeVersion`, `mergeDraft`, `mergeMany` and `mergeShared`, `html
 // server-side render with the native renderer, saves the file, returns the same CompleteResult.
 // watermark: the card's Draft watermark text (blank: none), passed on as Request.watermark (see Watermark)
 
-@AuraEnabled public static CompleteResult generateInBackground(Id templateId, Id recordId);
+@AuraEnabled public static CompleteResult generateInBackground(Id templateId, Id recordId, String watermark);
 // A record too large for a click (prepare returned background): ODGenerationService with the default renderer.
 // Returns CompleteResult with status Queued and message (no file yet), or Succeeded with the file when it fits.
 

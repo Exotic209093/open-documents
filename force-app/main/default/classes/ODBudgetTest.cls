@@ -459,17 +459,30 @@ private class ODBudgetTest {
       heapRoom(500);
       ODGenerateController.CompleteResult r = ODGenerateController.generateInBackground(
         t.Id,
-        a.Id
+        a.Id,
+        'DRAFT'
       );
       Assert.areEqual(ODGenerationService.STATUS_QUEUED, r.status);
       Assert.isNotNull(r.generationId);
       Assert.isNull(r.contentDocumentId);
+      // The card's Draft watermark stays with the queued document.
+      ODGenerationService.Request queued = (ODGenerationService.Request) JSON.deserialize(
+        [
+          SELECT Request_Json__c
+          FROM Document_Generation__c
+          WHERE Id = :r.generationId
+        ]
+        .Request_Json__c,
+        ODGenerationService.Request.class
+      );
+      Assert.areEqual('DRAFT', queued.watermark);
 
       // A record that fits is saved at once.
       ODBudget.heapLimit = null;
       ODGenerateController.CompleteResult saved = ODGenerateController.generateInBackground(
         t.Id,
-        a.Id
+        a.Id,
+        null
       );
       Assert.areEqual(ODGenerationService.STATUS_SUCCEEDED, saved.status);
       Assert.isNotNull(saved.contentDocumentId);

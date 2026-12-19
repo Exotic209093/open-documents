@@ -209,7 +209,8 @@ describe("c-od-generate-document with a record too large for a click", () => {
 
     expect(generateInBackground).toHaveBeenCalledWith({
       templateId: HTML.id,
-      recordId: RECORD_ID
+      recordId: RECORD_ID,
+      watermark: null
     });
     expect(start).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
@@ -219,6 +220,31 @@ describe("c-od-generate-document with a record too large for a click", () => {
       "will be generated in the background"
     );
     expect(generateButton(el)).toBeNull();
+  });
+
+  it("sends the Draft watermark with a document generated in the background", async () => {
+    generateInBackground.mockResolvedValue({
+      generationId: "a02000000000009AAA",
+      status: "Queued",
+      message: "Queued."
+    });
+    const el = mount();
+    await prepared(el);
+    const box = $(el, "lightning-input.od-watermark");
+    box.checked = true;
+    box.dispatchEvent(new CustomEvent("change"));
+    await settle();
+    // Nothing to redraw: a document this large has no preview.
+    expect(renderPngPages).not.toHaveBeenCalled();
+
+    generateButton(el).dispatchEvent(new CustomEvent("click"));
+    await settle();
+
+    expect(generateInBackground).toHaveBeenCalledWith({
+      templateId: HTML.id,
+      recordId: RECORD_ID,
+      watermark: "DRAFT"
+    });
   });
 
   it("shows the file when the server could generate it at once", async () => {

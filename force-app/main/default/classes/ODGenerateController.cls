@@ -469,16 +469,20 @@ public with sharing class ODGenerateController {
    * ODGenerationService with the default renderer. Its data budget queues the document when it
    * doesn't fit this transaction; when it fits after all, the file is saved now. Returns status and
    * message, and the file Ids when Succeeded. Throws with the service's message on failure.
+   * `watermark` is the card's draft watermark text (blank: none), as for generateNative; a
+   * queued document keeps it.
    */
   @AuraEnabled
   public static CompleteResult generateInBackground(
     Id templateId,
-    Id recordId
+    Id recordId,
+    String watermark
   ) {
     try {
       ODGenerationService.Request req = new ODGenerationService.Request();
       req.templateId = templateId;
       req.recordId = recordId;
+      req.watermark = watermark;
       ODGenerationService.Result res = ODGenerationService.generate(req);
       if (res.success != true) {
         throw new ODException(res.message);
