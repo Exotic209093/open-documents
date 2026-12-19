@@ -827,7 +827,10 @@ describe("c-od-studio-gallery", () => {
     }
 
     it("requests images only for the cards in view, a few at a time", async () => {
-      const rows = rowsWithThumbnails(200);
+      // Six cards in view and six below the fold. The count doesn't change what is
+      // checked, and mounting real cards is the slow part: with 200 this test took
+      // over 2 s alone and passed the 5 s timeout on a busy machine (#462).
+      const rows = rowsWithThumbnails(12);
       listTemplates.mockResolvedValue(rows);
       const requests = [];
       getImage.mockImplementation(() => {
@@ -837,7 +840,7 @@ describe("c-od-studio-gallery", () => {
       });
       const el = mount();
       await flush();
-      expect(cards(el)).toHaveLength(200);
+      expect(cards(el)).toHaveLength(12);
       expect(getImage).not.toHaveBeenCalled();
 
       const onScreen = rows.slice(0, 6).map((r) => r.thumbnailVersionId);
@@ -855,6 +858,7 @@ describe("c-od-studio-gallery", () => {
       expect(thumbnailOf(el, 0)).toBe("data:image/png;base64,iVBORw0KGgo=");
       expect(thumbnailOf(el, 5)).toBe("data:image/png;base64,iVBORw0KGgo=");
       expect(thumbnailOf(el, 6)).toBeUndefined();
+      expect(thumbnailOf(el, 11)).toBeUndefined();
     });
 
     it("skips cards that scroll out of view before their turn", async () => {
