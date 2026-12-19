@@ -610,6 +610,7 @@ public with sharing class ODMergeService {
       (p.warnings != null && !p.warnings.isEmpty()) ||
       (p.pathWarnings != null && !p.pathWarnings.isEmpty()) ||
       hasPolys(p.polys) ||
+      hasModelLists(p.children) ||
       !plainNames(p.fields, p.children, p.reroots, 0)
     ) {
       return false;
@@ -666,7 +667,9 @@ public with sharing class ODMergeService {
         c == null ||
         c.relationshipName == null ||
         (c.via != null && !VIA_NAME.matcher(c.via).matches()) ||
-        !((c.via == null ? '' : c.via + '.') + c.relationshipName)
+        (c.alias != null && !PLAN_NAME.matcher(c.alias).matches()) ||
+        !((c.via == null ? '' : c.via + '.') +
+          (c.alias == null ? c.relationshipName : c.alias))
           .toLowerCase()
           .equals(c.key) ||
         !PLAN_NAME.matcher(c.relationshipName).matches() ||
@@ -685,6 +688,31 @@ public with sharing class ODMergeService {
 
   private static Boolean hasPolys(List<ODQueryPlanner.PolyPlan> polys) {
     return polys != null && !polys.isEmpty();
+  }
+
+  /**
+   * True when a list (at any level) has data model settings: alias, filter, sort or limit. A
+   * caller's plan never carries them (a draft is planned with its model on the server).
+   */
+  private static Boolean hasModelLists(
+    List<ODQueryPlanner.ChildPlan> children
+  ) {
+    if (children == null) {
+      return false;
+    }
+    for (ODQueryPlanner.ChildPlan c : children) {
+      if (
+        c != null &&
+        (c.alias != null ||
+        c.filter != null ||
+        c.sortBy != null ||
+        c.rowLimit != null ||
+        hasModelLists(c.children))
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static Boolean plainFields(List<String> fields) {

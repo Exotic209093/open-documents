@@ -1208,7 +1208,16 @@ public with sharing class ODDataModel {
       } else if (hasValue) {
         checkLiteral(n, at + '.value', value);
       }
-      if (hasRef) {
+      if (hasRef && n.kind != 'query') {
+        // A list's filter runs in the query of every parent row at once, so it can't depend on
+        // the root record.
+        error(
+          n,
+          at + '.ref',
+          'INVALID_CONDITION',
+          'ref is for records found by criteria (query nodes); use a value here.'
+        );
+      } else if (hasRef) {
         String ref = text(c.get('ref'));
         if (rootInfo != null && ref != null) {
           resolveField(n, at + '.ref', rootInfo, ref);
