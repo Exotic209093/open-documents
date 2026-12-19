@@ -319,4 +319,43 @@ private class ODGenerateRestTest {
       );
     }
   }
+
+  @IsTest
+  static void passesWatermark() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Account a = new Account(Name = 'Draft Co');
+      insert a;
+      ODTestFactory.template('Rest Draft', 'Account', '{{Name}}');
+      ODTestFactory.FakeRenderer fake = new ODTestFactory.FakeRenderer();
+      ODGenerationService.rendererOverride = fake;
+      Map<String, Object> ok = call(
+        '/services/apexrest/opendocs/v1/generate/Rest%20Draft',
+        '{"recordId":"' + a.Id + '","watermark":"DRAFT"}'
+      );
+      Assert.areEqual(200, ok.get('_status'), String.valueOf(ok));
+      Assert.areEqual(new List<String>{ 'DRAFT' }, fake.watermarks);
+
+      Map<String, Object> wrongType = call(
+        '/services/apexrest/opendocs/v1/generate/Rest%20Draft',
+        '{"recordId":"' + a.Id + '","watermark":true}'
+      );
+      Assert.areEqual(400, wrongType.get('_status'));
+      Assert.areEqual(
+        '"watermark" must be a string.',
+        wrongType.get('message'),
+        String.valueOf(wrongType)
+      );
+
+      Map<String, Object> tooLong = call(
+        '/services/apexrest/opendocs/v1/generate/Rest%20Draft',
+        '{"recordId":"' +
+          a.Id +
+          '","watermark":"' +
+          'x'.repeat(ODGenerationService.MAX_WATERMARK_CHARS + 1) +
+          '"}'
+      );
+      Assert.areEqual(400, tooLong.get('_status'), String.valueOf(tooLong));
+      Assert.areEqual('INVALID_REQUEST', tooLong.get('errorCode'));
+    }
+  }
 }

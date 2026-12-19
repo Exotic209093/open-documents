@@ -5,7 +5,8 @@
  *       last URL segment: /opendocs/v1/generate/Quote. Optional "renderer" ("Native" or "Hosted"),
  *       "emailTo" (an array, or one string of addresses separated by commas or semicolons),
  *       "emailSubject" and "emailBody" email the file; optional "locale" ("de_DE") formats dates,
- *       numbers and currency; optional "language" ("de") sets {{$Language}}.
+ *       numbers and currency; optional "language" ("de") sets {{$Language}}; optional "watermark"
+ *       ("DRAFT", at most 50 characters) is drawn diagonally on every page.
  * Response: the generation result as JSON. 200 Succeeded, 202 Queued (read it later with
  * GET /opendocs/v1/generations/{generationId}), 400 for bad input (the message names the field),
  * 404 when the template or record is not found, 422 when generation fails otherwise.
@@ -31,6 +32,7 @@ global with sharing class ODGenerateRest {
       r.emailBody = ODRest.textField(body, 'emailBody');
       r.locale = ODRest.textField(body, 'locale');
       r.language = ODRest.textField(body, 'language');
+      r.watermark = ODRest.textField(body, 'watermark');
     } catch (ODRest.FieldException e) {
       respond(res, 400, error(e.getMessage()));
       return;
