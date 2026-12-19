@@ -87,7 +87,7 @@ The output holds `summary.clickToDoneMs` (click on Generate to the finished stat
 
 More options:
 
-- `--hover-ms <n>` hovers over **Generate** for n ms before the click, as a user does. On a record page the render engine starts on a signal of intent (hover or focus on Generate, the picker or the preview, or choosing a template), so this measures warming. Picking a template with `--template` is itself a signal.
+- `--hover-ms <n>` hovers over **Generate** for n ms before the click, as a user does. With intent shown and the preview drawn, the component renders the file ahead of the click; `renderedAhead` counts the runs that used that file, and `summary.pageMs` is the click event to the file in hand on the page's own clock (`clickToReadyMs` without Playwright's `clickMs` and `noticeMs`). On a record page the render engine starts on a signal of intent (hover or focus on Generate, the picker or the preview, or choosing a template), so this measures warming. Picking a template with `--template` is itself a signal.
 - `--profile` records every Apex call between the click and the end: `Class.method` only (never the request body), bytes sent, start time after the click, wait (request sent to first response byte) and total time. `summary.apex` has the medians per method. The parsing is in `aura-actions.mjs`.
 - `--idle-check-ms <n>` first opens the record page in a fresh browser context (empty cache), touches nothing for n ms and reports `idleCheck.engineBytes`: the bytes downloaded for the engine and font static resources. The target is 0.
 
