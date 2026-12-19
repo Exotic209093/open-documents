@@ -1,10 +1,11 @@
 /**
  * Turns the field paths a template uses into a describe-validated query plan: a node tree (root
- * fields and parent paths, child relationships and their fields) and the query steps compiled
- * from it (ODQueryGraph): root fields and parent paths in one query, one subquery per first-level
- * child relationship, and one extra query (keyed by parent Ids) per second-level child
- * relationship. Invalid paths become warnings. The plan is plain data so it can be stored as JSON
- * on Document_Template_Version__c.Query_Tree__c. Describes are cached per transaction.
+ * fields and parent paths, child relationships and their fields, up to MAX_LOOP_DEPTH levels of
+ * loops) and the query steps compiled from it (ODQueryGraph): root fields and parent paths in one
+ * query with one subquery per first-level child relationship, then keyed queries (keyed by parent
+ * Ids) for the deeper levels, two levels per query. Invalid paths become warnings. The plan is
+ * plain data so it can be stored as JSON on Document_Template_Version__c.Query_Tree__c. Describes
+ * are cached per transaction.
  */
 public with sharing class ODQueryPlanner {
   /** Default maximum rows kept per child relationship (Document_Settings__mdt.Max_Child_Rows__c). */
@@ -12,6 +13,8 @@ public with sharing class ODQueryPlanner {
   @TestVisible
   private static Integer childRowCap;
   private static final Integer MAX_PARENT_HOPS = 5;
+  /** Loops nest at most this many levels deep (docs/contracts.md, Data resolution). */
+  public static final Integer MAX_LOOP_DEPTH = 10;
   private static final Set<String> COMPOUND_PARTS = new Set<String>{
     'street',
     'city',
@@ -324,47 +327,38 @@ public with sharing class ODQueryPlanner {
         continue;
       }
       List<String> segs = ctx.split('\\.');
-      if (segs.size() > 2) {
+      if (segs.size() > MAX_LOOP_DEPTH) {
         warnLoop(
           p,
           ctx,
-          'Loops can be nested at most two levels deep. {{#each ' +
+          'Loops can be nested at most ten levels deep. {{#each ' +
             ctx +
             '}} will be empty.'
         );
         badCtx.add(ctx.toLowerCase());
         continue;
       }
-      Builder b = child(root, segs[0]);
-      if (b == null) {
-        warnLoop(
-          p,
-          ctx,
-          '"' +
-            segs[0] +
-            '" is not a child relationship of ' +
-            rootInfo.name +
-            '. Its loop will be empty.'
-        );
-        badCtx.add(ctx.toLowerCase());
-        continue;
-      }
-      if (segs.size() == 2) {
-        Builder b2 = child(b, segs[1]);
-        if (b2 == null) {
+      Builder b = root;
+      for (String seg : segs) {
+        Builder next = child(b, seg);
+        if (next == null) {
           warnLoop(
             p,
             ctx,
             '"' +
-              segs[1] +
+              seg +
               '" is not a child relationship of ' +
               b.info.name +
               '. Its loop will be empty.'
           );
-          badCtx.add(ctx.toLowerCase());
-          continue;
+          b = null;
+          break;
         }
-        b = b2;
+        b = next;
+      }
+      if (b == null) {
+        badCtx.add(ctx.toLowerCase());
+        continue;
       }
       byCtx.put(ctx.toLowerCase(), b);
     }
@@ -420,7 +414,8 @@ public with sharing class ODQueryPlanner {
     Builder b = new Builder(ci, parent.level + 1);
     b.relationshipName = cr.getRelationshipName();
     b.parentField = String.valueOf(cr.getField());
-    if (b.level == 2) {
+    if (b.level >= 2) {
+      // Keyed steps attach rows to their parents by this field.
       b.add(b.parentField);
     }
     parent.children.put(k, b);
@@ -439,7 +434,7 @@ public with sharing class ODQueryPlanner {
       b.info.parentRel(segs[0]) == null
     ) {
       if (b.info.childRel(segs[0]) != null) {
-        if (b.level >= 2 || child(b, segs[0]) == null) {
+        if (b.level >= MAX_LOOP_DEPTH || child(b, segs[0]) == null) {
           warn(
             p,
             ctx,
@@ -626,22 +621,15 @@ public with sharing class ODQueryPlanner {
 
   // ------------------------------------------------------------------ SOQL
 
-  /** Root step's query: root fields and first-level subqueries; bind variable :ids. */
+  /** Root step's query: root fields and every first-level subquery; bind variable :ids. */
   public static String rootSoql(Plan p) {
-    List<String> items = new List<String>(p.fields);
-    for (ChildPlan c : p.children) {
-      items.add(
-        '(SELECT ' +
-          String.join(c.fields, ', ') +
-          ' FROM ' +
-          c.relationshipName +
-          ' LIMIT ' +
-          (rowCap() + 1) +
-          ')'
-      );
-    }
+    return rootSoql(p, p.children);
+  }
+
+  /** Root step's query with the given first-level child lists as subqueries; bind :ids. */
+  public static String rootSoql(Plan p, List<ChildPlan> subqueries) {
     return 'SELECT ' +
-      String.join(items, ', ') +
+      selectList(p.fields, subqueries) +
       ' FROM ' +
       p.objectName +
       ' WHERE Id IN :ids';
@@ -652,13 +640,42 @@ public with sharing class ODQueryPlanner {
    * :parentIds (the parent node's Ids), limit :lim.
    */
   public static String grandchildSoql(ChildPlan c) {
+    return keyedSoql(c, null);
+  }
+
+  /**
+   * A keyed step's query with the next level's child lists as subqueries (each limited to the row
+   * cap + 1 per row); bind variable :parentIds (the parent node's Ids), limit :lim.
+   */
+  public static String keyedSoql(ChildPlan c, List<ChildPlan> subqueries) {
     return 'SELECT ' +
-      String.join(c.fields, ', ') +
+      selectList(c.fields, subqueries) +
       ' FROM ' +
       c.objectName +
       ' WHERE ' +
       c.parentField +
       ' IN :parentIds LIMIT :lim';
+  }
+
+  private static String selectList(
+    List<String> fields,
+    List<ChildPlan> subqueries
+  ) {
+    List<String> items = new List<String>(fields);
+    if (subqueries != null) {
+      for (ChildPlan c : subqueries) {
+        items.add(
+          '(SELECT ' +
+            String.join(c.fields, ', ') +
+            ' FROM ' +
+            c.relationshipName +
+            ' LIMIT ' +
+            (rowCap() + 1) +
+            ')'
+        );
+      }
+    }
+    return String.join(items, ', ');
   }
 
   /** Rows kept per child relationship: Max_Child_Rows__c, default 5,000. */

@@ -145,7 +145,7 @@ Examples below use an Opportunity.
 - `{{else}}` is shown when there are no child records.
 - Inside a loop: `{{@index}}` (starting at 0), `{{@number}}` (starting at 1), `{{@first}}` and `{{@last}}` (true or false, for use in conditions).
 - `{{../Name}}` is the parent's value: inside a loop over line items, `{{../Name}}` is the Opportunity name. Two levels up is `{{../../Name}}`.
-- A loop can sit inside another loop (two levels deep at most), for example Contacts, then each Contact's Cases.
+- A loop can sit inside another loop, up to ten levels deep, for example Contacts, then each Contact's Cases, then each Case's comments.
 - Each list shows at most 5,000 rows. The document gets a warning if rows were cut off.
 
 ### Conditions

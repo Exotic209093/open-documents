@@ -635,8 +635,8 @@ public with sharing class ODMergeService {
   }
 
   /**
-   * True when every name the SOQL is built from is a plain (dotted) API name, at most two loop
-   * levels, with no null lists or entries.
+   * True when every name the SOQL is built from is a plain (dotted) API name, at most
+   * ODQueryPlanner.MAX_LOOP_DEPTH loop levels, with no null lists or entries.
    */
   private static Boolean plainNames(
     List<String> fields,
@@ -657,7 +657,7 @@ public with sharing class ODMergeService {
     if (children.isEmpty()) {
       return true;
     }
-    if (level >= 2) {
+    if (level >= ODQueryPlanner.MAX_LOOP_DEPTH) {
       return false;
     }
     for (ODQueryPlanner.ChildPlan c : children) {

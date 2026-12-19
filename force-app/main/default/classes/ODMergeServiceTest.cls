@@ -602,7 +602,7 @@ private class ODMergeServiceTest {
           'nullFields',
           'nullChildren',
           'nullChild',
-          'thirdLevel',
+          'eleventhLevel',
           'nullWarning',
           'nullPlanChildren'
         }
@@ -624,14 +624,19 @@ private class ODMergeServiceTest {
           cases.children = null;
         } else if (bad == 'nullChild') {
           contacts.children.add(null);
-        } else if (bad == 'thirdLevel') {
-          ODQueryPlanner.ChildPlan comments = new ODQueryPlanner.ChildPlan();
-          comments.relationshipName = 'CaseComments';
-          comments.key = 'casecomments';
-          comments.objectName = 'CaseComment';
-          comments.parentField = 'ParentId';
-          comments.fields.add('Id');
-          cases.children.add(comments);
+        } else if (bad == 'eleventhLevel') {
+          // Levels 3 to 11 under Cases: one more than ODQueryPlanner.MAX_LOOP_DEPTH.
+          ODQueryPlanner.ChildPlan parent = cases;
+          for (Integer lv = 3; lv <= 11; lv++) {
+            ODQueryPlanner.ChildPlan deeper = new ODQueryPlanner.ChildPlan();
+            deeper.relationshipName = 'Cases';
+            deeper.key = 'cases';
+            deeper.objectName = 'Case';
+            deeper.parentField = 'ParentId';
+            deeper.fields.add('Id');
+            parent.children.add(deeper);
+            parent = deeper;
+          }
         } else if (bad == 'nullWarning') {
           p.pathWarnings.add(null);
         } else {

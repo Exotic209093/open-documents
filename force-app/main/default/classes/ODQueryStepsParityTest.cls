@@ -620,12 +620,13 @@ private class ODQueryStepsParityTest {
         new Set<Id>{ f.opportunity.Id },
         1
       );
-      // Planner warnings (a third level, a missing relationship, a long lookup chain) leave the
-      // rest of the plan to resolve the same way.
+      // Planner warnings (an eleventh level, a missing relationship, a long lookup chain) leave
+      // the rest of the plan to resolve the same way.
       ODQueryPlanner.Plan warned = plan(
         'Account',
         '{{Bogus__c}}{{#each Widgets}}{{Name}}{{/each}}' +
-          '{{#each Contacts}}{{#each Cases}}{{#each CaseComments}}{{CommentBody}}{{/each}}{{/each}}{{/each}}' +
+          '{{#each Contacts}}{{#each Cases}}{{Subject}}{{/each}}{{/each}}' +
+          '{{#each Contacts.Cases.CaseComments.A.B.C.D.E.F.G.H}}{{X}}{{/each}}' +
           '{{Owner.Manager.Manager.Manager.Manager.Manager.Name}}'
       );
       Assert.isFalse(warned.warnings.isEmpty());
