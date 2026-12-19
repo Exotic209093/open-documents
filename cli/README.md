@@ -79,10 +79,39 @@ quote/
 
 `--target-org` is required for every command that talks to an org. There is no default org, so a command never runs against the wrong one by accident.
 
+## MCP server
+
+`od mcp --target-org my-org` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdio, so an MCP client such as Claude Code can work with templates without shell scripting. The client starts it; for Claude Code, add it to `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "open-documents": {
+      "command": "node",
+      "args": ["cli/bin/od.mjs", "mcp", "--target-org", "my-org"]
+    }
+  }
+}
+```
+
+It serves six read-only tools:
+
+| Tool              | What it does                                                                  |
+| ----------------- | ----------------------------------------------------------------------------- |
+| `od_grammar`      | Lists the helpers, blocks, loop variables and globals of the tag language     |
+| `od_describe`     | Lists the fields, lookups and child relationships of an object or path        |
+| `od_templates`    | Lists the templates you can see, optionally for one object                    |
+| `od_template_get` | Reads a template's settings and the HTML, CSS and stamp of its draft          |
+| `od_lint`         | Checks HTML and CSS without saving                                            |
+| `od_preview`      | Merges unsaved HTML or a published template with one record; nothing is saved |
+
+The tools run as your `sf` user, so they see only what you can see. Results go to the MCP client and the model it uses, and `od_template_get` and `od_preview` return template source and record data: connect only a client you trust with that data.
+
 ## Security
 
 - The CLI asks `sf` for the instance URL and access token once per run and keeps the token in memory only.
 - The token is sent only to the org's own https instance URL. It is never printed, logged or written to disk, and it is removed from every error message. A test checks this.
+- `od mcp` keeps one session for as long as it runs and asks `sf` for a new one when Salesforce answers 401. Every message it writes is redacted in the same way.
 
 ## Tests
 

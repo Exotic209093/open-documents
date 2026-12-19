@@ -1413,6 +1413,25 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 
 - `preview <dir or name> --record <id> [--html [--out <file>]]` merges the local folder if it exists, otherwise looks up the named template and previews the published version by Id. Text goes to stdout. HTML goes to a new file (default `preview.html`). Warnings go to stderr. `--json` prints the preview result, replacing `out` with `file` for HTML.
 
+#### MCP server
+
+`od mcp --target-org <alias>` (`cli/src/mcp.mjs`) is a Model Context Protocol server on stdio with no SDK: one JSON-RPC 2.0 message per line in, one per line out. Stdout carries protocol messages only.
+
+- `initialize` answers `{ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "open-documents", version }, instructions }`. `protocolVersion` is the client's when it is `2025-11-25`, `2025-06-18`, `2025-03-26` or `2024-11-05`, otherwise the newest. `ping` answers `{}`. Any other method before `initialize` is error `-32002`. Notifications (no `id`) get no reply and never run a tool.
+- `tools/list` returns each tool's `name`, `description`, `inputSchema` and `annotations`, under 6 KB in total (a test checks it). The read-only tools, each with `annotations.readOnlyHint` true:
+
+  | Tool              | Arguments                                                                                  | Calls                       |
+  | ----------------- | ------------------------------------------------------------------------------------------ | --------------------------- |
+  | `od_grammar`      | none                                                                                       | `GET /grammar`              |
+  | `od_describe`     | `path`, `q?`                                                                               | `GET /describe/{path}?q=`   |
+  | `od_templates`    | `object?`                                                                                  | `GET /templates?object=`    |
+  | `od_template_get` | `template` (name or Id)                                                                    | `GET /templates/{template}` |
+  | `od_lint`         | `html`, `css?`, `rootObject?`, `templateId?`                                               | `POST /lint` (terse)        |
+  | `od_preview`      | `recordId`, one of `html` (with `css?`, `rootObject?`) or `templateId`, `as?`, `maxChars?` | `POST /preview`             |
+
+- `tools/call` with `{ name, arguments }` returns `{ content: [{ type: "text", text }] }`, where `text` is the REST response as JSON. A bad argument (unknown, missing or of the wrong type; the message names it) or a failed call (the CLI's error message, such as `Salesforce returned 404 for … (TEMPLATE_NOT_FOUND: …)`) is the same shape with `isError: true`, so the model can read the reason and correct itself. JSON-RPC errors are for the protocol only: `-32700` parse error, `-32600` invalid request, `-32601` unknown method, `-32602` unknown tool or params that are not an object.
+- Auth is the CLI's: one sf session, opened on the first tool call and kept in memory. When Salesforce answers 401 the server asks sf for a new session and repeats the call once. Every message is redacted before it is written.
+
 #### Template folder format
 
 A template as files, for git and for agents. `cli/src/format.mjs` reads and writes it (`readTemplateFolder`, `writeTemplateFolder`, `validateSettings`).
