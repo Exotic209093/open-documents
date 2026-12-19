@@ -142,4 +142,748 @@
     >Generation history card title; {0} is the number of documents</shortDescription>
         <value>Generated documents ({0})</value>
     </labels>
+    <labels>
+        <fullName>OD_Settings_AdminsOnly</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: shown without setup access; {0} = error message</shortDescription>
+        <value>Settings are for Open Documents admins. {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_AdminsOnlyAsk</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: shown to a user who can't change settings</shortDescription>
+        <value
+    >Settings are for Open Documents admins. Ask an admin if a setting needs to change.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BadCredential</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: error for a credential name that is not an API name</shortDescription>
+        <value
+    >Use the Named Credential's API name: letters, numbers and underscores.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandBadColor</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: error for a colour that is not a hex value</shortDescription>
+        <value>Use a colour like #1b5e20.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandBadLogo</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: error for a logo address that can't be used</shortDescription>
+        <value
+    >Use an https:// address or a Salesforce path that starts with /.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandClear</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: button that removes the overrides</shortDescription>
+        <value>Use the theme instead</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandColor</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: label of the colour field</shortDescription>
+        <value>Brand colour</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandCompany</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: label of the company name field</shortDescription>
+        <value>Company name</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandFromDefault</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: where the brand comes from: Salesforce defaults</shortDescription>
+        <value>Salesforce defaults: no theme or overrides found</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandFromSettings</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: where the brand comes from: the overrides</shortDescription>
+        <value>From the overrides below</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandFromTheme</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: where the brand comes from: the org's theme</shortDescription>
+        <value>From your org's Lightning theme</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandIntro</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: intro; {0} = the brand tag, shown as code</shortDescription>
+        <value
+    >Templates use your brand through the {0} tags. This is what they get now.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandLogoAlt</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: alternative text of the logo picture</shortDescription>
+        <value>Brand logo</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandLogoUrl</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: label of the logo address field</shortDescription>
+        <value>Logo URL</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandLogoUrlPlaceholder</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: placeholder of the logo address field</shortDescription>
+        <value>https://… or /resource/…</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandOverrides</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Branding settings: heading of the override fields</shortDescription>
+        <value>Overrides (optional)</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_BrandSave</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Branding settings: save button</shortDescription>
+        <value>Save branding</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_ConnectedIn</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: test passed; {0} = duration (120 ms)</shortDescription>
+        <value>Connected in {0}.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_ConnectedInMessage</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: test passed; {0} = duration, {1} = renderer's message</shortDescription>
+        <value>Connected in {0}: {1}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_Deploying</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: status while the saved settings deploy</shortDescription>
+        <value>Deploying the settings…</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_DeploymentFailed</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: reason in 'The settings were not saved' when none is given</shortDescription>
+        <value>the deployment failed.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_DeploymentSlow</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: settings deployment still running after 90 seconds</shortDescription>
+        <value
+    >The deployment is taking longer than usual. Check Deployment Status in Setup, then refresh.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_EmailActivity</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email settings: label of the activity checkbox</shortDescription>
+        <value>Log each email as an activity on the record</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_EmailAutomation</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email settings: label of the automation checkbox</shortDescription>
+        <value>Let Flow, REST, batch jobs and Agentforce email documents</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_EmailBadDomain</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email settings: error for a bad domain; {0} = what was typed</shortDescription>
+        <value
+    >"{0}" is not a domain. Use domains such as example.com, or .example.com to allow its subdomains too.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_EmailBadFrom</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email settings: error for a sender that is not one address</shortDescription>
+        <value>Enter one email address, such as billing@example.com.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_EmailDomains</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email settings: label of the allowed domains field</shortDescription>
+        <value>Allowed recipient domains</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_EmailDomainsHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email settings: help text of the allowed domains field</shortDescription>
+        <value
+    >Comma-separated, such as example.com, .example.org. A leading dot also allows subdomains. Emails to any other domain are not sent. Leave blank to allow any domain.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_EmailDomainsPlaceholder</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email settings: placeholder of the allowed domains field</shortDescription>
+        <value>Any domain</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_EmailFrom</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email settings: label of the sender address field</shortDescription>
+        <value>From address</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_EmailFromHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email settings: help text of the sender address field</shortDescription>
+        <value
+    >A verified Org-Wide Email Address that document emails come from. Templates can set their own. Leave blank to send from the user.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_EmailOff</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email settings: shown when the org can't send email</shortDescription>
+        <value
+    >E-mail deliverability is off in this org, so users can't e-mail documents yet. An admin can change it in Setup, Deliverability.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_EmailOk</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email settings: shown when the org can send email</shortDescription>
+        <value
+    >Email deliverability is on, so users and automation can email documents.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_EmailSave</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Email settings: save button</shortDescription>
+        <value>Save email settings</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_Hosted</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: label of the hosted renderer switch</shortDescription>
+        <value>Use a hosted renderer for automation</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_HostedNoCredential</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: warning when the hosted renderer has no credential</shortDescription>
+        <value
+    >The hosted renderer is on but has no Named Credential, so automation can't use it. Enter one and save.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_Loading</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: spinner text while the settings load</shortDescription>
+        <value>Loading settings</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogAbandoned</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: label of the abandoned generations field</shortDescription>
+        <value>Mark unfinished generations failed after (minutes)</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogAbandonedHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: help text of the abandoned generations field</shortDescription>
+        <value
+    >Generations still Running, or Queued with no background job, this long after they started.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogBadAbandoned</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: minutes out of range; {0} = fewest, {1} = most</shortDescription>
+        <value>Use {0} to {1} minutes, or leave it blank for 60.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogBadRetention</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: retention out of range; {0} = most days</shortDescription>
+        <value
+    >Keep generations for 1 to {0} days, or leave it blank to keep them all.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogIntro</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Generation log settings: intro</shortDescription>
+        <value
+    >Each generated document leaves a Document Generation record with its status, timings and the addresses it was e-mailed to. The daily maintenance job deletes records older than the retention period, and marks generations that never finished as Failed. Generated Files are never deleted.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogJobHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: how the job runs and how to stop it</shortDescription>
+        <value
+    >The job runs at 02:00 every day as you, so it can only see and delete what you can. To stop it, delete the scheduled job "Open Documents log maintenance" in Setup, Scheduled Jobs.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogNextRun</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: before the date and time of the next maintenance run</shortDescription>
+        <value>Next run:</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogNotScheduled</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: the maintenance job is not scheduled</shortDescription>
+        <value>Log maintenance is not scheduled.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogNotScheduledTitle</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: toast title when scheduling the job failed</shortDescription>
+        <value>Not scheduled</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogRetention</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: label of the retention field</shortDescription>
+        <value>Keep generations for (days)</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogRetentionHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: help text of the retention field</shortDescription>
+        <value>Leave blank to keep every generation.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogRetentionPlaceholder</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: placeholder of the retention field</shortDescription>
+        <value>Keep all</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogSave</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: save button</shortDescription>
+        <value>Save generation log settings</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogScheduleDaily</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: button that schedules the daily maintenance job</shortDescription>
+        <value>Schedule daily</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogScheduleDone</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: disabled schedule button once the job is scheduled</shortDescription>
+        <value>Scheduled</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogScheduled</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: the maintenance job is scheduled</shortDescription>
+        <value>Log maintenance is scheduled to run every day.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogScheduledMessage</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: toast text after the job is scheduled</shortDescription>
+        <value>It runs every day as you, and tidies the generation log.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_LogScheduledTitle</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Generation log settings: toast title after the job is scheduled</shortDescription>
+        <value>Log maintenance scheduled</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_NamedCredential</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: label of the Named Credential field</shortDescription>
+        <value>Named Credential</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_NamedCredentialHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: help text of the Named Credential field</shortDescription>
+        <value
+    >The API name of a Named Credential whose URL is your hosted renderer.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_NoCredential</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: error when the hosted renderer has no credential</shortDescription>
+        <value
+    >Enter the Named Credential that points at your hosted renderer.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_NoResponse</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: reason in 'Not connected' when none is given</shortDescription>
+        <value>no response.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_NotConnected</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: test failed; {0} = reason</shortDescription>
+        <value>Not connected: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_NotConnectedStatus</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: test failed; {0} = HTTP status, {1} = reason</shortDescription>
+        <value>Not connected (HTTP {0}): {1}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_NotSaved</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: save failed; {0} = reason</shortDescription>
+        <value>The settings were not saved: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_PublishEvents</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: label of the platform event checkbox</shortDescription>
+        <value>Publish an event when a document finishes</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_PublishEventsHelp</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: help text of the platform event checkbox</shortDescription>
+        <value
+    >Publishes a Document Generation Event for each document that succeeds or fails, for platform-event-triggered flows and integrations. Turn off to save platform event allocations.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_RenderIntro</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Rendering settings: intro</shortDescription>
+        <value
+    >Documents render in the user's browser, with no setup. Flows, batches and Agentforce render on the server with the basic renderer, or with a hosted renderer for full fidelity.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_RenderSave</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Rendering settings: save button</shortDescription>
+        <value>Save rendering</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_SavedIn</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: settings saved; {0} = duration (2.1 s)</shortDescription>
+        <value>Saved in {0}.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_Saving</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: status while a section is being saved</shortDescription>
+        <value>Saving…</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_SectionBranding</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: name of the branding section</shortDescription>
+        <value>Branding</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_SectionEmail</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: name of the email section</shortDescription>
+        <value>Email</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_SectionLog</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: name of the generation log section</shortDescription>
+        <value>Generation log</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_SectionRendering</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: name of the rendering section</shortDescription>
+        <value>Rendering</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_StateCustomised</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: badge on a section whose settings were changed</shortDescription>
+        <value>Customised</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_StateDefault</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: badge on a section whose settings were not changed</shortDescription>
+        <value>Default</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_TestConnection</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: button that tests the hosted renderer</shortDescription>
+        <value>Test connection</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_TestHint</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: why Test connection is disabled</shortDescription>
+        <value
+    >Save a Named Credential with the hosted renderer switched on to test it.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_Testing</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: status while the hosted renderer is tested</shortDescription>
+        <value>Testing…</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_Title</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Settings tab: card title and heading of the list of sections</shortDescription>
+        <value>Settings</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_ToggleOff</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: text beside a switch that is off</shortDescription>
+        <value>Off</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_ToggleOn</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: text beside a switch that is on</shortDescription>
+        <value>On</value>
+    </labels>
+    <labels>
+        <fullName>OD_Settings_WarnFallback</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Rendering settings: label of the fallback warning checkbox</shortDescription>
+        <value>Warn when a document falls back to the basic renderer</value>
+    </labels>
 </CustomLabels>
