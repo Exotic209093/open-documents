@@ -18,148 +18,25 @@ import { pageThumbnail } from "./thumbnail";
 import { storeImages } from "c/odStudioWordImport";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
 import {
-  formatMs,
-  normalizeFormat,
-  now,
-  pick,
-  reduceError,
-  templateStudioPageRef
-} from "c/odUtils";
-
-export const AUTOSAVE_MS = 1500;
-export const VALIDATE_MS = 500;
-/** Start of saveDraft's and publish's error when the draft changed elsewhere (docs/contracts.md). */
-export const DRAFT_CONFLICT = "DRAFT_CONFLICT";
+  DraftSession,
+  normalizeTemplate,
+  saveIcon,
+  saveIconVariant,
+  saveLabel
+} from "c/odStudioDraft";
+import {
+  Validator,
+  fieldWarningPrompt,
+  fieldWarningsOf,
+  hasNativeInfo,
+  locatedFieldWarnings,
+  normalizeWarnings,
+  warningItems,
+  warningsFor
+} from "c/odStudioProblems";
+import { formatMs, now, reduceError, templateStudioPageRef } from "c/odUtils";
 
 const EDITOR_TABS = new Set(["visual", "code"]);
-/** ValidationResult warning features about fields and relationships (ODTemplateLint). */
-const FIELD_FEATURES = new Set(["field", "relationship"]);
-const CONFIRM_LIST_MAX = 5;
-
-/**
- * Accepts TemplateDetail.template as an SObject-style map (API names) or an inner class (camelCase).
- * @param {object} t
- * @param {string} fallbackId
- */
-export function normalizeTemplate(t, fallbackId) {
-  const src = t || {};
-  const margin = pick(src, ["Margin_mm__c", "marginMm"]);
-  return {
-    id: pick(src, ["Id", "id"]) || fallbackId,
-    name: pick(src, ["Name", "name"]) || "",
-    rootObject: pick(src, ["Root_Object__c", "rootObject"]),
-    description: pick(src, ["Description__c", "description"]) || "",
-    pageSize: pick(src, ["Page_Size__c", "pageSize"]) || "A4",
-    orientation: pick(src, ["Orientation__c", "orientation"]) || "Portrait",
-    marginMm: margin === undefined ? null : Number(margin),
-    fileNamePattern:
-      pick(src, ["File_Name_Pattern__c", "fileNamePattern"]) || "",
-    preferredRenderer:
-      pick(src, ["Preferred_Renderer__c", "preferredRenderer"]) || "Auto",
-    active: !!pick(src, ["Active__c", "active"]),
-    outputFormat: normalizeFormat(
-      pick(src, ["Output_Format__c", "outputFormat"])
-    ),
-    emailSubject: pick(src, ["Email_Subject__c", "emailSubject"]) || "",
-    emailBody: pick(src, ["Email_Body__c", "emailBody"]) || "",
-    emailFromAddress:
-      pick(src, ["Email_From_Address__c", "emailFromAddress"]) || "",
-    activeVersionId: pick(src, ["Active_Version__c", "activeVersionId"]),
-    locked: !!pick(src, ["Locked__c", "locked"]),
-    requiredPermission:
-      pick(src, ["Required_Permission__c", "requiredPermission"]) || "",
-    // Older servers don't send canEdit: treat the template as editable.
-    canEdit: pick(src, ["canEdit"]) !== false,
-    canManageLocked: !!pick(src, ["canManageLocked"]),
-    thumbnailVersionId:
-      pick(src, ["Thumbnail_Version_Id__c", "thumbnailVersionId"]) || null
-  };
-}
-
-/**
- * ValidationResult.warnings as objects ({ message, line, column, source, feature, severity,
- * count }); plain strings are accepted too.
- * @param {Array<object|string>} list
- */
-export function normalizeWarnings(list) {
-  return (Array.isArray(list) ? list : [])
-    .filter((w) => w)
-    .map((w) => {
-      if (typeof w === "string") {
-        return { message: w, severity: "warning", source: "html" };
-      }
-      return {
-        ...w,
-        source: w.source === "css" ? "css" : "html",
-        severity: w.severity === "info" ? "info" : "warning"
-      };
-    });
-}
-
-/**
- * The message of a DRAFT_CONFLICT error without its code, or null for any other error.
- * @param {*} error
- * @returns {string|null}
- */
-export function conflictMessage(error) {
-  const text = reduceError(error);
-  return text.startsWith(DRAFT_CONFLICT)
-    ? text.slice(DRAFT_CONFLICT.length).replace(/^[:\s]+/, "")
-    : null;
-}
-
-/**
- * "14:05:09" today, otherwise date and time, in the browser's locale.
- * @param {string|Date} value
- */
-function formatWhen(value) {
-  if (!value) {
-    return "";
-  }
-  const d = new Date(value);
-  if (isNaN(d.getTime())) {
-    return "";
-  }
-  const time = d.toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit"
-  });
-  return d.toDateString() === new Date().toDateString()
-    ? time
-    : `${d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })} ${time}`;
-}
-
-/**
- * Text for one warning in the summary under the editor tabs.
- * @param {object} w normalised warning
- */
-function warningText(w) {
-  const where = w.line
-    ? `Line ${w.line}, column ${w.column || 1}${w.source === "css" ? " of the CSS" : ""}: `
-    : "";
-  const more = w.count > 1 ? ` (${w.count} places)` : "";
-  return `${where}${w.message}${more}`;
-}
-
-/**
- * Text of the confirm dialog shown before publishing a template with field warnings.
- * @param {object[]} list normalised field warnings
- */
-export function fieldWarningPrompt(list) {
-  const n = list.length;
-  const lines = list
-    .slice(0, CONFIRM_LIST_MAX)
-    .map((w) => `• ${warningText(w)}`);
-  if (n > CONFIRM_LIST_MAX) {
-    lines.push(`…and ${n - CONFIRM_LIST_MAX} more.`);
-  }
-  return [
-    `${n} field warning${n === 1 ? "" : "s"}: these tags will print blank.`,
-    ...lines,
-    "Publish anyway?"
-  ].join("\n");
-}
 
 export default class OdTemplateStudio extends NavigationMixin(
   LightningElement
@@ -167,12 +44,6 @@ export default class OdTemplateStudio extends NavigationMixin(
   templateId;
   template;
   versions = [];
-  draftId;
-  draftVersionNumber;
-  /** SystemModstamp of the version the editor last loaded or saved; sent as expectedStamp. */
-  draftStamp;
-  /** Set when another tab or author changed the draft: { text, detail, loading }. */
-  conflict;
   /** The View or Compare panel on the Versions tab. */
   versionPanel;
   restoring = false;
@@ -184,9 +55,6 @@ export default class OdTemplateStudio extends NavigationMixin(
   activeTab = "visual";
   mode = "visual";
 
-  saveState = "idle";
-  savedAt;
-  saveError;
   errors = [];
   validationWarnings = [];
   publishing = false;
@@ -197,16 +65,42 @@ export default class OdTemplateStudio extends NavigationMixin(
   baseVersionNumber;
   baseLoaded = false;
 
-  _saveTimer;
-  _validateTimer;
-  _savePromise;
-  _validateSeq = 0;
+  /** Autosave, draft Id and stamp, conflicts and the version cache; `_draftView` is its state. */
+  _draft = new DraftSession({
+    saveDraft,
+    getTemplate,
+    getVersion,
+    publishVersion,
+    getContent: () => ({ bodyHtml: this.bodyHtml, css: this.css }),
+    onChange: (state) => {
+      this._draftView = state;
+    },
+    onSaved: () => {
+      // The gallery card shows the draft state and last edit.
+      this._galleryStale = true;
+    },
+    reloadDetail: () => this.reloadDetail()
+  });
+  _draftView = this._draft.state;
+  _validator = new Validator({
+    validate,
+    getInput: () => ({
+      bodyHtml: this.bodyHtml,
+      css: this.css,
+      templateId: this.templateId
+    }),
+    onResult: ({ errors, warnings }) => {
+      this.errors = errors;
+      if (warnings) {
+        this.validationWarnings = warnings;
+      }
+    }
+  });
   _pendingInsert;
   _pendingJump;
   /** { id, file }: a Word file to import once the new template it was chosen for has loaded. */
   _pendingImport;
   _loadSeq = 0;
-  _versionCache = new Map();
   _panelSeq = 0;
   /** Template Id whose thumbnail is due after a publish, saved from the next finished preview. */
   _thumbnailDue = null;
@@ -270,11 +164,8 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   disconnectedCallback() {
-    clearTimeout(this._saveTimer);
-    clearTimeout(this._validateTimer);
-    if (this.saveState === "dirty") {
-      this.saveNow();
-    }
+    this._validator.stop();
+    this._draft.dispose();
   }
 
   renderedCallback() {
@@ -412,9 +303,10 @@ export default class OdTemplateStudio extends NavigationMixin(
         return;
       }
     }
-    clearTimeout(this._saveTimer);
-    clearTimeout(this._validateTimer);
+    this._draft.stop();
+    this._validator.stop();
     this.templateId = id;
+    this._draft.open(id);
     this.loadingTemplate = true;
     this.loadError = null;
     try {
@@ -484,9 +376,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       }
       return;
     }
-    clearTimeout(this._saveTimer);
-    clearTimeout(this._validateTimer);
-    this._validateSeq++;
+    this._validator.cancel();
     this._panelSeq++;
     if (this.templateId) {
       // The Templates button goes away with the toolbar, so focus moves to the gallery search.
@@ -496,21 +386,14 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.template = null;
     this.loadingTemplate = false;
     this.loadError = null;
-    this.draftId = null;
-    this.draftVersionNumber = null;
-    this.draftStamp = null;
-    this.conflict = null;
+    this._draft.reset();
     this.versionPanel = null;
-    this._versionCache = new Map();
     this.versions = [];
     this.bodyHtml = "";
     this.css = "";
     this.baseVersionId = null;
     this.baseVersionNumber = null;
     this.baseLoaded = false;
-    this.saveState = "idle";
-    this.savedAt = null;
-    this.saveError = null;
     this.errors = [];
     this.validationWarnings = [];
     this.pageSettings = {};
@@ -525,12 +408,8 @@ export default class OdTemplateStudio extends NavigationMixin(
     const d = detail || {};
     this.template = normalizeTemplate(d.template, id);
     const draft = d.draft || {};
-    this.draftId = draft.id || null;
-    this.draftVersionNumber = draft.versionNumber;
-    this.draftStamp = draft.stamp || null;
-    this.conflict = null;
+    this._draft.load(d);
     this.versionPanel = null;
-    this._versionCache = new Map();
     this.bodyHtml = draft.bodyHtml || "";
     this.css = draft.css || "";
     this.versions = d.versions || [];
@@ -546,8 +425,6 @@ export default class OdTemplateStudio extends NavigationMixin(
       this.baseVersionId = base.id;
       this.baseVersionNumber = base.versionNumber;
     }
-    this.saveState = "idle";
-    this.saveError = null;
     this.errors = [];
     this.validationWarnings = [];
     this.pageSettings = {
@@ -573,12 +450,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     const d = detail || {};
     this.template = normalizeTemplate(d.template, templateId);
     this.versions = d.versions || [];
-    const draft = d.draft || {};
-    this.draftId = draft.id || null;
-    this.draftVersionNumber = draft.versionNumber;
-    if (takeStamp) {
-      this.draftStamp = draft.stamp || null;
-    }
+    this._draft.adopt(d, takeStamp);
   }
 
   // ---------- editing ----------
@@ -602,86 +474,14 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   markDirty() {
-    if (!this.templateId || this.readOnly) {
-      return;
+    if (!this.readOnly) {
+      this._draft.markDirty();
     }
-    if (this.saveState === "conflict") {
-      // Autosave stays off until the author chooses a version in the conflict banner.
-      return;
-    }
-    this.saveState = "dirty";
-    clearTimeout(this._saveTimer);
-    // eslint-disable-next-line @lwc/lwc/no-async-operation
-    this._saveTimer = setTimeout(() => this.saveNow(), AUTOSAVE_MS);
   }
 
-  async saveNow() {
-    clearTimeout(this._saveTimer);
-    if (!this.templateId) {
-      return undefined;
-    }
-    if (this._savePromise) {
-      // A save is running: save again when it finishes if anything changed.
-      await this._savePromise;
-      if (this.saveState === "dirty") {
-        return this.saveNow();
-      }
-      return undefined;
-    }
-    if (this.saveState !== "dirty" && this.saveState !== "error") {
-      return undefined;
-    }
-    const body = this.bodyHtml;
-    const css = this.css;
-    const hadDraft = !!this.draftId;
-    this.saveState = "saving";
-    this._savePromise = (async () => {
-      try {
-        const res = await saveDraft({
-          templateId: this.templateId,
-          bodyHtml: body,
-          css,
-          expectedStamp: this.draftStamp || null
-        });
-        // DraftSaveResult; older servers return the version Id.
-        const saved = res && typeof res === "object" ? res : { id: res };
-        this.draftId = saved.id || this.draftId;
-        if (saved.stamp) {
-          this.draftStamp = saved.stamp;
-        }
-        if (saved.versionNumber) {
-          this.draftVersionNumber = saved.versionNumber;
-        }
-        this.savedAt = new Date();
-        this.saveError = null;
-        // The gallery card shows the draft state and last edit.
-        this._galleryStale = true;
-        const changed = body !== this.bodyHtml || css !== this.css;
-        this.saveState = changed ? "dirty" : "saved";
-        if (changed) {
-          this.markDirty();
-        }
-        if (!hadDraft) {
-          this.reloadDetail().catch(() => {
-            // The version list refreshes on the next load.
-          });
-        }
-      } catch (error) {
-        const conflict = conflictMessage(error);
-        if (conflict !== null) {
-          this.startConflict(conflict);
-        } else {
-          this.saveState = "error";
-          this.saveError = reduceError(error);
-        }
-      }
-    })();
-    try {
-      await this._savePromise;
-    } finally {
-      this._savePromise = null;
-    }
-    return this.draftId;
+  /** Saves pending edits (see DraftSession.saveNow); resolves to the draft Id. */
+  saveNow() {
+    return this._draft.saveNow();
   }
 
   handleRetrySave() {
@@ -689,39 +489,6 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   // ---------- concurrent edits ----------
-
-  /**
-   * Stops autosaving and loads the other version for the banner.
-   * @param {string} message the server's "<name> changed this draft at <time>." text
-   */
-  async startConflict(message) {
-    clearTimeout(this._saveTimer);
-    this.saveState = "conflict";
-    this.saveError = null;
-    this.conflict = { text: message, detail: null, loading: true };
-    const templateId = this.templateId;
-    try {
-      const detail = await getTemplate({ templateId });
-      if (templateId !== this.templateId || !this.conflict) {
-        return;
-      }
-      const draft = (detail && detail.draft) || {};
-      const who = draft.lastModifiedByName || "Someone";
-      const when = formatWhen(draft.stamp);
-      const verb = draft.id ? "changed" : "published";
-      this.conflict = {
-        text: when
-          ? `${who} ${verb} this draft at ${when}.`
-          : `${who} ${verb} this draft.`,
-        detail,
-        loading: false
-      };
-    } catch {
-      if (this.conflict) {
-        this.conflict = { ...this.conflict, loading: false };
-      }
-    }
-  }
 
   /** Replaces the editor with the other author's version and resumes autosave. */
   async handleLoadTheirs() {
@@ -743,31 +510,11 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   /** Saves the editor's content over the other version. */
-  async handleKeepMine() {
-    const conflict = this.conflict;
-    if (!conflict || conflict.loading) {
-      return;
-    }
-    const d = conflict.detail;
-    if (d) {
-      const draft = d.draft || {};
+  handleKeepMine() {
+    return this._draft.keepMine((d) => {
       this.template = normalizeTemplate(d.template, this.templateId);
       this.versions = d.versions || [];
-      this.draftId = draft.id || null;
-      this.draftVersionNumber = draft.versionNumber;
-      this.draftStamp = draft.stamp || null;
-    } else {
-      // Their version could not be loaded: overwrite without a check.
-      this.draftStamp = null;
-    }
-    this.conflict = null;
-    this.saveState = "dirty";
-    await this.saveNow();
-    if (!d && this.saveState === "saved") {
-      this.reloadDetail().catch(() => {
-        // The version list refreshes on the next load.
-      });
-    }
+    });
   }
 
   get hasConflict() {
@@ -775,7 +522,7 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   get conflictText() {
-    return this.conflict ? this.conflict.text : "";
+    return this._draft.conflictText;
   }
 
   get conflictBusy() {
@@ -783,31 +530,11 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   scheduleValidate() {
-    clearTimeout(this._validateTimer);
-    // eslint-disable-next-line @lwc/lwc/no-async-operation
-    this._validateTimer = setTimeout(() => this.validateNow(), VALIDATE_MS);
+    this._validator.schedule();
   }
 
-  async validateNow() {
-    clearTimeout(this._validateTimer);
-    const seq = ++this._validateSeq;
-    try {
-      const res = await validate({
-        bodyHtml: this.bodyHtml,
-        css: this.css,
-        templateId: this.templateId
-      });
-      if (seq !== this._validateSeq) {
-        return;
-      }
-      this.errors = (res && res.errors) || [];
-      this.validationWarnings = normalizeWarnings(res && res.warnings);
-    } catch {
-      // Validation is advisory here; publish validates again on the server.
-      if (seq === this._validateSeq) {
-        this.errors = [];
-      }
-    }
+  validateNow() {
+    return this._validator.now();
   }
 
   // ---------- inserting from the field picker ----------
@@ -897,7 +624,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       this.bodyHtml = html;
       this.css = d.css || "";
       this.baseLoaded = false;
-      this.saveState = "dirty";
+      this._draft.contentReplaced();
       const draftId = await this.saveNow();
       if (this.saveState === "conflict") {
         throw new Error(
@@ -1014,14 +741,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.publishing = true;
     try {
       await this.saveNow();
-      if (this.saveState === "conflict") {
-        throw new Error(
-          `${this.conflictText} Choose a version in the banner, then publish.`
-        );
-      }
-      if (this.saveState === "error") {
-        throw new Error(`The draft could not be saved: ${this.saveError}`);
-      }
+      this._draft.assertSaved("publish");
       await this.validateNow();
       if (this.errors.length) {
         const n = this.errors.length;
@@ -1035,9 +755,7 @@ export default class OdTemplateStudio extends NavigationMixin(
         throw new Error("There are no changes to publish.");
       }
       // Field warnings don't block publishing, but the author confirms them first.
-      const fieldWarnings = this.validationWarnings.filter((w) =>
-        FIELD_FEATURES.has(w.feature)
-      );
+      const fieldWarnings = fieldWarningsOf(this.validationWarnings);
       if (fieldWarnings.length) {
         const ok = await LightningConfirm.open({
           label: "Publish with field warnings?",
@@ -1049,27 +767,11 @@ export default class OdTemplateStudio extends NavigationMixin(
         }
       }
       const number = this.draftVersionNumber;
-      let result;
-      try {
-        result = await publishVersion({
-          versionId: this.draftId,
-          expectedStamp: this.draftStamp || null
-        });
-      } catch (error) {
-        const conflict = conflictMessage(error);
-        if (conflict === null) {
-          throw error;
-        }
-        this.startConflict(conflict);
-        throw new Error(
-          `${conflict} Choose a version in the banner, then publish.`
-        );
-      }
+      const result = await this._draft.publish();
       const warnings = normalizeWarnings(result && result.warnings);
       // Publishing changed the version, so take its new stamp.
       await this.reloadDetail(true);
-      this._versionCache = new Map();
-      this.saveState = "saved";
+      this._draft.markPublished();
       this._galleryStale = true;
       const live = number
         ? `Version ${number} of ${this.template.name} is live.`
@@ -1170,10 +872,7 @@ export default class OdTemplateStudio extends NavigationMixin(
       if (this.readOnly) {
         return;
       }
-      if (this.saveState === "idle" || this.saveState === "saved") {
-        this.saveState = "dirty";
-      }
-      this.saveNow();
+      this._draft.forceSave();
     } else if (event.key === "Enter") {
       event.preventDefault();
       this.handleRefreshPreview();
@@ -1230,48 +929,38 @@ export default class OdTemplateStudio extends NavigationMixin(
       : "";
   }
 
+  // Draft state (DraftSession); reading _draftView makes the template re-render on changes.
+
+  get saveState() {
+    return this._draftView.saveState;
+  }
+
+  get draftId() {
+    return this._draftView.draftId;
+  }
+
+  get draftVersionNumber() {
+    return this._draftView.draftVersionNumber;
+  }
+
+  get saveError() {
+    return this._draftView.saveError;
+  }
+
+  get conflict() {
+    return this._draftView.conflict;
+  }
+
   get saveLabel() {
-    switch (this.saveState) {
-      case "dirty":
-        return "Unsaved changes";
-      case "saving":
-        return "Saving…";
-      case "saved":
-        return `Saved ${this.savedAt ? this.savedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : ""}`.trim();
-      case "error":
-        return `Save failed: ${this.saveError}`;
-      case "conflict":
-        return "Not saved: changed elsewhere";
-      default:
-        return this.draftId ? "Draft" : "No unpublished changes";
-    }
+    return saveLabel(this._draftView);
   }
 
   get saveIcon() {
-    switch (this.saveState) {
-      case "saved":
-        return "utility:check";
-      case "error":
-        return "utility:error";
-      case "conflict":
-        return "utility:warning";
-      case "saving":
-        return "utility:sync";
-      case "dirty":
-        return "utility:edit";
-      default:
-        return "utility:file";
-    }
+    return saveIcon(this.saveState);
   }
 
   get saveIconVariant() {
-    if (this.saveState === "error") {
-      return "error";
-    }
-    if (this.saveState === "conflict") {
-      return "warning";
-    }
-    return this.saveState === "saved" ? "success" : "";
+    return saveIconVariant(this.saveState);
   }
 
   get isSaveError() {
@@ -1314,40 +1003,25 @@ export default class OdTemplateStudio extends NavigationMixin(
   }
 
   get validationWarningItems() {
-    return this.validationWarnings.map((w, index) => {
-      const info = w.severity === "info";
-      return {
-        key: `v${index}`,
-        text: warningText(w),
-        located: !!w.line,
-        source: w.source,
-        line: w.line,
-        column: w.column || 1,
-        icon: info ? "utility:info" : "utility:warning",
-        variant: info ? "" : "warning",
-        alt: info ? "Note" : "Warning"
-      };
-    });
+    return warningItems(this.validationWarnings);
   }
 
   /** Located field and relationship warnings, shown on the visual editor's chips. */
   get fieldWarnings() {
-    return this.validationWarnings.filter(
-      (w) => FIELD_FEATURES.has(w.feature) && w.line
-    );
+    return locatedFieldWarnings(this.validationWarnings);
   }
 
   get htmlWarnings() {
-    return this.validationWarnings.filter((w) => w.source === "html");
+    return warningsFor(this.validationWarnings, "html");
   }
 
   get cssWarnings() {
-    return this.validationWarnings.filter((w) => w.source === "css");
+    return warningsFor(this.validationWarnings, "css");
   }
 
   /** Some warnings are downgraded: the template normally renders in the browser or hosted. */
   get hasNativeInfo() {
-    return this.validationWarnings.some((w) => w.severity === "info");
+    return hasNativeInfo(this.validationWarnings);
   }
 
   /** Opens the editor that holds the warning and moves the caret to it. */
@@ -1392,17 +1066,9 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   // ---------- versions: view, compare, restore ----------
 
-  /** One version's content; published and archived versions don't change, so they are cached. */
-  async loadVersion(versionId) {
-    const cached = this._versionCache.get(versionId);
-    if (cached) {
-      return cached;
-    }
-    const v = await getVersion({ versionId });
-    if (v && v.status !== "Draft") {
-      this._versionCache.set(versionId, v);
-    }
-    return v;
+  /** One version's content (cached by DraftSession). */
+  loadVersion(versionId) {
+    return this._draft.loadVersion(versionId);
   }
 
   versionNumberOf(versionId) {
@@ -1428,39 +1094,16 @@ export default class OdTemplateStudio extends NavigationMixin(
           : `Version ${number} compared with the ${target === "live" ? "live version" : "current draft"}`
     };
     try {
-      const version = await this.loadVersion(versionId);
-      let other;
-      if (mode === "compare") {
-        if (target === "live") {
-          const liveId = this.template && this.template.activeVersionId;
-          if (!liveId) {
-            throw new Error("No version is live yet.");
-          }
-          other = await this.loadVersion(liveId);
-        } else {
-          other = { bodyHtml: this.bodyHtml, css: this.css };
-        }
-      }
+      const content = await this._draft.versionContent(
+        versionId,
+        mode,
+        target,
+        this.template && this.template.activeVersionId
+      );
       if (seq !== this._panelSeq) {
         return;
       }
-      this.versionPanel = {
-        ...this.versionPanel,
-        loading: false,
-        view: other
-          ? null
-          : { bodyHtml: version.bodyHtml || "", css: version.css || "" },
-        sources: other
-          ? [
-              {
-                label: "HTML",
-                oldText: version.bodyHtml,
-                newText: other.bodyHtml
-              },
-              { label: "CSS", oldText: version.css, newText: other.css }
-            ]
-          : null
-      };
+      this.versionPanel = { ...this.versionPanel, loading: false, ...content };
     } catch (error) {
       if (seq === this._panelSeq) {
         this.versionPanel = {
@@ -1517,20 +1160,13 @@ export default class OdTemplateStudio extends NavigationMixin(
     this.restoring = true;
     try {
       const version = await this.loadVersion(versionId);
-      clearTimeout(this._saveTimer);
+      this._draft.stop();
       this.bodyHtml = version.bodyHtml || "";
       this.css = version.css || "";
       this.baseLoaded = false;
-      this.saveState = "dirty";
+      this._draft.contentReplaced();
       await this.saveNow();
-      if (this.saveState === "conflict") {
-        throw new Error(
-          `${this.conflictText} Choose a version in the banner, then restore again.`
-        );
-      }
-      if (this.saveState === "error") {
-        throw new Error(`The draft could not be saved: ${this.saveError}`);
-      }
+      this._draft.assertSaved("restore again");
       await this.reloadDetail().catch(() => {
         // The version list refreshes on the next load.
       });

@@ -1,10 +1,7 @@
 import { createElement } from "lwc";
-import OdTemplateStudio, {
-  conflictMessage,
-  fieldWarningPrompt,
-  normalizeTemplate,
-  normalizeWarnings
-} from "c/odTemplateStudio";
+import OdTemplateStudio from "c/odTemplateStudio";
+import { conflictMessage, normalizeTemplate } from "c/odStudioDraft";
+import { fieldWarningPrompt, normalizeWarnings } from "c/odStudioProblems";
 import LightningConfirm from "lightning/confirm";
 import getVersion from "@salesforce/apex/ODTemplateController.getVersion";
 import { CurrentPageReference } from "lightning/navigation";
