@@ -137,6 +137,7 @@ private class ODGenerateControllerBatchTest {
       Assert.areEqual(0, after.queued);
       Assert.isTrue(after.finished);
       Assert.areEqual(0, after.failures.size());
+      Assert.areEqual(0, after.consolidated.size(), 'none was asked for');
       Assert.areEqual(
         3,
         [
@@ -225,6 +226,221 @@ private class ODGenerateControllerBatchTest {
       Assert.areEqual(75, after.succeeded);
       Assert.areEqual(0, after.failed);
       Assert.areEqual(75, after.outputs.size());
+    }
+  }
+
+  @IsTest
+  static void aRunWithAZipAndACombinedPdfReturnsTheirFiles() {
+    System.runAs(ODTestFactory.adminUser()) {
+      // A parallel setting does not split a run that builds one file for all records.
+      ODSettings.testOverride = new Document_Settings__mdt(
+        Bulk_Parallel_Jobs__c = 3
+      );
+      List<Id> ids = idsOf(ODTestFactory.accounts(5));
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+
+      Test.startTest();
+      Id jobId = ODGenerateController.startBatch(t.Id, ids, true, true);
+      ODGenerateController.BatchProgress before = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids,
+        true,
+        true
+      );
+      Test.stopTest();
+
+      Assert.isFalse(before.finished);
+      Assert.areEqual(0, before.consolidated.size());
+      Assert.areEqual(1, myBatchJobs());
+      ODGenerateController.BatchProgress after = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids,
+        true,
+        true
+      );
+      Assert.isTrue(after.finished);
+      Assert.areEqual(5, after.succeeded);
+      Assert.areEqual(5, after.outputs.size(), 'the files per record stay');
+      Assert.areEqual(2, after.consolidated.size());
+      Set<String> formats = new Set<String>();
+      for (ODGenerateController.BatchConsolidated c : after.consolidated) {
+        formats.add(c.format);
+        Assert.isNotNull(c.generationId);
+        Assert.isNotNull(c.generationName);
+        Assert.areEqual(5, c.recordCount, c.format);
+        Assert.isNull(c.message, 'message: ' + c.message);
+        Assert.areEqual(
+          ODGenerationService.downloadUrl(c.contentDocumentId),
+          c.downloadUrl
+        );
+        ContentVersion file = [
+          SELECT FileExtension
+          FROM ContentVersion
+          WHERE ContentDocumentId = :c.contentDocumentId AND IsLatest = TRUE
+        ];
+        Assert.areEqual(c.format.toLowerCase(), file.FileExtension);
+      }
+      Assert.areEqual(new Set<String>{ 'PDF', 'ZIP' }, formats);
+    }
+  }
+
+  @IsTest
+  static void refusesACombinedPdfForAWordTemplate() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Id> ids = idsOf(ODTestFactory.accounts(2));
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      update new Document_Template__c(Id = t.Id, Template_Type__c = 'Word');
+
+      Test.startTest();
+      String message;
+      try {
+        ODGenerateController.startBatch(t.Id, ids, true, true);
+        Assert.fail('a combined PDF of Word files was accepted');
+      } catch (AuraHandledException e) {
+        message = e.getMessage();
+      }
+      Test.stopTest();
+
+      Assert.isTrue(
+        message.contains('is a Word template') &&
+        message.contains('Create a ZIP instead'),
+        message
+      );
+      Assert.areEqual(0, myBatchJobs(), 'no job starts');
+    }
+  }
+
+  @IsTest
+  static void aConsolidatedFileThatCouldNotBeBuiltSaysWhy() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Id> ids = idsOf(ODTestFactory.accounts(2));
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      ODTestFactory.FakeRenderer fake = new ODTestFactory.FakeRenderer();
+      fake.fail = true;
+      ODGenerationService.rendererOverride = fake;
+
+      Test.startTest();
+      Id jobId = ODGenerateController.startBatch(t.Id, ids, true, false);
+      Test.stopTest();
+
+      ODGenerateController.BatchProgress p = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids,
+        true,
+        false
+      );
+      Assert.isTrue(p.finished);
+      Assert.areEqual(2, p.failed);
+      Assert.areEqual(1, p.consolidated.size());
+      ODGenerateController.BatchConsolidated zip = p.consolidated[0];
+      Assert.areEqual('ZIP', zip.format);
+      Assert.isNull(zip.contentDocumentId);
+      Assert.isNull(zip.downloadUrl);
+      Assert.isTrue(String.isNotBlank(zip.message), 'the reason');
+    }
+  }
+
+  @IsTest
+  static void aRunIsNotFinishedUntilItsZipAndCombinedPdfAreSaved() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Id> ids = idsOf(ODTestFactory.accounts(3));
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      Test.startTest();
+      Id jobId = ODGenerateController.startBatch(t.Id, ids, true, true);
+      Test.stopTest();
+      // The state between the batch job ending and its finish step saving the files: every
+      // document exists, the job is Completed and the ZIP and combined PDF have no row yet.
+      delete [
+        SELECT Id
+        FROM Document_Generation__c
+        WHERE Record_Count__c != NULL
+      ];
+
+      ODGenerateController.BatchProgress waiting = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids,
+        true,
+        true
+      );
+      Assert.isFalse(waiting.finished, 'the files are still to come');
+      Assert.areEqual('Completed', waiting.jobStatus);
+      Assert.areEqual(3, waiting.succeeded);
+      Assert.areEqual(0, waiting.queued);
+      Assert.areEqual(0, waiting.consolidated.size());
+      Assert.areEqual(0, waiting.outputs.size());
+
+      // A run that asked for no such file is finished as soon as its documents are.
+      Assert.isTrue(
+        ODGenerateController.getBatchProgress(jobId, t.Id, ids).finished
+      );
+      Assert.isTrue(
+        ODGenerateController.getBatchProgress(jobId, t.Id, ids, false, null)
+          .finished
+      );
+
+      // Long after the job ended the files are no longer expected: the run ends and says so.
+      ODGenerateController.consolidatedWaitSeconds = -1;
+      ODGenerateController.BatchProgress gaveUp = ODGenerateController.getBatchProgress(
+        jobId,
+        t.Id,
+        ids,
+        true,
+        true
+      );
+      Assert.isTrue(gaveUp.finished);
+      Assert.areEqual(3, gaveUp.outputs.size());
+      Assert.areEqual(2, gaveUp.consolidated.size());
+      Assert.areEqual('PDF', gaveUp.consolidated[0].format);
+      Assert.areEqual('ZIP', gaveUp.consolidated[1].format);
+      for (ODGenerateController.BatchConsolidated c : gaveUp.consolidated) {
+        Assert.isNull(c.downloadUrl);
+        Assert.isTrue(c.message.contains('was not saved'), c.message);
+      }
+    }
+  }
+
+  @IsTest
+  static void refusesAZipOrCombinedPdfAboveTheCap() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.template(
+        'Renewal',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      String prefix = Account.SObjectType.getDescribe().getKeyPrefix();
+      List<Id> ids = new List<Id>();
+      for (Integer i = 0; i <= ODBatchGenerate.MAX_CONSOLIDATED_RECORDS; i++) {
+        ids.add(Id.valueOf(prefix + String.valueOf(i).leftPad(12, '0')));
+      }
+      for (Boolean zip : new List<Boolean>{ true, false }) {
+        try {
+          ODGenerateController.startBatch(t.Id, ids, zip, !zip);
+          Assert.fail('expected the cap error');
+        } catch (AuraHandledException e) {
+          Assert.isTrue(e.getMessage().contains('at most 500'), e.getMessage());
+        }
+      }
+      Assert.areEqual(0, myBatchJobs());
     }
   }
 

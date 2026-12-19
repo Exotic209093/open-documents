@@ -3,6 +3,7 @@ import OdBulkGenerate, {
   parseIds,
   POLL_MS,
   MAX_RECORDS,
+  MAX_CONSOLIDATED_RECORDS,
   MAX_POLL_ERRORS,
   LOG_LIST_VIEW
 } from "c/odBulkGenerate";
@@ -270,12 +271,16 @@ describe("c-od-bulk-generate", () => {
 
     expect(startBatch).toHaveBeenCalledWith({
       templateId: TEMPLATES[0].id,
-      recordIds: [OPP_1, OPP_2, OPP_3]
+      recordIds: [OPP_1, OPP_2, OPP_3],
+      zip: false,
+      combinedPdf: false
     });
     expect(getBatchProgress).toHaveBeenCalledWith({
       jobId: JOB_ID,
       templateId: TEMPLATES[0].id,
-      recordIds: [OPP_1, OPP_2, OPP_3]
+      recordIds: [OPP_1, OPP_2, OPP_3],
+      zip: false,
+      combinedPdf: false
     });
     expect(q(el, ".od-template-picker")).toBeNull();
     expect(q(el, ".od-count-succeeded dd").textContent).toBe("1");
@@ -289,6 +294,7 @@ describe("c-od-bulk-generate", () => {
     expect(q(el, ".od-another")).toBeNull();
     expect(q(el, ".od-view-log")).toBeNull();
     expect(q(el, ".od-outputs")).toBeNull();
+    expect(q(el, ".od-consolidated")).toBeNull();
     expect(q(el, ".od-back")).not.toBeNull();
 
     jest.advanceTimersByTime(POLL_MS);
@@ -428,6 +434,216 @@ describe("c-od-bulk-generate", () => {
     expect(q(el, ".od-output-file")).toBeNull();
     expect(q(el, ".od-more-outputs").textContent.trim()).toBe(
       "Showing the first 1 of 3 files. See the generation log for the rest."
+    );
+  });
+
+  function tick(el, selector, checked = true) {
+    const box = q(el, selector);
+    box.checked = checked;
+    box.dispatchEvent(new CustomEvent("change"));
+  }
+
+  it("offers one ZIP and one combined PDF, and links to them when finished", async () => {
+    startBatch.mockResolvedValue(JOB_ID);
+    getBatchProgress
+      .mockResolvedValueOnce(progress({ succeeded: 3, queued: 0 }))
+      .mockResolvedValueOnce(
+        progress({
+          jobStatus: "Completed",
+          succeeded: 3,
+          queued: 0,
+          finished: true,
+          consolidated: [
+            {
+              generationId: "a02000000000008AAA",
+              generationName: "GEN-0008",
+              format: "PDF",
+              contentDocumentId: "069000000000008AAA",
+              downloadUrl:
+                "https://example.my.salesforce.com/sfc/servlet.shepherd/document/download/069000000000008AAA",
+              recordCount: 3,
+              message: null
+            },
+            {
+              generationId: "a02000000000009AAA",
+              generationName: "GEN-0009",
+              format: "ZIP",
+              contentDocumentId: "069000000000009AAA",
+              downloadUrl:
+                "https://example.my.salesforce.com/sfc/servlet.shepherd/document/download/069000000000009AAA",
+              recordCount: 2,
+              message: "Left out 1 of 3 records: 006000000000003AAA: Failed."
+            }
+          ]
+        })
+      );
+    const el = await mount(STATE, [TEMPLATES[0]]);
+    expect(q(el, ".od-zip").label).toBe("Also make one ZIP");
+    expect(q(el, ".od-combined").label).toBe("Also make one combined PDF");
+    expect(q(el, ".od-zip").disabled).toBe(false);
+    expect(q(el, ".od-combined").disabled).toBe(false);
+    expect(q(el, ".od-extras-note")).toBeNull();
+    tick(el, ".od-zip");
+    tick(el, ".od-combined");
+    await drain();
+    q(el, ".od-generate").click();
+    await drain();
+
+    expect(startBatch).toHaveBeenCalledWith({
+      templateId: TEMPLATES[0].id,
+      recordIds: [OPP_1, OPP_2, OPP_3],
+      zip: true,
+      combinedPdf: true
+    });
+    // Progress is asked for with the run's options, so it waits for those files.
+    expect(getBatchProgress).toHaveBeenCalledWith({
+      jobId: JOB_ID,
+      templateId: TEMPLATES[0].id,
+      recordIds: [OPP_1, OPP_2, OPP_3],
+      zip: true,
+      combinedPdf: true
+    });
+    // Every document is done, but the run is not: the files for the whole run come last.
+    expect(q(el, ".od-status").textContent).toBe(
+      "The documents are done. Building the ZIP and combined PDF; you can leave this page."
+    );
+    expect(q(el, ".od-consolidated")).toBeNull();
+    expect(q(el, ".od-another")).toBeNull();
+
+    jest.advanceTimersByTime(POLL_MS);
+    await drain();
+    const rows = [...el.shadowRoot.querySelectorAll(".od-consolidated li")];
+    expect(
+      rows.map((li) => li.querySelector(".od-consolidated-label").textContent)
+    ).toEqual(["Combined PDF (3 records)", "ZIP of all files (2 records)"]);
+    const links = rows.map((li) =>
+      li.querySelector(".od-consolidated-download")
+    );
+    expect(links.map((a) => a.textContent)).toEqual([
+      "Download combined PDF",
+      "Download ZIP"
+    ]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "https://example.my.salesforce.com/sfc/servlet.shepherd/document/download/069000000000008AAA",
+      "https://example.my.salesforce.com/sfc/servlet.shepherd/document/download/069000000000009AAA"
+    ]);
+    expect(rows[0].querySelector(".od-consolidated-message")).toBeNull();
+    expect(rows[1].querySelector(".od-consolidated-message").textContent).toBe(
+      "Left out 1 of 3 records: 006000000000003AAA: Failed."
+    );
+  });
+
+  it("says why a file for the whole run could not be built", async () => {
+    startBatch.mockResolvedValue(JOB_ID);
+    getBatchProgress.mockResolvedValue(
+      progress({
+        jobStatus: "Completed",
+        succeeded: 0,
+        failed: 3,
+        queued: 0,
+        finished: true,
+        consolidated: [
+          {
+            generationId: "a02000000000009AAA",
+            format: "ZIP",
+            contentDocumentId: null,
+            downloadUrl: null,
+            recordCount: 0,
+            message: "No file was generated in this run."
+          }
+        ]
+      })
+    );
+    const el = await mount(STATE, [TEMPLATES[0]]);
+    tick(el, ".od-zip");
+    q(el, ".od-generate").click();
+    await drain();
+    expect(startBatch).toHaveBeenCalledWith(
+      expect.objectContaining({ zip: true, combinedPdf: false })
+    );
+    expect(getBatchProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ zip: true, combinedPdf: false })
+    );
+    expect(q(el, ".od-consolidated-label").textContent).toBe(
+      "ZIP of all files (0 records)"
+    );
+    expect(q(el, ".od-consolidated-download")).toBeNull();
+    expect(q(el, ".od-consolidated-message").textContent).toBe(
+      "No file was generated in this run."
+    );
+  });
+
+  it("names one file for the whole run in the progress line", async () => {
+    startBatch.mockResolvedValue(JOB_ID);
+    getBatchProgress.mockResolvedValue(progress());
+    const el = await mount(STATE, [TEMPLATES[0]]);
+    tick(el, ".od-combined");
+    q(el, ".od-generate").click();
+    await drain();
+    expect(q(el, ".od-status").textContent).toBe(
+      "Generating 3 documents, then a combined PDF of them. You can leave this page; each file is saved to its record, and the combined PDF to your own files."
+    );
+  });
+
+  it("disables both options above the cap and says why", async () => {
+    startBatch.mockResolvedValue(JOB_ID);
+    getBatchProgress.mockResolvedValue(progress());
+    const ids = Array.from(
+      { length: MAX_CONSOLIDATED_RECORDS + 1 },
+      (_, i) => `006${String(i).padStart(12, "0")}AAA`
+    );
+    const el = await mount(
+      { c__objectApiName: "Opportunity", c__recordIds: ids.join(",") },
+      [TEMPLATES[0]]
+    );
+    expect(q(el, ".od-zip").disabled).toBe(true);
+    expect(q(el, ".od-combined").disabled).toBe(true);
+    expect(q(el, ".od-extras-note").textContent).toBe(
+      "One ZIP or combined PDF holds at most 500 records, and you selected 501. Select fewer records to use these options."
+    );
+    // A tick made some other way is not sent either.
+    tick(el, ".od-zip");
+    tick(el, ".od-combined");
+    await drain();
+    q(el, ".od-generate").click();
+    await drain();
+    expect(startBatch).toHaveBeenCalledWith(
+      expect.objectContaining({ zip: false, combinedPdf: false })
+    );
+  });
+
+  it("offers only the ZIP for a Word template", async () => {
+    startBatch.mockResolvedValue(JOB_ID);
+    getBatchProgress.mockResolvedValue(progress());
+    const word = {
+      id: "a00000000000003AAA",
+      name: "Offer letter",
+      outputFormat: "DOCX",
+      templateType: "Word"
+    };
+    const el = await mount(STATE, [TEMPLATES[0], word]);
+    q(el, ".od-template-picker").dispatchEvent(
+      new CustomEvent("change", { detail: { value: TEMPLATES[0].id } })
+    );
+    tick(el, ".od-combined");
+    await drain();
+    expect(q(el, ".od-combined").checked).toBe(true);
+
+    q(el, ".od-template-picker").dispatchEvent(
+      new CustomEvent("change", { detail: { value: word.id } })
+    );
+    await drain();
+    expect(q(el, ".od-zip").disabled).toBe(false);
+    expect(q(el, ".od-combined").disabled).toBe(true);
+    expect(q(el, ".od-combined").checked).toBe(false);
+    expect(q(el, ".od-extras-note").textContent).toBe(
+      "A combined PDF needs an HTML template. This is a Word template, so only the ZIP is available."
+    );
+    tick(el, ".od-zip");
+    q(el, ".od-generate").click();
+    await drain();
+    expect(startBatch).toHaveBeenCalledWith(
+      expect.objectContaining({ zip: true, combinedPdf: false })
     );
   });
 
