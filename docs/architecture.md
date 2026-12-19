@@ -213,20 +213,22 @@ Costs and limits:
 
 **Decided:** object names start with `Document_`, so they can't collide with unpackaged objects in an org (`Template__c` is a common name).
 
-| Object                         | Purpose                                                                                                                                                                    | Sharing              |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| `Document_Template__c`         | One document design: template type (HTML or Word), root object, preferred renderer, page size, orientation, margin, file name pattern, active flag, active version         | Public read/write    |
-| `Document_Template_Version__c` | Snapshot of a template (child of `Document_Template__c`): version number, status, HTML, CSS, query tree (JSON), source Word file (the template itself for a Word template) | Controlled by parent |
-| `Document_Generation__c`       | Audit and job state: template version, record, renderer used, status, duration, error, output file                                                                         | Private              |
-| `Document_Settings__mdt`       | Org-wide settings, record `Default`: hosted renderer on or off, Named Credential, warn on native fallback, brand overrides, max child rows                                 | —                    |
+| Object                           | Purpose                                                                                                                                                                    | Sharing              |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `Document_Template__c`           | One document design: template type (HTML or Word), root object, preferred renderer, page size, orientation, margin, file name pattern, active flag, active version         | Public read/write    |
+| `Document_Template_Version__c`   | Snapshot of a template (child of `Document_Template__c`): version number, status, HTML, CSS, query tree (JSON), source Word file (the template itself for a Word template) | Controlled by parent |
+| `Document_Data_Model__c`         | A data model: name, root object, description, active (published) version ([Data Models](#data-models))                                                                     | Public read/write    |
+| `Document_Data_Model_Version__c` | Snapshot of a model (child of `Document_Data_Model__c`): version number, status, definition (JSON), publish details                                                        | Controlled by parent |
+| `Document_Generation__c`         | Audit and job state: template version, record, renderer used, status, duration, error, output file                                                                         | Private              |
+| `Document_Settings__mdt`         | Org-wide settings, record `Default`: hosted renderer on or off, Named Credential, warn on native fallback, brand overrides, max child rows                                 | —                    |
 
 Output is saved as a Salesforce File (`ContentVersion`) linked to the record.
 
-Two permission sets: **Open Documents Admin** (manage templates, see every generation) and **Open Documents User** (read templates, generate, see own generations). Both grant the **Open Documents** Lightning app.
+Two permission sets: **Open Documents Admin** (manage templates and data models, see every generation) and **Open Documents User** (read templates and data models, generate, see own generations). Both grant the **Open Documents** Lightning app.
 
 ## Data Models
 
-Status: design accepted 19 December 2026. PR 1, the level-by-level engine ([Query steps](contracts.md#query-steps)), PR 3, loops nested to 10 levels, PR 4, lists on looked-up records, PR 5, lookup paths to 50 hops, PR 6, the data budget ([Data budget](contracts.md#data-budget)), and PR 7, polymorphic lookups, are built, and the resolver's costs are measured ([Data resolution costs](#data-resolution-costs)); the rest is in progress. Contract text, marked upcoming until it is built, is in [contracts.md](contracts.md#upcoming-deeper-data-and-data-models).
+Status: design accepted 19 December 2026. PR 1, the level-by-level engine ([Query steps](contracts.md#query-steps)), PR 3, loops nested to 10 levels, PR 4, lists on looked-up records, PR 5, lookup paths to 50 hops, PR 6, the data budget ([Data budget](contracts.md#data-budget)), PR 7, polymorphic lookups, PR 10, data model storage and validation ([Data models](contracts.md#data-models)), and PR 11, the model runtime (named lists, filters, sort and limit) with the model version pinned at publish, are built, and the resolver's costs are measured ([Data resolution costs](#data-resolution-costs)); the rest is in progress. Contract text, marked upcoming until it is built, is in [contracts.md](contracts.md#upcoming-deeper-data-and-data-models).
 
 **Problem.** A template's data comes only from the field paths in its tags. Before this work the planner followed at most 5 lookups in a path and 2 levels of loops. It can't put a list on a looked-up record (`Account.Contacts` from an Opportunity), it gives only Name fields through polymorphic lookups, and it can't fetch records that aren't related to the root. Each template also works out its data again from scratch, so nothing is shared between templates.
 
@@ -251,7 +253,7 @@ Accepted defaults (19 December 2026; open to change before the PR that builds ea
 - The model JSON may store row-count statistics from test runs (counts only, never values) for the budget planner.
 - The relationship graph uses a custom SVG tidy-tree layout, with no third-party library.
 
-**Approved schema** (19 December 2026), added in a later PR, not by the engine work. No other field, object or metadata type is approved.
+**Approved schema** (19 December 2026), added in PR 10, not by the engine work. No other field, object or metadata type is approved.
 
 | Object or field                                       | Fields                                                                                                     |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |

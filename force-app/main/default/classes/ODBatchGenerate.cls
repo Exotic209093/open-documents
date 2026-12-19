@@ -9,17 +9,24 @@
  * callouts for the hosted renderer.
  *
  * With Options it also builds consolidated output in finish: a ZIP of every generated file
- * and/or one combined PDF of all records (see ODConsolidatedOutput), up to
- * MAX_CONSOLIDATED_RECORDS records per run. With perRecordFiles false (combined PDF only) it
- * renders and saves no file per record: execute only records the Ids, and finish builds the
- * combined PDF and one Document_Generation__c row per record.
+ * and/or one combined PDF of all records (see ODConsolidatedOutput). A run with a ZIP takes up to
+ * MAX_CONSOLIDATED_RECORDS records; a combined PDF without a ZIP takes up to
+ * MAX_COMBINED_RECORDS, and its heap and CPU budgets leave out what does not fit. With
+ * perRecordFiles false (combined PDF only) it renders and saves no file per record: execute only
+ * records the Ids, and finish builds the combined PDF and one Document_Generation__c row per
+ * record.
  */
 public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Database.AllowsCallouts, Database.Stateful {
   public static final Integer DEFAULT_SCOPE = 10;
   /** Most records one execute takes. Larger chunks spend less time waiting between chunks. */
   public static final Integer MAX_SCOPE = 100;
-  /** Most records one run may consolidate into a ZIP or a combined PDF. */
+  /** Most records of a run that builds a ZIP (with or without a combined PDF). */
   public static final Integer MAX_CONSOLIDATED_RECORDS = 500;
+  /**
+   * Most records of a run that builds a combined PDF and no ZIP. The combined PDF's heap and CPU
+   * budgets (ODConsolidatedOutput) decide how many of them fit.
+   */
+  public static final Integer MAX_COMBINED_RECORDS = ODGenerateController.MAX_BATCH_RECORDS;
 
   private Id templateId;
   private String templateName;
@@ -70,9 +77,9 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
   }
 
   /**
-   * Asks for consolidated output. Throws ODException when it is wanted for more than
-   * MAX_CONSOLIDATED_RECORDS records, or when perRecordFiles is false without a combined PDF or
-   * with a ZIP.
+   * Asks for consolidated output. Throws ODException when a ZIP is wanted for more than
+   * MAX_CONSOLIDATED_RECORDS records, a combined PDF alone for more than MAX_COMBINED_RECORDS, or
+   * when perRecordFiles is false without a combined PDF or with a ZIP.
    */
   public ODBatchGenerate withOptions(Options o) {
     if (o != null && o.perRecordFiles == false) {
@@ -83,13 +90,23 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
       }
     }
     if (o != null && o.consolidates()) {
-      if (recordIds.size() > MAX_CONSOLIDATED_RECORDS) {
+      Integer cap = o.zip == true
+        ? MAX_CONSOLIDATED_RECORDS
+        : MAX_COMBINED_RECORDS;
+      if (recordIds.size() > cap) {
         throw new ODException(
-          'A ZIP or combined PDF can hold at most ' +
-            MAX_CONSOLIDATED_RECORDS +
+          (o.zip == true ? 'A ZIP' : 'A combined PDF') +
+            ' can hold at most ' +
+            cap.format() +
             ' records, and this run has ' +
-            recordIds.size() +
-            '. Split the records into smaller runs.'
+            recordIds.size().format() +
+            '. Split the records into smaller runs' +
+            (o.zip == true &&
+              recordIds.size() <= MAX_COMBINED_RECORDS
+              ? ', or leave the ZIP off: a combined PDF alone can hold ' +
+                MAX_COMBINED_RECORDS.format() +
+                '.'
+              : '.')
         );
       }
       options = o;
@@ -132,12 +149,12 @@ public with sharing class ODBatchGenerate implements Database.Batchable<Id>, Dat
   }
 
   /**
-   * The scope to start a run with: clampScope, or MAX_CONSOLIDATED_RECORDS for a combined PDF
-   * only (execute does no work per record then, so one chunk avoids the wait between chunks).
+   * The scope to start a run with: clampScope, or MAX_COMBINED_RECORDS for a combined PDF only
+   * (execute does no work per record then, so one chunk avoids the wait between chunks).
    */
   public static Integer scopeFor(Integer scope, Options o) {
     return o != null && o.combinedOnly()
-      ? MAX_CONSOLIDATED_RECORDS
+      ? MAX_COMBINED_RECORDS
       : clampScope(scope);
   }
 

@@ -2,12 +2,15 @@ import { LightningElement, wire } from "lwc";
 import { NavigationMixin } from "lightning/navigation";
 import { getObjectInfo } from "lightning/uiObjectInfoApi";
 import TEMPLATE_OBJECT from "@salesforce/schema/Document_Template__c";
+import GENERATION_OBJECT from "@salesforce/schema/Document_Generation__c";
 import userId from "@salesforce/user/Id";
 import getMetrics from "@salesforce/apex/ODGenerateController.getMetrics";
 import listTemplates from "@salesforce/apex/ODTemplateController.listTemplates";
 import {
   filePreviewPageRef,
+  formatDateTime,
   formatMs,
+  formatRelativeTime,
   reduceError,
   rendererLabel,
   templateStudioPageRef
@@ -34,6 +37,61 @@ export function recentTemplates(rows, forUserId, limit = RECENT_LIMIT) {
     .map(({ row }) => row);
 }
 
+/** The shipped generation log list view that the Failed tile opens. */
+export const FAILED_LIST_VIEW = "Failed";
+
+const GENERATION_API_NAME =
+  (GENERATION_OBJECT && GENERATION_OBJECT.objectApiName) ||
+  "Document_Generation__c";
+
+const STATUS_ICONS = {
+  Succeeded: { icon: "utility:success", variant: "success" },
+  Failed: { icon: "utility:error", variant: "error" },
+  Running: { icon: "utility:sync", variant: "" },
+  Queued: { icon: "utility:clock", variant: "" }
+};
+
+/**
+ * One row of the Activity list from a getMetrics `recent` GenerationRow: status icon, template
+ * (or pack), record link, user and when, and a file link.
+ */
+export function activityRow(row, from = new Date()) {
+  const status = STATUS_ICONS[row.status] || STATUS_ICONS.Running;
+  const hasFile = !!row.contentDocumentId;
+  const hasRecord = !!row.recordId;
+  const when = formatRelativeTime(row.createdDate, from);
+  const templateLabel = row.templateName || "Document";
+  return {
+    id: row.id,
+    status: row.status,
+    statusIcon: status.icon,
+    statusVariant: status.variant,
+    statusTitle:
+      row.status === "Failed" && row.error
+        ? `Failed: ${row.error}`
+        : row.status,
+    templateLabel,
+    hasRecord,
+    recordId: row.recordId,
+    // A record the user can't read keeps its Id as the label; the link still opens it (or says no access).
+    recordLabel: row.recordName || row.recordId,
+    recordUrl: hasRecord ? `/lightning/r/${row.recordId}/view` : null,
+    meta: [row.createdByName, when].filter(Boolean).join(", "),
+    whenTitle: formatDateTime(row.createdDate),
+    hasFile,
+    contentDocumentId: row.contentDocumentId,
+    fileUrl: hasFile
+      ? `/lightning/r/ContentDocument/${row.contentDocumentId}/view`
+      : null,
+    fileAriaLabel: `Open the ${templateLabel} file`
+  };
+}
+
+/** True for a plain left click; modified clicks keep the link's own behaviour (new tab, window). */
+function isPlainClick(event) {
+  return !(event.ctrlKey || event.metaKey || event.shiftKey || event.button);
+}
+
 export default class OdHome extends NavigationMixin(LightningElement) {
   docsUrl = DOCS_URL;
 
@@ -45,6 +103,8 @@ export default class OdHome extends NavigationMixin(LightningElement) {
   canEditTemplates = false;
   recent = [];
   recentLoaded = false;
+  /** Performance details (renderer and status counts, slowest 5) start closed. */
+  performanceOpen = false;
 
   @wire(getObjectInfo, { objectApiName: TEMPLATE_OBJECT })
   wiredTemplateInfo({ data }) {
@@ -108,16 +168,50 @@ export default class OdHome extends NavigationMixin(LightningElement) {
     }
   }
 
-  /** The setup card checked again; reload the usage numbers with it. */
+  /** The setup card checked again; reload the activity with it. */
   handleSetupRefresh() {
     this.loadMetrics();
   }
 
-  handleOpenFile(event) {
+  handleOpenSlowFile(event) {
     const id = event.currentTarget.dataset.id;
     if (id) {
       this[NavigationMixin.Navigate](filePreviewPageRef(id));
     }
+  }
+
+  /** Activity file links keep their href for new tabs; a plain click opens the file preview. */
+  handleOpenFile(event) {
+    const id = event.currentTarget.dataset.documentId;
+    if (!id || !isPlainClick(event)) {
+      return;
+    }
+    event.preventDefault();
+    this[NavigationMixin.Navigate](filePreviewPageRef(id));
+  }
+
+  handleOpenRecord(event) {
+    const id = event.currentTarget.dataset.recordId;
+    if (!id || !isPlainClick(event)) {
+      return;
+    }
+    event.preventDefault();
+    this[NavigationMixin.Navigate]({
+      type: "standard__recordPage",
+      attributes: { recordId: id, actionName: "view" }
+    });
+  }
+
+  handleOpenFailed(event) {
+    if (!isPlainClick(event)) {
+      return;
+    }
+    event.preventDefault();
+    this[NavigationMixin.Navigate](this.failedListPageRef);
+  }
+
+  handleTogglePerformance() {
+    this.performanceOpen = !this.performanceOpen;
   }
 
   // ---------- view ----------
@@ -147,8 +241,8 @@ export default class OdHome extends NavigationMixin(LightningElement) {
     return (this.metrics && this.metrics.dashboardId) || null;
   }
 
-  get usageTitle() {
-    return this.orgName ? `Usage in ${this.orgName}` : "Usage";
+  get activityTitle() {
+    return this.orgName ? `Activity in ${this.orgName}` : "Activity";
   }
 
   get windowDays() {
@@ -171,12 +265,68 @@ export default class OdHome extends NavigationMixin(LightningElement) {
     return !!this.metrics && this.metrics.total > 0;
   }
 
-  get stats() {
+  get totalLabel() {
+    return String((this.metrics && this.metrics.total) || 0);
+  }
+
+  get failedCount() {
+    return (this.metrics && this.metrics.failedCount) || 0;
+  }
+
+  get failedLabel() {
+    return String(this.failedCount);
+  }
+
+  get failedAriaLabel() {
+    return `${this.failedCount} failed, open the Failed list`;
+  }
+
+  get medianLabel() {
+    return formatMs(this.metrics && this.metrics.p50Ms) || "–";
+  }
+
+  get failedListPageRef() {
+    return {
+      type: "standard__objectPage",
+      attributes: { objectApiName: GENERATION_API_NAME, actionName: "list" },
+      state: { filterName: FAILED_LIST_VIEW }
+    };
+  }
+
+  get failedListUrl() {
+    return `/lightning/o/${GENERATION_API_NAME}/list?filterName=${FAILED_LIST_VIEW}`;
+  }
+
+  get recentGenerations() {
+    const from = new Date();
+    return ((this.metrics && this.metrics.recent) || []).map((row) =>
+      activityRow(row, from)
+    );
+  }
+
+  get hasRecentGenerations() {
+    return this.recentGenerations.length > 0;
+  }
+
+  get performanceExpanded() {
+    return String(this.performanceOpen);
+  }
+
+  get performanceHidden() {
+    return !this.performanceOpen;
+  }
+
+  get performanceIcon() {
+    return this.performanceOpen
+      ? "utility:chevrondown"
+      : "utility:chevronright";
+  }
+
+  /** Average and p95 sit with the breakdowns; the tiles show the median. */
+  get performanceStats() {
     const m = this.metrics || {};
     return [
-      { key: "total", label: "Documents", value: String(m.total || 0) },
       { key: "avg", label: "Average", value: formatMs(m.averageMs) || "–" },
-      { key: "p50", label: "Median (p50)", value: formatMs(m.p50Ms) || "–" },
       { key: "p95", label: "p95", value: formatMs(m.p95Ms) || "–" }
     ];
   }
