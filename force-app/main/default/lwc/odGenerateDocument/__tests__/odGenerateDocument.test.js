@@ -1419,6 +1419,235 @@ describe("c-od-generate-document", () => {
     });
   });
 
+  describe("last template used on this object", () => {
+    const KEY = "od.generate.lastTemplate.Opportunity";
+    const card = (props = {}) =>
+      mount({ variant: "card", objectApiName: "Opportunity", ...props });
+    const picker = (el) => $(el, "lightning-combobox.od-template-picker");
+
+    beforeEach(() => {
+      getTemplates.mockResolvedValue([TEMPLATE, TEMPLATE_2]);
+      window.localStorage.clear();
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      window.localStorage.clear();
+    });
+
+    it("remembers the template after a successful generate and preselects it next time", async () => {
+      const first = card();
+      await settle();
+      expect(picker(first).value).toBeFalsy();
+      picker(first).dispatchEvent(
+        new CustomEvent("change", { detail: { value: TEMPLATE_2.id } })
+      );
+      await settle();
+      clickGenerate(first);
+      await settle();
+      expect($(first, ".od-root").dataset.odState).toBe("done");
+      expect(window.localStorage.getItem(KEY)).toBe(TEMPLATE_2.id);
+      document.body.removeChild(first);
+      jest.clearAllMocks();
+
+      // Second visit: selected, but no merge and no engine until a signal of intent.
+      const el = card({ recordId: "006000000000002AAA" });
+      await settle();
+      expect(picker(el).value).toBe(TEMPLATE_2.id);
+      expect(prepare).not.toHaveBeenCalled();
+      expect(loadEngine).not.toHaveBeenCalled();
+      expect($(el, ".od-root").dataset.engine).toBe("idle");
+      expect($(el, ".od-preview-deferred")).not.toBeNull();
+      expect($(el, "lightning-button.od-generate").disabled).toBe(false);
+
+      $(el, "lightning-button.od-generate").dispatchEvent(
+        new CustomEvent("pointerenter")
+      );
+      await settle();
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(prepare).toHaveBeenCalledWith({
+        templateId: TEMPLATE_2.id,
+        recordId: "006000000000002AAA"
+      });
+      expect(loadEngine).toHaveBeenCalledTimes(1);
+      expect($(el, ".od-preview img").getAttribute("src")).toBe(PNG);
+      expect(statusText(el)).toBe("Ready");
+    });
+
+    it("merges and generates on one click when the remembered template is waiting", async () => {
+      window.localStorage.setItem(KEY, TEMPLATE_2.id);
+      const el = card();
+      await settle();
+      expect(prepare).not.toHaveBeenCalled();
+      clickGenerate(el);
+      await settle(8);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(complete).toHaveBeenCalledTimes(1);
+      expect($(el, ".od-root").dataset.odState).toBe("done");
+    });
+
+    it("queues a click on Generate while the remembered template merges", async () => {
+      window.localStorage.setItem(KEY, TEMPLATE_2.id);
+      let resolvePrepare;
+      prepare.mockReturnValue(
+        new Promise((resolve) => {
+          resolvePrepare = resolve;
+        })
+      );
+      const el = card();
+      await settle();
+      const button = $(el, "lightning-button.od-generate");
+      button.dispatchEvent(new CustomEvent("pointerenter"));
+      await settle();
+      expect(statusText(el)).toBe("Preparing…");
+      expect(button.disabled).toBe(false);
+      clickGenerate(el);
+      await settle();
+      expect(renderPdf).not.toHaveBeenCalled();
+
+      resolvePrepare(PREPARED);
+      await settle(8);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(complete).toHaveBeenCalledTimes(1);
+      expect($(el, ".od-root").dataset.odState).toBe("done");
+    });
+
+    it("does not merge the remembered template on intent on the picker", async () => {
+      window.localStorage.setItem(KEY, TEMPLATE_2.id);
+      const el = card();
+      await settle();
+      expect(statusText(el)).toBe("");
+      picker(el).dispatchEvent(new CustomEvent("pointerenter"));
+      picker(el).dispatchEvent(new CustomEvent("focusin"));
+      await settle();
+      expect(loadEngine).toHaveBeenCalledTimes(1);
+      expect(prepare).not.toHaveBeenCalled();
+
+      picker(el).dispatchEvent(
+        new CustomEvent("change", { detail: { value: TEMPLATE.id } })
+      );
+      await settle();
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(prepare).toHaveBeenCalledWith({
+        templateId: TEMPLATE.id,
+        recordId: RECORD_ID
+      });
+      expect(fail).not.toHaveBeenCalled();
+      expect(statusText(el)).toBe("Ready");
+    });
+
+    it("preselects a remembered pack as PDF and merges it on intent", async () => {
+      const PACK = { id: "a05000000000001AAA", name: "Onboarding pack" };
+      getTemplates.mockResolvedValue([
+        { ...TEMPLATE, outputFormat: "DOCX" },
+        TEMPLATE_2
+      ]);
+      getPacks.mockResolvedValue([PACK]);
+      preparePack.mockResolvedValue({
+        generationId: "a02000000000005AAA",
+        fileName: "Onboarding-Acme.pdf",
+        parts: [PREPARED.merge]
+      });
+      window.localStorage.setItem(KEY, PACK.id);
+      const el = card();
+      await settle();
+      expect(picker(el).value).toBe(PACK.id);
+      expect($(el, ".od-root").dataset.format).toBe("PDF");
+      expect($(el, "lightning-radio-group.od-format")).toBeNull();
+      expect($(el, "lightning-button.od-generate").label).toBe("Generate pack");
+      expect(preparePack).not.toHaveBeenCalled();
+
+      $(el, ".od-show-preview").dispatchEvent(new CustomEvent("click"));
+      await settle();
+      expect(preparePack).toHaveBeenCalledTimes(1);
+      expect(preparePack).toHaveBeenCalledWith({
+        packId: PACK.id,
+        recordId: RECORD_ID
+      });
+      expect(prepare).not.toHaveBeenCalled();
+      expect(statusText(el)).toBe("Ready");
+    });
+
+    it("falls back to the empty picker when the remembered template is no longer available", async () => {
+      window.localStorage.setItem(KEY, "a00000000000009AAA");
+      const el = card();
+      await settle();
+      expect(picker(el).value).toBeFalsy();
+      expect($(el, ".od-preview-area")).toBeNull();
+      expect($(el, "lightning-button.od-generate").disabled).toBe(true);
+    });
+
+    it("remembers per object", async () => {
+      window.localStorage.setItem(
+        "od.generate.lastTemplate.Account",
+        TEMPLATE_2.id
+      );
+      const el = card();
+      await settle();
+      expect(picker(el).value).toBeFalsy();
+    });
+
+    it("does not remember a failed generation", async () => {
+      complete.mockRejectedValue({ body: { message: "Too big" } });
+      const el = card();
+      await settle();
+      picker(el).dispatchEvent(
+        new CustomEvent("change", { detail: { value: TEMPLATE_2.id } })
+      );
+      await settle();
+      clickGenerate(el);
+      await settle();
+      expect($(el, ".od-root").dataset.odState).toBe("error");
+      expect(window.localStorage.getItem(KEY)).toBeNull();
+    });
+
+    it("lets a preset win over the remembered template", async () => {
+      window.localStorage.setItem(KEY, TEMPLATE_2.id);
+      const el = card({ templateId: TEMPLATE.id });
+      await settle();
+      expect(picker(el)).toBeNull();
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(prepare).toHaveBeenCalledWith({
+        templateId: TEMPLATE.id,
+        recordId: RECORD_ID
+      });
+    });
+
+    it("merges the remembered template straight away in the quick action", async () => {
+      window.localStorage.setItem(KEY, TEMPLATE_2.id);
+      const el = mount({ objectApiName: "Opportunity" });
+      await settle();
+      expect(prepare).toHaveBeenCalledWith({
+        templateId: TEMPLATE_2.id,
+        recordId: RECORD_ID
+      });
+      expect($(el, ".od-preview img")).not.toBeNull();
+    });
+
+    it("works when storage throws", async () => {
+      jest.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+        throw new Error("blocked");
+      });
+      const setItem = jest
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(() => {
+          throw new Error("blocked");
+        });
+      const el = card();
+      await settle();
+      expect(picker(el).value).toBeFalsy();
+      picker(el).dispatchEvent(
+        new CustomEvent("change", { detail: { value: TEMPLATE_2.id } })
+      );
+      await settle();
+      clickGenerate(el);
+      await settle();
+      expect(setItem).toHaveBeenCalledWith(KEY, TEMPLATE_2.id);
+      expect($(el, ".od-root").dataset.odState).toBe("done");
+      expect(statusText(el)).toBe("Saved to Files");
+    });
+  });
+
   describe("status line", () => {
     it("reads Ready before a click, with timings closed under Details", async () => {
       const el = mount();
