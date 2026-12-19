@@ -6,6 +6,8 @@ public with sharing class ODTemplateController {
   public static final String STARTER_BODY = '<h1>{{Name}}</h1>\n<p>Generated on {{date $Today}}.</p>';
   /** Start of the error message when a draft changed since the stamp the caller sent (docs/contracts.md, Concurrent edits). */
   public static final String DRAFT_CONFLICT = 'DRAFT_CONFLICT';
+  /** How publishVersion's error starts when the template has errors (ODTemplatesRest answers 422). */
+  public static final String PUBLISH_ERRORS = 'Fix the template errors before publishing.';
   private static final Integer MAX_BODY = 131072;
   /** Word files above this size can't be sent through a Lightning request. */
   @TestVisible
@@ -790,9 +792,7 @@ public with sharing class ODTemplateController {
         for (Integer i = 0; i < Math.min(5, problems.size()); i++) {
           msgs.add(problems[i].toString());
         }
-        throw new ODException(
-          'Fix the template errors before publishing. ' + String.join(msgs, ' ')
-        );
+        throw new ODException(PUBLISH_ERRORS + ' ' + String.join(msgs, ' '));
       }
       Map<String, Set<String>> paths = body.collectFieldPaths();
       String pattern = v.Template__r.File_Name_Pattern__c;

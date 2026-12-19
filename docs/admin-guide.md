@@ -325,7 +325,16 @@ curl -X PUT "$INSTANCE/services/apexrest/opendocs/v1/templates/Quote" -H "Author
   -d '{"html":"<h1>{{Name}}</h1>","settings":{"pageSize":"Letter"},"expectedStamp":"2026-12-15T10:21:47.000Z"}'
 ```
 
-It returns `{ "templateId", "versionId", "stamp", "lint" }`, with the template's errors and warnings in `lint`. Send the `stamp` from the last read or save as `expectedStamp`: when someone changed the draft since, nothing is saved and the response is a 409 `DRAFT_CONFLICT`. Locked templates need the **Manage Locked Templates** permission (403 `TEMPLATE_LOCKED`). Publishing stays in Template Studio.
+It returns `{ "templateId", "versionId", "stamp", "lint" }`, with the template's errors and warnings in `lint`. Send the `stamp` from the last read or save as `expectedStamp`: when someone changed the draft since, nothing is saved and the response is a 409 `DRAFT_CONFLICT`. Locked templates need the **Manage Locked Templates** permission (403 `TEMPLATE_LOCKED`).
+
+Admins can then publish the draft, with the same checks as Template Studio's **Publish**:
+
+```sh
+curl -X POST "$INSTANCE/services/apexrest/opendocs/v1/templates/Quote/publish" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"expectedStamp":"2026-12-15T10:22:03.000Z"}'
+```
+
+It returns `{ "versionId", "version", "w" }`, with warnings about fields in `w`. A template with errors is not published: the response is a 422 `TEMPLATE_ERRORS` that lists them in `e`. A 422 `NO_DRAFT` means there is no draft to publish, and a 409 `DRAFT_CONFLICT` that the draft changed since the `stamp` you sent.
 
 ### Describe: `GET /services/apexrest/opendocs/v1/describe/{path}`
 
