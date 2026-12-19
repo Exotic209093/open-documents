@@ -70,6 +70,8 @@ The **Code** tab is the template's HTML with merge tags. The **CSS** tab is its 
 
 **Problems**, at the left of the status bar, counts the template's errors, warnings and notes; a preview that fails to merge adds its error too. Click it to open the list above the status bar, errors first. **Go to line** takes you to the place in the HTML or CSS. Press Escape to close the list.
 
+The **Code** tab's HTML and CSS editors number the lines and colour the markup. Merge tags stand out from the HTML around them, with `{{#if}}`, `{{#each}}`, `{{else}}` and their closing tags in a colour of their own. Problems with a place are underlined in the text, with a mark beside the line number; point at the underline to read the problem. The editor only inserts what you type: it does not add closing tags.
+
 To insert a field while you type in the **Code** tab, type `{{`. A list of the object's fields opens at the cursor. Keep typing to narrow it (by label or API name), use the Up and Down arrows to pick one, then press Enter or Tab to insert its tag, formatted for the field type as in the field picker: `{{am` then Enter gives `{{currency Amount}}` on an Opportunity template. Esc closes the list and keeps what you typed. Ctrl+Z undoes the insert. Tab indents when the list is closed; press Esc, then Tab, to leave the editor.
 
 ### The field picker

@@ -1529,6 +1529,16 @@ export default class OdTemplateStudio extends NavigationMixin(
     });
   }
 
+  /** The problems the HTML editor marks in its text. */
+  get htmlProblems() {
+    return this.problems.filter((p) => p.source === "html");
+  }
+
+  /** The problems the CSS editor marks in its text. */
+  get cssProblems() {
+    return this.problems.filter((p) => p.source === "css");
+  }
+
   /** Line and column in the HTML or CSS editor; none in Visual. */
   get caretPosition() {
     return this.codeActive ? this._carets[this.activeTab] : null;
