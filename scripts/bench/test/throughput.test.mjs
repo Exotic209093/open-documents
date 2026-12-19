@@ -44,6 +44,10 @@ test("bad options are refused", () => {
     () => parseOptions(["--org", "x", "--mode", "queueable", "--jobs", "51"]),
     /at most 50/
   );
+  assert.throws(
+    () => parseOptions(["--org", "x", "--mode", "bulkrun", "--jobs", "41"]),
+    /at most 40/
+  );
   assert.throws(() => parseOptions(["--org", "x", "--unknown", "1"]));
 });
 
@@ -65,6 +69,15 @@ test("generated Apex carries the parameters as JSON and uses user mode", () => {
   assert.match(start, /ODBatchGenerate\.run\(/);
   assert.match(start, /new ODGenerationJob\(reqs\)/);
   assert.match(start, /WITH USER_MODE/);
+  const bulk = startApex({
+    mode: "bulkrun",
+    records: 1000,
+    jobs: 10,
+    scope: 20,
+    template: "Contact Letter"
+  });
+  assert.match(bulk, /ODBulkRun\.start\(templates\[0\]\.Id, ids\)/);
+  assert.match(bulk, /'parallelJobs', ODSettings\.bulkParallelJobs\(\)/);
   const status = statusApex({
     sinceMs: 1765000000000,
     jobIds: ["707000000000001AAA"],

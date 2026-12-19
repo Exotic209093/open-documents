@@ -17,6 +17,10 @@
         <enabled>true</enabled>
     </classAccesses>
     <classAccesses>
+        <apexClass>ODBulkRun</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
+    <classAccesses>
         <apexClass>ODConsolidatedOutput</apexClass>
         <enabled>true</enabled>
     </classAccesses>
@@ -30,6 +34,10 @@
     </classAccesses>
     <classAccesses>
         <apexClass>ODDescribeRest</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
+    <classAccesses>
+        <apexClass>ODDocxImages</apexClass>
         <enabled>true</enabled>
     </classAccesses>
     <classAccesses>

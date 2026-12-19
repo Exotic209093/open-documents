@@ -427,6 +427,34 @@ describe("c-od-home", () => {
       "github.com"
     );
   });
+
+  it("hides the dashboard button when the user cannot see the dashboard", async () => {
+    const el = mount();
+    await flush();
+    expect($(el, ".od-open-dashboard")).toBeNull();
+  });
+
+  it("opens the generations dashboard when the user can see it", async () => {
+    getMetrics.mockResolvedValue({
+      ...METRICS,
+      dashboardId: "01Z000000000001AAA"
+    });
+    const el = mount();
+    await flush();
+    mockNavigate.mockClear();
+    $(el, ".od-open-dashboard").dispatchEvent(new CustomEvent("click"));
+    expect(mockNavigate).toHaveBeenCalledWith(
+      {
+        type: "standard__recordPage",
+        attributes: {
+          recordId: "01Z000000000001AAA",
+          objectApiName: "Dashboard",
+          actionName: "view"
+        }
+      },
+      undefined
+    );
+  });
 });
 
 describe("recentTemplates", () => {

@@ -89,6 +89,16 @@ The **Settings** group is optional. Each shows **Default** or **Customised**, an
 
 Settings are saved to the `Document_Settings.Default` custom metadata record through a metadata deployment, so they take a few seconds to apply. The page shows when the save succeeded or failed.
 
+### Reports and dashboard
+
+The **Open Documents** report and dashboard folders hold four reports on the generation log (generations by template, by renderer, failures with their error messages, and duration bands with the p95) and the **Open Documents Generations** dashboard. They use the **Document Generations with Template** report type, which you can also use for your own reports.
+
+![The Open Documents Generations dashboard: document and failure counts for the last 30 days, generations by template and status, a renderer donut, duration bands with the cumulative share line for p95, and failures by template.](images/generations-dashboard.png)
+
+The folders are not shared when you install the package. Share them (Reports or Dashboards tab, folder menu, **Share**) with the users who should see them. A **Dashboard** button appears on the Home page for users who can see the dashboard. The dashboard runs as the user who installed the package, so everyone it is shared with sees that user's numbers; change **View dashboard as** to limit what they see. Each report runs as the person viewing it.
+
+Reports have no percentile, so the **Generation Duration (p95)** report groups durations into bands with a cumulative share: p95 is in the first band where **Cumulative %** reaches 95%. The **Usage** card on Home shows the exact figure.
+
 **Install sample templates.** Press the button in the setup card's **Templates** step to create seven ready-made templates (Opportunity Quote, Opportunity Proposal, Order Confirmation, Opportunity Invoice, Account Statement, Contact Letter, Case Summary) and publish them. Running it again creates only the ones that are missing. Delete or edit them freely.
 
 ## Add the Generate Document action to your layouts
