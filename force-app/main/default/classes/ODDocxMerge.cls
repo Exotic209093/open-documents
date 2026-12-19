@@ -28,7 +28,36 @@ public with sharing class ODDocxMerge {
     public List<String> warnings = new List<String>();
     public Integer cpuMs;
     public Integer heapBytes;
+    /** prepare's file name pattern merged for the record, as a .docx file name; null without one. */
+    public String fileName;
+    /** prepare's plain and HTML texts merged for the record, under the same keys. */
+    public Map<String, String> texts = new Map<String, String>();
   }
+
+  /**
+   * A Word template compiled once for many records of its root object: prepare, then resolve the
+   * records in one query set, then render each record.
+   */
+  public class Prepared {
+    Blob docx;
+    List<String> names;
+    ODDocxImages images;
+    /** Warnings from finding the picture placeholders (pictures in headers): one copy per record. */
+    List<String> imageWarnings;
+    ODTemplateCompiler.Template tpl;
+    ODTemplateCompiler.Template fileTpl;
+    Map<String, ODTemplateCompiler.Template> plainTpls = new Map<String, ODTemplateCompiler.Template>();
+    Map<String, ODTemplateCompiler.Template> htmlTpls = new Map<String, ODTemplateCompiler.Template>();
+    Map<String, String> rawTexts = new Map<String, String>();
+    Set<String> globals = new Set<String>();
+    List<String> warnings = new List<String>();
+    /** The query plan of the tags, the file name pattern and the texts. */
+    public ODQueryPlanner.Plan plan;
+  }
+
+  /** Times compileFile ran in this transaction (tests check one compile per template). */
+  @TestVisible
+  private static Integer compiles = 0;
 
   /**
    * Fills the tags of a .docx for one record of `rootObject`. Throws ODException when the file is not
@@ -40,68 +69,204 @@ public with sharing class ODDocxMerge {
     if (recordId == null) {
       throw new ODException(ERR_NO_RECORD);
     }
-    Compiled c = compileFile(docx);
-    ODDocxPackage pkg = c.pkg;
-    List<String> names = c.names;
-    ODDocxImages images = c.images;
-    ODTemplateCompiler.Template tpl = c.tpl;
-
-    ODQueryPlanner.Plan plan = ODQueryPlanner.plan(
-      rootObject,
-      tpl.collectFieldPaths()
-    );
+    Prepared p = prepare(docx, rootObject, null, null, null);
     String recordType = recordId.getSObjectType().getDescribe().getName();
-    if (recordType != plan.objectName) {
+    if (recordType != p.plan.objectName) {
       throw new ODException(
         'This template is for ' +
-          plan.objectName +
+          p.plan.objectName +
           ' records, not ' +
           recordType +
           '.'
       );
     }
-    ODDataResolver.Result data = ODDataResolver.resolve(
-      plan,
-      new Set<Id>{ recordId }
-    );
-    Map<String, Object> rec = data.records.get(recordId);
+    ODDataResolver.Result data = resolve(p, new Set<Id>{ recordId });
+    Result r = render(p, data, recordId, null);
+    r.cpuMs = Limits.getCpuTime() - cpu0;
+    return r;
+  }
+
+  /**
+   * Opens, normalises and compiles the file once and plans its field paths together with those of
+   * `fileNamePattern` (blank: no file name) and of the texts, which are merged with each record too:
+   * `plainTexts` without escaping (an email subject), `htmlTexts` escaped as HTML (an email body). A
+   * file name pattern with errors adds a warning and {{Name}} is used; a text with errors is returned
+   * as it is. Throws ODException as fill does for the file.
+   */
+  public static Prepared prepare(
+    Blob docx,
+    String rootObject,
+    String fileNamePattern,
+    Map<String, String> plainTexts,
+    Map<String, String> htmlTexts
+  ) {
+    Compiled c = compileFile(docx);
+    Prepared p = new Prepared();
+    p.docx = docx;
+    p.names = c.names;
+    p.images = c.images;
+    p.imageWarnings = c.images.warnings.clone();
+    p.tpl = c.tpl;
+    Map<String, Set<String>> paths = new Map<String, Set<String>>();
+    addPaths(paths, p.tpl);
+    p.globals.addAll(p.tpl.globals);
+    if (fileNamePattern != null) {
+      String pattern = String.isBlank(fileNamePattern)
+        ? ODMergeService.DEFAULT_FILE_NAME_PATTERN
+        : fileNamePattern;
+      p.fileTpl = ODTemplateCompiler.compile(pattern);
+      if (!p.fileTpl.isValid()) {
+        p.warnings.add(
+          'The file name pattern has errors, so {{Name}} was used. ' +
+          p.fileTpl.errors[0].toString()
+        );
+        p.fileTpl = ODTemplateCompiler.compile(
+          ODMergeService.DEFAULT_FILE_NAME_PATTERN
+        );
+      }
+      addPaths(paths, p.fileTpl);
+      p.globals.addAll(p.fileTpl.globals);
+    }
+    compileTexts(p, plainTexts, p.plainTpls, paths);
+    compileTexts(p, htmlTexts, p.htmlTpls, paths);
+    p.plan = ODQueryPlanner.plan(rootObject, paths);
+    return p;
+  }
+
+  /** Reads the records for the prepared template in one query set (user mode, ODDataResolver). */
+  public static ODDataResolver.Result resolve(Prepared p, Set<Id> recordIds) {
+    Set<Id> ids = new Set<Id>();
+    for (Id rid : recordIds) {
+      if (rid != null) {
+        ids.add(rid);
+      }
+    }
+    return ODDataResolver.resolve(p.plan, ids);
+  }
+
+  /**
+   * Fills the prepared template for one record of `data`, with dates, numbers and currency formatted
+   * for `locale` (null: the running user's). Throws ODException ERR_NO_RECORD when the record is not in
+   * `data`, and ERR_PARTS when a block spans parts.
+   */
+  public static Result render(
+    Prepared p,
+    ODDataResolver.Result data,
+    Id recordId,
+    ODLocale locale
+  ) {
+    Integer cpu0 = Limits.getCpuTime();
+    Map<String, Object> rec = recordId == null
+      ? null
+      : data.records.get(recordId);
     if (rec == null) {
       throw new ODException(ERR_NO_RECORD);
     }
-    Map<String, Object> globals = ODMergeEngine.defaultGlobals(tpl.globals);
-    if (tpl.globals.contains('record')) {
+    Map<String, Object> globals = ODMergeEngine.defaultGlobals(
+      p.globals,
+      locale
+    );
+    if (p.globals.contains('record')) {
       globals.put(
         'record',
-        ODMergeService.recordGlobal(recordId, plan.objectName)
+        ODMergeService.recordGlobal(recordId, p.plan.objectName)
       );
     }
     ODMergeEngine.Options mergeOptions = new ODMergeEngine.Options();
     mergeOptions.xmlText = true;
+    mergeOptions.locale = locale;
     ODMergeEngine.Output o = ODMergeEngine.render(
-      tpl,
+      p.tpl,
       rec,
       globals,
       mergeOptions
     );
 
-    List<String> merged = splitParts(o.html, names.size() + images.size());
+    ODDocxPackage pkg = ODDocxPackage.open(p.docx);
+    List<String> merged = splitParts(o.html, p.names.size() + p.images.size());
     List<String> imageValues = new List<String>();
-    for (Integer i = names.size(); i < merged.size(); i++) {
+    for (Integer i = p.names.size(); i < merged.size(); i++) {
       imageValues.add(merged[i]);
     }
-    merged[0] = images.apply(pkg, merged[0], imageValues);
-    for (Integer i = 0; i < names.size(); i++) {
-      pkg.putText(names[i], breakLines(merged[i]));
+    p.images.warnings.clear();
+    p.images.warnings.addAll(p.imageWarnings);
+    merged[0] = p.images.apply(pkg, merged[0], imageValues);
+    for (Integer i = 0; i < p.names.size(); i++) {
+      pkg.putText(p.names[i], breakLines(merged[i]));
     }
+    merged = null;
     Result r = new Result();
     r.docx = pkg.toBlob();
-    r.warnings.addAll(plan.warnings);
+    r.warnings.addAll(p.warnings);
+    r.warnings.addAll(p.plan.warnings);
     r.warnings.addAll(data.warnings);
     r.warnings.addAll(o.warnings);
-    r.warnings.addAll(images.warnings);
+    r.warnings.addAll(p.images.warnings);
+
+    ODMergeEngine.Options plainOpts = new ODMergeEngine.Options();
+    plainOpts.escape = false;
+    plainOpts.locale = locale;
+    if (p.fileTpl != null) {
+      r.fileName = ODMergeService.safeFileName(
+        ODMergeEngine.render(p.fileTpl, rec, globals, plainOpts).html,
+        ODMergeService.FORMAT_DOCX
+      );
+    }
+    r.texts.putAll(p.rawTexts);
+    for (String key : p.plainTpls.keySet()) {
+      r.texts.put(
+        key,
+        ODMergeEngine.render(p.plainTpls.get(key), rec, globals, plainOpts).html
+      );
+    }
+    ODMergeEngine.Options htmlOpts = new ODMergeEngine.Options();
+    htmlOpts.locale = locale;
+    for (String key : p.htmlTpls.keySet()) {
+      r.texts.put(
+        key,
+        ODMergeEngine.render(p.htmlTpls.get(key), rec, globals, htmlOpts).html
+      );
+    }
     r.cpuMs = Limits.getCpuTime() - cpu0;
     r.heapBytes = Limits.getHeapSize();
     return r;
+  }
+
+  private static void compileTexts(
+    Prepared p,
+    Map<String, String> texts,
+    Map<String, ODTemplateCompiler.Template> target,
+    Map<String, Set<String>> paths
+  ) {
+    if (texts == null) {
+      return;
+    }
+    for (String key : texts.keySet()) {
+      String text = texts.get(key);
+      ODTemplateCompiler.Template t = String.isBlank(text)
+        ? null
+        : ODTemplateCompiler.compile(text);
+      if (t == null || !t.isValid()) {
+        p.rawTexts.put(key, text);
+        continue;
+      }
+      target.put(key, t);
+      addPaths(paths, t);
+      p.globals.addAll(t.globals);
+    }
+  }
+
+  private static void addPaths(
+    Map<String, Set<String>> paths,
+    ODTemplateCompiler.Template t
+  ) {
+    Map<String, Set<String>> more = t.collectFieldPaths();
+    for (String ctx : more.keySet()) {
+      if (!paths.containsKey(ctx)) {
+        paths.put(ctx, new Set<String>());
+      }
+      paths.get(ctx).addAll(more.get(ctx));
+    }
   }
 
   /**
@@ -171,6 +336,7 @@ public with sharing class ODDocxMerge {
    * a Word document, and with the first compiler error.
    */
   private static Compiled compileFile(Blob docx) {
+    compiles++;
     Compiled c = new Compiled();
     c.pkg = ODDocxPackage.open(docx);
     c.names = c.pkg.partNames();
