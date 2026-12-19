@@ -186,6 +186,35 @@ public with sharing class ODGenerateController {
     }
   }
 
+  /** What the Generate card's empty state offers: whether the user can author templates, and for which object. */
+  public class AuthoringInfo {
+    @AuraEnabled
+    public Boolean canCreateTemplates = false;
+    @AuraEnabled
+    public String objectApiName;
+    @AuraEnabled
+    public String objectLabel;
+  }
+
+  /**
+   * For the Generate card when a record has no templates: whether the running user can create
+   * templates (Document_Template__c and its versions) and the record's object name and label.
+   * Reads schema only, no records.
+   */
+  @AuraEnabled(cacheable=true)
+  public static AuthoringInfo getAuthoringInfo(Id recordId) {
+    AuthoringInfo info = new AuthoringInfo();
+    info.canCreateTemplates =
+      Schema.SObjectType.Document_Template__c.isCreateable() &&
+      Schema.SObjectType.Document_Template_Version__c.isCreateable();
+    if (recordId != null) {
+      Schema.DescribeSObjectResult d = recordId.getSObjectType().getDescribe();
+      info.objectApiName = d.getName();
+      info.objectLabel = d.getLabel();
+    }
+    return info;
+  }
+
   /** Returns { generationId: Id, merge: ODMergeService.MergeResult } (the contract's PrepareResult). */
   @AuraEnabled
   public static Map<String, Object> prepare(Id templateId, Id recordId) {

@@ -1,6 +1,33 @@
 @IsTest
 private class ODGenerateControllerTest {
   @IsTest
+  static void authoringInfoFollowsTemplateCreateAccess() {
+    Id accountId = ODTestFactory.fakeId(Account.SObjectType);
+    System.runAs(ODTestFactory.adminUser()) {
+      ODGenerateController.AuthoringInfo info = ODGenerateController.getAuthoringInfo(
+        accountId
+      );
+      Assert.isTrue(info.canCreateTemplates, 'admins can author templates');
+      Assert.areEqual('Account', info.objectApiName);
+      Assert.areEqual(
+        Account.SObjectType.getDescribe().getLabel(),
+        info.objectLabel
+      );
+    }
+    System.runAs(ODTestFactory.basicUser()) {
+      ODGenerateController.AuthoringInfo info = ODGenerateController.getAuthoringInfo(
+        accountId
+      );
+      Assert.isFalse(info.canCreateTemplates, 'users cannot author templates');
+      Assert.areEqual('Account', info.objectApiName);
+    }
+    ODGenerateController.AuthoringInfo none = ODGenerateController.getAuthoringInfo(
+      null
+    );
+    Assert.isNull(none.objectApiName);
+  }
+
+  @IsTest
   static void browserFlowPrepareCompleteAndHistory() {
     System.runAs(ODTestFactory.adminUser()) {
       Account a = new Account(Name = 'Browser Co');
