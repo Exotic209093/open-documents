@@ -1,0 +1,58 @@
+<template>
+  <template lwc:if={open}>
+    <div class="od-side">
+      <div class="od-side-head">
+        <c-od-studio-tabs
+          class="od-side-tabs"
+          label="Template resources"
+          tabs={tabs}
+          value={active}
+          onselect={handleSelect}
+        ></c-od-studio-tabs>
+        <button
+          class="slds-button od-icon-button od-rail-hide"
+          type="button"
+          title="Hide resources"
+          onclick={handleHide}
+        >
+          <lightning-icon
+            icon-name="utility:toggle_panel_left"
+            size="x-small"
+            alternative-text="Hide resources"
+          ></lightning-icon>
+        </button>
+      </div>
+      <div
+        class="od-side-body"
+        role="tabpanel"
+        aria-label={activeLabel}
+        data-tab={active}
+        onkeydown={handleKeydown}
+      >
+        <slot></slot>
+      </div>
+    </div>
+  </template>
+  <template lwc:else>
+    <div class="od-strip" role="group" aria-label="Template resources">
+      <template for:each={strip} for:item="t">
+        <button
+          key={t.value}
+          class="slds-button od-icon-button od-rail-button"
+          type="button"
+          data-tab={t.value}
+          aria-label={t.label}
+          aria-pressed={t.pressed}
+          title={t.showTitle}
+          onclick={handleOpen}
+        >
+          <lightning-icon
+            icon-name={t.icon}
+            size="x-small"
+            alternative-text=""
+          ></lightning-icon>
+        </button>
+      </template>
+    </div>
+  </template>
+</template>

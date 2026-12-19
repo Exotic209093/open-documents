@@ -18,7 +18,8 @@ import init, {
   WasmFont,
   WasmPageOptions,
   WasmRenderOptions,
-  WasmPdfOptions
+  WasmPdfOptions,
+  WasmWatermarkOptions
 } from "./docifyGlue";
 
 const PX_PER_MM = 96 / 25.4;
@@ -570,6 +571,20 @@ async function buildDocument(html, opts) {
   if (parts.footer) {
     options.setFooter(chromeBox(parts.footer, opts), true);
   }
+  const watermark = String(opts.watermark || "").trim();
+  if (watermark) {
+    // Diagonal on every page with the engine's defaults (black at 15% opacity), in the document
+    // font, as the hosted renderer draws it. setWatermark copies the options, so free them here.
+    const mark = new WasmWatermarkOptions(watermark);
+    try {
+      if (fonts.outfitRegular && fonts.outfitBold) {
+        mark.setFontFamily(["Outfit"]);
+      }
+      options.setWatermark(mark);
+    } finally {
+      mark.free();
+    }
+  }
   return { doc, options, warnings };
 }
 
@@ -585,7 +600,8 @@ function layout(doc, options) {
 /**
  * Renders merged HTML to a PDF.
  * @param {string} html full HTML document from ODMergeService
- * @param {{pageSize?: string, orientation?: string, marginMm?: number, title?: string}} opts
+ * @param {{pageSize?: string, orientation?: string, marginMm?: number, title?: string, watermark?: string}} opts
+ *   watermark: text drawn diagonally on every page (blank: none); renderDocx and the previews take it too
  * @returns {Promise<{bytes: Uint8Array, pageCount: number, ms: number, diagnostics: string[], warnings: string[]}>}
  */
 export async function renderPdf(html, opts = {}) {

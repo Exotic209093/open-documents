@@ -1,8 +1,4 @@
 import { LightningElement, api } from "lwc";
-import { formatDateTime, formatRelativeTime } from "c/odUtils";
-
-/** How often "Saved 2 minutes ago" is recomputed. */
-const RELATIVE_TICK_MS = 30000;
 const LOCKED_SENTENCE =
   "Locked: only users with the Manage Locked Templates permission can change it.";
 
@@ -56,90 +52,6 @@ export function stateChip({ liveVersion, hasDraft, active, locked }) {
 }
 
 /**
- * The save state: short visible text, the sentence announced to screen readers, an icon and
- * a tooltip. Times are relative ("Saved 2 minutes ago") with the exact time in the tooltip.
- * @param {object} s
- * @param {string} s.saveState idle | dirty | saving | saved | error | conflict
- * @param {Date} [s.savedAt]
- * @param {string} [s.saveError]
- * @param {boolean} [s.hasDraft]
- * @param {number} [s.baseVersion] the version shown while no draft exists yet
- * @param {Date} [now]
- */
-export function saveStatus(
-  { saveState, savedAt, saveError, hasDraft, baseVersion },
-  now = new Date()
-) {
-  switch (saveState) {
-    case "dirty":
-      return {
-        text: "Unsaved changes",
-        announce: "Unsaved changes",
-        icon: "utility:edit",
-        tone: "",
-        title:
-          "Your changes save automatically after a pause (Ctrl+S saves now)."
-      };
-    case "saving":
-      return {
-        text: "Saving…",
-        announce: "Saving",
-        icon: "utility:sync",
-        tone: "",
-        title: "Saving the draft"
-      };
-    case "saved": {
-      const when = savedAt ? formatRelativeTime(savedAt, now) : "";
-      return {
-        text: `Saved ${when}`.trim(),
-        announce: "Saved",
-        icon: "utility:check",
-        tone: "success",
-        title: savedAt
-          ? `Draft saved ${formatDateTime(savedAt)}`
-          : "Draft saved"
-      };
-    }
-    case "error":
-      return {
-        text: "Not saved",
-        announce: `Not saved: ${saveError}`,
-        icon: "utility:error",
-        tone: "error",
-        title: `Not saved: ${saveError}`
-      };
-    case "conflict":
-      return {
-        text: "Not saved: changed elsewhere",
-        announce: "Not saved: changed elsewhere",
-        icon: "utility:warning",
-        tone: "warning",
-        title:
-          "Someone else changed this draft. Choose a version in the banner."
-      };
-    default:
-      if (!hasDraft && baseVersion) {
-        return {
-          text: `Showing v${baseVersion}`,
-          announce: "",
-          icon: "utility:file",
-          tone: "",
-          title: `Showing version ${baseVersion}. Your first change starts a new draft.`
-        };
-      }
-      return {
-        text: hasDraft ? "Draft" : "No unpublished changes",
-        announce: "",
-        icon: "utility:file",
-        tone: "",
-        title: hasDraft
-          ? "This template has a draft that is not published."
-          : "What you see is the published version."
-      };
-  }
-}
-
-/**
  * Why Publish is unavailable, or null when it can run.
  * @param {object} s
  */
@@ -160,7 +72,7 @@ export function publishBlockedReason({
     return "Publishing…";
   }
   if (saveState === "conflict") {
-    return "Someone else changed this draft. Choose a version in the banner first.";
+    return "Someone else changed this draft. Choose a version in the status bar first.";
   }
   if (!hasDraft && saveState !== "dirty") {
     return "There are no changes to publish.";
@@ -170,7 +82,7 @@ export function publishBlockedReason({
 
 /**
  * Template Studio header: back to the gallery, the template name and its menu, one state chip,
- * the save state, the Visual / Code switch, Test (placeholder), and Refresh, History, Preview
+ * the Visual / Code switch, Test (placeholder), and Refresh, History, Preview
  * and Publish. Presentational: it fires events and the Studio acts on them.
  */
 export default class OdStudioHeader extends LightningElement {
@@ -185,28 +97,11 @@ export default class OdStudioHeader extends LightningElement {
   /** False while the template loads. */
   @api ready = false;
   @api saveState = "idle";
-  @api savedAt = null;
-  @api saveError = null;
-  @api baseVersion = null;
   /** "visual" or "code". */
   @api mode = "visual";
   @api previewOpen = false;
   @api publishing = false;
   @api importDisabled = false;
-
-  _now = new Date();
-  _tick;
-
-  connectedCallback() {
-    // eslint-disable-next-line @lwc/lwc/no-async-operation
-    this._tick = setInterval(() => {
-      this._now = new Date();
-    }, RELATIVE_TICK_MS);
-  }
-
-  disconnectedCallback() {
-    clearInterval(this._tick);
-  }
 
   /** Focus for the Back button, used after a template opens. */
   @api
@@ -244,32 +139,6 @@ export default class OdStudioHeader extends LightningElement {
 
   get chipClass() {
     return `od-state-chip od-state-chip_${this.chip.tone}${this.locked ? " od-lock-badge" : ""}`;
-  }
-
-  get save() {
-    return saveStatus(
-      {
-        saveState: this.saveState,
-        savedAt: this.savedAt,
-        saveError: this.saveError,
-        hasDraft: this.hasDraft,
-        baseVersion: this.baseVersion
-      },
-      this._now
-    );
-  }
-
-  get saveClass() {
-    const tone = this.save.tone;
-    return `od-save-state${tone ? ` od-save-state_${tone}` : ""}`;
-  }
-
-  get saveIconVariant() {
-    return this.save.tone === "success" ? "success" : this.save.tone;
-  }
-
-  get isSaveError() {
-    return this.saveState === "error";
   }
 
   get isVisual() {
@@ -340,10 +209,6 @@ export default class OdStudioHeader extends LightningElement {
 
   handleBack() {
     this.fire("back");
-  }
-
-  handleRetry() {
-    this.fire("retry");
   }
 
   handleMode(event) {

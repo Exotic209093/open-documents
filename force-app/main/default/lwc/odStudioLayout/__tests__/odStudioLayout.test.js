@@ -1,7 +1,14 @@
 import {
+  PANEL_MAX_PX,
+  PANEL_MIN_PX,
   WORKSPACE_GAP_PX,
   WORKSPACE_MIN_PX,
+  clampPanelWidth,
+  defaultPanelWidth,
   fitWorkspace,
+  loadPanelLayout,
+  panelBounds,
+  savePanelLayout,
   viewFromUrl,
   viewUrlState,
   watchWorkspace,
@@ -153,5 +160,48 @@ describe("view state in the URL", () => {
     expect(viewUrlState("preview", "visual", { c__panel: "history" })).toEqual(
       {}
     );
+  });
+});
+
+describe("right panel width (#200)", () => {
+  it("matches the stylesheet's default width", () => {
+    expect(defaultPanelWidth(1024)).toBe(244);
+    expect(defaultPanelWidth(1200)).toBe(244);
+    expect(defaultPanelWidth(1300)).toBe(273);
+    expect(defaultPanelWidth(1440)).toBe(302);
+    expect(defaultPanelWidth(2000)).toBe(324);
+  });
+
+  it("keeps the width between 240 px and the smaller of 60 rem and half the viewport", () => {
+    expect(panelBounds(1024)).toEqual({ min: PANEL_MIN_PX, max: 512 });
+    expect(panelBounds(2560)).toEqual({ min: PANEL_MIN_PX, max: PANEL_MAX_PX });
+    expect(clampPanelWidth(100, panelBounds(1440))).toBe(240);
+    expect(clampPanelWidth(900.4, panelBounds(1440))).toBe(720);
+    expect(clampPanelWidth(400.4, panelBounds(1440))).toBe(400);
+  });
+
+  it("remembers open and width, and survives storage that fails", () => {
+    const store = {};
+    const storage = {
+      getItem: (k) => (k in store ? store[k] : null),
+      setItem: (k, v) => {
+        store[k] = v;
+      }
+    };
+    expect(loadPanelLayout(storage)).toEqual({ open: true, width: null });
+    savePanelLayout({ open: false, width: 420 }, storage);
+    expect(loadPanelLayout(storage)).toEqual({ open: false, width: 420 });
+    store["od.studio.panel"] = "{not json";
+    expect(loadPanelLayout(storage)).toEqual({ open: true, width: null });
+    const broken = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      }
+    };
+    expect(loadPanelLayout(broken)).toEqual({ open: true, width: null });
+    expect(() => savePanelLayout({ open: true }, broken)).not.toThrow();
   });
 });

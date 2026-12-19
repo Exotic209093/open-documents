@@ -7,6 +7,7 @@
   >Documents generated for this record, with template, renderer, status and duration.</description>
     <targets>
         <target>lightning__RecordPage</target>
+        <target>lightning__UrlAddressable</target>
     </targets>
     <targetConfigs>
         <targetConfig targets="lightning__RecordPage">

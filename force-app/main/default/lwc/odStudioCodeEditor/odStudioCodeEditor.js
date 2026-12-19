@@ -80,9 +80,10 @@ export function offsetOf(text, line, column) {
 }
 
 /**
- * Monospace code editor for template HTML or CSS, with tab handling, a line and
- * column readout and clickable validation errors and warnings. In HTML with a
- * root object, typing `{{` opens a field menu at the caret. Fires `edit` with { value }.
+ * Monospace code editor for template HTML or CSS, with tab handling. In HTML with a
+ * root object, typing `{{` opens a field menu at the caret. Fires `edit` with { value }
+ * and `caret` with { line, column } (1-based) when the caret moves; the Studio's status
+ * bar shows the position and the problems.
  */
 export default class OdStudioCodeEditor extends LightningElement {
   @api label = "Code";
@@ -108,8 +109,6 @@ export default class OdStudioCodeEditor extends LightningElement {
   _fieldsSeq = 0;
 
   _value = "";
-  _errors = [];
-  _warnings = [];
   _escapeTab = false;
   _initialised = false;
   /** The textarea and caret mirror, kept from the first render (they are never re-created). */
@@ -127,23 +126,6 @@ export default class OdStudioCodeEditor extends LightningElement {
     if (area && area.value !== this._value) {
       area.value = this._value;
     }
-  }
-
-  @api
-  get errors() {
-    return this._errors;
-  }
-  set errors(list) {
-    this._errors = Array.isArray(list) ? list : [];
-  }
-
-  /** Located warnings ({ message, line, column, severity, count }), for example native renderer limits. */
-  @api
-  get warnings() {
-    return this._warnings;
-  }
-  set warnings(list) {
-    this._warnings = Array.isArray(list) ? list.filter((w) => w && w.line) : [];
   }
 
   /** Inserts text at the last caret position, replacing any selection. */
@@ -244,8 +226,11 @@ export default class OdStudioCodeEditor extends LightningElement {
       end: area.selectionEnd
     };
     const pos = lineColumnAt(area.value, area.selectionStart);
-    this.line = pos.line;
-    this.column = pos.column;
+    if (pos.line !== this.line || pos.column !== this.column) {
+      this.line = pos.line;
+      this.column = pos.column;
+      this.dispatchEvent(new CustomEvent("caret", { detail: pos }));
+    }
   }
 
   handleInput() {
@@ -557,65 +542,5 @@ export default class OdStudioCodeEditor extends LightningElement {
   get helpText() {
     const keys = "Tab indents. Press Esc, then Tab, to leave.";
     return this.menuEnabled ? `Type {{ to insert a field. ${keys}` : keys;
-  }
-
-  handleWarningClick(event) {
-    this.handleErrorClick(event);
-  }
-
-  handleErrorClick(event) {
-    const { line, column } = event.currentTarget.dataset;
-    this.jumpTo(Number(line), Number(column));
-  }
-
-  get positionLabel() {
-    return `Ln ${this.line}, Col ${this.column}`;
-  }
-
-  get errorItems() {
-    return this._errors.map((e, index) => ({
-      key: `e${index}`,
-      line: e.line || 1,
-      column: e.column || 1,
-      text: `Line ${e.line || 1}, column ${e.column || 1}: ${e.message}`
-    }));
-  }
-
-  get hasErrors() {
-    return this._errors.length > 0;
-  }
-
-  get warningItems() {
-    return this._warnings.map((w, index) => {
-      const info = w.severity === "info";
-      const more = w.count > 1 ? ` (${w.count} places)` : "";
-      return {
-        key: `w${index}`,
-        line: w.line,
-        column: w.column || 1,
-        text: `Line ${w.line}, column ${w.column || 1}: ${w.message}${more}`,
-        icon: info ? "utility:info" : "utility:warning",
-        variant: info ? "" : "warning",
-        alt: info ? "Note" : "Warning"
-      };
-    });
-  }
-
-  get hasWarnings() {
-    return this._warnings.length > 0;
-  }
-
-  get warningSummary() {
-    const n = this._warnings.length;
-    // Field warnings (ODTemplateLint) are not about the native renderer.
-    const native = this._warnings.every(
-      (w) => w.feature !== "field" && w.feature !== "relationship"
-    );
-    return `${n} ${native ? "native renderer " : ""}warning${n === 1 ? "" : "s"}`;
-  }
-
-  get errorSummary() {
-    const n = this._errors.length;
-    return `${n} error${n === 1 ? "" : "s"}`;
   }
 }

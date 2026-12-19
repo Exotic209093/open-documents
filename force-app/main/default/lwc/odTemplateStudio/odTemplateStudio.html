@@ -24,15 +24,11 @@
           read-only={readOnly}
           ready={hasTemplate}
           save-state={saveState}
-          saved-at={savedAt}
-          save-error={saveError}
-          base-version={baseNoteVersion}
           mode={editorMode}
           preview-open={previewOpen}
           publishing={publishing}
           import-disabled={importDisabled}
           onback={handleBack}
-          onretry={handleRetrySave}
           onmode={handleModeChange}
           onpreview={handlePreviewToggle}
           onrefresh={handleRefreshPreview}
@@ -56,48 +52,29 @@
               Manage Locked Templates permission can change or publish it.
             </p>
           </template>
-
-          <template lwc:if={hasConflict}>
-            <div
-              class="od-conflict slds-notify slds-notify_alert slds-alert_warning"
-              role="alert"
-            >
-              <lightning-icon
-                class="slds-m-right_x-small"
-                icon-name="utility:warning"
-                size="x-small"
-                alternative-text="Warning"
-              ></lightning-icon>
-              <p class="od-conflict-text slds-m-right_small">
-                {conflictText} Autosave is paused so neither version is lost.
-              </p>
-              <lightning-button
-                class="od-load-theirs slds-m-right_x-small"
-                label="Load their version"
-                disabled={conflictBusy}
-                onclick={handleLoadTheirs}
-              ></lightning-button>
-              <lightning-button
-                class="od-keep-mine"
-                variant="brand"
-                label="Keep mine"
-                title="Save your version over theirs"
-                disabled={conflictBusy}
-                onclick={handleKeepMine}
-              ></lightning-button>
-            </div>
-          </template>
         </div>
 
-        <div class="od-body">
-          <aside class="od-rail od-region" aria-labelledby="od-rail-title">
-            <h2 class="od-region-head" id="od-rail-title">Fields</h2>
-            <div class="od-region-body">
-              <c-od-studio-field-picker
-                root-object={rootObject}
-                oninsert={handleInsert}
-              ></c-od-studio-field-picker>
-            </div>
+        <div class={bodyClass}>
+          <aside class={railClass} aria-label="Template resources">
+            <c-od-studio-rail
+              lwc:ref="rail"
+              open={rail.open}
+              tab={rail.tab}
+              onselect={handleRailSelect}
+              onhide={handleRailHide}
+            >
+              <div class={railView.fields}>
+                <c-od-studio-field-picker
+                  root-object={rootObject}
+                  oninsert={handleInsert}
+                ></c-od-studio-field-picker>
+              </div>
+              <div class={railView.blocks}>
+                <c-od-studio-blocks
+                  oninsert={handleInsert}
+                ></c-od-studio-blocks>
+              </div>
+            </c-od-studio-rail>
           </aside>
 
           <section
@@ -154,9 +131,8 @@
                     read-only={readOnly}
                     root-object={rootObject}
                     value={bodyHtml}
-                    errors={errors}
-                    warnings={htmlWarnings}
                     onedit={handleBodyChange}
+                    oncaret={handleCaret}
                   ></c-od-studio-code-editor>
                 </div>
                 <div class={viewClass.css}>
@@ -167,57 +143,10 @@
                     language="css"
                     read-only={readOnly}
                     value={css}
-                    warnings={cssWarnings}
                     onedit={handleCssChange}
+                    oncaret={handleCaret}
                   ></c-od-studio-code-editor>
                 </div>
-                <template lwc:if={hasValidationWarnings}>
-                  <div
-                    class="od-validation-warnings slds-text-body_small slds-m-top_x-small"
-                  >
-                    <template lwc:if={hasNativeInfo}>
-                      <p class="od-native-info slds-text-color_weak">
-                        This template normally renders in the browser or with
-                        the hosted renderer, so the native renderer notes below
-                        matter only if it falls back to the native renderer.
-                      </p>
-                    </template>
-                    <ul>
-                      <template for:each={validationWarningItems} for:item="w">
-                        <li key={w.key} class="od-validation-warning">
-                          <template lwc:if={w.located}>
-                            <button
-                              class="slds-button od-warning-jump"
-                              data-source={w.source}
-                              data-line={w.line}
-                              data-column={w.column}
-                              onclick={handleWarningJump}
-                            >
-                              <lightning-icon
-                                class="slds-m-right_xx-small"
-                                icon-name={w.icon}
-                                variant={w.variant}
-                                size="xx-small"
-                                alternative-text={w.alt}
-                              ></lightning-icon>
-                              {w.text}
-                            </button>
-                          </template>
-                          <template lwc:else>
-                            <lightning-icon
-                              class="slds-m-right_xx-small"
-                              icon-name={w.icon}
-                              variant={w.variant}
-                              size="xx-small"
-                              alternative-text={w.alt}
-                            ></lightning-icon>
-                            {w.text}
-                          </template>
-                        </li>
-                      </template>
-                    </ul>
-                  </div>
-                </template>
               </template>
             </div>
 
@@ -253,10 +182,26 @@
           </section>
 
           <template lwc:if={hasPanel}>
-            <aside class={panelClass} aria-label="Side panel">
+            <template lwc:if={showSplitter}>
+              <c-od-studio-splitter
+                class="od-splitter"
+                label="Resize side panel"
+                value={panelPx}
+                min={panelBounds.min}
+                max={panelBounds.max}
+                onresize={handlePanelResize}
+              ></c-od-studio-splitter>
+            </template>
+            <aside
+              class={panelClass}
+              aria-label="Side panel"
+              style={panelStyle}
+            >
               <c-od-studio-right-panel
                 lwc:ref="panel"
                 panel={panel}
+                focused={panelFocus}
+                onlayout={handlePanelLayout}
                 onselect={handlePanelSelect}
                 onhide={handlePanelHide}
               >
@@ -272,6 +217,7 @@
                       margin-mm={previewMargin}
                       onjump={handlePreviewJump}
                       onrendered={handlePreviewRendered}
+                      onproblem={handlePreviewProblem}
                     ></c-od-studio-preview>
                   </template>
                   <!-- Stays mounted, so unsaved settings survive a tab switch or a hidden panel. -->
@@ -307,20 +253,28 @@
           </template>
         </div>
 
-        <!-- Placeholder until #202 adds the problems list, caret position and preview time. -->
-        <footer class="od-statusbar slds-text-body_small">
-          <span class="od-status-problems">
-            <lightning-icon
-              icon-name={problemsIcon}
-              size="xx-small"
-              alternative-text=""
-            ></lightning-icon>
-            {problemsSummary}
-          </span>
-          <template lwc:if={pageSetupText}>
-            <span class="od-status-page">{pageSetupText}</span>
-          </template>
-        </footer>
+        <c-od-studio-status-bar
+          class="od-statusbar"
+          lwc:ref="status"
+          problems={problems}
+          save-state={saveState}
+          saved-at={savedAt}
+          save-error={saveError}
+          has-draft={hasDraft}
+          base-version={baseNoteVersion}
+          conflict={conflict}
+          version-number={statusVersion}
+          page-count={previewPageCount}
+          page-setup={pageSetupText}
+          caret={caretPosition}
+          ongoto={handleProblemGoTo}
+          onretry={handleRetrySave}
+          onreviewconflict={handleReviewConflict}
+          onkeepmine={handleKeepMine}
+          onloadtheirs={handleLoadTheirs}
+          onpagesetup={handleShowSettings}
+          onhistory={handleShowHistory}
+        ></c-od-studio-status-bar>
       </div>
     </template>
   </div>
