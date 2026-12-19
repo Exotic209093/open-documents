@@ -39,6 +39,57 @@ private class ODBatchGenerateActionTest {
   }
 
   @IsTest
+  static void startsACombinedPdfOnlyRun() {
+    System.runAs(ODTestFactory.adminUser()) {
+      List<Account> accs = ODTestFactory.accounts(2);
+      ODTestFactory.template('Print letter', 'Account', '<p>{{Name}}</p>');
+      ODBatchGenerateAction.Input i = new ODBatchGenerateAction.Input();
+      i.templateName = 'Print letter';
+      i.recordIds = new List<Id>{ accs[0].Id, accs[1].Id };
+      i.combinedPdf = true;
+      i.perRecordFiles = false;
+      i.fileName = 'Print letters';
+      ODBatchGenerateAction.Input withZip = new ODBatchGenerateAction.Input();
+      withZip.templateName = 'Print letter';
+      withZip.recordIds = i.recordIds;
+      withZip.combinedPdf = true;
+      withZip.zip = true;
+      withZip.perRecordFiles = false;
+      Test.startTest();
+      List<ODBatchGenerateAction.Output> outs = ODBatchGenerateAction.start(
+        new List<ODBatchGenerateAction.Input>{ i, withZip }
+      );
+      Test.stopTest();
+      Assert.isTrue(outs[0].success, outs[0].message);
+      Assert.areEqual(
+        'Started building one combined PDF of 2 records in the background.',
+        outs[0].message
+      );
+      Assert.isFalse(outs[1].success);
+      Assert.isNull(outs[1].jobId);
+      Assert.isTrue(
+        outs[1].message.contains('needs a combined PDF and no ZIP'),
+        outs[1].message
+      );
+      Assert.areEqual(
+        1,
+        [SELECT COUNT() FROM ContentVersion WHERE Title = 'Print letters']
+      );
+      Assert.areEqual(
+        2,
+        [
+          SELECT COUNT()
+          FROM Document_Generation__c
+          WHERE
+            Record_Count__c = NULL
+            AND Status__c = 'Succeeded'
+            AND Output_File_Id__c = NULL
+        ]
+      );
+    }
+  }
+
+  @IsTest
   static void reportsInputProblemsWithoutThrowing() {
     System.runAs(ODTestFactory.adminUser()) {
       Document_Template__c t = ODTestFactory.template(

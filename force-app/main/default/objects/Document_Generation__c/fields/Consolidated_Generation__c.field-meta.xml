@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Consolidated_Generation__c</fullName>
+    <description
+  >For a record of a bulk run that built only a combined PDF (no per-record files): the generation of that combined PDF. Written by Open Documents.</description>
+    <inlineHelpText
+  >The combined PDF this record was generated into, when the bulk run saved no file per record.</inlineHelpText>
+    <label>Consolidated Generation</label>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <referenceTo>Document_Generation__c</referenceTo>
+    <relationshipLabel>Record Generations</relationshipLabel>
+    <relationshipName>Record_Generations</relationshipName>
+    <required>false</required>
+    <type>Lookup</type>
+</CustomField>

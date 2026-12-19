@@ -35,7 +35,7 @@ The first render in a transaction is slower (about 0.4 s of CPU for a single lin
 
 ## Per-stage timings (merge, render, save)
 
-`bench-stages.apex` times each step of a native generation with `Limits.getCpuTime()` and `System.currentTimeMillis()`, calling only the package's public classes in the order `ODMergeService` and `ODGenerationService` call them: load version, compile, plan, query, merge, `prepareHtml`, `Blob.toPdf`, File insert, log insert. Use it for a before and after on any change to one of those steps. It needs the demo data, the sample templates (Open Documents home, or `ODSampleInstaller.installSamples()`) and, for `bulk`, the 1,000 benchmark Contacts (`bench-batch-seed.apex`).
+`bench-stages.apex` times each step of a native generation with `Limits.getCpuTime()` and `System.currentTimeMillis()`, calling only the package's public classes in the order `ODMergeService` and `ODGenerationService` call them: load version, compile, plan, query, merge, `contentHash`, `prepareHtml`, `Blob.toPdf`, File insert, log insert. (`ODGenerationService` hashes the merged HTML for `Content_Hash__c` when it writes the log; the script times it on its own before rendering.) Use it for a before and after on any change to one of those steps. It needs the demo data, the sample templates (Open Documents home, or `ODSampleInstaller.installSamples()`) and, for `bulk`, the 1,000 benchmark Contacts (`bench-batch-seed.apex`).
 
 ```sh
 node scripts/bench/run-stages.mjs --org od-bench --runs 5                    # all three operations, JSON on stdout
@@ -48,8 +48,8 @@ Each run is one transaction (`sf apex run`), so a limit error in one size cannot
 
 | `--op`    | Template            | Sizes (default)                                | Stages                                                                                                                                                                          |
 | --------- | ------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `merge`   | `Opportunity Quote` | `[OD Demo] Quote N lines`: 1, 25, 150, 1,000   | All nine, one document                                                                                                                                                          |
-| `bulk`    | `Contact Letter`    | The first N benchmark Contacts: 20, 200, 1,000 | Load to merge for all N in one query set; `prepareHtml` and `Blob.toPdf` for up to 200; File and log inserts for up to 20 (one `ODBatchGenerate` chunk)                         |
+| `merge`   | `Opportunity Quote` | `[OD Demo] Quote N lines`: 1, 25, 150, 1,000   | All ten, one document                                                                                                                                                           |
+| `bulk`    | `Contact Letter`    | The first N benchmark Contacts: 20, 200, 1,000 | Load to merge for all N in one query set; `contentHash`, `prepareHtml` and `Blob.toPdf` for up to 200; File and log inserts for up to 20 (one `ODBatchGenerate` chunk)          |
 | `preview` | `Opportunity Quote` | The quote, as a draft: 1, 25, 150, 1,000       | What `ODTemplateController.previewDraft` does (compile with no cache, plan from describes, query, merge), then `previewDraftWarm`: the real call, warm, in the same transaction |
 | `reuse`   | `Opportunity Quote` | The quote, as a draft: 1, 25, 150, 1,000       | `previewDraft`: the Studio's second preview of the draft, cold, passing the query plan the first preview returned (the runner gets it from one `OP = 'plan'` run per size)      |
 
@@ -142,7 +142,7 @@ sf apex run --file scripts/bench/bench-batch-seed.apex --target-org od-bench
 sf apex run --file scripts/bench/bench-batch-consolidated.apex --target-org od-bench
 ```
 
-Change `RECORDS` at the top of the script for other sizes (the cap is 500). When the job has finished, and a few seconds more for its `finish` step, print the results:
+Change `RECORDS` at the top of the script for other sizes (the cap is 500). Set `PER_RECORD_FILES = false` for a print run: only the combined PDF, with no file per record (`OD_RECORD_FILES` then counts the per-record log rows, which have no file). When the job has finished, and a few seconds more for its `finish` step, print the results:
 
 ```sh
 sf apex run --file scripts/bench/bench-batch-consolidated-result.apex --target-org od-bench

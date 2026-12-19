@@ -188,6 +188,135 @@ Limits: child lists are capped per relationship at `Document_Settings__mdt.Max_C
 
 The file name pattern lives on `Document_Template__c` and can be edited after publish. `ODMergeService.mergeShared` uses the stored plan only while it covers every field the current pattern uses (or already reported it as invalid); otherwise it plans the body and pattern again for that merge. Plain root fields are checked by name without describes, so a template whose pattern has not changed stays on the stored plan. A stored plan that fails to query (schema changed since publish) is also planned again.
 
+### Upcoming: deeper data and data models
+
+Draft contracts for the [Data Models](architecture.md#data-models) work. **Nothing in this section is built yet.** Each part names the pull request in the architecture's phased plan that builds it, and its text moves into the sections above when that pull request lands. Until then, [Data resolution](#data-resolution) above describes what runs.
+
+#### Query steps (PR 1)
+
+- **Plan v2.** `ODQueryPlanner.Plan` gains `v` (`2`) and `steps`. The node tree stays as it is: `objectName` and `fields` for the root, and `children` (`ChildPlan`: `relationshipName`, `key`, `objectName`, `parentField`, `fields`, `children`) for each child list. So a plan stored in `Query_Tree__c` before this change (no `v`) still reads as the same tree.
+- **Steps.** `ODQueryGraph.compile(plan)` turns the tree into an ordered list of steps. Each step is one SOQL statement that runs once for every record in the run: `Step { id, level, kind, node, keyNode, subqueries }`.
+  - `kind` is `root` (level 0) or `keyed`.
+  - `node` is the step's node path: `''` for the root, otherwise lowercase relationship keys joined with `.` (`contacts.cases`).
+  - `keyNode` (keyed steps) is the node whose loaded Ids are the bind keys.
+  - `subqueries` (root step) lists the first-level child nodes fetched as subqueries.
+  - Steps name nodes only; they hold no SOQL text and no field names. The resolver always compiles the steps again from the tree, so stored steps are for inspection only and can't change what is queried. A plan without `v` gives the same steps.
+- **Execution.** `ODDataResolver.resolve(plan, ids)` runs the steps level by level. The root step runs today's root query: fields, parent paths and one subquery per first-level child list, `LIMIT` of the row cap + 1 per parent row. Each keyed step runs `SELECT … FROM <child> WHERE <parentField> IN :keys LIMIT :lim`. Its keys are the Ids of every row loaded for `keyNode`, across all records in the run. `:lim` is the rows left in the transaction, at most row cap × keys + 1. Rows are attached to their parent maps in query order, and the row cap is applied per parent. A step with no keys runs no query; its parents get empty lists.
+- **No behaviour change.** The limits (2 loop levels, 5 lookups), the data trees, the warnings (text and order) and user mode with the `stripInaccessible` retry are all the same as before. The number of queries is equal or lower for every template: 1 for the root, plus 1 per second-level child list that has parent rows. It never grows with the number of records.
+
+#### Deeper paths (PRs 3–5)
+
+- Loops nest up to 10 levels (`ODQueryPlanner.MAX_LOOP_DEPTH`). Each further level is a keyed step, or a parent query with subqueries when a per-parent limit or sort must apply in SOQL. A keyed step may carry one more level as a subquery, so a branch costs about 1 + ⌈levels ÷ 2⌉ queries.
+- A context key may contain lookups before a child list: `{{#each Account.Contacts}}` from an Opportunity. The list sits in the looked-up record's map. A record shared by many rows (the same Account under 30 Opportunities) is fetched once, and its list is attached to every map of it. Inside the loop, `../` is the context where the `{{#each}}` is written (the Opportunity), not the looked-up record.
+- Paths follow up to 50 lookups (`ODQueryPlanner.MAX_PARENT_HOPS`). Every 5 lookups after the first 5 cost one query per transaction, re-queried from the fifth lookup's Ids, never per record.
+- The field warnings "Loops can be nested at most two levels deep" and "goes through more than five lookups" become "at most ten levels deep" and "more than 50 lookups".
+- `ODTemplateCompiler.grammar()` gains `limits: { maxParentHops, maxLoopDepth, maxModelNodes }`, and the Studio field picker reads `maxParentHops` instead of its own depth.
+
+#### Polymorphic lookups (PR 7)
+
+- `{{What.Amount}}` loads for every object the lookup can point to that has the field, through `TYPEOF` in the owning query (or one query per type for paths that continue past the lookup). On a row whose lookup points to another object it is blank, with no warning.
+- `{{typeOf What}}` is the API name of the object the lookup points to (`Opportunity`), or of the current row with no argument. It is blank when the lookup is empty. `grammar()` lists `typeOf` with 0 or 1 arguments.
+
+#### Budget (PR 6)
+
+- `ODBudget.estimate(plan, recordCount, isAsync)` returns `{ queries, rowsLikely, rowsWorst, heapBytes, cpuMs, verdict, recordsPerTransaction, notes }`. `verdict` is `SYNC`, `ASYNC`, `BATCH` or `TOO_LARGE`. The data's share of each limit:
+  - queries: the limit minus 15;
+  - rows: 80% of the limit;
+  - heap: 40% of the limit;
+  - CPU: 70% of the limit, shared with merging.
+
+  Rows per parent come from the model's `stats`, else the node's `limit`, else 20.
+
+- Before each step, the resolver checks the remaining queries, rows and heap. A step that might not fit throws `ODBudget.OverBudgetException`. The generation is then queued, or in an asynchronous transaction retried with fewer records. Resolution never fails with a governor limit exception.
+- `ODGenerationService` resolves each version group in chunks of `recordsPerTransaction` records. Each chunk runs the plan's queries once, and its data is released after its merge. Records beyond the chunks that fit are saved as `Queued`. New `errorCode` `DATA_TOO_LARGE` (`mergeAll`): one record's data exceeds the asynchronous budget. The message names the heaviest list and its estimate.
+- `ODBatchGenerate.run(templateId, recordIds, null)` uses `ODBatchGenerate.scopeFor(templateId)`, the estimate clamped to 1–20. An explicit scope is honoured as before.
+- When a document is too large for a click (`ASYNC`), the Generate card offers **Generate in background**, and Studio preview shows the first 25 rows of each list with a banner.
+
+#### Data models (PR 10 onwards)
+
+- **Storage.** `Document_Data_Model__c` (Name, `Root_Object__c`, `Description__c`, `Active_Version__c`) and its child `Document_Data_Model_Version__c` (`Data_Model__c`, `Version_Number__c`, `Status__c` Draft | Published | Archived, `Definition__c`, `Published_Date__c`, `Published_By__c`). A model has at most one Draft version. `Document_Template_Version__c.Data_Model_Version__c` is the binding. Open Documents Admin can create and edit models; Open Documents User can read them.
+- **Binding and pinning.** A template binds only to a model with the same root object. The binding is set on the draft. At publish it keeps the bound model version, and `Query_Tree__c` stores the plan compiled from the body, the file name pattern and that version. Generation reads only `Query_Tree__c`. A stored plan that fails to query is planned again from the same pinned model version. `ODTemplateController.getTemplate` returns `dataModel: { modelId, name, versionId, versionNumber, latestVersionNumber }` (null when unbound).
+- **Definition** (`Definition__c`, JSON, `"format": 1`). Unknown keys are kept. A newer `format` is refused with `UNSUPPORTED_MODEL_FORMAT`.
+
+  ```json
+  {
+    "format": 1,
+    "root": "Opportunity",
+    "nodes": [
+      {
+        "id": "n1",
+        "kind": "children",
+        "path": "OpportunityLineItems",
+        "alias": "HardwareLines",
+        "filter": {
+          "all": [
+            { "field": "Product2.Family", "op": "eq", "value": "Hardware" }
+          ]
+        },
+        "sort": [{ "field": "SortOrder", "dir": "asc" }],
+        "limit": 200
+      },
+      {
+        "id": "n2",
+        "kind": "parent",
+        "path": "Account",
+        "nodes": [
+          {
+            "id": "n3",
+            "kind": "recursive",
+            "path": "Parent",
+            "direction": "up",
+            "alias": "Ancestors",
+            "maxDepth": 20
+          }
+        ]
+      },
+      {
+        "id": "n4",
+        "kind": "query",
+        "alias": "Terms",
+        "object": "Standard_Terms__c",
+        "single": true,
+        "filter": {
+          "all": [
+            { "field": "Region__c", "op": "eq", "ref": "Account.Region__c" }
+          ]
+        },
+        "limit": 1
+      }
+    ],
+    "stats": {
+      "n1": {
+        "p50": 6,
+        "p95": 40,
+        "max": 212,
+        "measured": "2026-12-19",
+        "records": 25
+      }
+    }
+  }
+  ```
+
+  - Node kinds: `parent`, `poly`, `children`, `junction`, `recursive`, `query`, `rollup` and `computed`.
+  - `id` is unique and stable across versions. `path` is relative to the enclosing node. An `alias` must not equal a field or relationship on the node it attaches to. A node with no alias **overrides** the relationship its `path` names.
+  - Filters are structured (`all` / `any`, conditions `{ field, op, value | ref }`) and always run with bind variables.
+  - `limit` is per parent row, at most `Max_Child_Rows__c`.
+  - `stats` holds row counts only, never record values.
+  - Caps: 100 nodes, 10 levels of `children`, 50 lookups in a path, `recursive.maxDepth` 1–100.
+  - Strict models (`"strict": true`, only declared nodes and fields resolve) come in a later release.
+
+- **Tags.** These names are added where their node attaches:
+  - named lists, rollups and computed values: `{{#each HardwareLines}}`, `{{Account.OpenCaseCount}}`;
+  - records found by criteria: `{{$Data.Terms.Body__c}}`, `{{#each $Data.Promotions}}`;
+  - a recursive row's level: `{{@depth}}` (1 for the direct parent or child);
+  - a junction row: `{{link.Role}}`.
+
+  A name the model doesn't define resolves as a field or relationship, as before. A template without a model plans its data from its tags alone.
+
+- **Security.** Every node runs in user mode. A node whose object the user can't read is empty, with the warning `You don't have access to <Object> records, so <alias or path> is empty.` If the node is marked `"required": true`, generation fails instead with `DATA_NO_ACCESS`. A required `single` query node that finds no record fails with `DATA_REQUIRED_MISSING`. Rollups count only the rows the user can see.
+- **Validation and lint.** `ODDataModel.validate(definition)` returns `issues: [{ nodeId, path, severity, code, message }]`. Errors block publishing a model; warnings don't. Field warnings gain the `feature` `model`, for a model name that no longer exists in the pinned version. Publishing a model lists every template bound to it, each with its field warnings against the new version. Publishing a model never blocks.
+- **Controller and REST (PR 15).** `ODDataModelController` (list, get, create, save draft with `DRAFT_CONFLICT`, publish, validate, preview data, estimate, schema search, suggest records, bind a template). REST `/opendocs/v1/models/*` mirrors the templates resource, with the error codes `MODEL_NOT_FOUND`, `MODEL_ERRORS` and `UNSUPPORTED_MODEL_FORMAT`.
+
 ## Branding
 
 `ODBranding.get()` returns, in this order of precedence:
@@ -247,6 +376,7 @@ public with sharing class ODMergeService {
     public Integer cpuMs; // Limits.getCpuTime() delta
     @AuraEnabled
     public Integer heapBytes;
+    public Boolean timeBased; // not @AuraEnabled: the body or file name pattern uses $Now or $Today
     @AuraEnabled
     public String plan; // drafts only (mergeDraft): the query plan used, as JSON, to pass back on the next preview
     @AuraEnabled
@@ -329,6 +459,13 @@ public with sharing class ODGenerationService {
   public static Result generate(Request req);
   public static List<Result> generateAll(List<Request> reqs); // bulk-safe, used by Flow / Agentforce / batch
   public static List<Result> retry(List<Id> generationIds); // see "Retry and generation log maintenance"
+  public static String contentHash(String html, String format, String renderer); // see "Content hash" below
+  public static String contentHash(
+    String html,
+    String format,
+    String renderer,
+    String watermark
+  );
   public class Request {
     public Id templateId;
     public String templateName;
@@ -374,6 +511,8 @@ public with sharing class ODGenerationService {
 | `RENDER_FAILED`         | `renderAll`        | The renderer failed (for the hosted renderer, often temporary)                                                                     | try again later  |
 | `SAVE_FAILED`           | `saveAll`          | The file could not be saved                                                                                                        | try again later  |
 | `QUEUE_FAILED`          | `queueRemainder`   | Work beyond the transaction budget could not be queued (no background job could be started)                                        | try again later  |
+
+**Content hash.** Each `Succeeded` generation from `ODGenerationService` stores `Document_Generation__c.Content_Hash__c` (Text 64): `contentHash(html, format, renderer, watermark)`, the lower-case hex SHA-256 of `<format>\n<renderer>\n<merged HTML>`, with the output format and renderer actually used (a DOCX that the native renderer turned into a PDF hashes as `PDF`). When the request has a watermark (see [Watermark](#watermark)), the line `Watermark: <trimmed text>\n` goes before the merged HTML; a blank watermark hashes as none, so `contentHash(html, format, renderer)` is the same as passing `null`. Equal hashes mean the same merged HTML, format, renderer and watermark. The hash does not cover what the HTML only refers to: an image from Files is referenced by Id, so a new version of that file keeps the hash, and the Docify or hosted engine version is not included. A part whose body or file name pattern uses `{{$Now}}` or `{{$Today}}` (`MergeResult.timeBased`) stores none, and so do Queued, Failed and in-browser (`ODGenerateController`) generations. Nothing reads the hash yet.
 
 Queued results have `status` `Queued`, `success` true and no file Ids; the finished document is announced by a `Document_Generation_Event__e` (see [Generation events](#generation-events)) and can be read with `GET /opendocs/v1/generations/{id}`.
 
@@ -833,6 +972,7 @@ o.zip = true;          // a ZIP of every file generated in the run
 o.combinedPdf = true;  // one PDF of all records, in record order
 o.linkToId = campaignId; // optional: record to link the consolidated files to; default the running user
 o.fileName = 'March statements'; // optional: base name; default "<template name> <yyyy-MM-dd HH.mm>"
+o.perRecordFiles = false; // optional, default true: false saves only the combined PDF (needs combinedPdf, no zip)
 Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 // or: Database.executeBatch(new ODBatchGenerate(templateName, recordIds).withOptions(o), 20);
 ```
@@ -844,8 +984,10 @@ Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 - Each consolidated file is a Salesforce File (`FirstPublishLocationId` = `linkToId`, or the running user's own files when it is blank) and one `Document_Generation__c` row: `Output_Format__c` `ZIP` or `PDF`, `Record_Count__c` (records in the file), `Record_Id__c` = `linkToId` or the running user, `Template_Version__c`, `Renderer__c`, `Render_ms__c`, `Duration_ms__c`, `Output_File_Id__c`. Status `Succeeded` when the file is saved; then `Error__c` lists the records left out (`Left out 2 of 200 records: <Id>: <reason>; …`), or is blank. Status `Failed` when no file could be built (no record succeeded, or the save failed). A failed consolidated file does not affect the other one or the per-record files.
 - New field `Document_Generation__c.Record_Count__c` (Number 9,0). `Document_Generation__c.Output_Format__c` gains the value `ZIP`.
 - `ODBatchGenerate` exposes `consolidatedGenerationIds` (`List<Id>`, set in `finish`) for callers that run it directly.
+- **Combined PDF only** (`perRecordFiles = false`, for print runs): no File is rendered or saved per record. `execute` only records the Ids (`ODConsolidatedOutput.Tracker.addPending`), and `finish` merges every record into the combined PDF under the same heap and CPU budgets and the same `Left out …` report. Before merging, the template passes the checks `ODGenerationService` applies (by name, a template the user may use wins): the user may use it (`Required_Permission__c`), it is active and it has a published version; otherwise the combined PDF and every record row are `Failed` with that error. `withOptions` throws `ODException` (`Turning off the file per record needs a combined PDF and no ZIP: …`) when `perRecordFiles` is false without `combinedPdf` or with `zip`. `ODBatchGenerate.scopeFor(Integer scope, Options o)` returns `MAX_CONSOLIDATED_RECORDS` for such a run (one chunk: `execute` has no per-record work) and `clampScope(scope)` otherwise; `run` and `ODBatchGenerateAction` use it. After the combined PDF's row, `finish` inserts one `Document_Generation__c` row per record (one DML statement, user mode): `Record_Id__c` = the record, `Template_Version__c`, `Renderer__c`, `Output_Format__c` `PDF`, no `Output_File_Id__c`, `Record_Count__c` blank, and `Consolidated_Generation__c` = the combined PDF's row. Status `Succeeded` when the record is in the saved combined PDF, else `Failed` with the reason in `Error__c` (`Template "X" is for Account records, not Contact.`, as `ODGenerationService` words it; `Record not found, or you don't have access to it.`, the size or time limit, or the combined PDF's own error when it was not saved). These rows publish no `Document_Generation_Event__e`. `succeeded` and `failed` on the job count them.
+- New field `Document_Generation__c.Consolidated_Generation__c` (Lookup to `Document_Generation__c`, Set Null on delete, relationship `Record_Generations`): set only on the per-record rows of a combined-PDF-only run.
 
-`ODBatchGenerateAction` (Flow, REST Actions API) inputs: `templateName` or `templateId`, `recordIds` (required), optional `zip`, `combinedPdf`, `linkToId`, `fileName`, `batchSize` (1–20, default 10). Outputs: `success`, `jobId` (AsyncApexJob Id), `message`. It starts one batch job per input; a request over the cap returns `success` false with the reason. Pass all records in one input (a collection): calling it once per record, as a record-triggered flow does, starts one job per record and can fill the Apex flex queue (100 jobs), after which further inputs return `success` false. The consolidated files arrive when the job finishes; find them by `Document_Generation__c.Record_Id__c` = `linkToId` and `Record_Count__c` not null.
+`ODBatchGenerateAction` (Flow, REST Actions API) inputs: `templateName` or `templateId`, `recordIds` (required), optional `zip`, `combinedPdf`, `perRecordFiles` (default true; false needs `combinedPdf` true and `zip` false, and ignores `batchSize`), `linkToId`, `fileName`, `batchSize` (1–20, default 10). Outputs: `success`, `jobId` (AsyncApexJob Id), `message`. It starts one batch job per input; a request over the cap returns `success` false with the reason. Pass all records in one input (a collection): calling it once per record, as a record-triggered flow does, starts one job per record and can fill the Apex flex queue (100 jobs), after which further inputs return `success` false. The consolidated files arrive when the job finishes; find them by `Document_Generation__c.Record_Id__c` = `linkToId` and `Record_Count__c` not null.
 
 ### Word import
 
@@ -1251,7 +1393,7 @@ Published template versions and finished generations are the record of what was 
 
 - `Document_Template_Version__c.Published_By__c` (Lookup(User), relationship `Published_Template_Versions`): who published the version. Read-only in both permission sets. `ODTemplateController.publish` and `ODSampleInstaller` set it to the running user after their user-mode DML, with a system-mode update of this one field.
 - `Document_Template_Version__c.Published_Version_Read_Only`: once `PRIORVALUE(Status__c)` is not `Draft`, `Body_Html__c`, `Css__c`, `Query_Tree__c`, `Version_Number__c`, `Template__c`, `Published_Date__c` and `Source_Docx_Id__c` can't change, and no version goes back to `Draft`. `Published_By__c` can be set once, only to the running user, and never changed. Message: `This version is published or archived and can't be changed. Save a new draft instead.` Archiving (Published to Archived) and inserting a Published version (`ODSampleInstaller`) are allowed.
-- `Document_Generation__c.Finished_Generation_Read_Only`: once `PRIORVALUE(Status__c)` is `Succeeded`, `Failed` or `Cancelled`, `Status__c`, `Record_Id__c`, `Template_Version__c`, `Renderer__c`, `Output_File_Id__c`, `Output_Format__c`, `Pack__c`, `Error__c`, `Page_Count__c`, `Merge_ms__c`, `Render_ms__c` and `Duration_ms__c` can't change. Message: `This generation has finished and its log can't be changed.` Package code only moves Prepared, Queued or Running rows to a final status; anything that retries a generation inserts a new row. `ODGenerateController.completeUploaded` (and `complete`) called again for a generation that already Succeeded with the same file returns the stored result without writing, so a retried upload is harmless; `fail` on a finished generation throws the rule's message.
+- `Document_Generation__c.Finished_Generation_Read_Only`: once `PRIORVALUE(Status__c)` is `Succeeded`, `Failed` or `Cancelled`, `Status__c`, `Record_Id__c`, `Template_Version__c`, `Renderer__c`, `Output_File_Id__c`, `Output_Format__c`, `Pack__c`, `Error__c`, `Page_Count__c`, `Merge_ms__c`, `Render_ms__c`, `Duration_ms__c` and `Content_Hash__c` can't change. Message: `This generation has finished and its log can't be changed.` Package code only moves Prepared, Queued or Running rows to a final status; anything that retries a generation inserts a new row. `ODGenerateController.completeUploaded` (and `complete`) called again for a generation that already Succeeded with the same file returns the stored result without writing, so a retried upload is harmless; `fail` on a finished generation throws the rule's message.
 - `Document_Generation__c.Email_Log_Kept`: `Emailed_To__c` and `Emailed_At__c` stay writable, so a later email can be logged on a finished row, but can't be cleared once set. Message: `The email log on a generation can't be cleared.`
 - Field history is on for `Document_Generation__c.Status__c`, `Output_File_Id__c` and `Emailed_To__c`.
 - A user with create access can still insert a generation row directly. Rows the package writes are recognised by `CreatedBy` and the linked File (`Output_File_Id__c`); see [security review section 3](security-review.md#3-sharing-model).

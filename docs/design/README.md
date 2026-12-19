@@ -2,7 +2,7 @@
 
 Open [index.html](prototype/index.html) from a local checkout in a current desktop browser. No install, server, Salesforce session or network is needed. Use Chrome or Edge with local storage enabled so the pages can share drafts, history and theme. Storage for local files varies by browser. Use fictional data only.
 
-The prototype demonstrates an LWC rebuild. The record frame, permissions and presence are simulated. Generation, email, ZIP and combined PDF actions show their outcomes locally. File links preview sample content. Studio can download watermarked test files. No files are uploaded or messages sent.
+The prototype demonstrates an LWC rebuild. The record frame, permissions and save conflicts are simulated. Generation, email, ZIP and combined PDF actions show their outcomes locally. File links preview sample content. Studio can download watermarked test files. No files are uploaded or messages sent.
 
 ## Screen index
 
@@ -18,7 +18,7 @@ The prototype demonstrates an LWC rebuild. The record frame, permissions and pre
 | [Versions and publish](prototype/datamodel.html?c__modelId=quote) | Compare the draft with v3, check pinned templates and publish with a note.                                                                              |
 | [Studio · Data](prototype/studio.html?id=0)                       | Use Quote data v3, drill through Account to Contacts and switch model versions.                                                                         |
 | [New template](prototype/gallery.html?new=1)                      | Start blank, copy a sample or choose Word. Leave the file empty for an example. Review mappings and warnings before converting to HTML or keeping Word. |
-| [Studio](prototype/studio.html)                                   | Inspect a repeat, fix a problem, try read-only mode, switch personal and shared preview records, compare releases and publish with a note.              |
+| [Studio](prototype/studio.html)                                   | Inspect a repeat, fix a problem, choose a preview record, simulate a save conflict, compare releases and publish with a note.                           |
 | [Studio · Test](prototype/studio.html?test)                       | Add Design lab, Campus refit and Archive move. Run tests, inspect a result, fill a coverage gap and review the set in Publish.                          |
 | [Word Studio](prototype/studio.html?id=2)                         | Jump between tags and problems. Replace the source to change tags.                                                                                      |
 | [Opportunity](prototype/record.html)                              | Choose PDF or Word, enlarge the preview, generate or email. The Card state selector demonstrates both roles, empty, progress, success and failure.      |
@@ -46,7 +46,7 @@ Test sits beside Visual and Code (Tags for Word). Switching modes keeps the draf
 [Light view with a cell warning](screenshots/test-light.png) · [Dark view with an override and limit warnings](screenshots/test-dark.png)
 
 1. **Choose records.** Test opens one search box for the template’s object. Search by name, paste a 15- or 18-character Id or a Lightning record URL, or browse recent and awkward examples. Try `006000000000007AAA` or `https://example.lightning.force.com/lightning/r/Opportunity/006000000000009/view`. Suggestions use the fields and repeats in this draft. First floor has empty fields, Annex renewal hides the owner and Showroom launch has no products.
-2. **Build a personal set.** The team’s shared preview record starts first. Remove any chip, including that one, without changing the team default. Changing the shared record in Preview puts the new default first. Only fixture identifiers and the default selection are kept per template in session storage. Remember in this browser moves them to local storage. Turning it off removes the remembered copy. No new Salesforce field is needed.
+2. **Build a personal set.** Start with one sample record. Remove any chip or add records in the order you want. Preview has its own record picker. Test stores only the selected fixture IDs per template in session storage. Remember in this browser moves them to local storage. Turning it off removes the remembered copy.
 3. **Inspect results.** Entering Test checks the draft. Adding a record checks it immediately. Run tests repeats the set, and the refresh button repeats one record. Choose a thumbnail or name to inspect that record. The paper marks affected sections, including empty fields, restricted values and long product names. Archive move shows a failed merge and a diagnostic copy. Add a final page break in Visual to try the blank-page warning. Draft changes invalidate the results and overrides.
 4. **Exercise branches.** Expand the true, false, populated or empty counts to see record names. Failed merges don’t count. Find a record adds and tests a matching fixture when available. Force either condition outcome or choose zero or 1–100 rows per repeat. The banner lists active overrides. Reset restores the data. Only the selected test preview, its health and its test files reflect overrides. Coverage, the set summary, Preview, publishing and real generation always use record values.
 5. **Check limits and output.** Campus refit illustrates warnings at 80% of synchronous heap, CPU, query row and 3 MB direct upload limits. Times, usage, page layout and file sizes are illustrative. The offline renderer supports Studio’s simple section tags and splits sample tables every eight rows. PDF and Word download text proofs of the displayed pages with DRAFT / TEST on each page. These files use simplified formatting, with a limited Latin character set in PDF. Email me creates the same attachment for a simulated self-send. Nothing is saved to a record, Files or generation history.
@@ -89,22 +89,31 @@ Lightning owns app navigation and the record frame. Keep the rebuild in LWC for 
 | Version comparison, usage and publish         | `odDataModelVersions`, `odDataModelDiff`, `odDataModelPublish`               |
 | Studio model binding and alias tree           | `odStudioSettings`, `odStudioData`, `odStudioFieldPicker`                    |
 | Creation, Word upload and mapping             | `odStudioNewTemplate`, `odStudioWordImport`, `odStudioWordImportReview`      |
-| Studio shell, focus mode, header and presence | `odTemplateStudio`, `odStudioHeader`, `odStudioPresence`                     |
+| Studio shell, focus mode and header           | `odTemplateStudio`, `odStudioHeader`                                         |
 | Rail, field tree, outline and blocks          | `odStudioFields`, `odStudioFieldPicker`, `odStudioOutline`, `odStudioBlocks` |
 | Canvas, toolbar, chips and block frames       | `odStudioVisualEditor` owns the selection and editable DOM                   |
 | Code, suggestions and Word checklist          | `odStudioCodeEditor`, `odStudioTagMenu`, `odStudioWordTags`                  |
 | Inspector and template settings               | `odStudioInspector`, `odStudioSettings`                                      |
 | Preview, thumbnails and record controls       | `odStudioPreview`                                                            |
-| Test lookup, shared default and personal set  | `odStudioTestRecords`                                                        |
+| Test lookup and personal set                  | `odStudioTestRecords`                                                        |
 | Runs, results, highlights and limits          | `odStudioTestRun`, `odStudioPreview`, `odStudioTestHealth`                   |
 | Branch counts, matching records and overrides | `odStudioCoverage`                                                           |
 | Test downloads and self-send                  | `odStudioTestOutputs`, `odEmailComposer`                                     |
-| Status bar, problems and command palette      | `odStudioStatus`, `odStudioProblems`, `odStudioCommands`                     |
+| Save status, conflicts, problems and commands | `odStudioStatus`, `odStudioProblems`, `odStudioCommands`                     |
 | Timeline, comparison and publish note         | `odStudioVersions`, `odStudioDiff`, `odStudioPublish`                        |
 | Record card, email and bulk results           | `odGenerateDocument`, `odEmailComposer`, `odBulkGenerate`                    |
 | Log and retry                                 | `odGenerationHistory`, `odRetryGeneration`                                   |
 
-Store the publish note on the version and the shared preview record on the template. Use a Platform Event for presence. These are design decisions for the rebuild. This reference ships no metadata.
+Store the publish note on the version. This reference ships no metadata.
+
+## Save conflicts
+
+In [Studio](prototype/studio.html), press Ctrl or Cmd with K and choose **Simulate save conflict**. The [status bar](screenshots/studio-light.png) identifies who saved a newer draft and when. Editing stays available while autosave and publishing pause.
+
+- **Review changes** opens version comparison with your current draft on the left and Sam’s newer draft on the right. Closing comparison leaves the conflict unresolved.
+- **Keep mine** saves your current edits over the newer draft. **Load theirs** replaces your edits with Sam’s draft. Both resume autosave and leave published versions unchanged.
+
+The prototype simulates Sam’s change locally. In the rebuild, check the draft revision on save and check again when resolving a conflict.
 
 ## Keyboard and focus
 

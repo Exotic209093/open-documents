@@ -7,6 +7,7 @@ export const STAGE_ORDER = [
   "plan",
   "query",
   "merge",
+  "contentHash",
   "prepareHtml",
   "toPdf",
   "fileInsert",
