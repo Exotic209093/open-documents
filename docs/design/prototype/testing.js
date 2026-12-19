@@ -61,20 +61,19 @@ const studioTests = (() => {
   }
   const remembered = loadData(storageKey, null);
   const savedSet = remembered ?? session();
-  let remember = !!remembered,
-    shared = doc.shared ?? 0;
+  let remember = !!remembered;
   let ids = Array.isArray(savedSet?.ids)
     ? [...new Set(savedSet.ids)]
         .map((id) => fixtures.findIndex((r) => r.Id === id))
         .filter((i) => i >= 0)
-    : [shared];
+    : [0];
   let current = ids[0],
     revision,
     blocks,
     results = new Map(),
     overrides = new Map();
   function saveSet() {
-    const data = { ids: ids.map((i) => fixtures[i].Id), shared };
+    const data = { ids: ids.map((i) => fixtures[i].Id) };
     try {
       if (remember) {
         localStorage.setItem(sessionKey, JSON.stringify(data));
@@ -91,15 +90,6 @@ const studioTests = (() => {
     }
   }
   function prepare() {
-    if (
-      shared !== (doc.shared ?? 0) ||
-      (revision === undefined && savedSet && savedSet.shared !== shared)
-    ) {
-      shared = doc.shared ?? 0;
-      ids = [shared, ...ids.filter((i) => i !== shared)];
-      current = shared;
-      saveSet();
-    }
     const next = JSON.stringify(s);
     if (next === revision) return;
     revision = next;
@@ -393,7 +383,7 @@ const studioTests = (() => {
       <div class="search">${icon("search")}<input type="search" autocomplete="off" role="combobox" id="testSearch" aria-label="Search ${esc(s.root)} by name, Id or Lightning URL" aria-controls="testChoices" aria-expanded="false" aria-autocomplete="list" placeholder="${esc(s.root)} name, Id or URL"><kbd>/</kbd></div>
       <div id="testChoices" role="listbox" aria-label="${esc(s.root)} records" hidden></div>
       <div class="scroll">
-      <div class="testSet">${ids.map((i) => `<span class="testChip">${i === shared ? icon("users", 15) : ""}${esc(fixtures[i].Name)}${i === shared ? " · Shared" : ""}${ib("testRemove:" + i, "x", "Remove " + fixtures[i].Name)}</span>`).join("") || "<small>Choose a record to start testing.</small>"}</div>
+      <div class="testSet">${ids.map((i) => `<span class="testChip">${esc(fixtures[i].Name)}${ib("testRemove:" + i, "x", "Remove " + fixtures[i].Name)}</span>`).join("") || "<small>Choose a record to start testing.</small>"}</div>
       <label class="testRemember"><input type="checkbox" id="rememberTests" ${remember ? "checked" : ""}>Remember in this browser</label>
       ${ids.length ? summary() + ids.map(resultRow).join("") : ""}</div>`;
     $("#rememberTests").onchange = (e) => {
@@ -566,7 +556,6 @@ const studioTests = (() => {
   function addRecord(i) {
     if (!ids.includes(i)) {
       ids.push(i);
-      if (i === shared) ids.unshift(ids.pop());
       saveSet();
     }
     current = i;

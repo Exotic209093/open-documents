@@ -4,6 +4,7 @@ const main = $("main"),
 const pages = {
   index: "Home",
   gallery: "Template Studio",
+  datamodels: "Data Models",
   record: "Record page",
   bulk: "Bulk generate",
   history: "History"
@@ -99,7 +100,8 @@ document.addEventListener("click", (e) => {
   const [action, id] = target.dataset.do.split(":");
   if (action === "theme") {
     toggleTheme();
-    header();
+    if (screenName === "datamodel") modelHeader();
+    else header();
     focusAction("theme");
   } else if (action === "close") dialog.close();
   else if (action === "new") newTemplate();
@@ -107,7 +109,7 @@ document.addEventListener("click", (e) => {
   else if (action === "failure") failure(logEntries[id]);
 });
 document.addEventListener("keydown", (e) => {
-  if (dialog.open) return;
+  if (dialog.open || screenName === "datamodel") return;
   if (e.key === "F6") {
     e.preventDefault();
     (e.target.closest("header") ? main : $("header")).focus();
@@ -117,6 +119,8 @@ header();
 ({
   index: home,
   gallery,
+  datamodels: () => modelGallery(),
+  datamodel: () => modelBuilder(),
   record: recordPage,
   history: historyPage,
   bulk: bulkPage

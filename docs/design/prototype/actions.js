@@ -1,4 +1,5 @@
-let saveTimer,
+let newerDraft,
+  saveTimer,
   textTarget,
   range,
   origin,
@@ -11,6 +12,7 @@ let saveTimer,
   localOK = true;
 function persist() {
   clearTimeout(saveTimer);
+  if (newerDraft) return status();
   try {
     if (!saveData("library", library)) throw Error();
     saved = "All changes saved";
@@ -113,14 +115,14 @@ function add(kind, html = samples[kind]) {
 }
 function changeTable(patch) {
   if (block()?.kind !== "repeat") return;
-  let { cols, sort, limit, head, stripes } = {
+  let { cols, sort, limit, head, stripes, source } = {
     ...tableInfo(block()),
     ...patch
   };
   if (!cols.length) return toast("Keep at least one column");
   if (cols.length > 6) return toast("Up to six columns fit this quote");
   update(
-    lineTable(cols, sort, limit, head, stripes),
+    lineTable(cols, sort, limit, head, stripes, source),
     "repeat",
     part === "table" ? "table" : "repeat"
   );
@@ -197,7 +199,7 @@ function insertField(k, raw) {
     t.focus();
     return;
   }
-  if (groups[2][3].some((r) => r[0] === k) && block()?.kind === "repeat") {
+  if (block()?.kind === "repeat" && groups[2]?.[3].some((r) => r[0] === k)) {
     let { cols } = tableInfo(block());
     changeTable({ cols: [...cols, [k, fields[k].name]] });
     return;
@@ -337,6 +339,7 @@ const commands = [
   ["problems", "alert-triangle", "Review problems"],
   ["focus", "maximize", "Toggle focus mode"],
   ["history", "history", "Version history"],
+  ["simulateConflict", "cloud-off", "Simulate save conflict"],
   ["publish", "upload", "Publish template"],
   ["rightTab:Page", "file-text", "Page settings"],
   ["settings", "settings", "Template settings"],
@@ -396,14 +399,7 @@ function timeline() {
           button("view:" + j, "eye", "View") +
           (j >= 0
             ? button("compare:" + j, "file-diff", "Compare") +
-              (readOnly
-                ? ""
-                : button(
-                    "restore:" + j,
-                    "restore",
-                    "Restore as draft",
-                    "outline"
-                  ))
+              button("restore:" + j, "restore", "Restore as draft", "outline")
             : "") +
           "</div>"
         );
@@ -436,7 +432,7 @@ function alignLines(before, after) {
   }
   return rows;
 }
-function showVersion(compare) {
+function showVersion(compare, conflict = false) {
   const versions = [...doc.versions];
   if (!doc.live) versions.unshift({ n: doc.n, state: s });
   const choices = versions.map((v) => [
@@ -449,11 +445,12 @@ function showVersion(compare) {
           ? " · Live"
           : "")
   ]);
-  const from = doc.versions[viewIndex] || doc;
-  const to =
-    versions.find((v) => v.n === Number(compareTarget)) ||
-    versions.find((v) => v.n !== from.n) ||
-    from;
+  const from = conflict ? { state: s } : doc.versions[viewIndex] || doc;
+  const to = conflict
+    ? { state: newerDraft }
+    : versions.find((v) => v.n === Number(compareTarget)) ||
+      versions.find((v) => v.n !== from.n) ||
+      from;
   const lines = (v) => v.state[diffTab.toLowerCase()].split("\n");
   const rows = alignLines(lines(from), lines(to));
   const cell = (text, other, style) =>
@@ -463,8 +460,7 @@ function showVersion(compare) {
         ? `<div>${esc(text) || " "}</div>`
         : `<div class="${style}">${style === "added" ? "+" : "−"} ${esc(text)}</div>`;
   const tools =
-    button("history", "chevron-left", "History") +
-    sep +
+    (conflict ? "" : button("history", "chevron-left", "History") + sep) +
     (s.word
       ? "Word source"
       : ["HTML", "CSS"]
@@ -476,13 +472,14 @@ function showVersion(compare) {
     compare ? "Compare versions" : "Version " + from.n,
     `<div class="row">${tools}</div>` +
       (compare
-        ? `<div class="compareControls">${select("Original version", choices, from.n)}${select("Compare with", choices, to.n)}</div>
+        ? `<div class="compareControls">${conflict ? "<strong>My draft</strong><strong>Sam’s newer draft</strong>" : select("Original version", choices, from.n) + select("Compare with", choices, to.n)}</div>
  ${rows.every(([l, r]) => l === r) ? "<p>No differences in this view.</p>" : ""}
  <div class="diff paired" tabindex="0" role="region" aria-label="Version changes">${rows.map(([l, r]) => cell(l, r, "removed") + cell(r, l, "added")).join("")}</div>`
         : `<div class="diff">${esc(lines(from).join("\n"))}</div>`),
     "",
     true
   );
+  dialog.dataset.conflict = conflict;
   dialog.dataset.compare = compare;
   dialog.classList.toggle("comparing", compare);
   const changed = $(".paired .added, .paired .removed", dialog);
@@ -490,20 +487,14 @@ function showVersion(compare) {
 }
 function columnEditor(index) {
   currentColumn = +index;
-  let { cols } = tableInfo(block()),
-    col = cols[currentColumn] || ["ProductCode", "Product code"];
+  const { cols } = tableInfo(block()),
+    choices = studioModel.columnChoices(block()),
+    col = cols[currentColumn] || choices.at(-1) || ["Name", "Name"];
   modal(
     currentColumn < 0 ? "Add column" : "Edit column",
     '<div class="form">' +
       label("Header", txt("colTitle", col[1], 'maxlength="40"')) +
-      label(
-        "Field",
-        select(
-          "colField",
-          groups[2][3].map(([v, n]) => [v, n]),
-          col[0]
-        )
-      ) +
+      label("Field", select("colField", choices, col[0])) +
       label(
         "Position",
         select(

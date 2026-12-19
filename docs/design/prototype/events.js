@@ -15,43 +15,32 @@ function run(action, anchor) {
       topNav();
       $("[data-do=focus]").focus();
       break;
-    case "people":
-    case "dismiss":
-      banner = a === "people" ? !banner : false;
-      if (readOnly) banner = true;
-      topNav();
-      $("[data-do=people]").focus();
-      break;
-    case "lock":
-    case "unlock":
-      readOnly = a === "lock";
-      problemOpen = false;
-      if (readOnly && !preview()) previousMode = mode;
-      mode = readOnly ? "Preview" : previousMode;
-      render();
-      $("[data-do=" + (readOnly ? "unlock" : "people") + "]").focus();
-      break;
-    case "shared":
-      modal(
-        "Shared preview record",
-        "<p>Everyone starts with this record. Personal changes only affect your own preview.</p>" +
-          label(
-            "Everyone previews on",
-            select(
-              "shared",
-              records.map((r, i) => [i, r["Account.Name"]]),
-              doc.shared ?? 0
-            )
-          ),
-        button("setShared", "", "Save for everyone", "primary")
-      );
-      break;
-    case "setShared":
-      doc.shared = record = Number(value("shared"));
+    case "simulateConflict":
+      newerDraft = structuredClone(s);
+      newerDraft.html +=
+        "\n<p>Please confirm receipt within five business days.</p>";
       persist();
-      close(false);
+      topNav();
+      $("[data-do=reviewConflict]").focus();
+      break;
+    case "reviewConflict":
+      diffTab = "HTML";
+      showVersion(true, true);
+      break;
+    case "keepMine":
+    case "loadTheirs":
+      if (a === "loadTheirs" || doc.live) mark();
+      if (a === "loadTheirs") {
+        s = doc.state = newerDraft;
+        selected = 0;
+        activePage = 1;
+        part = block()?.kind || "page";
+      }
+      newerDraft = null;
+      persist();
       render();
-      $("[data-do=shared]").focus();
+      $("#status").focus();
+      toast(a === "keepMine" ? "Kept your draft" : "Loaded Sam’s draft");
       break;
     case "wordTag":
       if (preview() || testing()) {
@@ -75,7 +64,7 @@ function run(action, anchor) {
       break;
     }
     case "leftTab":
-      leftTab = v;
+      leftTab = v === "Data" ? "Fields" : v;
       resources();
       $('[data-do="' + action + '"]')?.focus();
       break;
@@ -263,6 +252,7 @@ function run(action, anchor) {
       break;
     case "source":
       menu(anchor, [
+        ...studioModel.source(),
         ["showSource", "check", "Opportunity Line Items"],
         ["showSource", "list-search", "Browse child fields"]
       ]);
@@ -274,7 +264,7 @@ function run(action, anchor) {
       openGroups[2] = true;
       resources();
       toolbar();
-      $('[data-do="group:2"]').parentNode.scrollIntoView({ block: "center" });
+      $('[data-do="group:2"]')?.parentNode.scrollIntoView({ block: "center" });
       break;
     case "row":
       update(
@@ -295,7 +285,7 @@ function run(action, anchor) {
       if (a === "saveCol")
         cols.splice(+value("colPos"), 0, [
           value("colField"),
-          value("colTitle") || fields[value("colField")].name
+          value("colTitle") || value("colField")
         ]);
       close(false);
       changeTable({ cols });
@@ -396,7 +386,10 @@ function run(action, anchor) {
       break;
     case "diff":
       diffTab = v;
-      showVersion(dialog.dataset.compare === "true");
+      showVersion(
+        dialog.dataset.compare === "true",
+        dialog.dataset.conflict === "true"
+      );
       break;
     case "restore":
       viewIndex = +v;
@@ -448,11 +441,38 @@ function run(action, anchor) {
       if (saved === "Saving…") persist();
       location.href = "gallery.html";
       break;
+    case "modelBudget":
+      studioModel.showBudget();
+      break;
+    case "modelField":
+      studioModel.insert(v);
+      break;
+    case "modelLoop":
+    case "modelTable":
+    case "modelSource":
+      studioModel.repeat(v, a !== "modelLoop", a === "modelSource");
+      break;
+    case "switchModel":
+      modal(
+        "Switch model version",
+        studioModel.binding(),
+        button("bindModel", "", "Use in draft", "primary")
+      );
+      break;
+    case "bindModel":
+      mark();
+      studioModel.apply();
+      close(false);
+      render();
+      persist();
+      ($('[data-do="switchModel"]') || $("#search")).focus();
+      break;
     case "settings":
       modal(
         "Template settings",
         '<div class="form">' +
           label("Template name", txt("name", s.name, 'maxlength="55"')) +
+          studioModel.binding() +
           label("File name pattern", txt("filename", s.filename)) +
           label(
             "Description",
@@ -477,6 +497,7 @@ function run(action, anchor) {
       break;
     case "saveSettings":
       mark();
+      studioModel.apply();
       for (let k of ["name", "filename", "description", "subject", "body"])
         s[k] = value(k).trim() || (k === "name" ? s.name : "");
       s.active = $("[data-key=active]").checked;
@@ -555,6 +576,7 @@ document.addEventListener("change", async (e) => {
   }
   if (!k) return;
   if (dialog.contains(t)) {
+    if (k === "modelVersion") studioModel.checkVersion();
     if (k === "Original version" || k === "Compare with") {
       viewIndex = doc.versions.findIndex(
         (entry) => entry.n === Number(value("Original version"))
@@ -563,7 +585,8 @@ document.addEventListener("change", async (e) => {
       showVersion(true);
       $('[data-key="' + k + '"]', dialog).focus();
     }
-    if (k === "colField") $("[data-key=colTitle]").value = fields[v].name;
+    if (k === "colField")
+      $("[data-key=colTitle]").value = t.selectedOptions[0].text;
     return;
   }
   let b = block();
@@ -734,6 +757,7 @@ document.addEventListener("keydown", (e) => {
   if (cmd && k === "s") {
     e.preventDefault();
     persist();
+    if (newerDraft) return toast("Resolve the save conflict first");
     toast(localOK ? "Draft saved locally" : "Saved in memory");
     return;
   }
@@ -823,27 +847,11 @@ function available(action) {
   const [name, value] = action.split(":");
   if (testing() && ["add", "field", "rightTab", "undo", "redo"].includes(name))
     return false;
-  if (readOnly)
-    return [
-      "unlock",
-      "people",
-      "focus",
-      "gallery",
-      "menu",
-      "palette",
-      "theme",
-      "history",
-      "view",
-      "compare",
-      "diff",
-      "close",
-      "page",
-      "zoom",
-      "scale",
-      "print",
-      "shortcuts",
-      "problems"
-    ].includes(name);
+  if (
+    newerDraft &&
+    ["simulateConflict", "publish", "confirmPublish"].includes(name)
+  )
+    return false;
   if (s.word)
     return name === "mode"
       ? ["Visual", "Preview", "Test"].includes(value)

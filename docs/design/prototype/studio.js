@@ -12,18 +12,8 @@ const preview = () => mode === "Preview",
 const block = () => parse()[selected],
   pageCount = () => 1 + parse().filter((b) => b.kind === "break").length;
 const btnClose = ib("close", "x", "Close");
-let readOnly = false,
-  focused = false,
-  banner = key === 0;
+let focused = false;
 function topNav() {
-  $("#presence").innerHTML = banner
-    ? icon("users") +
-      "Sam is editing this template." +
-      (readOnly
-        ? " You’re viewing a read-only preview."
-        : button("lock", "lock", "Open read-only", "link") +
-          ib("dismiss", "x", "Dismiss editing notice"))
-    : "";
   document.title = s.name + " · Template Studio";
   topbar.innerHTML =
     '<div class="row identity">' +
@@ -47,41 +37,30 @@ function topNav() {
     '">' +
     (doc.live ? "Live" : "Draft") +
     "</span></div>" +
-    (readOnly
-      ? '<strong class="row">' + icon("lock") + "Read-only</strong>"
-      : '<div class="modes">' +
-        (s.word
-          ? button(
-              "mode:Visual",
-              "file-type-docx",
-              "Tags",
-              mode === "Visual" ? "on" : ""
-            )
-          : button(
-              "mode:Visual",
-              "pencil",
-              "Visual",
-              mode === "Visual" ? "on" : ""
-            ) + button("mode:HTML", "code", "Code", code() ? "on" : "")) +
-        button(
-          "mode:Test",
-          "checkup-list",
-          "Test",
-          testing() ? "on" : "",
-          "Test template",
-          'aria-pressed="' + testing() + '"'
-        ) +
-        "</div>") +
-    '<div class="row actions">' +
-    (key === 0
+    '<div class="modes">' +
+    (s.word
       ? button(
-          "people",
-          "",
-          "<span>SR</span><span>JL</span>",
-          "people",
-          "Sam and Jo are editing this template"
+          "mode:Visual",
+          "file-type-docx",
+          "Tags",
+          mode === "Visual" ? "on" : ""
         )
-      : "") +
+      : button(
+          "mode:Visual",
+          "pencil",
+          "Visual",
+          mode === "Visual" ? "on" : ""
+        ) + button("mode:HTML", "code", "Code", code() ? "on" : "")) +
+    button(
+      "mode:Test",
+      "checkup-list",
+      "Test",
+      testing() ? "on" : "",
+      "Test template",
+      'aria-pressed="' + testing() + '"'
+    ) +
+    "</div>" +
+    '<div class="row actions">' +
     ib(
       "focus",
       focused ? "minimize" : "maximize",
@@ -95,22 +74,20 @@ function topNav() {
     ) +
     ib("history", "history", "Version history") +
     sep +
-    (readOnly
-      ? button("unlock", "pencil", "Resume editing", "outline")
-      : button(
-          preview() ? "edit" : "mode:Preview",
-          preview() ? "pencil" : "eye",
-          preview() ? (s.word ? "Tags" : "Edit") : "Preview",
-          "outline"
-        ) +
-        button(
-          "publish",
-          "upload",
-          doc.live ? "Published" : "Publish",
-          "primary",
-          doc.live ? "Published" : "Publish template",
-          doc.live ? "disabled" : ""
-        )) +
+    button(
+      preview() ? "edit" : "mode:Preview",
+      preview() ? "pencil" : "eye",
+      preview() ? (s.word ? "Tags" : "Edit") : "Preview",
+      "outline"
+    ) +
+    button(
+      "publish",
+      "upload",
+      doc.live ? "Published" : "Publish",
+      "primary",
+      doc.live ? "Published" : "Publish template",
+      doc.live || newerDraft ? "disabled" : ""
+    ) +
     "</div>";
 }
 function toolbar() {
@@ -123,15 +100,6 @@ function toolbar() {
         "record",
         records.map((r, i) => [i, r["Account.Name"] + " · " + r.Name]),
         record
-      ) +
-      button(
-        "shared",
-        "users",
-        "Everyone previews on: " +
-          esc(records[doc.shared ?? 0]["Account.Name"]),
-        "link",
-        "",
-        readOnly ? "disabled" : ""
       ) +
       ib("print", "printer", "Print or save as PDF");
   else if (s.word)
@@ -172,7 +140,7 @@ function toolbar() {
           "",
           Math.round(zoom * 100) + "%" + more,
           "zoom",
-          "Zoom"
+          Math.round(zoom * 100) + "% · Zoom"
         )) +
     (panels[1] || preview()
       ? ""
@@ -212,7 +180,11 @@ function resources() {
   if (s.word) return wordPanels();
   left.innerHTML =
     '<div class="sideHead">' +
-    tabs(["Fields", "Outline", "Blocks"], leftTab, "leftTab") +
+    tabs(
+      [studioModel.bound() ? "Data" : "Fields", "Outline", "Blocks"],
+      leftTab === "Fields" && studioModel.bound() ? "Data" : leftTab,
+      "leftTab"
+    ) +
     ib("left", "layout-sidebar", "Hide resources") +
     "</div>" +
     (leftTab === "Fields"
@@ -241,7 +213,9 @@ function tree() {
   if (!el) return;
   if (leftTab === "Fields") {
     const q = search.trim().toLowerCase();
-    el.innerHTML =
+    el.innerHTML = studioModel.panel(q);
+    if (studioModel.strict()) return;
+    el.innerHTML +=
       groups
         .map(([name, ic, color, rows], i) => {
           let found = rows.filter((row) =>
@@ -344,9 +318,9 @@ function frameLabel(b) {
     return button(
       "pick:" + b.id,
       "repeat",
-      "Repeat <span>Opportunity Line Items</span>",
+      "Repeat <span>" + studioModel.sourceName(b) + "</span>",
       "frameTitle",
-      "Repeat Opportunity Line Items"
+      "Repeat " + studioModel.sourceName(b)
     );
   if (b.kind === "condition") {
     const [, op, k] = b.html.match(/{{#(if|unless) ([\w.$]+)}}/) || [];
@@ -359,7 +333,11 @@ function frameLabel(b) {
         (op === "unless" ? "empty" : "set") +
         "</span>",
       "frameTitle",
-      "Select condition"
+      "If " +
+        (fields[k]?.name || k) +
+        " is " +
+        (op === "unless" ? "empty" : "set") +
+        " · Select condition"
     );
   }
   return "";
@@ -455,7 +433,7 @@ function canvas() {
               "",
               s.size + " · " + s.orientation,
               "",
-              "Page settings"
+              s.size + " · " + s.orientation + " · Page settings"
             )) +
       "</div>" +
       sheet(
@@ -736,16 +714,17 @@ function inspector() {
           button(
             "source",
             "package",
-            "Opportunity Line Items" + more,
+            studioModel.sourceName(b) + more,
             "outline wide source",
-            "Select data source"
+            studioModel.sourceName(b) + " · Select data source"
           )
         ) +
+          studioModel.repeatInfo(b) +
           label(
             "Sort by",
             select(
               "sort",
-              [["", "Default order"], ...groups[2][3].map(([v, n]) => [v, n])],
+              [["", "Default order"], ...studioModel.columnChoices(b)],
               columns.sort
             )
           ) +
@@ -894,10 +873,20 @@ function status() {
       err ? "danger" : n ? "warn" : "ok"
     ) +
     sep +
-    '<span class="row save">' +
-    icon("cloud-check", 16) +
-    esc(saved) +
-    '</span><span class="grow"></span>' +
+    (newerDraft
+      ? '<span class="row conflict"><span role="status" class="row warn">' +
+        icon("cloud-off", 16) +
+        "Sam saved a newer draft 2 min ago. Autosave paused.</span>" +
+        button("reviewConflict", "file-diff", "Review changes", "link") +
+        button("keepMine", "", "Keep mine", "outline") +
+        button("loadTheirs", "", "Load theirs", "outline") +
+        "</span>"
+      : '<span class="row save">' +
+        icon("cloud-check", 16) +
+        esc(saved) +
+        "</span>") +
+    '<span class="grow"></span>' +
+    studioModel.budget() +
     (testing()
       ? studioTests.pageStatus()
       : button(
@@ -921,15 +910,13 @@ function status() {
                 icon(error ? "alert-circle" : "alert-triangle") +
                 esc(msg) +
                 '<span class="grow"></span>' +
-                (readOnly
-                  ? ""
-                  : button(
-                      "issue:" + i,
-                      "",
-                      "Jump to line " + s.html.slice(0, pos).split("\n").length,
-                      "link"
-                    )) +
-                (!s.word && !readOnly && (fix || close)
+                button(
+                  "issue:" + i,
+                  "",
+                  "Jump to line " + s.html.slice(0, pos).split("\n").length,
+                  "link"
+                ) +
+                (!s.word && (fix || close)
                   ? button(
                       "fix:" + i,
                       "",
@@ -943,6 +930,7 @@ function status() {
         : "<p>No issues found in this template.</p>");
 }
 function render() {
+  studioModel.sync();
   topNav();
   $("#work").classList.toggle("testing", testing());
   left.setAttribute(
