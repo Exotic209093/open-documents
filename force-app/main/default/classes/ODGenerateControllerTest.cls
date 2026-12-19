@@ -103,6 +103,8 @@ private class ODGenerateControllerTest {
       Assert.areEqual('Browser', rows[0].templateName);
       Assert.areEqual('In_Browser', rows[0].renderer);
       Assert.areEqual(done.contentDocumentId, rows[0].contentDocumentId);
+      Assert.isTrue(m.fileName.endsWithIgnoreCase('.pdf'), m.fileName);
+      Assert.areEqual(m.fileName, rows[0].fileTitle);
       Assert.areEqual(UserInfo.getName(), rows[0].createdByName);
       Assert.areEqual(1, ODGenerateController.getHistory(a.Id, null).size());
     }
@@ -146,6 +148,10 @@ private class ODGenerateControllerTest {
           FROM ContentDocumentLink
           WHERE ContentDocumentId = :docId AND LinkedEntityId = :a.Id
         ]
+      );
+      Assert.areEqual(
+        'big.pdf',
+        ODGenerateController.getHistory(a.Id, 5)[0].fileTitle
       );
       // Calling again doesn't duplicate the link.
       ODGenerateController.completeUploaded(genId, cv.Id, 900, 40);

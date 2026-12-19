@@ -82,6 +82,9 @@ public with sharing class ODGenerateController {
     public String createdByName;
     @AuraEnabled
     public Id contentDocumentId;
+    /** File name with extension, such as "Quote - Acme.pdf"; set by getHistory only. */
+    @AuraEnabled
+    public String fileTitle;
     @AuraEnabled
     public String error;
     @AuraEnabled
@@ -410,9 +413,43 @@ public with sharing class ODGenerateController {
       ]) {
         out.add(toRow(g));
       }
+      addFileTitles(out);
       return out;
     } catch (Exception e) {
       throw auraError(e);
+    }
+  }
+
+  /** Sets fileTitle from the rows' files in one user-mode query; files the user can't see stay null. */
+  private static void addFileTitles(List<GenerationRow> rows) {
+    Set<Id> docIds = new Set<Id>();
+    for (GenerationRow r : rows) {
+      if (r.contentDocumentId != null) {
+        docIds.add(r.contentDocumentId);
+      }
+    }
+    if (docIds.isEmpty()) {
+      return;
+    }
+    Map<Id, String> titles = new Map<Id, String>();
+    for (ContentDocument d : [
+      SELECT Id, Title, FileExtension
+      FROM ContentDocument
+      WHERE Id IN :docIds
+      WITH USER_MODE
+    ]) {
+      String ext = String.isBlank(d.FileExtension) ? '' : '.' + d.FileExtension;
+      titles.put(
+        d.Id,
+        d.Title == null || d.Title.endsWithIgnoreCase(ext)
+          ? d.Title
+          : d.Title + ext
+      );
+    }
+    for (GenerationRow r : rows) {
+      if (r.contentDocumentId != null) {
+        r.fileTitle = titles.get(r.contentDocumentId);
+      }
     }
   }
 
