@@ -244,9 +244,118 @@ The file name pattern lives on `Document_Template__c` and can be edited after pu
 - **Batch scope.** `ODBatchGenerate.scopeFor(Id templateId)` is the estimate of the template's published plan for 20 records in an asynchronous transaction, `recordsPerTransaction` clamped to 1 to `DEFAULT_SCOPE` (10); `DEFAULT_SCOPE` when it can't be estimated. `run(templateId, recordIds, null)` and `run(templateId, recordIds, null, options)` use it (except for a combined PDF only, see [Consolidated bulk output](#consolidated-bulk-output)). An explicit scope is honoured as before.
 - **Generate card.** When `prepare` is stopped by the guard, it returns `{ generationId: null, background: true, message }` and inserts no generation. The card shows the message in place of the preview (no engine is loaded for it), and Generate reads **Generate in background** and calls `ODGenerateController.generateInBackground(templateId, recordId, watermark)` (`watermark` is the card's Draft watermark text, blank for none, kept by a queued document), which runs `ODGenerationService` with the default renderer: the document is `Queued` (or saved at once when it fits after all).
 
+### Data models
+
+A data model is a named, versioned description of the data templates on one root object can use. It is stored, parsed and validated now (PR 10); templates don't use models yet, so nothing here changes what a template queries (binding and the model runtime are in [Upcoming](#data-models-pr-11-onwards)).
+
+**Storage.** `Document_Data_Model__c` (Data Model; Name, `Root_Object__c` Text 255, `Description__c` long text 32,768, `Active_Version__c` lookup to the published version new bindings use, set null on delete) and its master-detail child `Document_Data_Model_Version__c` (Data Model Version, `DMV-000001`; `Data_Model__c`, `Version_Number__c` Number(6,0), `Status__c` Draft (default) | Published | Archived, `Definition__c` long text 131,072, `Published_Date__c`, `Published_By__c` lookup to User). `Document_Template_Version__c.Data_Model_Version__c` (lookup, **restrict delete**) is the binding: a model version a template version uses can't be deleted. There is no `Locked__c` on models. Models are Public Read/Write; versions are controlled by their model. Open Documents Admin has create, edit, delete, View All and Modify All on both objects and edits every field; Open Documents User reads both objects and every field, including the binding. Each validation rule `Published_Version_Read_Only` keeps a published or archived version as it was: on a template version the binding joins the fields that can't change, and a model version's `Definition__c`, `Version_Number__c` and `Published_Date__c` can't change once it leaves Draft, nor can it go back to Draft, and `Published_By__c` can be set only once, to the running user. The `Document_Data_Model__c` tab is in both permission sets (Available for User); the Data Models app tab comes with its UI.
+
+**Definition** (`Definition__c`, JSON, format 1). `ODDataModel.parse(String json)` returns `ODDataModel.Definition` (`format`, `root`, `strict`, `notes`, `nodes`, `stats`, and `raw`, the whole JSON object) with each node an `ODDataModel.Node` (`id`, `kind`, `path`, `alias`, `required`, `filter`, `sortBy` for `sort`, `rowLimit` for `limit`, `fields`, `objectName` for `object`, `single`, `direction`, `maxDepth`, `types`, `rowAs`, `distinct`, `fn`, `ofNode` for `of`, `field`, `limited`, `expr`, `nodes`, `raw`). Unknown keys stay in `raw`. It throws `ODDataModel.ModelException` with `code` `INVALID_MODEL_JSON` (not a JSON object, or `nodes` not a list of objects) or `UNSUPPORTED_MODEL_FORMAT` (`format` newer than `ODDataModel.FORMAT`, 1).
+
+```json
+{
+  "format": 1,
+  "root": "Opportunity",
+  "nodes": [
+    {
+      "id": "n1",
+      "kind": "children",
+      "path": "OpportunityLineItems",
+      "alias": "HardwareLines",
+      "filter": {
+        "all": [{ "field": "Product2.Family", "op": "eq", "value": "Hardware" }]
+      },
+      "sort": [{ "field": "SortOrder", "dir": "asc" }],
+      "limit": 200
+    },
+    {
+      "id": "n2",
+      "kind": "parent",
+      "path": "Account",
+      "nodes": [
+        {
+          "id": "n3",
+          "kind": "recursive",
+          "path": "Parent",
+          "direction": "up",
+          "alias": "Ancestors",
+          "maxDepth": 20
+        }
+      ]
+    },
+    {
+      "id": "n4",
+      "kind": "query",
+      "alias": "Terms",
+      "object": "Standard_Terms__c",
+      "single": true,
+      "filter": {
+        "all": [
+          { "field": "Region__c", "op": "eq", "ref": "Account.Region__c" }
+        ]
+      },
+      "limit": 1
+    }
+  ],
+  "stats": {
+    "n1": {
+      "p50": 6,
+      "p95": 40,
+      "max": 212,
+      "measured": "2026-12-19",
+      "records": 25
+    }
+  }
+}
+```
+
+- Node kinds: `parent`, `poly`, `children`, `junction`, `recursive`, `query`, `rollup` and `computed`.
+- `id` is unique and stable across versions. `path` is relative to the enclosing node. An `alias` must not equal a field or relationship on the node it attaches to. A node with no alias **overrides** the relationship its `path` names.
+- Filters are structured (`all` / `any`, conditions `{ field, op, value | ref }`) and always run with bind variables.
+- `limit` is per parent row, at most `Max_Child_Rows__c`.
+- `stats` holds row counts only, never record values.
+- Caps: 100 nodes, 10 levels of `children`, 50 lookups in a path, `recursive.maxDepth` 1–100.
+- Strict models (`"strict": true`, only declared nodes and fields resolve) come in a later release.
+
+**Validation.** `ODDataModel.validate(String json)` (or `validate(Definition)`) returns `List<ODDataModel.Issue>`, each `{ nodeId, path, severity, code, message }` (`@AuraEnabled`): `nodeId` is null for the definition itself, `path` is where in the definition (`nodes[0].filter.all[1].op`), `severity` is `error` or `warning`. `ODDataModel.hasErrors(issues)` is true when one is an error; errors will block publishing a model, warnings won't. Names are checked against describes as the running user sees them, and validation never queries records.
+
+| Code                                                                      | Severity | When                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INVALID_MODEL_JSON`, `UNSUPPORTED_MODEL_FORMAT`                          | error    | The definition can't be read (see above); the only issue                                                                                                                                                                                                                                                               |
+| `INVALID_FORMAT`                                                          | error    | No `format`                                                                                                                                                                                                                                                                                                            |
+| `UNKNOWN_OBJECT`                                                          | error    | The root, a query node's `object`, or the object a lookup leads to doesn't exist, isn't queryable or the user can't read it                                                                                                                                                                                            |
+| `TOO_MANY_NODES`                                                          | error    | More than 100 nodes in all (`ODDataModel.MAX_NODES`)                                                                                                                                                                                                                                                                   |
+| `MISSING_ID`, `DUPLICATE_ID`                                              | error    | A node without an `id`, or an `id` used twice anywhere in the model                                                                                                                                                                                                                                                    |
+| `UNKNOWN_KIND`                                                            | error    | `kind` is not one of the eight                                                                                                                                                                                                                                                                                         |
+| `MISSING_ALIAS`                                                           | error    | A `rollup`, `computed` or `query` node with no `alias`                                                                                                                                                                                                                                                                 |
+| `INVALID_ALIAS`, `DUPLICATE_ALIAS`, `ALIAS_COLLIDES`                      | error    | An alias that isn't a name (a letter, then letters, digits and `_`); used twice on one object (query aliases, the `$Data` names, anywhere); or equal to a field or relationship on the object it attaches to                                                                                                           |
+| `MISSING_PATH`, `UNKNOWN_RELATIONSHIP`, `TOO_MANY_LOOKUPS`                | error    | No `path`; a segment that isn't a lookup (or, last in a list path, a child relationship) there; more than 50 lookups                                                                                                                                                                                                   |
+| `POLYMORPHIC_PATH`, `NOT_POLYMORPHIC`                                     | error    | A `parent` path, a list path, or a field, filter or sort path through a polymorphic lookup; a `poly` path whose last lookup isn't polymorphic                                                                                                                                                                          |
+| `UNKNOWN_TYPE`                                                            | error    | A `poly` type the lookup can't point to                                                                                                                                                                                                                                                                                |
+| `NODES_NOT_ALLOWED`                                                       | error    | Nodes inside a `poly`, `rollup` or `computed` node                                                                                                                                                                                                                                                                     |
+| `TOO_DEEP`                                                                | error    | Lists (`children`, `junction`, a `recursive` node going down, a `query` node that isn't `single`) nested more than 10 levels                                                                                                                                                                                           |
+| `INVALID_LIMIT`                                                           | error    | `limit` not a whole number from 1 to `Max_Child_Rows__c`                                                                                                                                                                                                                                                               |
+| `MISSING_ROW_AS`                                                          | error    | A `junction` node with no `rowAs` (a lookup on the junction object, checked like a path)                                                                                                                                                                                                                               |
+| `INVALID_DIRECTION`, `INVALID_DEPTH`, `NOT_SELF_RELATIONSHIP`             | error    | A `recursive` node whose `direction` isn't `up` or `down`, whose `maxDepth` isn't 1–100 (default 10), or whose `path` isn't a lookup (up) or child relationship (down) from the object to itself                                                                                                                       |
+| `QUERY_NOT_TOP_LEVEL`                                                     | error    | A `query` node inside another node                                                                                                                                                                                                                                                                                     |
+| `INVALID_FUNCTION`, `UNKNOWN_NODE`, `MISSING_FIELD`, `INVALID_FIELD_TYPE` | error    | A rollup `fn` that isn't `count`, `sum`, `avg`, `min` or `max`; `of` not a `children` node at or below the node holding the rollup; no `field` (except `count`); `sum` and `avg` on a non-number field, `min` and `max` on a field that isn't a number or date                                                         |
+| `INVALID_EXPRESSION`                                                      | error    | A `computed` `expr` that is blank, uses `$Data`, contains `{{` or `}}`, or doesn't compile as one tag                                                                                                                                                                                                                  |
+| `INVALID_FILTER`, `INVALID_CONDITION`                                     | error    | A filter that isn't exactly `{ "all": [...] }` or `{ "any": [...] }`; an entry that is neither a condition nor a nested filter; a condition with both or neither of `value` and `ref` (none for `isNull` and `notNull`)                                                                                                |
+| `UNKNOWN_OPERATOR`, `OPERATOR_TYPE`                                       | error    | `op` not one of `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `like`, `isNull`, `notNull`; or one that doesn't suit the field: `like` needs text, `gt`/`gte`/`lt`/`lte` a number, date, time or plain text field, `in`/`notIn` not a checkbox or multi-select, nothing but `isNull`/`notNull` on a multi-select |
+| `INVALID_VALUE`                                                           | error    | `in`/`notIn` without a list; a value that is a list or object; a `$` value other than `$Today`, `$Now`, `$User.Id`                                                                                                                                                                                                     |
+| `UNKNOWN_FIELD`, `FIELD_NOT_FILTERABLE`, `FIELD_NOT_SORTABLE`             | error    | A field, filter, sort or `ref` path (from the root record) that doesn't resolve; a filter on a field SOQL can't filter (long text); a sort on one it can't sort                                                                                                                                                        |
+| `INVALID_SORT`, `INVALID_FIELDS`                                          | error    | `sort` not a list of at most 3 `{ field, dir }` with `dir` `asc` or `desc`; `fields` not a list of paths                                                                                                                                                                                                               |
+| `INVALID_STATS`                                                           | error    | `stats` other than row counts: each entry `{ p50, p95, max, records }` (whole numbers, 0 or more) and `measured` (`yyyy-mm-dd`), so it can never hold record values                                                                                                                                                    |
+| `NO_LIMIT`                                                                | warning  | A list or query node with no `limit`                                                                                                                                                                                                                                                                                   |
+| `POLY_NO_TYPES`                                                           | warning  | A `poly` node with no `types`: every object that has the fields a template uses is loaded                                                                                                                                                                                                                              |
+| `MAX_DEPTH`                                                               | warning  | `maxDepth` 100                                                                                                                                                                                                                                                                                                         |
+| `ENCRYPTED_FILTER`                                                        | warning  | A filter on an encrypted field (applied after the query, so the limit applies first)                                                                                                                                                                                                                                   |
+| `FIELD_NOT_READABLE`                                                      | warning  | A field path whose field the author can't read                                                                                                                                                                                                                                                                         |
+| `UNKNOWN_STATS_NODE`                                                      | warning  | `stats` for a node id not in the model                                                                                                                                                                                                                                                                                 |
+
 ### Upcoming: deeper data and data models
 
-Draft contracts for the [Data Models](architecture.md#data-models) work. **Nothing left in this section is built yet** (loops to 10 levels, PR 3, lists on looked-up records, PR 4, lookup paths to 50 hops, PR 5, the data budget, PR 6, and polymorphic lookups, PR 7, moved into Data resolution and Template language). Each part names the pull request in the architecture's phased plan that builds it, and its text moves into the sections above when that pull request lands. Until then, [Data resolution](#data-resolution) above describes what runs.
+Draft contracts for the [Data Models](architecture.md#data-models) work. **Nothing left in this section is built yet** (loops to 10 levels, PR 3, lists on looked-up records, PR 4, lookup paths to 50 hops, PR 5, the data budget, PR 6, polymorphic lookups, PR 7, moved into Data resolution and Template language; data model storage and validation, PR 10, into Data models). Each part names the pull request in the architecture's phased plan that builds it, and its text moves into the sections above when that pull request lands. Until then, [Data resolution](#data-resolution) above describes what runs.
 
 #### Deeper paths (PR 8)
 
@@ -257,79 +366,10 @@ Draft contracts for the [Data Models](architecture.md#data-models) work. **Nothi
 - Rows per parent come from the model's `stats`, else the node's `limit`, else 20 (`ODBudget.DEFAULT_ROWS_PER_LIST`, as now).
 - Studio preview shows the first 25 rows of each list, with a banner, when a document is too large for a click.
 
-#### Data models (PR 10 onwards)
+#### Data models (PR 11 onwards)
 
-- **Storage.** `Document_Data_Model__c` (Name, `Root_Object__c`, `Description__c`, `Active_Version__c`) and its child `Document_Data_Model_Version__c` (`Data_Model__c`, `Version_Number__c`, `Status__c` Draft | Published | Archived, `Definition__c`, `Published_Date__c`, `Published_By__c`). A model has at most one Draft version. `Document_Template_Version__c.Data_Model_Version__c` is the binding. Open Documents Admin can create and edit models; Open Documents User can read them.
+- **Storage** is built (see [Data models](#data-models)). A model has at most one Draft version (enforced by the controller, PR 15).
 - **Binding and pinning.** A template binds only to a model with the same root object. The binding is set on the draft. At publish it keeps the bound model version, and `Query_Tree__c` stores the plan compiled from the body, the file name pattern and that version. Generation reads only `Query_Tree__c`. A stored plan that fails to query is planned again from the same pinned model version. `ODTemplateController.getTemplate` returns `dataModel: { modelId, name, versionId, versionNumber, latestVersionNumber }` (null when unbound).
-- **Definition** (`Definition__c`, JSON, `"format": 1`). Unknown keys are kept. A newer `format` is refused with `UNSUPPORTED_MODEL_FORMAT`.
-
-  ```json
-  {
-    "format": 1,
-    "root": "Opportunity",
-    "nodes": [
-      {
-        "id": "n1",
-        "kind": "children",
-        "path": "OpportunityLineItems",
-        "alias": "HardwareLines",
-        "filter": {
-          "all": [
-            { "field": "Product2.Family", "op": "eq", "value": "Hardware" }
-          ]
-        },
-        "sort": [{ "field": "SortOrder", "dir": "asc" }],
-        "limit": 200
-      },
-      {
-        "id": "n2",
-        "kind": "parent",
-        "path": "Account",
-        "nodes": [
-          {
-            "id": "n3",
-            "kind": "recursive",
-            "path": "Parent",
-            "direction": "up",
-            "alias": "Ancestors",
-            "maxDepth": 20
-          }
-        ]
-      },
-      {
-        "id": "n4",
-        "kind": "query",
-        "alias": "Terms",
-        "object": "Standard_Terms__c",
-        "single": true,
-        "filter": {
-          "all": [
-            { "field": "Region__c", "op": "eq", "ref": "Account.Region__c" }
-          ]
-        },
-        "limit": 1
-      }
-    ],
-    "stats": {
-      "n1": {
-        "p50": 6,
-        "p95": 40,
-        "max": 212,
-        "measured": "2026-12-19",
-        "records": 25
-      }
-    }
-  }
-  ```
-
-  - Node kinds: `parent`, `poly`, `children`, `junction`, `recursive`, `query`, `rollup` and `computed`.
-  - `id` is unique and stable across versions. `path` is relative to the enclosing node. An `alias` must not equal a field or relationship on the node it attaches to. A node with no alias **overrides** the relationship its `path` names.
-  - Filters are structured (`all` / `any`, conditions `{ field, op, value | ref }`) and always run with bind variables.
-  - `limit` is per parent row, at most `Max_Child_Rows__c`.
-  - `stats` holds row counts only, never record values.
-  - Caps: 100 nodes, 10 levels of `children`, 50 lookups in a path, `recursive.maxDepth` 1–100.
-  - Strict models (`"strict": true`, only declared nodes and fields resolve) come in a later release.
-
 - **Tags.** These names are added where their node attaches:
   - named lists, rollups and computed values: `{{#each HardwareLines}}`, `{{Account.OpenCaseCount}}`;
   - records found by criteria: `{{$Data.Terms.Body__c}}`, `{{#each $Data.Promotions}}`;
@@ -339,7 +379,7 @@ Draft contracts for the [Data Models](architecture.md#data-models) work. **Nothi
   A name the model doesn't define resolves as a field or relationship, as before. A template without a model plans its data from its tags alone.
 
 - **Security.** Every node runs in user mode. A node whose object the user can't read is empty, with the warning `You don't have access to <Object> records, so <alias or path> is empty.` If the node is marked `"required": true`, generation fails instead with `DATA_NO_ACCESS`. A required `single` query node that finds no record fails with `DATA_REQUIRED_MISSING`. Rollups count only the rows the user can see.
-- **Validation and lint.** `ODDataModel.validate(definition)` returns `issues: [{ nodeId, path, severity, code, message }]`. Errors block publishing a model; warnings don't. Field warnings gain the `feature` `model`, for a model name that no longer exists in the pinned version. Publishing a model lists every template bound to it, each with its field warnings against the new version. Publishing a model never blocks.
+- **Lint (PR 11, PR 15).** Field warnings gain the `feature` `model`, for a model name that no longer exists in the pinned version. Publishing a model lists every template bound to it, each with its field warnings against the new version, and refuses a definition with errors ([Validation](#data-models)). Publishing a model never blocks on warnings.
 - **Controller and REST (PR 15).** `ODDataModelController` (list, get, create, save draft with `DRAFT_CONFLICT`, publish, validate, preview data, estimate, schema search, suggest records, bind a template). REST `/opendocs/v1/models/*` mirrors the templates resource, with the error codes `MODEL_NOT_FOUND`, `MODEL_ERRORS` and `UNSUPPORTED_MODEL_FORMAT`.
 
 ## Branding
