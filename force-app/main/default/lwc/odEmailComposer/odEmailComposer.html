@@ -1,5 +1,8 @@
 <template>
-  <section class="od-composer slds-p-around_small slds-box" aria-label="Email">
+  <section
+    class="od-composer slds-p-around_small slds-box"
+    aria-label={label.section}
+  >
     <template lwc:if={sent}>
       <div
         class="od-sent slds-media slds-media_center"
@@ -11,11 +14,11 @@
             icon-name="utility:email"
             variant="success"
             size="x-small"
-            alternative-text="Sent"
+            alternative-text={label.sentAlt}
           ></lightning-icon>
         </div>
         <div class="slds-media__body">
-          <p class="slds-text-heading_small">E-mail sent</p>
+          <p class="slds-text-heading_small">{label.sentHeading}</p>
           <p class="od-sent-summary slds-text-body_small slds-text-color_weak">
             {sentSummary}
           </p>
@@ -26,14 +29,15 @@
       <div class="slds-is-relative">
         <template lwc:if={loading}>
           <lightning-spinner
-            alternative-text="Loading suggested recipients"
+            alternative-text={label.loadingRecipients}
             size="small"
           ></lightning-spinner>
         </template>
 
         <div class="slds-form-element slds-m-bottom_x-small">
           <label class="slds-form-element__label" for="od-to">
-            <abbr class="slds-required" title="required">* </abbr>To
+            <abbr class="slds-required" title={label.required}>* </abbr
+            >{label.to}
           </label>
           <template lwc:if={hasTo}>
             <lightning-pill-container
@@ -49,7 +53,7 @@
               type="email"
               multiple
               autocomplete="email"
-              placeholder="Type an address and press Enter"
+              placeholder={label.toPlaceholder}
               value={toDraft}
               oninput={handleToInput}
               onkeydown={handleToKeydown}
@@ -59,7 +63,7 @@
           <template lwc:if={hasSuggestions}>
             <div class="od-suggestions slds-m-top_xx-small">
               <span class="slds-text-body_small slds-text-color_weak"
-                >Suggested:</span
+                >{label.suggested}</span
               >
               <template for:each={suggestions} for:item="s">
                 <lightning-button
@@ -80,13 +84,15 @@
           <lightning-button
             class="od-show-cc slds-m-bottom_x-small"
             variant="base"
-            label="Add Cc"
+            label={label.addCc}
             onclick={handleShowCc}
           ></lightning-button>
         </template>
         <template lwc:else>
           <div class="slds-form-element slds-m-bottom_x-small">
-            <label class="slds-form-element__label" for="od-cc">Cc</label>
+            <label class="slds-form-element__label" for="od-cc"
+              >{label.cc}</label
+            >
             <template lwc:if={hasCc}>
               <lightning-pill-container
                 class="od-cc-pills"
@@ -119,7 +125,7 @@
         </template>
         <lightning-input
           class="od-subject slds-m-bottom_x-small"
-          label="Subject"
+          label={label.subject}
           required
           max-length="255"
           value={subject}
@@ -127,7 +133,7 @@
         ></lightning-input>
         <lightning-input-rich-text
           class="od-body"
-          label="Message"
+          label={label.message}
           label-visible
           formats="bold, italic, underline, list, link"
           value={body}
@@ -148,7 +154,7 @@
         </template>
         <template lwc:if={loadError}>
           <p class="od-load-error slds-text-body_small slds-text-color_weak">
-            Suggestions could not be loaded: {loadError}
+            {loadErrorMessage}
           </p>
         </template>
         <template lwc:if={sendError}>
@@ -165,7 +171,7 @@
         >
           <lightning-button
             class="od-cancel-email"
-            label="Cancel"
+            label={label.cancel}
             onclick={handleCancel}
           ></lightning-button>
           <lightning-button

@@ -1,7 +1,57 @@
 import { LightningElement, api } from "lwc";
 import getEmailDefaults from "@salesforce/apex/ODGenerateController.getEmailDefaults";
 import emailDocument from "@salesforce/apex/ODGenerateController.emailDocument";
-import { isValidEmail, reduceError, splitAddresses } from "c/odUtils";
+import {
+  formatLabel,
+  isValidEmail,
+  reduceError,
+  splitAddresses
+} from "c/odUtils";
+import LABEL_CANCEL from "@salesforce/label/c.OD_Common_Cancel";
+import LABEL_REQUIRED from "@salesforce/label/c.OD_Common_Required";
+import LABEL_SECTION from "@salesforce/label/c.OD_Email_Section";
+import LABEL_SENT_ALT from "@salesforce/label/c.OD_Email_SentAlt";
+import LABEL_SENT_HEADING from "@salesforce/label/c.OD_Email_SentHeading";
+import LABEL_SENT_TO from "@salesforce/label/c.OD_Email_SentTo";
+import LABEL_SENT_TO_CC from "@salesforce/label/c.OD_Email_SentToCc";
+import LABEL_LOADING_RECIPIENTS from "@salesforce/label/c.OD_Email_LoadingRecipients";
+import LABEL_TO from "@salesforce/label/c.OD_Email_To";
+import LABEL_TO_PLACEHOLDER from "@salesforce/label/c.OD_Email_ToPlaceholder";
+import LABEL_SUGGESTED from "@salesforce/label/c.OD_Email_Suggested";
+import LABEL_ADD_CC from "@salesforce/label/c.OD_Email_AddCc";
+import LABEL_CC from "@salesforce/label/c.OD_Email_Cc";
+import LABEL_SUBJECT from "@salesforce/label/c.OD_Email_Subject";
+import LABEL_MESSAGE from "@salesforce/label/c.OD_Email_Message";
+import LABEL_SUGGESTIONS_ERROR from "@salesforce/label/c.OD_Email_SuggestionsError";
+import LABEL_SEND from "@salesforce/label/c.OD_Email_Send";
+import LABEL_SENDING from "@salesforce/label/c.OD_Email_Sending";
+import LABEL_NOT_SENT from "@salesforce/label/c.OD_Email_NotSent";
+import LABEL_NO_RECIPIENT from "@salesforce/label/c.OD_Email_NoRecipient";
+import LABEL_CHECK_ADDRESS from "@salesforce/label/c.OD_Email_CheckAddress";
+import LABEL_CHECK_ADDRESSES from "@salesforce/label/c.OD_Email_CheckAddresses";
+import LABEL_TOO_MANY from "@salesforce/label/c.OD_Email_TooManyRecipients";
+import LABEL_NO_SUBJECT from "@salesforce/label/c.OD_Email_NoSubject";
+import LABEL_INVALID_ADDRESS from "@salesforce/label/c.OD_Email_InvalidAddress";
+import LABEL_FROM from "@salesforce/label/c.OD_Email_From";
+import LABEL_FROM_YOU from "@salesforce/label/c.OD_Email_FromYou";
+import LABEL_ATTACHED from "@salesforce/label/c.OD_Email_Attached";
+
+/** Text the template reads as {label.name}. */
+const LABELS = {
+  section: LABEL_SECTION,
+  sentAlt: LABEL_SENT_ALT,
+  sentHeading: LABEL_SENT_HEADING,
+  loadingRecipients: LABEL_LOADING_RECIPIENTS,
+  required: LABEL_REQUIRED,
+  to: LABEL_TO,
+  toPlaceholder: LABEL_TO_PLACEHOLDER,
+  suggested: LABEL_SUGGESTED,
+  addCc: LABEL_ADD_CC,
+  cc: LABEL_CC,
+  subject: LABEL_SUBJECT,
+  message: LABEL_MESSAGE,
+  cancel: LABEL_CANCEL
+};
 
 export const MAX_RECIPIENTS = 25;
 
@@ -12,6 +62,8 @@ export const MAX_RECIPIENTS = 25;
  */
 export default class OdEmailComposer extends LightningElement {
   @api fileName;
+
+  label = LABELS;
 
   to = [];
   cc = [];
@@ -209,7 +261,7 @@ export default class OdEmailComposer extends LightningElement {
         })
       );
     } catch (error) {
-      this.sendError = `The e-mail was not sent: ${reduceError(error)}`;
+      this.sendError = formatLabel(LABEL_NOT_SENT, reduceError(error));
     } finally {
       this.sending = false;
     }
@@ -230,19 +282,20 @@ export default class OdEmailComposer extends LightningElement {
 
   get problem() {
     if (!this.to.length) {
-      return "Add at least one recipient.";
+      return LABEL_NO_RECIPIENT;
     }
     const bad = [...this.to, ...this.cc].filter((r) => !r.valid);
     if (bad.length) {
-      return `Check ${bad.length === 1 ? "this address" : "these addresses"}: ${bad
-        .map((r) => r.address)
-        .join(", ")}`;
+      return formatLabel(
+        bad.length === 1 ? LABEL_CHECK_ADDRESS : LABEL_CHECK_ADDRESSES,
+        bad.map((r) => r.address).join(", ")
+      );
     }
     if (this.to.length + this.cc.length > MAX_RECIPIENTS) {
-      return `Send to at most ${MAX_RECIPIENTS} recipients at a time.`;
+      return formatLabel(LABEL_TOO_MANY, MAX_RECIPIENTS);
     }
     if (!String(this.subject || "").trim()) {
-      return "Add a subject.";
+      return LABEL_NO_SUBJECT;
     }
     return null;
   }
@@ -268,7 +321,7 @@ export default class OdEmailComposer extends LightningElement {
             label,
             name: r.address,
             iconName: "utility:warning",
-            alternativeText: `${r.address} is not a valid address`
+            alternativeText: formatLabel(LABEL_INVALID_ADDRESS, r.address)
           };
     });
   }
@@ -276,9 +329,15 @@ export default class OdEmailComposer extends LightningElement {
   /** "From:" line: the org-wide address, or the user when the configured one can't be used. */
   get fromLine() {
     if (this.fromAddress) {
-      return `From: ${this.fromAddress}`;
+      return formatLabel(LABEL_FROM, this.fromAddress);
     }
-    return this.fromProblem ? `From: you (${this.fromProblem})` : "";
+    return this.fromProblem
+      ? formatLabel(LABEL_FROM_YOU, this.fromProblem)
+      : "";
+  }
+
+  get loadErrorMessage() {
+    return formatLabel(LABEL_SUGGESTIONS_ERROR, this.loadError);
   }
 
   get hasTo() {
@@ -302,17 +361,21 @@ export default class OdEmailComposer extends LightningElement {
   }
 
   get sendLabel() {
-    return this.sending ? "Sending…" : "Send";
+    return this.sending ? LABEL_SENDING : LABEL_SEND;
   }
 
   get sentSummary() {
-    const cc = this.cc.length
-      ? ` (cc ${this.cc.map((r) => r.address).join(", ")})`
-      : "";
-    return `Sent to ${this.to.map((r) => r.address).join(", ")}${cc}.`;
+    const to = this.to.map((r) => r.address).join(", ");
+    return this.cc.length
+      ? formatLabel(
+          LABEL_SENT_TO_CC,
+          to,
+          this.cc.map((r) => r.address).join(", ")
+        )
+      : formatLabel(LABEL_SENT_TO, to);
   }
 
   get attachmentLabel() {
-    return this.fileName ? `Attached: ${this.fileName}` : "";
+    return this.fileName ? formatLabel(LABEL_ATTACHED, this.fileName) : "";
   }
 }

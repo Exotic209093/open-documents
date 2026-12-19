@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <CustomLabels xmlns="http://soap.sforce.com/2006/04/metadata">
     <labels>
+        <fullName>OD_Common_Cancel</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Button that closes a form without saving or sending.</shortDescription>
+        <value>Cancel</value>
+    </labels>
+    <labels>
         <fullName>OD_Common_Emailed</fullName>
         <categories>Open Documents</categories>
         <language>en_US</language>
@@ -26,6 +35,248 @@
         <shortDescription
     >Refresh button (icon text and tooltip)</shortDescription>
         <value>Refresh</value>
+    </labels>
+    <labels>
+        <fullName>OD_Common_Required</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Tooltip on the asterisk of a required field.</shortDescription>
+        <value>required</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_AddCc</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: button that shows the Cc field.</shortDescription>
+        <value>Add Cc</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_Attached</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: attachment line. {0} is the file name.</shortDescription>
+        <value>Attached: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_Cc</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: label of the Cc field.</shortDescription>
+        <value>Cc</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_CheckAddress</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: error for one invalid address. {0} is the address.</shortDescription>
+        <value>Check this address: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_CheckAddresses</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: error for invalid addresses. {0} is the list.</shortDescription>
+        <value>Check these addresses: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_From</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: sender line. {0} is the org-wide email address.</shortDescription>
+        <value>From: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_FromYou</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: sender line when the user sends. {0} is the reason.</shortDescription>
+        <value>From: you ({0})</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_InvalidAddress</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: warning text on a recipient. {0} is the address.</shortDescription>
+        <value>{0} is not a valid address</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_LoadingRecipients</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: spinner text while suggestions load.</shortDescription>
+        <value>Loading suggested recipients</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_Message</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: label of the message body.</shortDescription>
+        <value>Message</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_NoRecipient</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: error when the To field is empty.</shortDescription>
+        <value>Add at least one recipient.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_NoSubject</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: error when the subject is empty.</shortDescription>
+        <value>Add a subject.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_NotSent</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: error after a failed send. {0} is the error.</shortDescription>
+        <value>The e-mail was not sent: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_Section</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Accessible name of the email composer.</shortDescription>
+        <value>Email</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_Send</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Email composer: Send button.</shortDescription>
+        <value>Send</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_Sending</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: Send button while the email is being sent.</shortDescription>
+        <value>Sending…</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_SentAlt</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: alternative text of the icon shown after sending.</shortDescription>
+        <value>Sent</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_SentHeading</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: heading shown after sending.</shortDescription>
+        <value>E-mail sent</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_SentTo</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: summary after sending. {0} is the list of To addresses.</shortDescription>
+        <value>Sent to {0}.</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_SentToCc</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: summary after sending. {0} To list, {1} Cc list.</shortDescription>
+        <value>Sent to {0} (cc {1}).</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_Subject</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: label of the subject field.</shortDescription>
+        <value>Subject</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_Suggested</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: text before the suggested recipients.</shortDescription>
+        <value>Suggested:</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_SuggestionsError</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: suggested recipients failed to load. {0} is the error.</shortDescription>
+        <value>Suggestions could not be loaded: {0}</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_To</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: label of the To field.</shortDescription>
+        <value>To</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_ToPlaceholder</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: placeholder of the To field.</shortDescription>
+        <value>Type an address and press Enter</value>
+    </labels>
+    <labels>
+        <fullName>OD_Email_TooManyRecipients</fullName>
+        <categories>Open Documents</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription
+    >Email composer: error for too many recipients. {0} is the limit.</shortDescription>
+        <value>Send to at most {0} recipients at a time.</value>
     </labels>
     <labels>
         <fullName>OD_History_ColCreated</fullName>

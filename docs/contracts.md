@@ -1203,7 +1203,7 @@ Text a user reads in a Lightning web component comes from a Custom Label, so the
 - **Jest** reads the English value: `scripts/jest/lwcTransformer.js` turns a label import into the label's value from the labels file, so tests assert the text users see, and importing a label that isn't in the file fails the test. `scripts/test/labels.test.mjs` (part of `npm run verify`) checks that every imported label exists, every label is used, and the rules above.
 - `node scripts/labels/add-labels.mjs labels.json` adds or updates labels from a list of `{ name, value, description }` and keeps the file sorted.
 
-Converted so far: `odGenerationHistory`. The other components still have English text in their markup; #36 tracks them.
+Converted so far: `odGenerationHistory`, `odEmailComposer`. The other components still have English text in their markup; #36 tracks them.
 
 ### Navigation and deep links
 
