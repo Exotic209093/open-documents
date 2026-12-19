@@ -3,7 +3,8 @@
  * fields and parent paths, child relationships and their fields, up to MAX_LOOP_DEPTH levels of
  * loops) and the query steps compiled from it (ODQueryGraph): root fields and parent paths in one
  * query with one subquery per first-level child relationship, then keyed queries (keyed by parent
- * Ids) for the deeper levels, two levels per query. Invalid paths become warnings. The plan is
+ * Ids) for the deeper levels, two levels per query. Fields through a polymorphic lookup load with
+ * TYPEOF, one WHEN branch per object that has them (PolyPlan). Invalid paths become warnings. The plan is
  * plain data so it can be stored as JSON on Document_Template_Version__c.Query_Tree__c. Describes
  * are cached per transaction.
  */
@@ -72,12 +73,16 @@ public with sharing class ODQueryPlanner {
     public List<ODQueryGraph.Step> steps;
     /** Lookup paths longer than SOQL_HOPS from the root, continued from the hop-5 records. */
     public List<RerootPlan> reroots = new List<RerootPlan>();
+    /** Polymorphic lookups on the root loaded with TYPEOF (see PolyPlan). Null in older plans. */
+    public List<PolyPlan> polys;
   }
 
   /**
    * The rest of field paths longer than SOQL_HOPS lookups: `path` (SOQL_HOPS relationship names
    * from the node or re-root it belongs to) leads to records of `objectName`, which are queried
-   * again by Id for `fields` (relative to them). Deeper paths continue in `reroots`.
+   * again by Id for `fields` (relative to them). Deeper paths continue in `reroots`. A path to a
+   * polymorphic lookup after other lookups is re-rooted at the record before it (fewer names), so
+   * the re-root's query can load it with TYPEOF (`polys`).
    */
   public class RerootPlan {
     public String path;
@@ -85,6 +90,34 @@ public with sharing class ODQueryPlanner {
     public String key;
     public String objectName;
     public List<String> fields = new List<String>();
+    public List<RerootPlan> reroots = new List<RerootPlan>();
+    public List<PolyPlan> polys;
+  }
+
+  /**
+   * A polymorphic lookup (What, Who, Owner) on the node it belongs to, loaded with
+   * `TYPEOF <relationshipName> WHEN <type> THEN <fields> … ELSE <elseFields> END`: each type in
+   * `types` is an object the lookup can point to that has a field the template uses through it.
+   * `elseFields` are the Name fields used through it (Name, Id …), loaded for every other object.
+   */
+  public class PolyPlan {
+    public String relationshipName;
+    /** Lowercase `relationshipName`. */
+    public String key;
+    public List<String> elseFields = new List<String>();
+    public List<TypePlan> types = new List<TypePlan>();
+  }
+
+  /**
+   * One WHEN branch of a PolyPlan: `fields` relative to `objectName`. Lookup paths too long for
+   * the branch continue in `reroots`, keyed `<poly key>:<lowercase objectName>.<path>` from the
+   * node. `nameField` is set when the object has no Name field but the template uses the
+   * lookup's Name: that field (CaseNumber) is loaded and copied to `name`.
+   */
+  public class TypePlan {
+    public String objectName;
+    public List<String> fields = new List<String>();
+    public String nameField;
     public List<RerootPlan> reroots = new List<RerootPlan>();
   }
 
@@ -115,6 +148,8 @@ public with sharing class ODQueryPlanner {
     public List<ChildPlan> children = new List<ChildPlan>();
     /** Lookup paths longer than SOQL_HOPS from this node (see RerootPlan). */
     public List<RerootPlan> reroots = new List<RerootPlan>();
+    /** Polymorphic lookups on this node loaded with TYPEOF (see PolyPlan). */
+    public List<PolyPlan> polys;
   }
 
   /** Cached describe data for one object. */
@@ -317,6 +352,10 @@ public with sharing class ODQueryPlanner {
     // node is fetched as a subquery (where SOQL allows one lookup fewer).
     List<List<String>> longSegs = new List<List<String>>();
     List<List<ObjectInfo>> longObjs = new List<List<ObjectInfo>>();
+    // Polymorphic lookups loaded with TYPEOF, by lowercase relationship name: each holds one
+    // builder per object type (a WHEN branch), by lowercase object name.
+    Map<String, Map<String, Builder>> polys = new Map<String, Map<String, Builder>>();
+    Map<String, String> polyNames = new Map<String, String>();
 
     Builder(ObjectInfo info, Integer level) {
       this.info = info;
@@ -392,6 +431,7 @@ public with sharing class ODQueryPlanner {
       }
     }
 
+    p.polys = toPolyPlans(root);
     p.fields = root.fields;
     Integer subqueries = 0;
     for (Builder c : root.childOrder) {
@@ -519,11 +559,98 @@ public with sharing class ODQueryPlanner {
       rp.path = r.path;
       rp.key = r.path.toLowerCase();
       rp.objectName = r.info.name;
+      rp.polys = toPolyPlans(r);
       rp.fields = r.fields;
       rp.reroots = toRerootPlans(r);
       out.add(rp);
     }
     return out;
+  }
+
+  /**
+   * The TYPEOF lookups of `b`, or null when it has none. The Name fields `b` loads through each
+   * (`Owner.Name`) move into its ELSE branch, and into each WHEN branch whose object has them,
+   * because SOQL can't load a lookup both plainly and with TYPEOF.
+   */
+  private static List<PolyPlan> toPolyPlans(Builder b) {
+    if (b.polys.isEmpty()) {
+      return null;
+    }
+    List<String> keys = new List<String>(b.polys.keySet());
+    keys.sort();
+    List<PolyPlan> out = new List<PolyPlan>();
+    for (String k : keys) {
+      PolyPlan pp = new PolyPlan();
+      pp.relationshipName = b.polyNames.get(k);
+      pp.key = k;
+      List<String> kept = new List<String>();
+      for (String f : b.fields) {
+        List<String> segs = f.split('\\.');
+        if (segs.size() == 2 && segs[0].equalsIgnoreCase(pp.relationshipName)) {
+          pp.elseFields.add(segs[1]);
+        } else {
+          kept.add(f);
+        }
+      }
+      b.fields.clear();
+      b.fields.addAll(kept);
+      if (!pp.elseFields.isEmpty() && !hasField(pp.elseFields, 'Id')) {
+        pp.elseFields.add(0, 'Id');
+      }
+      Map<String, Builder> types = b.polys.get(k);
+      List<String> typeKeys = new List<String>(types.keySet());
+      typeKeys.sort();
+      for (String tk : typeKeys) {
+        Builder bt = types.get(tk);
+        TypePlan tp = new TypePlan();
+        tp.objectName = bt.info.name;
+        for (String f : pp.elseFields) {
+          if (bt.info.field(f) != null) {
+            bt.add(f);
+          } else if (f.equalsIgnoreCase('Name')) {
+            tp.nameField = nameField(bt.info);
+            if (tp.nameField != null) {
+              bt.add(tp.nameField);
+            }
+          }
+        }
+        tp.fields = bt.fields;
+        tp.reroots = toRerootPlans(bt);
+        pp.types.add(tp);
+      }
+      out.add(pp);
+    }
+    return out;
+  }
+
+  private static Boolean hasField(List<String> fields, String name) {
+    for (String f : fields) {
+      if (f.equalsIgnoreCase(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The object's name field (CaseNumber on Case), or null. */
+  private static String nameField(ObjectInfo oi) {
+    for (String k : oi.fieldMap.keySet()) {
+      Schema.DescribeFieldResult d = oi.field(k);
+      if (d.isNameField()) {
+        return d.getName();
+      }
+    }
+    return null;
+  }
+
+  /** Index of the segment `Rel:Type` (a polymorphic lookup loaded with TYPEOF), or -1. */
+  private static Integer polyIndex(List<String> segs) {
+    for (Integer i = 0; i < segs.size() - 1; i++) {
+      if (segs[i].contains(':')) {
+        return i;
+      }
+    }
+    return -1;
   }
 
   /**
@@ -537,7 +664,7 @@ public with sharing class ODQueryPlanner {
     List<String> segs,
     List<ObjectInfo> objs
   ) {
-    if (segs.size() - 1 < SOQL_HOPS) {
+    if (segs.size() - 1 < SOQL_HOPS && polyIndex(segs) < 0) {
       b.add(String.join(segs, '.'));
     } else if (b.level == null || b.level == 0) {
       splitResolved(b, segs, objs, SOQL_HOPS);
@@ -559,12 +686,20 @@ public with sharing class ODQueryPlanner {
     List<ObjectInfo> objs,
     Integer hops
   ) {
-    if (segs.size() - 1 <= hops) {
+    Integer poly = polyIndex(segs);
+    if (poly == 0) {
+      addBranch(b, segs, objs, hops);
+      return;
+    }
+    if (poly < 0 && segs.size() - 1 <= hops) {
       b.add(String.join(segs, '.'));
       return;
     }
+    // TYPEOF works only on a lookup of the queried object, so a polymorphic lookup after other
+    // lookups is re-rooted at the record before it.
+    Integer at = poly > 0 && poly <= hops ? poly : hops;
     List<String> head = new List<String>();
-    for (Integer i = 0; i < hops; i++) {
+    for (Integer i = 0; i < at; i++) {
       head.add(segs[i]);
     }
     String path = String.join(head, '.');
@@ -572,19 +707,54 @@ public with sharing class ODQueryPlanner {
     String k = path.toLowerCase();
     Builder r = b.reroots.get(k);
     if (r == null) {
-      r = new Builder(objs[hops - 1], path);
+      r = new Builder(objs[at - 1], path);
       b.reroots.put(k, r);
       b.rerootOrder.add(r);
     }
-    List<String> restSegs = new List<String>();
-    List<ObjectInfo> restObjs = new List<ObjectInfo>();
-    for (Integer i = hops; i < segs.size(); i++) {
-      restSegs.add(segs[i]);
+    splitResolved(r, tail(segs, at), tail(objs, at), SOQL_HOPS);
+  }
+
+  /**
+   * Adds a path that starts with a polymorphic lookup loaded with TYPEOF (`Rel:Type`, then the
+   * path on that type) to the WHEN branch of `b` for that type. The lookup is one of `hops`.
+   */
+  private static void addBranch(
+    Builder b,
+    List<String> segs,
+    List<ObjectInfo> objs,
+    Integer hops
+  ) {
+    String rel = segs[0].substringBefore(':');
+    String k = rel.toLowerCase();
+    Map<String, Builder> types = b.polys.get(k);
+    if (types == null) {
+      types = new Map<String, Builder>();
+      b.polys.put(k, types);
+      b.polyNames.put(k, rel);
     }
-    for (Integer i = hops; i < objs.size(); i++) {
-      restObjs.add(objs[i]);
+    String tk = objs[0].name.toLowerCase();
+    Builder bt = types.get(tk);
+    if (bt == null) {
+      bt = new Builder(objs[0], (String) null);
+      types.put(tk, bt);
     }
-    splitResolved(r, restSegs, restObjs, SOQL_HOPS);
+    splitResolved(bt, tail(segs, 1), tail(objs, 1), hops - 1);
+  }
+
+  private static List<String> tail(List<String> items, Integer start) {
+    List<String> out = new List<String>();
+    for (Integer i = start; i < items.size(); i++) {
+      out.add(items[i]);
+    }
+    return out;
+  }
+
+  private static List<ObjectInfo> tail(List<ObjectInfo> items, Integer start) {
+    List<ObjectInfo> out = new List<ObjectInfo>();
+    for (Integer i = start; i < items.size(); i++) {
+      out.add(items[i]);
+    }
+    return out;
   }
 
   /**
@@ -608,6 +778,7 @@ public with sharing class ODQueryPlanner {
       .toLowerCase();
     cp.objectName = b.info.name;
     cp.parentField = b.parentField;
+    cp.polys = toPolyPlans(b);
     cp.fields = b.fields;
     cp.reroots = toRerootPlans(b);
     Integer subqueries = 0;
@@ -698,15 +869,78 @@ public with sharing class ODQueryPlanner {
       }
     }
     List<ObjectInfo> objs = new List<ObjectInfo>();
-    String soql = resolveField(p, b.info, segs, ctx, path, objs);
+    List<Typed> typed = new List<Typed>();
+    String soql = resolveField(p, b.info, segs, ctx, path, objs, typed);
     if (soql != null) {
       addResolved(b, soql.split('\\.'), objs);
     }
+    for (Typed t : typed) {
+      addResolved(b, t.segs, t.objs);
+    }
+  }
+
+  /**
+   * A field path through a polymorphic lookup, for one object it can point to: the lookup's
+   * segment is `Rel:Type`, and `objs` holds that type's describe in its place.
+   */
+  private class Typed {
+    List<String> segs;
+    List<ObjectInfo> objs;
+  }
+
+  /**
+   * The paths `rest` (after the polymorphic lookup `rel`, at segment `out.size()` of a path) takes
+   * on each object `rel` can point to that has it, sorted by object name. A type qualifies when
+   * the rest resolves there without a warning, through no other polymorphic lookup, within
+   * MAX_PARENT_HOPS lookups in all.
+   */
+  private static List<Typed> typedPaths(
+    Schema.DescribeFieldResult rel,
+    List<String> out,
+    List<ObjectInfo> objs,
+    List<String> rest
+  ) {
+    Map<String, Typed> byName = new Map<String, Typed>();
+    for (Schema.SObjectType t : rel.getReferenceTo()) {
+      ObjectInfo ti = info(String.valueOf(t));
+      if (ti == null || !ti.describe.isQueryable()) {
+        continue;
+      }
+      Plan scratch = new Plan();
+      List<ObjectInfo> restObjs = new List<ObjectInfo>();
+      String soql = resolveField(scratch, ti, rest, '', '', restObjs, null);
+      if (
+        soql == null ||
+        !scratch.warnings.isEmpty() ||
+        restObjs.contains(null) ||
+        out.size() + restObjs.size() > MAX_PARENT_HOPS
+      ) {
+        continue;
+      }
+      Typed tp = new Typed();
+      tp.segs = new List<String>(out);
+      tp.segs[tp.segs.size() - 1] += ':' + ti.name;
+      tp.segs.addAll(soql.split('\\.'));
+      tp.objs = new List<ObjectInfo>(objs);
+      tp.objs[tp.objs.size() - 1] = ti;
+      tp.objs.addAll(restObjs);
+      byName.put(ti.name.toLowerCase(), tp);
+    }
+    List<String> names = new List<String>(byName.keySet());
+    names.sort();
+    List<Typed> result = new List<Typed>();
+    for (String n : names) {
+      result.add(byName.get(n));
+    }
+    return result;
   }
 
   /**
    * The field path `segs` resolved from `start` as SOQL relationship names and a field, or null
    * (with a warning). `objs` receives the object after each lookup (null past a polymorphic one).
+   * A path that goes on past a polymorphic lookup to something other than a Name field returns
+   * null and fills `typed` (when given) with its path on each object the lookup can point to
+   * that has it (typedPaths); with no such object it uses the lookup's Name, with a warning.
    */
   private static String resolveField(
     Plan p,
@@ -714,7 +948,8 @@ public with sharing class ODQueryPlanner {
     List<String> segs,
     String ctx,
     String path,
-    List<ObjectInfo> objs
+    List<ObjectInfo> objs,
+    List<Typed> typed
   ) {
     List<String> out = new List<String>();
     ObjectInfo cur = start;
@@ -723,6 +958,20 @@ public with sharing class ODQueryPlanner {
     for (Integer i = 0; i < n; i++) {
       String s = segs[i];
       Boolean isLast = i == n - 1;
+      if (
+        polymorphic &&
+        typed != null &&
+        !(isLast && NAME_ENTITY_FIELDS.contains(s.toLowerCase()))
+      ) {
+        List<String> rest = new List<String>();
+        for (Integer j = i; j < n; j++) {
+          rest.add(segs[j]);
+        }
+        typed.addAll(typedPaths(cur.parentRel(segs[i - 1]), out, objs, rest));
+        if (!typed.isEmpty()) {
+          return null;
+        }
+      }
       if (polymorphic) {
         // Polymorphic lookups (Owner, What, Who) only expose the Name entity's fields.
         if (isLast && NAME_ENTITY_FIELDS.contains(s.toLowerCase())) {
@@ -889,7 +1138,7 @@ public with sharing class ODQueryPlanner {
   /** Root step's query with the given first-level child lists as subqueries; bind :ids. */
   public static String rootSoql(Plan p, List<ChildPlan> subqueries) {
     return 'SELECT ' +
-      selectList(p.fields, subqueries) +
+      selectList(p.fields, p.polys, subqueries) +
       ' FROM ' +
       p.objectName +
       ' WHERE Id IN :ids';
@@ -920,7 +1169,7 @@ public with sharing class ODQueryPlanner {
       fields.add(c.parentField);
     }
     return 'SELECT ' +
-      selectList(fields, subqueries) +
+      selectList(fields, c.polys, subqueries) +
       ' FROM ' +
       c.objectName +
       ' WHERE ' +
@@ -931,7 +1180,7 @@ public with sharing class ODQueryPlanner {
   /** A re-root step's query: the re-root's fields of the records `:ids`. */
   public static String rerootSoql(RerootPlan r) {
     return 'SELECT ' +
-      String.join(r.fields, ', ') +
+      selectList(r.fields, r.polys, null) +
       ' FROM ' +
       r.objectName +
       ' WHERE Id IN :ids';
@@ -939,14 +1188,18 @@ public with sharing class ODQueryPlanner {
 
   private static String selectList(
     List<String> fields,
+    List<PolyPlan> polys,
     List<ChildPlan> subqueries
   ) {
     List<String> items = new List<String>(fields);
+    addTypeOf(items, polys);
     if (subqueries != null) {
       for (ChildPlan c : subqueries) {
+        List<String> sub = new List<String>(c.fields);
+        addTypeOf(sub, c.polys);
         items.add(
           '(SELECT ' +
-            String.join(c.fields, ', ') +
+            String.join(sub, ', ') +
             ' FROM ' +
             c.relationshipName +
             ' LIMIT ' +
@@ -956,6 +1209,92 @@ public with sharing class ODQueryPlanner {
       }
     }
     return String.join(items, ', ');
+  }
+
+  private static final Pattern SOQL_NAME = Pattern.compile(
+    '[A-Za-z][A-Za-z0-9_]*'
+  );
+
+  /**
+   * Adds a TYPEOF clause for each polymorphic lookup to `items`. A WHEN branch is left out for an
+   * object the running user can't read or that no longer exists, and names that aren't plain API
+   * names are skipped, so a stored plan can't add another object to the query. With no branch
+   * left, the lookup's Name fields are loaded plainly.
+   */
+  private static void addTypeOf(List<String> items, List<PolyPlan> polys) {
+    if (polys == null) {
+      return;
+    }
+    for (PolyPlan pp : polys) {
+      if (
+        pp == null ||
+        pp.relationshipName == null ||
+        !SOQL_NAME.matcher(pp.relationshipName).matches()
+      ) {
+        continue;
+      }
+      List<String> elseFields = plainNames(pp.elseFields);
+      String clause = '';
+      for (TypePlan t : pp.types == null ? new List<TypePlan>() : pp.types) {
+        List<String> fields = t == null ? null : plainPaths(t.fields);
+        if (
+          t == null ||
+          t.objectName == null ||
+          !SOQL_NAME.matcher(t.objectName).matches() ||
+          fields.isEmpty() ||
+          !readable(t.objectName)
+        ) {
+          continue;
+        }
+        clause +=
+          ' WHEN ' +
+          t.objectName +
+          ' THEN ' +
+          String.join(fields, ', ');
+      }
+      if (clause == '') {
+        for (String f : elseFields) {
+          items.add(pp.relationshipName + '.' + f);
+        }
+        continue;
+      }
+      if (!elseFields.isEmpty()) {
+        clause += ' ELSE ' + String.join(elseFields, ', ');
+      }
+      items.add('TYPEOF ' + pp.relationshipName + clause + ' END');
+    }
+  }
+
+  private static List<String> plainNames(List<String> names) {
+    List<String> out = new List<String>();
+    for (String n : names == null ? new List<String>() : names) {
+      if (n != null && SOQL_NAME.matcher(n).matches()) {
+        out.add(n);
+      }
+    }
+    return out;
+  }
+
+  private static final Pattern SOQL_PATH = Pattern.compile(
+    '[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*){0,5}'
+  );
+
+  private static List<String> plainPaths(List<String> paths) {
+    List<String> out = new List<String>();
+    for (String n : paths == null ? new List<String>() : paths) {
+      if (n != null && SOQL_PATH.matcher(n).matches()) {
+        out.add(n);
+      }
+    }
+    return out;
+  }
+
+  /** True when the running user can query `objectName`. */
+  private static Boolean readable(String objectName) {
+    ObjectInfo oi = info(objectName);
+    return oi != null &&
+      oi.describe.isAccessible() &&
+      oi.describe.isQueryable();
   }
 
   /** Rows kept per child relationship: Max_Child_Rows__c, default 5,000. */

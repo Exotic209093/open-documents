@@ -558,6 +558,7 @@ public with sharing class ODMergeService {
     }
     ODQueryPlanner.Plan fn = ODQueryPlanner.plan(rootObject, fnPaths);
     return known.containsAll(lowerSet(fn.invalidPaths)) &&
+      coversPolys(stored.polys, fn.polys) &&
       coversFields(
         stored.fields,
         stored.children,
@@ -608,6 +609,7 @@ public with sharing class ODMergeService {
       !p.objectName.equalsIgnoreCase(rootObject) ||
       (p.warnings != null && !p.warnings.isEmpty()) ||
       (p.pathWarnings != null && !p.pathWarnings.isEmpty()) ||
+      hasPolys(p.polys) ||
       !plainNames(p.fields, p.children, p.reroots, 0)
     ) {
       return false;
@@ -638,7 +640,8 @@ public with sharing class ODMergeService {
   /**
    * True when every name the SOQL is built from (and every lookup path a list hangs off) is a
    * plain (dotted) API name, at most
-   * ODQueryPlanner.MAX_LOOP_DEPTH loop levels, with no null lists or entries.
+   * ODQueryPlanner.MAX_LOOP_DEPTH loop levels, with no null lists or entries. A plan with a
+   * polymorphic lookup loaded with TYPEOF is never reused from a caller: it is planned again.
    */
   private static Boolean plainNames(
     List<String> fields,
@@ -671,12 +674,17 @@ public with sharing class ODMergeService {
         !PLAN_NAME.matcher(c.objectName).matches() ||
         c.parentField == null ||
         !PLAN_NAME.matcher(c.parentField).matches() ||
+        hasPolys(c.polys) ||
         !plainNames(c.fields, c.children, c.reroots, level + 1)
       ) {
         return false;
       }
     }
     return true;
+  }
+
+  private static Boolean hasPolys(List<ODQueryPlanner.PolyPlan> polys) {
+    return polys != null && !polys.isEmpty();
   }
 
   private static Boolean plainFields(List<String> fields) {
@@ -721,9 +729,54 @@ public with sharing class ODMergeService {
         r.objectName == null ||
         !PLAN_NAME.matcher(r.objectName).matches() ||
         !plainFields(r.fields) ||
+        hasPolys(r.polys) ||
         !plainReroots(r.reroots, depth + 1, prefix + r.key + '.')
       ) {
         return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * True when `have` loads every polymorphic lookup in `need` with every WHEN branch and field
+   * (and their re-roots) and every ELSE field.
+   */
+  private static Boolean coversPolys(
+    List<ODQueryPlanner.PolyPlan> have,
+    List<ODQueryPlanner.PolyPlan> need
+  ) {
+    if (need == null || need.isEmpty()) {
+      return true;
+    }
+    Map<String, ODQueryPlanner.PolyPlan> byKey = new Map<String, ODQueryPlanner.PolyPlan>();
+    for (
+      ODQueryPlanner.PolyPlan h : have == null
+        ? new List<ODQueryPlanner.PolyPlan>()
+        : have
+    ) {
+      byKey.put(h.key, h);
+    }
+    for (ODQueryPlanner.PolyPlan n : need) {
+      ODQueryPlanner.PolyPlan h = byKey.get(n.key);
+      if (
+        h == null || !lowerSet(h.elseFields).containsAll(lowerSet(n.elseFields))
+      ) {
+        return false;
+      }
+      Map<String, ODQueryPlanner.TypePlan> types = new Map<String, ODQueryPlanner.TypePlan>();
+      for (ODQueryPlanner.TypePlan t : h.types) {
+        types.put(t.objectName.toLowerCase(), t);
+      }
+      for (ODQueryPlanner.TypePlan t : n.types) {
+        ODQueryPlanner.TypePlan ht = types.get(t.objectName.toLowerCase());
+        if (
+          ht == null ||
+          !lowerSet(ht.fields).containsAll(lowerSet(t.fields)) ||
+          !coversReroots(ht.reroots, t.reroots)
+        ) {
+          return false;
+        }
       }
     }
     return true;
@@ -746,6 +799,7 @@ public with sharing class ODMergeService {
       ODQueryPlanner.RerootPlan h = byKey.get(n.key);
       if (
         h == null ||
+        !coversPolys(h.polys, n.polys) ||
         !lowerSet(h.fields).containsAll(lowerSet(n.fields)) ||
         !coversReroots(h.reroots, n.reroots)
       ) {
@@ -779,6 +833,7 @@ public with sharing class ODMergeService {
       ODQueryPlanner.ChildPlan have = byKey.get(need.key);
       if (
         have == null ||
+        !coversPolys(have.polys, need.polys) ||
         !coversFields(
           have.fields,
           have.children,
