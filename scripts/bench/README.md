@@ -187,3 +187,11 @@ Read the numbers with care:
 ## Measuring the other benchmarks
 
 `docs/benchmarks.md` lists the exact method for each metric, including the ones these scripts do not cover (time to first document, engine download size).
+
+## Agent token budgets
+
+`bench-agent-tokens.mjs` measures the bytes, and tokens estimated as bytes / 4, that an agent reads: sObject describe against the compact describe for Opportunity, Account and OpportunityLineItem, `contracts.md` against `agent-guide.md`, verbose validate against terse lint, and an end-to-end task that writes, checks, saves, publishes and generates one template. It uses the `od` CLI's `sf` session and prints a Markdown table (`--json` for the raw rows). It saves, publishes and generates `OD Bench Agent Quote` once, so run it in a scratch org.
+
+```sh
+node scripts/bench/bench-agent-tokens.mjs --org od-bench --record <opportunity Id>
+```

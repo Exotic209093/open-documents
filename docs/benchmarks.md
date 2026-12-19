@@ -580,6 +580,41 @@ The wait before the call is the fixed debounce. On the 1-line quote `previewDraf
 - **Platform Cache for compiled templates.** Compiling the sample quote costs 16 to 20 ms of CPU once per transaction (under 0.1 ms a document in bulk). The org had no default Platform Cache partition (`Cache.Org.put` throws "A default partition was not found"), so the cache never hits; a packaged partition gets no capacity until an admin allocates some, and Developer and scratch orgs have none.
 - **A larger scope when jobs already run in parallel.** Scope 200 lifts one batch job from 186 to 241 a minute (1.3x), but with 5 jobs at once it gives 833 against 800 at scope 20, within the run-to-run spread.
 
+## Agent token budgets
+
+What an agent (Claude Code through `od mcp`, an Agentforce agent, or any HTTP client) has to read to write a template and generate it. Fewer bytes mean fewer tokens and cheaper, faster runs. These figures are the baseline, so a later change that bloats a response shows up here.
+
+**Method.** `node scripts/bench/bench-agent-tokens.mjs --org <alias> --record <opportunity Id>`, run on 19 December 2026 against a fresh Developer edition scratch org (API 68.0) with the demo data and the sample templates. The script uses the `od` CLI's `sf` session and never prints the token. It counts the UTF-8 bytes of each response body (and of each request body in the end-to-end task) and estimates tokens as **bytes / 4**, a rough rule for English and JSON. Real tokenizers differ by perhaps 20% either way, so compare rows with each other rather than reading them as exact. Local files are counted as committed.
+
+| What                                  |   Bytes | Tokens (bytes / 4) |
+| ------------------------------------- | ------: | -----------------: |
+| Opportunity: sObject describe         |  71,429 |             17,857 |
+| Opportunity: compact describe         |   2,404 |                601 |
+| Account: sObject describe             | 115,035 |             28,759 |
+| Account: compact describe             |   4,317 |              1,079 |
+| OpportunityLineItem: sObject describe |  29,218 |              7,305 |
+| OpportunityLineItem: compact describe |     535 |                134 |
+| `docs/contracts.md`                   | 369,714 |             92,429 |
+| `docs/agent-guide.md`                 |   8,179 |              2,045 |
+| `llms.txt`                            |   1,245 |                311 |
+| validate (`/lint?verbose=1`)          |     218 |                 55 |
+| lint (`/lint`, terse)                 |     120 |                 30 |
+
+- **Compact describe** is `GET /opendocs/v1/describe/<path>` (`od describe`, `od_describe`, and the Describe Fields for Template action uses the same list). It is 27 to 55 times smaller than `GET /services/data/vXX.X/sobjects/<object>/describe`, because it keeps only what a merge tag needs: API name and type, lookups by relationship name, and child relationships.
+- **The agent guide** is 2.2% of the contract (45 times smaller) and holds the whole tag grammar and every helper. `llms.txt` points agents to it first.
+- **Validate and lint** were measured on a 435-byte template with one misspelt field. The terse form saves about 45% here. The saving grows with the number of problems, because each verbose entry repeats key names.
+
+**End-to-end task.** The task is to write a short Opportunity quote (root fields, a lookup and a line item loop, with one misspelt field), check it, save it, publish it and generate it for one opportunity.
+
+| Way                                                                                                                                                 | Calls |   Bytes | Tokens (bytes / 4) |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ----: | ------: | -----------------: |
+| Compact: read `agent-guide.md`, compact describe of `Opportunity` and `Opportunity.OpportunityLineItems`, terse lint, save draft, publish, generate |     6 |  13,159 |              3,290 |
+| Full: read `contracts.md`, sObject describes of Opportunity and OpportunityLineItem, verbose validate, save draft, publish, generate                |     5 | 472,500 |            118,125 |
+
+The compact way costs **36 times fewer tokens**. The agent guide is 62% of the compact total, and the six calls add 4,980 bytes (sent and received): describe 2,404 and 535, lint 435 sent and 120 received, save 435 and 231, publish 44 and 148, generate 71 and 557. The generation succeeded. The template `OD Bench Agent Quote` stays in the org.
+
+**Limits that keep these numbers down.** `scripts/test/agent-guide.test.mjs` fails `npm run verify` when `docs/agent-guide.md` grows past 8 KB (8,192 bytes), and `scripts/test/llms-txt.test.mjs` fails it when `llms.txt` reaches 2 KB (2,048 bytes). Re-run the script after changing a describe, lint or REST response shape, and update this table.
+
 ## Salesforce limits that bound these numbers
 
 From the scratch org, API 68.0, measured on 12 December 2026 (`Limits.getLimitCpuTime()`, `Limits.getLimitHeapSize()` in a synchronous anonymous transaction): CPU 10,000 ms, heap 10,000,000 bytes. A third party also reports that Salesforce raised asynchronous heap to 25 MB in Winter '27 [C]; confirm in the current Apex limits documentation before relying on it. The contract's note that a Lightning request carries about 4 MB of base64 is our working assumption and is not re-verified here.
