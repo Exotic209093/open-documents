@@ -171,7 +171,7 @@ node scripts/bench/bench-throughput.mjs --org od-bench --mode queueable --jobs 5
 
 For each job count and run it starts the work with anonymous Apex, splitting the records into equal slices:
 
-- `--mode batch` starts one `ODBatchGenerate` job per slice with `--scope` records per transaction (clamped to 1–20, as in the product).
+- `--mode batch` starts one `ODBatchGenerate` job per slice with `--scope` records per transaction (clamped to 1–100, as in the product).
 - `--mode queueable` enqueues one `ODGenerationJob` per slice (at most 50 from one transaction). `--scope` is not used.
 - `--mode bulkrun` makes one `ODBulkRun.start` call for all the records, the way the product fans out: it uses as many `ODGenerationJob` slices as the org's `Bulk_Parallel_Jobs__c` setting allows (25 to 200 records a slice), or one `ODBatchGenerate` job when the setting is 1 or the slices would hold more than 200 records. Its `jobsStarted` counts every slice's job. Set the setting in Document Settings first; `--jobs` only labels the results, and each run reports the setting as `parallelJobs`. `--scope` is not used.
 
