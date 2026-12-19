@@ -448,13 +448,8 @@ private class ODQueryStepsParityTest {
     List<Map<String, Object>> out = new List<Map<String, Object>>();
     for (Object s : (List<Object>) JSON.deserializeUntyped(r.Body.toString())) {
       Map<String, Object> sample = (Map<String, Object>) s;
-      // HTML document samples only: a content block has no root object and no query plan of
-      // its own, and a Word sample has a .docx file instead of bodyHtml.
-      String sampleType = (String) sample.get('templateType');
-      if (
-        !ODContentBlocks.isBlock(sampleType) &&
-        sampleType != ODMergeService.TEMPLATE_TYPE_WORD
-      ) {
+      // A content block has no root object and no query plan of its own.
+      if (!ODContentBlocks.isBlock((String) sample.get('templateType'))) {
         out.add(sample);
       }
     }

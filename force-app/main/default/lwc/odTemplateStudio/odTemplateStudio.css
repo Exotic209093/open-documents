@@ -37,6 +37,18 @@
   border-right: 1px solid var(--od-line);
 }
 
+/* Focus (#200): the right panel alone; the editors stay mounted, hidden. */
+.od-body_focus > .od-rail,
+.od-body_focus > .od-canvas {
+  display: none;
+}
+
+.od-body_focus > .od-panel {
+  flex: 1 1 auto;
+  width: auto;
+  border-left: 0;
+}
+
 /* Closed rail: the 3 rem icon strip; the canvas takes the panel's width (#201). */
 .od-rail_closed {
   width: 3rem;
@@ -156,6 +168,10 @@
 
   .od-body {
     flex-wrap: wrap;
+  }
+
+  .od-splitter {
+    display: none;
   }
 
   .od-panel {

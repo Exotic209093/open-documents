@@ -144,9 +144,6 @@ private class ODMergeServiceTest {
       String tail = '</body></html>';
       for (Object item : samples) {
         Map<String, Object> s = (Map<String, Object>) item;
-        if (s.get('templateType') == ODMergeService.TEMPLATE_TYPE_WORD) {
-          continue; // a Word sample is a .docx, with no HTML or CSS
-        }
         String name = (String) s.get('name');
         if (ODContentBlocks.isBlock((String) s.get('templateType'))) {
           // A block has no stylesheet or page of its own: it merges inside a document.

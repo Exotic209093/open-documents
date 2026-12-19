@@ -99,7 +99,7 @@ The folders are not shared when you install the package. Share them (Reports or 
 
 Reports have no percentile, so the **Generation Duration (p95)** report groups durations into bands with a cumulative share: p95 is in the first band where **Cumulative %** reaches 95%. The **Usage** card on Home shows the exact figure.
 
-**Install sample templates.** Press the button in the setup card's **Templates** step to create eleven ready-made templates (Opportunity Quote, Opportunity Proposal, Opportunity Proposal (Word), Order Confirmation, Opportunity Invoice, Account Statement, Contact Letter, Certificate of Completion, Mutual NDA, Project Brief, Case Summary) and publish them. The installer publishes the **Project Terms** content block first so Project Brief can include it. Opportunity Proposal (Word) is a [Word template](user-guide.md#word-templates): its Word file is stored on its template version and it makes Word files. Running it again creates only the ones that are missing. Delete or edit them freely.
+**Install sample templates.** Press the button in the setup card's **Templates** step to create ten ready-made templates (Opportunity Quote, Opportunity Proposal, Order Confirmation, Opportunity Invoice, Account Statement, Contact Letter, Certificate of Completion, Mutual NDA, Project Brief, Case Summary) and publish them. The installer publishes the **Project Terms** content block first so Project Brief can include it. Running it again creates only the ones that are missing. Delete or edit them freely.
 
 ## Add the Generate Document action to your layouts
 
@@ -203,12 +203,6 @@ The order Open Documents picks from:
 3. Otherwise: **native**. If the template uses CSS the native renderer cannot draw, the user sees a warning.
 
 A template can name a **Preferred renderer** (Auto, In-browser, Hosted or Native) in Template Studio settings. Auto follows the order above.
-
-**Word templates** need no renderer for Word output: Apex fills the Word file in every context (button, Flow, batch, API, Agentforce), and the generation shows the renderer as Native. A PDF from a Word template is not available yet, from a button or anywhere else. A request for one from Flow, the REST API, batch or Agentforce fails with error code `PDF_NEEDS_RENDERER` and this message, and no file is made:
-
-> Template "&lt;name&gt;" is a Word template: here it makes Word (DOCX) files. A PDF from a Word template needs the Generate card in the browser or the hosted renderer. Ask for DOCX output instead.
-
-Ask for Word output instead: set the template's **Output format** to Word, or pass `DOCX` as the **Format** input of **Generate Document** or the `format` field of the REST API. Converting the filled Word file to PDF in the browser and in the hosted renderer is planned.
 
 A template looks the same from a button and from a Flow only when both use the same engine. If a template uses flexbox or grid and you generate it from a Flow without a hosted renderer, the native renderer will not lay it out the same way. Write for both (see the [user guide](user-guide.md#tips-for-documents-that-render-well-in-both-renderers)) or turn on hosted.
 
@@ -442,8 +436,6 @@ Platform-event-triggered flows run as the Automated Process user. To stop publis
 | Bulk generation         | Server-side generation renders while Apex CPU is under 70% and heap under 60% of the limit. The rest are saved as **Queued** generations and finished by a background job, which marks them **Failed** if the job dies. Hosted requests after a record change, or while the service is busy, are Queued too.                           |
 | Bulk parallel jobs      | 1 by default (`Bulk_Parallel_Jobs__c`, 1 to 40). The most background jobs one bulk run may use at once. They share the org's asynchronous Apex capacity and daily asynchronous Apex allowance with everything else in the org. Set it by hand in Document Settings; bulk runs use one job for now.                                     |
 | Native renderer cost    | The first native render in a transaction costs about 500 ms of CPU. After that about 10 ms for a one-page document.                                                                                                                                                                                                                    |
-| Word template file      | Up to 3 MB. The file is also refused when it has more than 2,000 parts, a text part (body, header or footer) over 4 MB, or more than 20 MB unpacked, and when it contains macros.                                                                                                                                                      |
-| Word output             | The Word file is filled in Apex memory: the heap limit is 6 MB in a request and 12 MB in the background, and the template, the data and the filled file all count. Pictures filled from Files count in full. Bulk runs fill Word files while heap stays under 60% and CPU under 70%, and save the rest as **Queued**, as for PDFs.     |
 | Hosted request size     | 10 MiB of JSON by default (`OD_MAX_BODY_BYTES`).                                                                                                                                                                                                                                                                                       |
 
 ## Shield Platform Encryption

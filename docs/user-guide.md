@@ -41,7 +41,7 @@ A pack is several templates generated together, for example a cover letter, a qu
 
 Template authors work in **Template Studio** (the Open Documents app, **Template Studio** tab). You need the **Open Documents Admin** permission set.
 
-**The layout.** The Studio opens on a gallery of every template, each shown as its first page, with a search box and **New template**. Choose a template to open it. On the left is a rail with two tabs: **Fields** (the field list) and **Blocks** (snippets for every tag). Its hide button folds it to a strip of icons, which give the document more room and reopen either tab; the Studio remembers your choice in this browser. In the middle is the document: **Visual** at the top switches to the page as it will look, **Code** to the template's **HTML** and **CSS** tabs. On the right is a side panel with three tabs: **Preview** (a live preview), **Details** (the template's settings) and **History** (its versions), so the document stays in view while you change settings or look back. **Preview** at the top shows or hides the panel. Along the bottom, the status bar shows **Problems**, whether your draft is saved, and the page count, cursor position, page setup and version; click the page setup to open **Details** or the version to open **History**. **Templates**, at the top left, takes you back to the gallery with your search as you left it; the browser's Back button does the same.
+**The layout.** The Studio opens on a gallery of every template, each shown as its first page, with a search box and **New template**. Choose a template to open it. On the left is a rail with two tabs: **Fields** (the field list) and **Blocks** (snippets for every tag). Its hide button folds it to a strip of icons, which give the document more room and reopen either tab; the Studio remembers your choice in this browser. In the middle is the document: **Visual** at the top switches to the page as it will look, **Code** to the template's **HTML** and **CSS** tabs. On the right is a side panel with three tabs: **Preview** (a live preview), **Details** (the template's settings) and **History** (its versions), so the document stays in view while you change settings or look back. **Preview** at the top shows or hides the panel (also Ctrl+\\, or Cmd+\\ on a Mac); while it is hidden the preview does not run, and it refreshes when you show it again. Drag the line between the document and the panel to widen or narrow it, or focus that line and use the Left and Right arrow keys (Home and End for the narrowest and widest). The panel's layout menu offers Narrow, Standard and Wide widths, and **Focus panel**, which shows the panel alone, for example to read the preview; **Back to split view** returns. The Studio remembers whether the panel is shown and its width in this browser. Along the bottom, the status bar shows **Problems**, whether your draft is saved, and the page count, cursor position, page setup and version; click the page setup to open **Details** or the version to open **History**. **Templates**, at the top left, takes you back to the gallery with your search as you left it; the browser's Back button does the same.
 
 ### Create a template
 
@@ -357,62 +357,6 @@ Add a description for screen readers as a second value: `{{image Logo_Url__c "Co
 
 In the in-browser renderer, images must come from Salesforce Files, static resources or inline data. Pictures hosted on other sites are not loaded: upload them to Files first. Unsafe values (such as `javascript:`) print nothing.
 
-## Word templates
-
-A Word template is a `.docx` file written in Microsoft Word, with the tags typed as ordinary text. Open Documents fills the tags in Salesforce and saves a Word file. The file is the template itself. It is never turned into HTML, so the styles, numbered lists, tables, headers and footers you set up in Word stay as they are.
-
-### Word or HTML
-
-| Choose a Word template when                                         | Choose an HTML template when                            |
-| ------------------------------------------------------------------- | ------------------------------------------------------- |
-| The document already lives in Word: a letter, contract or form      | You need PDF files                                      |
-| The people who receive it want a file they can edit in Word         | You want charts, QR codes or barcodes                   |
-| Your authors know Word better than HTML, and Word's layout is right | You want to edit with a live preview in Template Studio |
-
-### Getting a Word template
-
-The **Opportunity Proposal (Word)** sample is installed with the other sample templates (install them from the Home page). Generate it on an opportunity with products to see a Word template at work, then open the file in Word.
-
-Creating and editing your own Word templates in Template Studio arrives in a later release.
-
-### Typing tags
-
-- Type tags as in any template: `{{Name}}`, `{{Account.Name}}`, `{{date CloseDate "d MMMM yyyy"}}`. The tags in [Tags: every one, with an example](#tags-every-one-with-an-example) work, apart from those under [Not supported](#not-supported-in-word-templates).
-- Format the tag the way you want the value: the value takes the formatting of the tag's first character, so a bold `{{Name}}` prints a bold name.
-- Word's curly quotes and non-breaking spaces inside a tag are read as plain ones, and so is a tag that Word split while you edited it.
-- Tags work in the body, headers, footers and tables.
-
-### Repeating a table row
-
-Make a table with a heading row, then one row for the list. Type `{{#each OpportunityLineItems}}` at the start of the row's first cell and `{{/each}}` at the end of its last cell:
-
-| Product                                           | Quantity                | Total                              |
-| ------------------------------------------------- | ----------------------- | ---------------------------------- |
-| `{{#each OpportunityLineItems}}{{Product2.Name}}` | `{{number Quantity 0}}` | `{{currency TotalPrice}}{{/each}}` |
-
-The row repeats once for each line item and keeps the table's style. Rows above and below it, such as a total row, appear once. `{{#if}}` and `{{#unless}}` placed the same way show or hide a row.
-
-### Showing or hiding paragraphs
-
-Put `{{#if Description}}` on a line of its own, then the paragraphs to show, then `{{/if}}` on a line of its own. The lines holding only these tags are removed from the result, so they leave no empty line. `{{else}}` on its own line works the same way. A block tag inside a sentence works on that text only: `We will call you{{#if Phone}} on {{Phone}}{{/if}}.`
-
-### Pictures
-
-A picture you place in Word, such as a logo, stays as it is. To fill a picture from Salesforce Files, insert any picture as a placeholder and set its alt text to `{{image Logo__c}}`, where the field holds the File's version Id (`068…`). The picture is replaced in the same box and stretched to it. Add a second argument for the filled picture's alt text, for screen readers: `{{image Logo__c "Company logo"}}`. This works in the body only. In headers, footers and repeated rows the placeholder stays, and so does a picture whose File is missing or can't be read, each with a warning.
-
-### Not supported in Word templates
-
-- Tags in text boxes, footnotes, endnotes, comments, content controls and tracked deletions are not filled. They stay in the file as typed, and checking the template reports them.
-- `{{{ }}}` (use two braces), `qr`, `barcode`, `chart`, `lines`, and `image` typed as text instead of in a picture's alt text. They make HTML, which Word can't take, so a template that uses them can't be published.
-- Watermarks: a Word file has none, and the generation says so in a warning.
-
-### What to expect from Word and PDF output
-
-- A Word template makes Word (`.docx`) files: from the **Generate Document** button, the list view button, Flow, the REST API and Agentforce. The file name pattern works as usual, with `.docx` added.
-- On the **Generate Document** panel there is no preview for a Word template. **Generate Word file** fills the file on the server and saves it to the record's **Files**.
-- Page numbers are Word's own fields (Insert > Page Number, or the PAGE and NUMPAGES fields). They stay as fields, and Word shows the right numbers when it opens the file.
-- A PDF from a Word template is not available yet. A request for one from Flow, the REST API or Agentforce fails with `PDF_NEEDS_RENDERER`. Ask for Word output instead. The Flow action **Generate Documents in Bulk** can't join the Word files into one combined PDF; ask it for a ZIP instead.
-
 ## Word import **(next release)**
 
 You can start from a Word document. In Template Studio, click **New**, choose **A Word file** under **Start from**, pick your `.docx`, choose the object and click **Create**. The import review opens, and **Replace draft** fills the new template from the document. To replace the draft of a template you already have, use **Import Word** instead. The browser converts it to HTML and CSS. Open Documents finds merge fields in the Word file (Word MERGEFIELDs, and text like `«Name»` or `{{Name}}`) and rewrites them as tags such as `{{Name}}`. Any it cannot match to a field it lists, so you can map each one by hand.
@@ -421,7 +365,7 @@ Check the result in the preview. Complicated Word features (text boxes, floating
 
 Pictures in the Word file (a logo, a signature) are saved once each as Salesforce Files on the template, and the template points at them, so the HTML stays small and easy to edit. Anyone who can read the template can see them. A picture over 3 MB, or in a format other than PNG, JPEG, GIF, BMP or WebP, stays inside the HTML, and the import message says so. The native renderer cannot draw a picture kept inside the HTML, so upload it to Files instead. If the converted document would still be too long for a template (131,072 characters), the import dialog warns you before you confirm.
 
-An imported Word file becomes an **HTML template**: the HTML is what you edit, and the Word file is only kept for the record. To keep the Word file as the template and fill it directly, use a [Word template](#word-templates) instead. An HTML template can also make a Word file: set **Output format** to Word **(next release)**.
+Word is an **import** route only. Templates are stored as HTML. To produce a Word file from a template, set **Output format** to Word **(next release)**.
 
 ## Tips for documents that look the same in both renderers
 
@@ -477,6 +421,6 @@ Template for **Account** (a one-page statement):
 <p>Total value on record: {{currency (sum Opportunities "Amount")}}</p>
 ```
 
-The eleven sample templates (install them from the Home page) are complete, tested designs for Opportunity (a quote, a proposal, an order confirmation, an invoice with tax, a project brief, and the proposal again as a [Word template](#word-templates)), Account (a statement and a [mutual NDA with e-signature fields](recipes.md#try-the-mutual-nda)), Contact (a letter and a landscape certificate of completion) and Case. Copy one and change it.
+The ten sample templates (install them from the Home page) are complete, tested designs for Opportunity (a quote, a proposal, an order confirmation, an invoice with tax and a project brief), Account (a statement and a [mutual NDA with e-signature fields](recipes.md#try-the-mutual-nda)), Contact (a letter and a landscape certificate of completion) and Case. Copy one and change it.
 
 **Project Brief** includes `{{> Project_Terms}}`. The shared **Project Terms** block adds review terms, the opportunity's next step when it has one, and its owner's contact details. Use the same tag in another Opportunity template to share those terms: the block carries its own inline styles, so it looks the same wherever it is included. Publishing a new version of the block changes every document that includes it the next time you generate them.
