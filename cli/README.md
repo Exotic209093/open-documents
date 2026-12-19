@@ -39,6 +39,15 @@ Pull reads the draft or latest version into a new or empty folder (by default, t
 
 If someone else saved first, the conflict names the editor and time. Pull into a separate folder and reconcile the two copies. Use `od push quote --force -o my-org` only to deliberately replace the remote draft. Publish checks the stamp and publishes the **saved** draft, printing any field warnings. Push local edits first.
 
+### Preview a record
+
+```sh
+od preview quote --record 006... -o my-org
+od preview "Opportunity Quote" --record 006... -o my-org --html --out quote.html
+```
+
+An existing folder previews your local edits. A name previews the published version in Salesforce. Neither operation creates a File or generation log. Text goes to stdout (up to 4,000 characters by default), warnings to stderr. `--html` writes the full document to a new file (`preview.html` by default) and refuses to overwrite an existing file. The file can contain record data. With `--json`, warnings are in `w` alongside `out` or `file` and the merge timings.
+
 ### od generate
 
 ```sh

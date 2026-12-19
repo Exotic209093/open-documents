@@ -1341,6 +1341,8 @@ Two fields on `Document_Template__c` and one custom permission. `ODTemplateAcces
 - `push <dir> [--force]` lints first. Errors stop the save. PUT sends the folder settings and the last stamp, then updates `.od-stamp`. A missing stamp only allows creation. `--force` omits the stamp check. A conflict reports the server's editor and time and leaves the folder alone.
 - `publish <dir>` sends the stored stamp, prints the published version and field warnings and refreshes the stamp only if the same version is still current. With `--json`, pull prints the directory and stamp, push and publish print the REST response (a failed lint prints the lint report).
 
+- `preview <dir or name> --record <id> [--html [--out <file>]]` merges the local folder if it exists, otherwise looks up the named template and previews the published version by Id. Text goes to stdout. HTML goes to a new file (default `preview.html`). Warnings go to stderr. `--json` prints the preview result, replacing `out` with `file` for HTML.
+
 #### Template folder format
 
 A template as files, for git and for agents. `cli/src/format.mjs` reads and writes it (`readTemplateFolder`, `writeTemplateFolder`, `validateSettings`).

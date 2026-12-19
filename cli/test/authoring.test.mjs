@@ -157,6 +157,82 @@ test("lint errors and conflicts stop push, only --force skips the stamp", async 
   }, "{{Name}}");
 });
 
+test("preview uses local source, prints warnings separately and rejects a bad record", async () => {
+  await withFolder(
+    async (cwd) => {
+      const fetch = sequence({ out: "Example", w: ["Blank field"] });
+      const preview = (record) =>
+        od(["preview", "quote", "--record", record, "-o", "test"], {
+          cwd,
+          fetch
+        });
+      assert.equal((await preview("invalid")).code, 2);
+      const recordId = "006000000000001";
+      assert.deepEqual(await preview(recordId), {
+        code: 0,
+        stdout: "Example\n",
+        stderr: "Warning: Blank field\n"
+      });
+      assert.deepEqual(fetch.calls, [
+        [
+          "/preview",
+          "POST",
+          {
+            html: "{{Name}}",
+            css: "p {}",
+            rootObject: "Opportunity",
+            recordId,
+            as: "text"
+          }
+        ]
+      ]);
+    },
+    "{{Name}}",
+    "p {}"
+  );
+});
+
+test("preview by name uses the published template and saves HTML without clobbering files", async () => {
+  await withFolder(async (cwd) => {
+    const html = { out: "<p>Example</p>", w: ["one"] };
+    const fetch = sequence({ id: "template" }, html, { id: "template" }, html);
+    const recordId = "006000000000001";
+    const preview = () =>
+      od(
+        [
+          "preview",
+          "My Quote",
+          "-r",
+          recordId,
+          "-o",
+          "test",
+          "--html",
+          "--out",
+          "result.html",
+          "--json"
+        ],
+        { cwd, fetch }
+      );
+    const result = await preview();
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      file: "result.html",
+      w: ["one"]
+    });
+    assert.equal(fetch.calls[0][0], "/templates/My%20Quote");
+    assert.deepEqual(fetch.calls[1], [
+      "/preview",
+      "POST",
+      { templateId: "template", recordId, as: "html" }
+    ]);
+    assert.equal((await preview()).code, 1);
+    assert.equal(
+      await readFile(path.join(cwd, "result.html"), "utf8"),
+      html.out
+    );
+  }, "{{Name}}");
+});
+
 const DESCRIBE = {
   o: "Account",
   p: "Account.",

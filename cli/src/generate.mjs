@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { OdError, download, getSession, request } from "./auth.mjs";
 
 const APEX_REST = "/services/apexrest/opendocs/v1";
-const SF_ID = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
+export const SF_ID = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
 const API_VERSION = /^\d{2,3}\.\d$/;
 const DEFAULT_API_VERSION = "62.0";
 const DONE = new Set(["Succeeded", "Failed", "Cancelled"]);
