@@ -8,7 +8,7 @@ import LightningConfirm from "lightning/confirm";
 import getTemplate from "@salesforce/apex/ODTemplateController.getTemplate";
 import getVersion from "@salesforce/apex/ODTemplateController.getVersion";
 import saveDraft from "@salesforce/apex/ODTemplateController.saveDraft";
-import publishVersion from "@salesforce/apex/ODTemplateController.publishVersion";
+import publishReviewed from "@salesforce/apex/ODTemplateController.publishReviewed";
 import validate from "@salesforce/apex/ODTemplateController.validate";
 import saveSettings from "@salesforce/apex/ODTemplateController.saveSettings";
 import saveSourceDocx from "@salesforce/apex/ODTemplateController.saveSourceDocx";
@@ -17,14 +17,17 @@ import saveThumbnail from "@salesforce/apex/ODTemplateController.saveThumbnail";
 import { pageThumbnail } from "./thumbnail";
 import { storeImages } from "c/odStudioWordImport";
 import OdStudioNewTemplate from "c/odStudioNewTemplate";
+import OdStudioPublish from "c/odStudioPublish";
+import OdStudioCommands, { studioCommands } from "c/odStudioCommands";
+import { summarize } from "c/odStudioDiff";
 import { DraftSession, normalizeTemplate } from "c/odStudioDraft";
 import {
   Validator,
-  fieldWarningPrompt,
   fieldWarningsOf,
   locatedFieldWarnings,
   normalizeWarnings,
-  problemList
+  problemList,
+  warningText
 } from "c/odStudioProblems";
 import {
   PANEL_PRESETS,
@@ -101,7 +104,7 @@ export default class OdTemplateStudio extends NavigationMixin(
     saveDraft,
     getTemplate,
     getVersion,
-    publishVersion,
+    publishVersion: publishReviewed,
     getContent: () => ({ bodyHtml: this.bodyHtml, css: this.css }),
     onChange: (state) => {
       this._draftView = state;
@@ -153,6 +156,8 @@ export default class OdTemplateStudio extends NavigationMixin(
   _hostKey;
   /** True while the New template dialog that a link (c__new) asked for is open. */
   _newFromLink = false;
+  /** True while the command palette is open, so Ctrl/Cmd+K does not stack a second one. */
+  _commandsOpen = false;
   /** Set once the gallery has been shown; it then stays mounted (hidden while a template is open). */
   _galleryMounted = false;
   /** Studio undo and redo over the HTML and CSS (plan row A8). */
@@ -350,22 +355,27 @@ export default class OdTemplateStudio extends NavigationMixin(
     this._newFromLink = true;
     try {
       this[NavigationMixin.Navigate](templateStudioPageRef(), true);
-      const result = await OdStudioNewTemplate.open({
-        size: "small",
-        label: "New template",
-        description: "Create a document template",
-        objectApiName: objectApiName || undefined
-      });
-      // The dialog closes with an Id, or with { id, file } when started from a Word file.
-      const id = result && typeof result === "object" ? result.id : result;
-      if (id) {
-        this._galleryStale = true;
-        const file =
-          result && typeof result === "object" ? result.file : undefined;
-        this.handleTemplateSelect({ detail: file ? { id, file } : { id } });
-      }
+      await this.newTemplate(objectApiName);
     } finally {
       this._newFromLink = false;
+    }
+  }
+
+  /** Opens the New template dialog and then the template it creates. */
+  async newTemplate(objectApiName) {
+    const result = await OdStudioNewTemplate.open({
+      size: "small",
+      label: "New template",
+      description: "Create a document template",
+      objectApiName: objectApiName || undefined
+    });
+    // The dialog closes with an Id, or with { id, file } when started from a Word file.
+    const id = result && typeof result === "object" ? result.id : result;
+    if (id) {
+      this._galleryStale = true;
+      const file =
+        result && typeof result === "object" ? result.file : undefined;
+      this.handleTemplateSelect({ detail: file ? { id, file } : { id } });
     }
   }
 
@@ -1103,30 +1113,30 @@ export default class OdTemplateStudio extends NavigationMixin(
       await this.saveNow();
       this._draft.assertSaved("publish");
       await this.validateNow();
-      if (this.errors.length) {
-        const n = this.errors.length;
-        this.refs.status.openProblems();
-        throw new Error(
-          `Fix ${n} template error${n === 1 ? "" : "s"} before publishing.`
-        );
-      }
       if (!this.draftId) {
         throw new Error("There are no changes to publish.");
       }
-      // Field warnings don't block publishing, but the author confirms them first.
-      const fieldWarnings = fieldWarningsOf(this.validationWarnings);
-      if (fieldWarnings.length) {
-        const ok = await LightningConfirm.open({
-          label: "Publish with field warnings?",
-          message: fieldWarningPrompt(fieldWarnings),
-          theme: "warning"
-        });
-        if (!ok) {
-          return;
-        }
+      // Every publish passes through the review (#205); it returns the author's choices.
+      const review = await this.publishReview();
+      const choice = await OdStudioPublish.open({
+        size: "small",
+        label: review.nothingToPublish
+          ? "Nothing to publish"
+          : `Publish version ${review.versionNumber}?`,
+        ...review
+      });
+      if (choice && choice.action === "review") {
+        this.refs.status.openProblems();
+        return;
+      }
+      if (!choice || choice.action !== "publish") {
+        return;
       }
       const number = this.draftVersionNumber;
-      const result = await this._draft.publish();
+      const result = await this._draft.publish({
+        note: choice.note,
+        makeActive: !!choice.makeActive
+      });
       const warnings = normalizeWarnings(result && result.warnings);
       // Publishing changed the version, so take its new stamp.
       await this.reloadDetail(true);
@@ -1137,8 +1147,8 @@ export default class OdTemplateStudio extends NavigationMixin(
         : `${this.template.name} is live.`;
       if (warnings.length) {
         const n = warnings.length;
-        // Toast messages treat braces as placeholders, so the warnings stay in the list
-        // under the editor tabs instead of being quoted here.
+        // Toast messages treat braces as placeholders, so the warnings stay in Problems
+        // instead of being quoted here.
         this.toast(
           "Published with warnings",
           `${live} It has ${n} field warning${n === 1 ? "" : "s"}, listed in Problems.`,
@@ -1154,6 +1164,42 @@ export default class OdTemplateStudio extends NavigationMixin(
     } finally {
       this.publishing = false;
     }
+  }
+
+  /**
+   * What the publish review shows: line counts against the live version, problems, and whether
+   * the draft differs at all. A live version that can't load counts as no changes listed.
+   */
+  async publishReview() {
+    const content = this.content;
+    const liveId = this.activeVersionId;
+    let changes = [];
+    let nothingToPublish = false;
+    if (liveId) {
+      try {
+        const live = await this._draft.loadVersion(liveId);
+        changes = [
+          {
+            label: "HTML",
+            ...summarize(live.bodyHtml || "", content.bodyHtml)
+          },
+          { label: "CSS", ...summarize(live.css || "", content.css) }
+        ];
+        nothingToPublish = changes.every((c) => !c.added && !c.removed);
+      } catch {
+        changes = [];
+      }
+    }
+    return {
+      templateName: this.template.name,
+      versionNumber: this.draftVersionNumber,
+      liveVersionNumber: liveId ? this.liveVersionNumber : null,
+      changes,
+      errors: this.errors.map((e) => warningText({ ...e, source: "html" })),
+      warnings: fieldWarningsOf(this.validationWarnings).map(warningText),
+      showActivate: !this.templateActive,
+      nothingToPublish
+    };
   }
 
   // ---------- thumbnail ----------
@@ -1226,11 +1272,20 @@ export default class OdTemplateStudio extends NavigationMixin(
 
   handleKeydown(event) {
     const mod = event.ctrlKey || event.metaKey;
-    // The shortcuts act on an open template; in the gallery the browser keeps them.
-    if (!mod || !this.templateId) {
+    if (!mod) {
       return;
     }
     const key = event.key.toLowerCase();
+    // Ctrl/Cmd+K opens the command palette, in the gallery too (#210).
+    if (key === "k" && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      this.openCommands();
+      return;
+    }
+    // The other shortcuts act on an open template; in the gallery the browser keeps them.
+    if (!this.templateId) {
+      return;
+    }
     if ((key === "z" || key === "y") && !event.altKey) {
       // In the editors the Studio's history replaces the browser's undo, which cannot
       // follow inserts, restores and imports. Other fields keep their own undo.
@@ -1246,17 +1301,90 @@ export default class OdTemplateStudio extends NavigationMixin(
         return;
       }
       this._draft.forceSave();
+    } else if (event.key === "Enter" && event.shiftKey) {
+      // Ctrl/Cmd+Shift+Enter opens the publish review (#205).
+      event.preventDefault();
+      this.handlePublish();
     } else if (event.key === "Enter") {
       event.preventDefault();
       this.handleRefreshPreview();
     } else if (event.key === "\\") {
       // Ctrl/Cmd+\ shows or hides the right panel (#200).
       event.preventDefault();
-      if (this.panelOpen) {
-        this.setPanelOpen(false);
-      } else {
-        this.openPanel(this.panel);
+      this.togglePanel();
+    }
+  }
+
+  /** Hides the right panel, or shows it on its last tab. */
+  togglePanel() {
+    if (this.panelOpen) {
+      this.setPanelOpen(false);
+    } else {
+      this.openPanel(this.panel);
+    }
+  }
+
+  // ---------- command palette ----------
+
+  /** What the command palette needs to know to list and disable commands (#210). */
+  get commandState() {
+    return {
+      open: !!this.templateId,
+      readOnly: this.readOnly,
+      canUndo: this._history.canUndo,
+      canRedo: this._history.canRedo,
+      panelOpen: this.panelOpen,
+      previewShown: !!this.refs.preview,
+      hasDraft: this.hasDraft,
+      hasLive: !!this.liveVersionId
+    };
+  }
+
+  /** Opens the command palette and runs the enabled command it closes with. */
+  async openCommands() {
+    if (this._commandsOpen) {
+      return;
+    }
+    this._commandsOpen = true;
+    try {
+      const commands = studioCommands(this.commandState);
+      const id = await OdStudioCommands.open({
+        size: "small",
+        label: "Command palette",
+        commands
+      });
+      if (commands.some((c) => c.id === id && !c.disabled)) {
+        this.runCommand(id);
       }
+    } finally {
+      this._commandsOpen = false;
+    }
+  }
+
+  /** Runs one palette command by its id (odStudioCommands studioCommands). */
+  runCommand(id) {
+    const actions = {
+      visual: () => this.showTab("visual"),
+      html: () => this.showTab("code"),
+      css: () => this.showTab("css"),
+      undo: () => this.undoRedo(false),
+      redo: () => this.undoRedo(true),
+      save: () => this._draft.forceSave(),
+      refresh: () => this.handleRefreshPreview(),
+      panel: () => this.togglePanel(),
+      download: () => this.refs.preview.downloadPdf(),
+      publish: () => this.handlePublish(),
+      compare: () =>
+        this._versions.open(this.liveVersionId, "compare", "draft"),
+      problems: () => this.refs.status.openProblems(),
+      details: () => this.openPanel("details"),
+      history: () => this.openPanel("history"),
+      word: () => this.handleImportWordChoose(),
+      back: () => this.handleBack(),
+      new: () => this.newTemplate()
+    };
+    if (actions[id]) {
+      actions[id]();
     }
   }
 

@@ -295,6 +295,13 @@ private class ODRecordIntegrityTest {
           VERSION_LOCKED
         );
         assertRefused(
+          new Document_Template_Version__c(
+            Id = vid,
+            Publish_Note__c = 'Rewritten'
+          ),
+          VERSION_LOCKED
+        );
+        assertRefused(
           new Document_Template_Version__c(Id = vid, Version_Number__c = 99),
           VERSION_LOCKED
         );

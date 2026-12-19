@@ -1,7 +1,6 @@
 import {
   VALIDATE_MS,
   Validator,
-  fieldWarningPrompt,
   fieldWarningsOf,
   locatedFieldWarnings,
   normalizeWarnings,
@@ -59,28 +58,6 @@ describe("odStudioProblems", () => {
           count: 3
         })
       ).toBe("Line 4, column 9 of the CSS: Unsupported (3 places)");
-    });
-  });
-
-  describe("fieldWarningPrompt", () => {
-    it("lists up to five warnings and counts the rest", () => {
-      const list = Array.from({ length: 7 }, (_, i) => ({
-        message: `Field ${i}`,
-        line: i + 1,
-        source: "html"
-      }));
-      const text = fieldWarningPrompt(list).split("\n");
-      expect(text[0]).toBe("7 field warnings: these tags will print blank.");
-      expect(text[1]).toBe("• Line 1, column 1: Field 0");
-      expect(text).toHaveLength(8);
-      expect(text[6]).toBe("…and 2 more.");
-      expect(text[7]).toBe("Publish anyway?");
-    });
-
-    it("uses the singular for one warning", () => {
-      expect(fieldWarningPrompt([{ message: "A" }])).toBe(
-        "1 field warning: these tags will print blank.\n• A\nPublish anyway?"
-      );
     });
   });
 

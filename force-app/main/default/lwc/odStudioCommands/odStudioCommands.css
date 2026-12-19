@@ -1,0 +1,35 @@
+/* The dialog opens outside the Studio, so it uses SLDS styles rather than Studio tokens. */
+.od-command-list {
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.od-command {
+  align-items: center;
+  min-height: 2.25rem;
+  cursor: pointer;
+}
+
+.od-command_disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.od-command-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+}
+
+.od-command-hint,
+.od-command-shortcut {
+  font-size: 0.75rem;
+}
+
+.od-command-shortcut {
+  margin-left: auto;
+  padding-left: 0.75rem;
+  font-family: inherit;
+  white-space: nowrap;
+}

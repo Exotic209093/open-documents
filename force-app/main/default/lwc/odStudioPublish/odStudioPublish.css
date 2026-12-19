@@ -1,0 +1,25 @@
+/* The dialog opens outside the Studio, so it uses SLDS styles rather than Studio tokens. */
+.od-publish-changes,
+.od-publish-problems {
+  margin-left: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.od-publish-change {
+  padding: 0.125rem 0;
+}
+
+.od-publish-problem,
+.od-publish-ok {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.125rem 0;
+}
+
+.od-publish-problem lightning-icon,
+.od-publish-ok lightning-icon {
+  flex: none;
+  margin-top: 0.125rem;
+}

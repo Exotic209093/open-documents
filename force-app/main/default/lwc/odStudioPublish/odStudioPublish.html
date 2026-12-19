@@ -1,0 +1,118 @@
+<template>
+  <lightning-modal-header label={title}></lightning-modal-header>
+  <lightning-modal-body>
+    <template lwc:if={nothingToPublish}>
+      <p class="od-publish-nothing">
+        The draft matches the live version, so there is nothing to publish.
+      </p>
+    </template>
+    <template lwc:else>
+      <p class="od-publish-name slds-text-heading_small slds-m-bottom_xx-small">
+        {templateName}
+      </p>
+      <p class="od-publish-replaces slds-m-bottom_small">{replaceText}</p>
+      <template lwc:if={hasChanges}>
+        <ul class="od-publish-changes slds-m-bottom_small">
+          <template for:each={changeRows} for:item="c">
+            <li key={c.key} class="od-publish-change">{c.text}</li>
+          </template>
+        </ul>
+      </template>
+      <template lwc:if={hasProblems}>
+        <ul class="od-publish-problems slds-m-bottom_x-small">
+          <template for:each={errorRows} for:item="p">
+            <li key={p.key} class="od-publish-problem od-publish-error">
+              <lightning-icon
+                icon-name="utility:error"
+                variant="error"
+                size="xx-small"
+                alternative-text="Error"
+              ></lightning-icon>
+              <span>{p.text}</span>
+            </li>
+          </template>
+          <template for:each={warningRows} for:item="p">
+            <li key={p.key} class="od-publish-problem od-publish-warning">
+              <lightning-icon
+                icon-name="utility:warning"
+                variant="warning"
+                size="xx-small"
+                alternative-text="Warning"
+              ></lightning-icon>
+              <span>{p.text}</span>
+            </li>
+          </template>
+        </ul>
+        <p class="od-publish-hint slds-m-bottom_small">{problemHint}</p>
+      </template>
+      <template lwc:else>
+        <p class="od-publish-ok slds-m-bottom_small">
+          <lightning-icon
+            icon-name="utility:success"
+            variant="success"
+            size="xx-small"
+            alternative-text=""
+          ></lightning-icon>
+          <span>Validation passed.</span>
+        </p>
+      </template>
+      <template lwc:if={showSwitch}>
+        <lightning-input
+          class="od-publish-active slds-m-bottom_small"
+          type="toggle"
+          label="Make available for generation"
+          message-toggle-active=""
+          message-toggle-inactive=""
+          checked={makeActive}
+          onchange={handleActive}
+        ></lightning-input>
+      </template>
+      <template lwc:if={canPublish}>
+        <lightning-input
+          lwc:ref="note"
+          class="od-publish-note"
+          label="Publish note (required)"
+          placeholder="What changed in this version?"
+          required
+          max-length={maxNote}
+          message-when-value-missing={noteRequired}
+          value={note}
+          onchange={handleNote}
+          onkeydown={handleNoteKey}
+        ></lightning-input>
+      </template>
+    </template>
+  </lightning-modal-body>
+  <lightning-modal-footer>
+    <template lwc:if={nothingToPublish}>
+      <lightning-button
+        class="od-publish-close"
+        label="Close"
+        onclick={handleCancel}
+      ></lightning-button>
+    </template>
+    <template lwc:else>
+      <lightning-button
+        class="od-publish-cancel"
+        label="Cancel"
+        onclick={handleCancel}
+      ></lightning-button>
+      <template lwc:if={hasProblems}>
+        <lightning-button
+          class="od-publish-review slds-m-left_x-small"
+          label="Review problems"
+          onclick={handleReview}
+        ></lightning-button>
+      </template>
+      <template lwc:if={canPublish}>
+        <lightning-button
+          class="od-publish-confirm slds-m-left_x-small"
+          variant="brand"
+          icon-name="utility:upload"
+          label={publishLabel}
+          onclick={handlePublish}
+        ></lightning-button>
+      </template>
+    </template>
+  </lightning-modal-footer>
+</template>

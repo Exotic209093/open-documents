@@ -1,0 +1,94 @@
+<template>
+  <lightning-modal-header
+    label="Command palette"
+    onfocusin={handleHeaderFocus}
+  ></lightning-modal-header>
+  <lightning-modal-body>
+    <div class="slds-form-element">
+      <label class="slds-assistive-text" for="od-command-search"
+        >Search commands</label
+      >
+      <div class="slds-form-element__control">
+        <input
+          lwc:ref="search"
+          id="od-command-search"
+          class="slds-input od-command-search"
+          type="search"
+          role="combobox"
+          aria-label="Search commands"
+          aria-expanded="true"
+          aria-autocomplete="list"
+          autocomplete="off"
+          placeholder="Search commands…"
+          value={query}
+          oninput={handleInput}
+          onkeydown={handleKeydown}
+        />
+      </div>
+    </div>
+    <template lwc:if={hasResults}>
+      <ul
+        lwc:ref="list"
+        id="od-command-list"
+        class="slds-listbox slds-listbox_vertical od-command-list slds-m-top_x-small"
+        role="listbox"
+        aria-label="Commands"
+      >
+        <template for:each={rows} for:item="row">
+          <template lwc:if={row.isGroup}>
+            <li key={row.key} role="presentation" class="slds-listbox__item">
+              <div
+                class="slds-media slds-listbox__option slds-listbox__option_plain"
+                role="presentation"
+              >
+                <h3 class="slds-listbox__option-header od-command-group">
+                  {row.label}
+                </h3>
+              </div>
+            </li>
+          </template>
+          <template lwc:else>
+            <li key={row.key} role="presentation" class="slds-listbox__item">
+              <div
+                id={row.id}
+                class={row.className}
+                role="option"
+                aria-selected={row.selected}
+                aria-disabled={row.ariaDisabled}
+                data-id={row.id}
+                onclick={handleOptionClick}
+                onmousemove={handleOptionHover}
+              >
+                <span class="slds-media__figure slds-listbox__option-icon">
+                  <lightning-icon
+                    icon-name={row.icon}
+                    size="x-small"
+                    alternative-text=""
+                  ></lightning-icon>
+                </span>
+                <span class="slds-media__body od-command-body">
+                  <span class="od-command-label">{row.label}</span>
+                  <template lwc:if={row.disabled}>
+                    <span class="od-command-hint slds-text-color_weak"
+                      >{row.hint}</span
+                    >
+                  </template>
+                </span>
+                <template lwc:if={row.shortcut}>
+                  <kbd class="od-command-shortcut slds-text-color_weak"
+                    >{row.shortcut}</kbd
+                  >
+                </template>
+              </div>
+            </li>
+          </template>
+        </template>
+      </ul>
+    </template>
+    <template lwc:else>
+      <p class="od-command-empty slds-m-top_small slds-text-color_weak">
+        No matching commands.
+      </p>
+    </template>
+  </lightning-modal-body>
+</template>
