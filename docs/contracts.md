@@ -1194,6 +1194,17 @@ The Data Models tab keeps its view in the page reference, as Template Studio doe
 - Only page references for the page the tab sits on change the view.
 - The tab is in Open Documents Admin only (like Template Studio): changing models needs Admin, and `ODDataModelController` is granted to Admin only.
 
+### Data model builder
+
+`odDataModelBuilder` edits the draft of an open model. It holds the definition and saves it; the parts only emit events.
+
+- `odDataModelTree`: pure helpers on the definition JSON (parse, serialize with 2-space indent, find, add, remove, next free id, the object path of a node, outline rows). The root node has id `''`.
+- `odDataModelOutline`: the outline as an ARIA tree (flat `treeitem` rows with `aria-level`, `aria-posinset`, `aria-setsize`, `aria-expanded`, `aria-selected`, one roving tab stop; arrow keys, Home, End, Enter, Space and type-ahead). Events `select` and `toggle`, `detail.id`; `@api focusRow(id)`.
+- `odDataModelInspector`: Node and Fields tabs for the selected node. Events `nodechange` `{ id, patch }` (a key set to `undefined` is removed), `addnode` `{ parentId, node }`, `removenode` `{ id }`, `select` `{ id }`. Field lists come from `ODTemplateController.describeFields` on the node's object path.
+- `odDataModelFilter`: the filter tree (`all`/`any` groups up to 10 levels, conditions; `ref` only when `allow-ref`, i.e. on query nodes). Event `change` `{ filter }`, `null` when empty.
+- Edits save 800 ms after the last change with `saveDraft(modelId, definition, expectedStamp)`; the header status reads Saving, Saved or Unsaved changes. `DRAFT_CONFLICT` shows **Changed elsewhere** with **Reload**; other errors offer **Retry**. Issues from the save replace the Problems list; **Go to node** expands and selects that node.
+- Users without edit access see the outline and inspector read-only.
+
 ### Custom labels
 
 Text a user reads in a Lightning web component comes from a Custom Label, so the app can be translated (#36). Labels live in `force-app/main/default/labels/CustomLabels.labels-meta.xml`.

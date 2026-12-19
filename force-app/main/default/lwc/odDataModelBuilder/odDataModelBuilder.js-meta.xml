@@ -3,5 +3,5 @@
     <apiVersion>68.0</apiVersion>
     <isExposed>false</isExposed>
     <description
-  >Data model builder: one model's definition and problems.</description>
+  >Data model builder: outline tree, inspector, problems and draft saving.</description>
 </LightningComponentBundle>

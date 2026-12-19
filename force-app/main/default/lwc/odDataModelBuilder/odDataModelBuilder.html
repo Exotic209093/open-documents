@@ -21,7 +21,24 @@
         <h2 id="od-model-name" class="od-name">{model.name}</h2>
         <small class="od-object">{model.rootObject}</small>
         <span class={stateClass}>{stateLabel}</span>
-        <small class="od-saved">{savedLabel}</small>
+        <small class="od-version">{versionLabel}</small>
+        <span class="od-save" role="status">
+          <small class="od-saved">{saveLabel}</small>
+          <template lwc:if={saveFailed}>
+            <lightning-button
+              variant="base"
+              label="Retry"
+              onclick={handleRetry}
+            ></lightning-button>
+          </template>
+          <template lwc:if={conflict}>
+            <lightning-button
+              variant="base"
+              label="Reload"
+              onclick={handleReload}
+            ></lightning-button>
+          </template>
+        </span>
       </template>
     </header>
 
@@ -36,37 +53,80 @@
     </template>
 
     <template lwc:if={ready}>
+      <template lwc:if={saveError}>
+        <p class="od-banner" role="alert">{saveError}</p>
+      </template>
+      <template lwc:if={readOnlyNote}>
+        <p class="od-note">{readOnlyNote}</p>
+      </template>
+      <template lwc:if={definitionError}>
+        <p class="od-banner" role="alert">{definitionError}</p>
+      </template>
+
       <div class="od-body">
-        <section class="od-panel" aria-labelledby="od-definition-heading">
-          <h3 id="od-definition-heading" class="od-panel-heading">
-            Definition <small>{versionLabel}</small>
+        <nav class="od-rail" aria-labelledby="od-outline-heading">
+          <h3 id="od-outline-heading" class="od-panel-heading">
+            Outline <small>{nodeCountLabel}</small>
           </h3>
-          <pre class="od-json" tabindex="0">{definitionText}</pre>
-        </section>
-        <aside class="od-side">
+          <c-od-data-model-outline
+            rows={rows}
+            label="Model outline"
+            onselect={handleSelect}
+            ontoggle={handleToggle}
+          ></c-od-data-model-outline>
+        </nav>
+
+        <main class="od-center">
           <section class="od-panel" aria-labelledby="od-problems-heading">
             <h3 id="od-problems-heading" class="od-panel-heading">
               Problems <small>{problemsLabel}</small>
             </h3>
             <ul class="od-problems">
-              <template for:each={issues} for:item="i">
+              <template for:each={problems} for:item="i">
                 <li key={i.key}>
                   <lightning-icon
                     icon-name={i.icon}
                     size="xx-small"
                     alternative-text={i.label}
                   ></lightning-icon>
-                  <span>
+                  <span class="od-problem-text">
                     {i.message}
                     <small>{i.where} · {i.code}</small>
                   </span>
+                  <template lwc:if={i.canGo}>
+                    <lightning-button
+                      variant="base"
+                      label="Go to node"
+                      title={i.goLabel}
+                      data-id={i.nodeId}
+                      onclick={handleGoTo}
+                    ></lightning-button>
+                  </template>
                 </li>
               </template>
             </ul>
           </section>
           <section class="od-panel">
             <p>{dependantsLabel}</p>
+            <details class="od-json-details">
+              <summary>Definition (JSON)</summary>
+              <pre class="od-json" tabindex="0">{definitionText}</pre>
+            </details>
           </section>
+        </main>
+
+        <aside class="od-side" aria-label="Inspector">
+          <template lwc:if={definition}>
+            <c-od-data-model-inspector
+              definition={definition}
+              node-id={selectedId}
+              read-only={readOnly}
+              onnodechange={handleNodeChange}
+              onaddnode={handleAddNode}
+              onremovenode={handleRemoveNode}
+              onselect={handleInspectorSelect}
+            ></c-od-data-model-inspector>
+          </template>
         </aside>
       </div>
     </template>

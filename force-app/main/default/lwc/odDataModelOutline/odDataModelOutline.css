@@ -1,0 +1,107 @@
+@import "c/odDataModelStyles";
+
+:host {
+  display: block;
+}
+
+.od-tree {
+  margin: 0;
+  padding: 0.25rem 0;
+  list-style: none;
+}
+
+.od-item {
+  display: block;
+  cursor: pointer;
+  outline: none;
+}
+
+.od-row {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2rem;
+  padding-block: 0.25rem;
+  padding-inline-end: 0.5rem;
+  border-radius: var(--od-radius);
+}
+
+.od-item:hover > .od-row {
+  background: var(--od-hover);
+}
+
+.od-item_selected > .od-row {
+  background: var(--od-tint);
+  box-shadow: inset 3px 0 0 var(--od-action);
+}
+
+.od-item:focus-visible > .od-row {
+  outline: 2px solid var(--od-action);
+  outline-offset: -2px;
+}
+
+.od-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--od-target-size);
+  height: var(--od-target-size);
+}
+
+.od-glyph {
+  flex: none;
+  width: 1.25rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.od-glyph_lookup {
+  color: var(--od-lookup);
+}
+
+.od-glyph_list {
+  color: var(--od-list);
+}
+
+.od-glyph_data {
+  color: var(--od-ink-weak);
+}
+
+.od-glyph_value {
+  color: var(--od-ink);
+}
+
+.od-text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.375rem;
+  min-width: 0;
+}
+
+.od-label {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-kind,
+.od-detail {
+  font-size: 0.75rem;
+  color: var(--od-ink-weak);
+}
+
+.od-badge {
+  --slds-c-icon-color-foreground-default: var(--od-warning-text);
+  --slds-c-icon-color-foreground: var(--od-warning-text);
+  display: inline-flex;
+  flex: none;
+}
+
+.od-badge_error {
+  --slds-c-icon-color-foreground-default: var(--od-error-text);
+  --slds-c-icon-color-foreground: var(--od-error-text);
+}

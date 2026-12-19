@@ -1,0 +1,364 @@
+<template>
+  <div class="od-inspector">
+    <div class="od-tabs" role="tablist" aria-label="Inspector">
+      <template for:each={tabs} for:item="t">
+        <button
+          key={t.value}
+          id={t.id}
+          type="button"
+          role="tab"
+          class={t.className}
+          data-value={t.value}
+          aria-selected={t.selected}
+          tabindex={t.tabIndex}
+          onclick={handleTab}
+          onkeydown={handleTabKey}
+        >
+          {t.label}
+        </button>
+      </template>
+    </div>
+
+    <div class="od-scroll" role="tabpanel" aria-label={title}>
+      <section class="od-section od-head">
+        <div class="od-title">
+          <span class={glyphClass} aria-hidden="true">{meta.glyph}</span>
+          <h3>{title}</h3>
+        </div>
+        <small>{subtitle}</small>
+        <nav class="od-crumbs" aria-label="Node path">
+          <template for:each={crumbs} for:item="c">
+            <span key={c.key}>
+              <template lwc:if={c.current}>
+                <span aria-current="location">{c.label}</span>
+              </template>
+              <template lwc:else>
+                <button
+                  type="button"
+                  class="od-link"
+                  data-id={c.id}
+                  onclick={handleCrumb}
+                >
+                  {c.label}
+                </button>
+              </template>
+              <template lwc:if={c.notLast}>
+                <span aria-hidden="true"> › </span>
+              </template>
+            </span>
+          </template>
+        </nav>
+      </section>
+
+      <template lwc:if={describeError}>
+        <p class="od-error" role="alert">{describeError}</p>
+      </template>
+
+      <template lwc:if={isNodeTab}>
+        <template lwc:if={hasAlias}>
+          <section class="od-section">
+            <lightning-input
+              label="Alias"
+              data-key="alias"
+              value={node.alias}
+              disabled={readOnly}
+              field-level-help="The name template tags use for this node."
+              onchange={handleText}
+            ></lightning-input>
+            <template lwc:if={aliasError}>
+              <p class="od-error" role="alert">{aliasError}</p>
+            </template>
+            <lightning-textarea
+              label="Description"
+              data-key="description"
+              value={node.description}
+              disabled={readOnly}
+              placeholder="Help authors choose this node"
+              onchange={handleText}
+            ></lightning-textarea>
+          </section>
+        </template>
+
+        <template lwc:if={isRecursive}>
+          <section class="od-section">
+            <lightning-input
+              label="Self relationship"
+              data-key="path"
+              value={node.path}
+              disabled={readOnly}
+              field-level-help="A lookup to the same object (Parent) to walk up, or its child relationship (ChildAccounts) to walk down."
+              onchange={handleText}
+            ></lightning-input>
+            <lightning-combobox
+              label="Direction"
+              data-key="direction"
+              value={node.direction}
+              options={directionOptions}
+              disabled={readOnly}
+              onchange={handlePick}
+            ></lightning-combobox>
+            <lightning-input
+              type="number"
+              label="Maximum depth (1–100)"
+              data-key="maxDepth"
+              value={node.maxDepth}
+              min="1"
+              max="100"
+              disabled={readOnly}
+              onchange={handleNumber}
+            ></lightning-input>
+            <small>{depthHint}</small>
+          </section>
+        </template>
+
+        <template lwc:if={isJunction}>
+          <section class="od-section">
+            <lightning-combobox
+              label="Show rows as"
+              data-key="rowAs"
+              value={node.rowAs}
+              options={lookupOptions}
+              disabled={readOnly}
+              onchange={handlePick}
+            ></lightning-combobox>
+            <lightning-input
+              type="checkbox"
+              label="Distinct records"
+              data-key="distinct"
+              checked={node.distinct}
+              disabled={readOnly}
+              onchange={handleCheck}
+            ></lightning-input>
+            <small>{linkHint}</small>
+          </section>
+        </template>
+
+        <template lwc:if={isQuery}>
+          <section class="od-section">
+            <lightning-input
+              label="Find records in"
+              data-key="object"
+              value={node.object}
+              disabled={readOnly}
+              onchange={handleText}
+            ></lightning-input>
+            <lightning-input
+              type="checkbox"
+              label="One record"
+              data-key="single"
+              checked={node.single}
+              disabled={readOnly}
+              onchange={handleCheck}
+            ></lightning-input>
+          </section>
+        </template>
+
+        <template lwc:if={isPoly}>
+          <section class="od-section">
+            <lightning-input
+              label="Object types"
+              value={typesText}
+              disabled={readOnly}
+              placeholder="Contact, Lead"
+              field-level-help="Separate with commas. Leave blank for every object the lookup can point to."
+              onchange={handleTypes}
+            ></lightning-input>
+          </section>
+        </template>
+
+        <template lwc:if={isRollup}>
+          <section class="od-section">
+            <lightning-combobox
+              label="Of list"
+              data-key="of"
+              value={node.of}
+              options={listNodeOptions}
+              disabled={readOnly}
+              onchange={handlePick}
+            ></lightning-combobox>
+            <lightning-combobox
+              label="Function"
+              data-key="fn"
+              value={node.fn}
+              options={functionOptions}
+              disabled={readOnly}
+              onchange={handlePick}
+            ></lightning-combobox>
+            <template lwc:if={needsRollupField}>
+              <lightning-combobox
+                label="Field"
+                data-key="field"
+                value={node.field}
+                options={rollupFieldOptions}
+                disabled={readOnly}
+                onchange={handlePick}
+              ></lightning-combobox>
+            </template>
+            <lightning-input
+              type="checkbox"
+              label="Only the rows the list loads"
+              data-key="limited"
+              checked={node.limited}
+              disabled={readOnly}
+              onchange={handleCheck}
+            ></lightning-input>
+          </section>
+        </template>
+
+        <template lwc:if={isComputed}>
+          <section class="od-section">
+            <lightning-input
+              label="Expression"
+              data-key="expr"
+              value={node.expr}
+              disabled={readOnly}
+              placeholder="(mul Amount 0.2)"
+              field-level-help="A tag expression without braces, on the record that holds this value."
+              onchange={handleText}
+            ></lightning-input>
+          </section>
+        </template>
+
+        <template lwc:if={hasRows}>
+          <section class="od-section">
+            <c-od-data-model-filter
+              label={filterLabel}
+              filter={node.filter}
+              fields={filterFields}
+              allow-ref={isQuery}
+              onchange={handleFilter}
+            ></c-od-data-model-filter>
+          </section>
+        </template>
+
+        <template lwc:if={hasSortAndLimit}>
+          <section class="od-section">
+            <div class="od-section-title">
+              <strong>Sort</strong>
+              <template lwc:if={canAddSort}>
+                <lightning-button-icon
+                  icon-name="utility:add"
+                  variant="bare"
+                  alternative-text="Add sort"
+                  title="Add sort"
+                  onclick={handleAddSort}
+                ></lightning-button-icon>
+              </template>
+            </div>
+            <template for:each={sortRows} for:item="s">
+              <div key={s.key} class="od-pair">
+                <lightning-combobox
+                  label={s.fieldLabel}
+                  variant="label-hidden"
+                  data-index={s.index}
+                  value={s.field}
+                  options={sortFieldOptions}
+                  onchange={handleSortField}
+                ></lightning-combobox>
+                <lightning-combobox
+                  label={s.dirLabel}
+                  variant="label-hidden"
+                  data-index={s.index}
+                  value={s.dir}
+                  options={sortDirs}
+                  onchange={handleSortDir}
+                ></lightning-combobox>
+                <lightning-button-icon
+                  icon-name="utility:close"
+                  variant="bare"
+                  data-index={s.index}
+                  alternative-text={s.removeLabel}
+                  title={s.removeLabel}
+                  onclick={handleRemoveSort}
+                ></lightning-button-icon>
+              </div>
+            </template>
+            <lightning-input
+              type="number"
+              label="Limit per parent"
+              data-key="limit"
+              value={node.limit}
+              min="1"
+              placeholder="No limit"
+              disabled={readOnly}
+              onchange={handleNumber}
+            ></lightning-input>
+            <lightning-input
+              type="checkbox"
+              label="Required"
+              data-key="required"
+              checked={node.required}
+              disabled={readOnly}
+              field-level-help="Fail the document if the user can't read these records."
+              onchange={handleCheck}
+            ></lightning-input>
+          </section>
+        </template>
+
+        <template lwc:if={canHoldNodes}>
+          <section class="od-section">
+            <strong>Add to this node</strong>
+            <lightning-combobox
+              label="Lookup"
+              placeholder="Add a lookup…"
+              options={addLookupOptions}
+              disabled={readOnly}
+              onchange={handleAddLookup}
+            ></lightning-combobox>
+            <lightning-combobox
+              label="List"
+              placeholder="Add a list…"
+              options={addListOptions}
+              disabled={readOnly}
+              onchange={handleAddList}
+            ></lightning-combobox>
+            <lightning-combobox
+              label="Value"
+              placeholder="Add a value…"
+              options={addValueOptions}
+              disabled={readOnly}
+              onchange={handleAddValue}
+            ></lightning-combobox>
+          </section>
+        </template>
+
+        <template lwc:if={canRemove}>
+          <section class="od-section">
+            <lightning-button
+              variant="destructive-text"
+              icon-name="utility:delete"
+              label="Remove node"
+              onclick={handleRemove}
+            ></lightning-button>
+          </section>
+        </template>
+      </template>
+
+      <template lwc:if={isFieldsTab}>
+        <section class="od-section">
+          <template lwc:if={canPin}>
+            <strong>Pinned for authors</strong>
+            <small>Pinned fields come first in the Studio's field list.</small>
+            <ul class="od-pins">
+              <template for:each={pinnedFields} for:item="f">
+                <li key={f.key}>
+                  <lightning-input
+                    type="checkbox"
+                    label={f.label}
+                    data-name={f.name}
+                    checked={f.checked}
+                    disabled={readOnly}
+                    onchange={handlePin}
+                  ></lightning-input>
+                </li>
+              </template>
+            </ul>
+          </template>
+          <template lwc:else>
+            <small>This node has no fields to pin.</small>
+          </template>
+        </section>
+      </template>
+    </div>
+  </div>
+</template>
