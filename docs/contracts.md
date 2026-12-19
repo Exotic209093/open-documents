@@ -72,7 +72,7 @@ Rules:
   - A merged element name may only hold letters, digits, `_`, `.`, `:` and `-`; anything else renders blank with a warning.
   - In an unquoted attribute value, an element name or an attribute name, whitespace, `=`, `` ` `` and `/` are escaped as well. `{{{ }}}` inside a tag or an HTML comment is escaped like `{{ }}` instead of sanitised as markup.
   - Plain-text merges (subjects, file names) are not HTML and are not checked. Values from `image`, `qr` and `barcode` are built by the engine and are not re-checked.
-- `ODTemplateCompiler.compile(source, false)` and `compileCached(key, source, false)` compile without following the HTML: no node carries an attribute, and every `{{ }}` and `{{{ }}}` is escaped (`& < > " '`). `{{{ }}}` compiles as an escaped tag (`NODE_VAR`) and is never sanitised as markup, because without tracking it may sit in an attribute. Their cache entries are separate from the HTML ones (Platform Cache prefix `odtxt3` instead of `odtpl3`). Only Word parts compile this way (`ODDocxMerge`): Word keeps typed text in elements and quoted attributes, where escaped values are safe. `compile(source)` and `compileCached(key, source)` track the HTML.
+- `ODTemplateCompiler.compile(source, false)` and `compileCached(key, source, false)` compile without following the HTML: no node carries an attribute, and every `{{ }}` and `{{{ }}}` is escaped (`& < > " '`). `{{{ }}}` compiles as an escaped tag (`NODE_VAR` with `tripleStash` true, so `ODMergeEngine.Options.xmlText` still warns that it was printed as text) and is never sanitised as markup, because without tracking it may sit in an attribute. Their cache entries are separate from the HTML ones (Platform Cache prefix `odtxt3` instead of `odtpl3`). Only Word parts compile this way (`ODDocxMerge`): Word keeps typed text in elements and quoted attributes, where escaped values are safe. `compile(source)` and `compileCached(key, source)` track the HTML.
 
 ### Child list helpers
 
@@ -256,6 +256,7 @@ public with sharing class ODMergeService {
 // 30 days, at most 2,000 rows, leaving out Cancelled and Prepared rows. Durations (avg/p50/p95/slowest) use
 // Succeeded rows with Duration_ms__c. Also the 10 latest generations at any date (`recent`) and the window's
 // Failed count (`failedCount`).
+// dashboardId: the OD_Generations dashboard when the user can see its folder, else null (USER_MODE).
 // Not cacheable: the home page should show fresh numbers.
 ```
 
@@ -431,10 +432,19 @@ Shapes (all `@AuraEnabled` fields):
 - `PrepareResult`: `generationId`, `merge` (`MergeResult`)
 - `CompleteResult`: `generationId, contentVersionId, contentDocumentId, durationMs`
 - `GenerationRow`: `id, name, templateName, renderer, status, durationMs, createdDate, createdByName, contentDocumentId, fileTitle, error`, plus `recordId, recordName` (filled in `Metrics.recent` only). `getHistory` fills `fileTitle` with the file's name (`ContentDocument.Title` plus `.` and `FileExtension`, unless the title already ends with it) from one user-mode query; it is null when there is no file or the user can't see it. `odGenerationHistory` uses it as the file link text, falling back to "Open file", and marks rows with `emailedTo` as "Emailed" with the `emailedAt` date (the addresses are not shown).
-- `Metrics`: `orgName` (`UserInfo.getOrganizationName()`, for the odHome heading), `days` (30), `total`, `counts` (list of `CountRow`), `averageMs`, `p50Ms`, `p95Ms`, `sampled` (percentiles from the latest 10,000 rows only), `slowest` (top 5 `GenerationRow` by `durationMs`), `failedCount` (Failed generations in the window), `recent` (the 10 latest `GenerationRow` the user can see, at any date, Cancelled and Prepared left out, newest first; `recordId` is blank when `Record_Id__c` isn't an Id, and `recordName` comes from the record's name field, one user-mode query per object, blank when the user can't read the object, the field or the record)
+- `Metrics`: `orgName` (`UserInfo.getOrganizationName()`, for the odHome heading), `days` (30), `total`, `counts` (list of `CountRow`), `averageMs`, `p50Ms`, `p95Ms`, `sampled` (percentiles from the latest 10,000 rows only), `slowest` (top 5 `GenerationRow` by `durationMs`), `failedCount` (Failed generations in the window), `recent` (the 10 latest `GenerationRow` the user can see, at any date, Cancelled and Prepared left out, newest first; `recordId` is blank when `Record_Id__c` isn't an Id, and `recordName` comes from the record's name field, one user-mode query per object, blank when the user can't read the object, the field or the record), `dashboardId` (the [generations dashboard](#reports-and-dashboard), null when the user cannot see it)
 - `CountRow`: `renderer`, `status` (picklist API values), `count`; one row per renderer and status pair
 - `InstallResult`: `created`, `createdNames`, `skipped`
 - `SampleInfo`: `name`, `rootObject`, `description`, `pageSize` (default `A4`), `orientation` (default `Portrait`), `available` (false when the root object does not exist in the org)
+
+### Reports and dashboard
+
+The package ships reports and a dashboard over the generation log. Folders are not shared on install; admins share them.
+
+- Report type `Open_Documents_Generations` (Document Generations with Template): `Document_Generation__c` with its template version and template (lookups). FLS on the object's fields applies as usual.
+- Reports, folder `Open_Documents`, all for the last 30 days: `OD_Generations_by_Template` (by template, then status; cancelled left out), `OD_Generations_by_Renderer` (by renderer, then status; cancelled left out), `OD_Failed_Generations` (Failed only, by template, with `Error__c`), `OD_Generation_Duration_p95` (Succeeded with a duration, in duration bands, with a cumulative share; p95 is the first band where the share reaches 95%).
+- Reports have no percentile summary, so the p95 report shows a band, not a number; `getMetrics` computes the exact p95. Report averages count blank durations as 0, so only the p95 report (which leaves blanks out) shows average and maximum.
+- Dashboard `OD_Generations` (Open Documents Generations), folder `Open_Documents`, runs as the user who deployed or installed it (`SpecifiedUser`), so anyone it is shared with sees the counts that user can see. The failure messages stay in the report, which runs as the viewer.
 
 ### Duplicate a template
 
@@ -512,24 +522,24 @@ Template Studio shows the warnings under the editor tabs; HTML warnings also app
 
 ## Lightning web components
 
-| Component                  | Target                                    | Purpose                                                                                                                                                                                                                                                                                              |
-| -------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `odDocify`                 | Service module (no template)              | Loads the Docify WebAssembly engine and renders HTML to PDF / SVG pages. See below.                                                                                                                                                                                                                  |
-| `odGenerateDocument`       | Record page, quick action (screen)        | Pick template, preview first page, generate, save to Files, download; one status line, step timings under Details                                                                                                                                                                                    |
-| `odGenerateDocumentFlow`   | Screen flow (`lightning__FlowScreen`)     | Wraps `odGenerateDocument` for screen flows: preset template and format, auto-generate, file Ids as flow outputs. See below                                                                                                                                                                          |
-| `odBulkGenerate`           | URL (list view button)                    | Generate one template for the records selected in a list view; batch progress and failures                                                                                                                                                                                                           |
-| `odTemplateStudio`         | App page / tab                            | Gallery without `c__templateId`; with it, a **Templates** back button, field picker, code + visual editor, settings, preview, publish, versions                                                                                                                                                      |
-| `odStudioVersions`         | Inside `odTemplateStudio`                 | Versions tab list. Takes `versions`, `draft-id`, `draft-version-number`, `active-version-id`, `read-only`, `busy`; fires `view`, `compare` (`{ versionId, target }`) and `restore` (`{ versionId }`)                                                                                                 |
-| `odStudioDiff`             | Inside `odTemplateStudio`                 | Version View and Compare panel. Takes `title`, `loading`, `error`, and either `sources` (`[{ label, oldText, newText }]`, shown as line diffs) or `view` (`{ bodyHtml, css }`, shown read-only); fires `close`                                                                                       |
-| `odStudioGallery`          | Inside the Template Studio                | Every template as its first page in a grid (`odStudioTemplateCard`), with search and New template. Loads `listTemplates`; `@api refresh()`, `@api focus()`; fires `open` (`{ id }`). See below                                                                                                       |
-| `odStudioTemplateCard`     | Inside the Template Studio gallery        | One template as its first page: a sheet at the page size and orientation (thumbnail or placeholder), then name, object, state and last edit. Takes `row`; fires `open` (`{ id }`). See below                                                                                                         |
-| `odStudioWordImport`       | Inside `odTemplateStudio`                 | Import Word button and file input. Takes `root-object`, `disabled`; `@api importFile(file)` lets other entry points pass a File. Opens `odStudioWordImportReview` and fires `import` with the detail it closes with (see [Word import](#word-import))                                                |
-| `odStudioWordImportReview` | `LightningModal`                          | Word import review: converts the File, lists conversion notes, maps merge fields. Closes with the `import` detail, or undefined when cancelled                                                                                                                                                       |
-| `odGenerationHistory`      | Record page                               | Generated documents for the record: file name link, Emailed marker, renderer and duration                                                                                                                                                                                                            |
-| `odHome`                   | App page (Open Documents home)            | Setup card (`odSetupWizard`, the only setup checklist), usage metrics, link to Template Studio. New template (`c__new=1`) with create access; Continue editing with edit access: the 5 newest templates whose `lastEditedById` is the user, so a template leaves the list once someone else edits it |
-| `odStudioFields`           | Service module (no template)              | Template Studio field data: loading, search and merge tag scaffolds. See below                                                                                                                                                                                                                       |
-| `odStudioTagMenu`          | Inside a Studio editor                    | Menu that opens at the caret (fields, blocks). Presentational; the editor keeps focus and drives it. See below                                                                                                                                                                                       |
-| `odStudioCodeEditor`       | Inside `odTemplateStudio`, `odStudioDiff` | Monospace HTML or CSS editor. Takes `value`, `label`, `language`, `read-only`, `errors`, `warnings`, `root-object`; fires `edit`. Typing `{{` in HTML opens the field menu. See below                                                                                                                |
+| Component                  | Target                                    | Purpose                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `odDocify`                 | Service module (no template)              | Loads the Docify WebAssembly engine and renders HTML to PDF / SVG pages. See below.                                                                                                                                                                                                                                                                                     |
+| `odGenerateDocument`       | Record page, quick action (screen)        | Pick template, preview first page, generate, save to Files, download; one status line, step timings under Details                                                                                                                                                                                                                                                       |
+| `odGenerateDocumentFlow`   | Screen flow (`lightning__FlowScreen`)     | Wraps `odGenerateDocument` for screen flows: preset template and format, auto-generate, file Ids as flow outputs. See below                                                                                                                                                                                                                                             |
+| `odBulkGenerate`           | URL (list view button)                    | Generate one template for the records selected in a list view; batch progress and failures                                                                                                                                                                                                                                                                              |
+| `odTemplateStudio`         | App page / tab                            | Gallery without `c__templateId`; with it, a **Templates** back button, field picker, code + visual editor, settings, preview, publish, versions                                                                                                                                                                                                                         |
+| `odStudioVersions`         | Inside `odTemplateStudio`                 | Versions tab list. Takes `versions`, `draft-id`, `draft-version-number`, `active-version-id`, `read-only`, `busy`; fires `view`, `compare` (`{ versionId, target }`) and `restore` (`{ versionId }`)                                                                                                                                                                    |
+| `odStudioDiff`             | Inside `odTemplateStudio`                 | Version View and Compare panel. Takes `title`, `loading`, `error`, and either `sources` (`[{ label, oldText, newText }]`, shown as line diffs) or `view` (`{ bodyHtml, css }`, shown read-only); fires `close`                                                                                                                                                          |
+| `odStudioGallery`          | Inside the Template Studio                | Every template as its first page in a grid (`odStudioTemplateCard`), with search and New template. Loads `listTemplates`; `@api refresh()`, `@api focus()`; fires `open` (`{ id }`). See below                                                                                                                                                                          |
+| `odStudioTemplateCard`     | Inside the Template Studio gallery        | One template as its first page: a sheet at the page size and orientation (thumbnail or placeholder), then name, object, state and last edit. Takes `row`; fires `open` (`{ id }`). See below                                                                                                                                                                            |
+| `odStudioWordImport`       | Inside `odTemplateStudio`                 | Import Word button and file input. Takes `root-object`, `disabled`; `@api importFile(file)` lets other entry points pass a File. Opens `odStudioWordImportReview` and fires `import` with the detail it closes with (see [Word import](#word-import))                                                                                                                   |
+| `odStudioWordImportReview` | `LightningModal`                          | Word import review: converts the File, lists conversion notes, maps merge fields. Closes with the `import` detail, or undefined when cancelled                                                                                                                                                                                                                          |
+| `odGenerationHistory`      | Record page                               | Generated documents for the record: file name link, Emailed marker, renderer and duration                                                                                                                                                                                                                                                                               |
+| `odHome`                   | App page (Open Documents home)            | Setup card (`odSetupWizard`, the only setup checklist), usage metrics, links to Template Studio and the generations dashboard (when `Metrics.dashboardId` is set). New template (`c__new=1`) with create access; Continue editing with edit access: the 5 newest templates whose `lastEditedById` is the user, so a template leaves the list once someone else edits it |
+| `odStudioFields`           | Service module (no template)              | Template Studio field data: loading, search and merge tag scaffolds. See below                                                                                                                                                                                                                                                                                          |
+| `odStudioTagMenu`          | Inside a Studio editor                    | Menu that opens at the caret (fields, blocks). Presentational; the editor keeps focus and drives it. See below                                                                                                                                                                                                                                                          |
+| `odStudioCodeEditor`       | Inside `odTemplateStudio`, `odStudioDiff` | Monospace HTML or CSS editor. Takes `value`, `label`, `language`, `read-only`, `errors`, `warnings`, `root-object`; fires `edit`. Typing `{{` in HTML opens the field menu. See below                                                                                                                                                                                   |
 
 ### Template Studio field data
 
@@ -801,7 +811,7 @@ Id jobId = ODBatchGenerate.run(templateId, recordIds, 20, o);
 
 ### Word templates
 
-Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. `ODDocxPackage`, `ODDocxNormalizer`, `ODDocxMerge`, `ODDocxLint` and `Template_Type__c` exist so far; the rest is planned.
+Planned (decision of 15 December 2026, see [architecture.md](architecture.md#template-format)). These names are reserved for the issues that build Word templates; each issue updates its entry here when it ships. `ODDocxPackage`, `ODDocxNormalizer`, `ODDocxImages`, `ODDocxMerge`, `ODDocxLint` and `Template_Type__c` exist so far; the rest is planned.
 
 - `Document_Template__c.Template_Type__c` (shipped): restricted picklist `HTML` (default) or `Word`, set when the template is created and never changed (`ODTemplateController.saveSettings` refuses it). Existing templates are `HTML`: a blank value reads as `HTML` (`ODMergeService.normaliseTemplateType`; constants `TEMPLATE_TYPE_HTML`, `TEMPLATE_TYPE_WORD`). `ODGenerateController.TemplateOption.templateType` and `ODTemplateController.TemplateDetail.template.templateType` carry it. Open Documents Admin can edit it; Open Documents User can read it. Nothing yet behaves differently for a Word template. A Word template's source of truth is the `.docx` file on its version (`Document_Template_Version__c.Source_Docx_Id__c`); its `Query_Tree__c` is filled from the file's tags at publish, as for HTML.
 - Apex classes:
@@ -810,6 +820,7 @@ Planned (decision of 15 December 2026, see [architecture.md](architecture.md#tem
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ODDocxPackage`    | Opens a `.docx` with `Compression.ZipReader`, lists and reads its text parts, and writes it back with `Compression.ZipWriter`, copying unchanged parts, and checks it for macros, external relationships and oversized parts (shipped, see below)                                                                                               |
 | `ODDocxNormalizer` | Joins tags that Word split across runs, moves block tags that stand alone in a paragraph out of it, and moves a row's opening and closing block tags outside `<w:tr>` so the row repeats, and keeps and reports tags in text boxes, deleted text, notes and comments. Scans with `indexOf`; regular expressions only on one paragraph at a time |
+| `ODDocxImages`     | Replaces a picture whose alt text is `{{image <expression>}}` with the File the expression gives, in the same box and position (shipped, see below)                                                                                                                                                                                             |
 | `ODDocxMerge`      | Normalises the document, header and footer parts, compiles them with `ODTemplateCompiler`, plans and resolves the data as for HTML templates, fills them with `ODMergeEngine` and returns the filled `.docx` (shipped, see below)                                                                                                               |
 | `ODDocxLint`       | Validation in Word terms: each problem is reported with the tag, the text before it and the part (`tag`, `near`, `part`), not an XML line and column (shipped, see below)                                                                                                                                                                       |
 
@@ -899,28 +910,76 @@ public static String hoistBlocks(String partXml);
 // Everything else is copied unchanged. Paragraphs and rows are found with indexOf.
 ```
 
+`ODDocxImages` (public, `with sharing`; shipped: pictures in the body):
+
+```apex
+public static ODDocxImages prepare(ODDocxPackage pkg, List<String> partNames, List<String> sources);
+// sources are the normalised parts in partNames() order; they are rewritten in place. A placeholder is a
+// <w:drawing> whose alt text (the descr attribute of wp:docPr, and of pic:cNvPr, which Word writes too) is
+// one {{image <expression>}} tag and nothing else; Word's curly quotes are read as plain ones. The first
+// argument is the expression: a path, a quoted literal or a parenthesised sub-expression. The optional
+// second argument (same forms) is the alt text: it is written into both descr attributes as {{argument}}
+// and rendered with the document; without one the alt text is cleared; further arguments are ignored. In
+// word/document.xml outside {{#each}}, the picture's <a:blip> points at a new relationship Id (rIdOd<N>,
+// one per placeholder, skipping Ids already in word/_rels/document.xml.rels and Ids given to earlier
+// placeholders). word/_rels/document.xml.rels is read only when the body contains {{image. In
+// headers, footers and inside {{#each}} (where each copy would need its own relationship), and for a picture
+// with no embedded blip, the alt text is kept as typed ("{" written &#123;, so it is not compiled) and a
+// warning is added. Drawings are found with indexOf.
+public Integer size();                    // number of placeholders
+public String source(String separator);   // separator + '{{' + expression + '}}' per placeholder
+public String apply(ODDocxPackage pkg, String body, List<String> values); // returns the body to write
+// values are the rendered expressions, in placeholder order. A value is a ContentVersion (068) or
+// ContentDocument (069) Id, 15 or 18 characters, or a Files URL (/sfc/servlet.shepherd/version|document/
+// download/<id>, any host or query). The images are loaded in one ODFileImages.inline call (user mode; PNG,
+// JPEG, GIF and BMP; at most ODFileImages.MAX_FILES and ODDocxImages.MAX_BYTES (3,000,000) bytes, less when
+// the heap can't hold them). Each image becomes word/media/od<N>.<png|jpeg|gif|bmp> (one part per distinct
+// image), a Relationship of type .../relationships/image in word/_rels/document.xml.rels, and a <Default>
+// in [Content_Types].xml when the extension has none; the picture's SVG version (the a:ext
+// {96DAC541-7B7A-43D3-8B79-37D633B846F1} in its <a:blip>), which Word would show instead, is removed. A
+// placeholder the merge left out (false {{#if}}) loads nothing. A blank value, a value that is not a
+// File, or a File ODFileImages leaves out points the picture back at the template's relationship (the
+// template's picture stays, with its SVG version) and adds a warning.
+public final List<String> warnings;
+// "The picture with alt text {{image X}} is in a header or footer, where pictures can't be replaced yet, so
+// the template's picture was kept." / "... is inside a repeated block ({{#each}}), where ..." / "... has no
+// image for this record, so ..." / "... gets "<value>", which is not an image from Files, so ..."; and the
+// ODFileImages warnings with "so it was left out." replaced by "so the template's picture was kept.".
+```
+
 `ODDocxMerge` (public, `with sharing`; shipped: one record, Word output):
 
 ```apex
 public static ODDocxMerge.Result fill(Blob docx, String rootObject, Id recordId);
 // Result { Blob docx; List<String> warnings; Integer cpuMs; Integer heapBytes }
-// 1. ODDocxPackage.open, then ODDocxNormalizer.normalise on each part of partNames().
-// 2. The parts are joined with U+0001 (not allowed in XML, so never in a part) and compiled once with
+// 1. ODDocxPackage.open, then ODDocxNormalizer.normalise on each part of partNames(), then
+//    ODDocxImages.prepare on the normalised parts.
+// 2. The parts are joined with U+0001 (not allowed in XML, so never in a part), followed by
+//    ODDocxImages.source (one U+0001 and {{expression}} per picture placeholder), and compiled once with
 //    ODTemplateCompiler.compile(source, false) (no HTML tracking). Errors throw ODException with the first
 //    error's message (no line or column).
 // 3. ODQueryPlanner.plan and ODDataResolver.resolve (user mode, fields the user can't read stripped), as for
 //    an HTML template; $ variables from ODMergeEngine.defaultGlobals, $Record from ODMergeService.recordGlobal.
-// 4. ODMergeEngine.render once with default Options (values escaped & < > " '), then split back into parts
+// 4. ODMergeEngine.render once with Options.xmlText = true (see below), then split back into parts
 //    with indexOf. A line feed inside a <w:t> (with any carriage return just before it) becomes
 //    </w:t><w:br/><w:t xml:space="preserve"> in the same run; line feeds elsewhere are kept.
-// 5. Every part of partNames() is written with ODDocxPackage.putText; other parts are copied unchanged.
+// 5. ODDocxImages.apply adds the pictures' images to the package, then every part of partNames() is
+//    written with ODDocxPackage.putText; other parts are copied unchanged.
 // warnings: plan warnings, then data warnings ("You don't have access to Account.Description, so it was
-// left blank."), then merge warnings, worded exactly as for an HTML template.
+// left blank."), then merge warnings, worded exactly as for an HTML template, then ODDocxImages warnings.
 // Throws ODException: ODDocxPackage.ERR_NOT_ZIP / ERR_NO_DOCUMENT; ERR_NO_RECORD ("Record not found, or you
 // don't have access to it.") for a null, deleted or unreadable record; "This template is for <root> records,
 // not <type>." for a record of another object; ERR_PARTS when a block opened in one part (body, header,
 // footer) is closed in another and the parts no longer split.
 ```
+
+`ODMergeEngine.Options.xmlText` (Boolean, default false; `ODDocxMerge` sets it): the output goes into Word XML text, not HTML. With it:
+
+- Every value loses the control characters XML 1.0 forbids (U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F; tab, line feed and carriage return stay) and is escaped `& < > " '` as text. Template text is not changed.
+- `{{{ }}}` prints its value escaped as text, like `{{ }}`, and adds one warning per tag path: `{{{<path>}}} was printed as text, because a Word template can't hold HTML.`
+- `image`, `qr` and `barcode` print nothing and add one warning per helper: `The <helper> helper prints HTML, which a Word template can't hold, so it was left out.`
+- `lines` returns its text with each line break as a line feed (no `<br>`); `ODDocxMerge` turns it into `<w:br/>`.
+- With it false (the default) nothing changes.
 
 `ODDocxLint` (public, `with sharing`; shipped: checks a Word template without filling it):
 
@@ -962,15 +1021,16 @@ Tag placement rules (the language is the one in [Template language](#template-la
 - A tag may mix formatting (for example half bold); the filled value takes the formatting of the tag's first character. Word's curly quotes and non-breaking spaces inside a tag are read as plain ones.
 - Block tags on their own line: a paragraph whose only text is `{{#if …}}`, `{{else}}`, `{{/if}}`, `{{#unless …}}`, `{{/unless}}`, `{{#each …}}` or `{{/each}}` is removed and leaves no empty line, so the paragraphs between show, hide or repeat whole. A block tag inside a paragraph with other text works on that text only.
 - Row repeat: put `{{#each Children}}` at the start of the first cell of a table row and `{{/each}}` at the end of the last cell (or both around the content of a one-cell row); the whole row repeats once per child record, keeping the table's style. `{{#if}}` and `{{#unless}}` placed the same way show or hide the row. A block with `{{else}}` works inside the row's cells, not on the whole row. In a nested table this works on the inner table's rows. A block tag that is a cell's only paragraph stays in place, because a cell must keep a paragraph.
-- Pictures: set a picture's alt text to `{{image Field}}` (or `{{image "068…"}}`) to replace it with that image, in the same box and position.
-- Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked deletions are not supported, and `ODDocxLint` reports them. Tags in text boxes and deleted text stay in the filled file as typed instead of failing the merge; inserted text (tracked insertions) is filled like normal text. `{{{raw}}}`, `image` (outside a picture's alt text), `qr`, `barcode` and `lines` produce HTML and are not supported in Word templates; `ODDocxLint` reports them as `RAW_TAG` and `HTML_HELPER`, and a `{{{raw}}}` tag is escaped like `{{ }}`.
+- Pictures: set a picture's alt text to `{{image Field}}` (or `{{image "068…"}}`) to replace it with that image from Files (PNG, JPEG, GIF or BMP), in the same box and position; the image is stretched to the picture's box. A second argument is the filled picture's alt text, for screen readers: `{{image Logo__c "Company logo"}}`; without one the alt text is left empty. Body only: pictures in headers, footers and `{{#each}}` blocks keep the template's picture, with a warning, as does a picture whose File is missing or unreadable.
+- Tags work in the body, headers, footers and table cells. Tags in text boxes, footnotes, endnotes, comments, content controls and tracked deletions are not supported, and `ODDocxLint` reports them. Tags in text boxes and deleted text stay in the filled file as typed instead of failing the merge; inserted text (tracked insertions) is filled like normal text. `{{{raw}}}` prints escaped text, and `image` (as a tag in text), `qr` and `barcode` print nothing; each adds a warning (see `ODMergeEngine.Options.xmlText`). `ODDocxLint` reports `{{{raw}}}` as `RAW_TAG`, and `image` outside a picture's alt text, `qr`, `barcode` and `lines` as `HTML_HELPER`.
 - Limits: the file is at most 3 MB; the merged `word/document.xml` at most about 2.5 million characters in a synchronous transaction.
 
 ### Bulk parallel jobs
 
 - `Document_Settings__mdt.Bulk_Parallel_Jobs__c` (Number 2,0; 1 to 40; the shipped `Default` record has 1): the most background jobs one bulk run may use at the same time. Those jobs share the org's asynchronous Apex capacity (jobs running at once, and the Apex flex queue) and its daily asynchronous Apex allowance with every other job in the org, so raise it only when the org has room.
 - `ODSettings.bulkParallelJobs()` → `Integer`: the value clamped to 1..`ODSettings.MAX_BULK_PARALLEL_JOBS` (40); blank or below 1 returns 1.
-- The setup wizard does not edit it; `ODSetupController.saveSettings` keeps the stored value. Nothing reads it yet: a bulk run still uses one job.
+- The setup wizard does not edit it; `ODSetupController.saveSettings` keeps the stored value. Only `ODBulkRun.start` reads it; existing callers (`ODBatchGenerateAction`, list view generation) still start one `ODBatchGenerate` job.
+- `ODBulkRun.start(Id templateId, List<Id> recordIds)` and `ODBulkRun.start(Id templateId, List<Id> recordIds, ODBatchGenerate.Options o)` → `Id` (the first job started). With `bulkParallelJobs()` above 1 and no consolidated output requested (`o` null or `o.consolidates()` false), it splits the record Ids, in order, into `min(bulkParallelJobs(), records / ODBulkRun.MIN_SLICE_RECORDS)` slices (`MIN_SLICE_RECORDS` is 25), further capped by the Queueable jobs this transaction may still enqueue (`Limits.getLimitQueueableJobs() - Limits.getQueueableJobs()`). Slice sizes differ by at most one record. A slice holds at most `ODBulkRun.MAX_SLICE_RECORDS` (200) records: when the slices would be larger (for example more than 2,000 records with the setting at 10), it starts one batch job instead. It enqueues one `ODGenerationJob` per slice, so each slice keeps that job's behaviour: `generateAll`, and the rest of the slice chained to a further job as Queued rows, which that job's finalizer marks Failed if it dies. A slice's first job saves no row before it finishes, so if it dies its records have no `Document_Generation__c` row; the 200-record cap keeps slices well inside the limits. Slices run independently: one failing does not stop the others. When this leaves one slice or fewer, or slices over the cap, it starts `ODBatchGenerate` as `ODBatchGenerate.run(templateId, recordIds, null, o)` does (default scope 10).
 
 ### List view generation
 
