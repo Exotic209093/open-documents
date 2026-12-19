@@ -939,7 +939,7 @@ export default class OdStudioTest extends LightningElement {
   get emptyText() {
     return this.records.length
       ? "Run tests to merge and render each record."
-      : `Search for a ${this.objectLabel} record, or paste record Ids or URLs, to test the draft with it.`;
+      : `Search for ${/^[aeiou]/i.test(this.objectLabel) ? "an" : "a"} ${this.objectLabel} record, or paste record Ids or URLs, to test the draft with it.`;
   }
 
   get busyText() {
