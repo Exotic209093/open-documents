@@ -1,0 +1,8 @@
+.od-import-wait {
+  min-height: 8rem;
+}
+
+.od-mappings {
+  max-height: 22rem;
+  overflow-y: auto;
+}

@@ -38,6 +38,13 @@ sf apex run test --target-org od-<task> --code-coverage --result-format human --
 sf org delete scratch --target-org od-<task> --no-prompt
 ```
 
+Project snapshot (tracked files and lines by area, Apex test methods, Jest test files, static resource sizes, accepted Code Analyzer baseline entries; `git ls-files` only, no org or network):
+
+```sh
+npm run stats              # Markdown tables
+npm run stats -- --json    # the same figures as JSON
+```
+
 ## Rules
 
 - This repository is public. Never commit credentials, auth URLs, customer data, or names of client orgs.

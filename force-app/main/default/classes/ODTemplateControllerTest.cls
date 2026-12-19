@@ -417,7 +417,13 @@ private class ODTemplateControllerTest {
       } else if (scenario == 'previewWrongObject') {
         Account a = new Account(Name = 'P');
         insert a;
-        ODTemplateController.previewDraft('{{Name}}', null, 'Contact', a.Id);
+        ODTemplateController.previewDraft(
+          '{{Name}}',
+          null,
+          'Contact',
+          a.Id,
+          null
+        );
       }
       Assert.fail('expected error for ' + scenario);
     } catch (AuraHandledException e) {
@@ -643,6 +649,69 @@ private class ODTemplateControllerTest {
   }
 
   @IsTest
+  static void searchRecordsListsRecentlyViewedFirst() {
+    User admin = ODTestFactory.adminUser();
+    // Creating a record counts as viewing it, so another user creates them for the admin. More
+    // than 20 never-viewed records share a LastModifiedDate, so only the recently viewed order
+    // reliably puts the viewed one first.
+    List<Account> accs = new List<Account>();
+    for (Integer i = 0; i < 25; i++) {
+      accs.add(
+        new Account(
+          Name = i == 1 ? 'Viewed Once' : 'Viewed Never ' + i,
+          OwnerId = admin.Id
+        )
+      );
+    }
+    insert accs;
+    System.runAs(admin) {
+      // FOR VIEW stamps LastViewedDate for the running user, as opening the record page does.
+      List<Account> viewed = [
+        SELECT Id
+        FROM Account
+        WHERE Id = :accs[1].Id
+        WITH USER_MODE
+        FOR VIEW
+      ];
+      Assert.areEqual(1, viewed.size());
+      Assert.areEqual(
+        1,
+        [
+          SELECT COUNT()
+          FROM Account
+          WHERE Id IN :accs AND LastViewedDate != NULL
+        ],
+        'only the viewed record has a LastViewedDate'
+      );
+
+      List<ODTemplateController.RecordOption> recent = ODTemplateController.searchRecords(
+        'Account',
+        '  '
+      );
+      Assert.areEqual(20, recent.size(), 'records never viewed fill the list');
+      Assert.areEqual(
+        'Viewed Once',
+        recent[0].name,
+        'a blank term lists the most recently viewed record first'
+      );
+      Assert.areEqual(
+        20,
+        ODTemplateController.searchRecords('Account', 'viewed').size(),
+        'a typed search is unchanged'
+      );
+
+      // Task has no LastViewedDate, so a blank term keeps the last-modified order.
+      insert new Task(Subject = 'Follow up');
+      List<ODTemplateController.RecordOption> tasks = ODTemplateController.searchRecords(
+        'Task',
+        ''
+      );
+      Assert.areEqual(1, tasks.size());
+      Assert.areEqual('Follow up', tasks[0].name);
+    }
+  }
+
+  @IsTest
   static void searchRecordsAndObjects() {
     System.runAs(ODTestFactory.adminUser()) {
       List<Account> accs = new List<Account>{
@@ -728,9 +797,19 @@ private class ODTemplateControllerTest {
         '<b>{{Name}}</b>',
         'b{}',
         'Account',
-        a.Id
+        a.Id,
+        null
       );
       Assert.isTrue(r.html.contains('<b>Preview Co</b>'));
+      Assert.isNotNull(r.plan, 'returns the plan for the next preview');
+      ODMergeService.MergeResult again = ODTemplateController.previewDraft(
+        '<i>{{Name}}</i>',
+        'b{}',
+        'Account',
+        a.Id,
+        r.plan
+      );
+      Assert.isTrue(again.html.contains('<i>Preview Co</i>'));
       expectError('is for Contact records', 'previewWrongObject');
     }
   }
@@ -1384,6 +1463,306 @@ private class ODTemplateControllerTest {
     );
   }
 
+  private static ODTemplateController.TemplateRow listedRow(Id templateId) {
+    for (
+      ODTemplateController.TemplateRow r : ODTemplateController.listTemplates()
+    ) {
+      if (r.id == templateId) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  @IsTest
+  static void savesThumbnailAndReplacesIt() {
+    User reader = ODTestFactory.basicUser();
+    Id tid;
+    Id first;
+    Id second;
+    System.runAs(ODTestFactory.adminUser()) {
+      tid = ODTemplateController.createTemplate(
+        'Gallery',
+        'Account',
+        'A4',
+        'Portrait'
+      );
+      Assert.isNull(listedRow(tid).thumbnailVersionId);
+      Assert.isNull(
+        ODTemplateController.getTemplate(tid).template.thumbnailVersionId
+      );
+
+      first = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      ContentVersion cv = [
+        SELECT ContentDocumentId, PathOnClient, FileExtension
+        FROM ContentVersion
+        WHERE Id = :first
+      ];
+      Assert.areEqual('Thumbnail.png', cv.PathOnClient);
+      Assert.areEqual('png', cv.FileExtension);
+      // Found through the File's link; the template record is not updated.
+      Assert.isNull(
+        [
+          SELECT Thumbnail_Version_Id__c
+          FROM Document_Template__c
+          WHERE Id = :tid
+        ]
+        .Thumbnail_Version_Id__c
+      );
+      Assert.areEqual(String.valueOf(first), listedRow(tid).thumbnailVersionId);
+      // Template Studio reads it to know whether the template still needs one.
+      Assert.areEqual(
+        String.valueOf(first),
+        ODTemplateController.getTemplate(tid).template.thumbnailVersionId
+      );
+
+      // A second save is a new version of the same File, not a second File.
+      second = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      Assert.areNotEqual(first, second);
+      ContentVersion cv2 = [
+        SELECT ContentDocumentId, IsLatest
+        FROM ContentVersion
+        WHERE Id = :second
+      ];
+      Assert.areEqual(cv.ContentDocumentId, cv2.ContentDocumentId);
+      Assert.isTrue(cv2.IsLatest);
+      Assert.areEqual(
+        1,
+        [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId = :tid],
+        'one File on the template'
+      );
+      Assert.areEqual(
+        String.valueOf(second),
+        listedRow(tid).thumbnailVersionId
+      );
+    }
+    System.runAs(reader) {
+      // Users who can read the template can load the thumbnail.
+      ODTemplateController.TemplateRow r = listedRow(tid);
+      Assert.areEqual(String.valueOf(second), r.thumbnailVersionId);
+      ODFileImageController.FileImage img = ODFileImageController.getImage(
+        Id.valueOf(r.thumbnailVersionId)
+      );
+      Assert.areEqual('image/png', img.mimeType);
+      Assert.areEqual(PNG_BASE64, img.base64);
+    }
+  }
+
+  @IsTest
+  static void thumbnailKeepsLastEdited() {
+    User owner = ODTestFactory.adminUser();
+    User other = ODTestFactory.authorWithoutLockPermission();
+    Id tid;
+    System.runAs(owner) {
+      tid = ODTestFactory.template('Gallery', 'Account', '<p>{{Name}}</p>').Id;
+    }
+    ODTemplateController.TemplateRow before;
+    System.runAs(other) {
+      before = listedRow(tid);
+      ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      ODTemplateController.TemplateRow after = listedRow(tid);
+      Assert.isNotNull(after.thumbnailVersionId);
+      Assert.areEqual(before.lastEdited, after.lastEdited);
+      Assert.areEqual(before.lastEditedByName, after.lastEditedByName);
+      Assert.areEqual(
+        owner.Id,
+        [SELECT LastModifiedById FROM Document_Template__c WHERE Id = :tid]
+        .LastModifiedById,
+        'the template record is not updated'
+      );
+
+      // A second save (a new version of the File) doesn't change it either.
+      Id second = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      after = listedRow(tid);
+      Assert.areEqual(String.valueOf(second), after.thumbnailVersionId);
+      Assert.areEqual(before.lastEditedByName, after.lastEditedByName);
+
+      // A real edit still moves it.
+      ODTemplateController.saveDraft(tid, '<p>{{Name}} edited</p>', null);
+      Assert.areEqual(
+        [SELECT Name FROM User WHERE Id = :other.Id].Name,
+        listedRow(tid).lastEditedByName
+      );
+    }
+  }
+
+  @IsTest
+  static void ignoresOtherFilesNamedThumbnail() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTestFactory.template('Gallery', 'Account', '<p>{{Name}}</p>')
+        .Id;
+      ContentVersion pdf = new ContentVersion(
+        Title = 'Thumbnail',
+        PathOnClient = 'Thumbnail.pdf',
+        VersionData = Blob.valueOf('%PDF-1.4'),
+        FirstPublishLocationId = tid
+      );
+      insert pdf;
+      Assert.isNull(listedRow(tid).thumbnailVersionId);
+      Assert.isNull(
+        ODTemplateController.getTemplate(tid).template.thumbnailVersionId
+      );
+      // Saving creates a separate image File and leaves the author's File as it was.
+      Id cvId = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      Id pdfDoc = [
+        SELECT ContentDocumentId
+        FROM ContentVersion
+        WHERE Id = :pdf.Id
+      ]
+      .ContentDocumentId;
+      Assert.areNotEqual(
+        pdfDoc,
+        [SELECT ContentDocumentId FROM ContentVersion WHERE Id = :cvId]
+        .ContentDocumentId
+      );
+      Assert.areEqual(String.valueOf(cvId), listedRow(tid).thumbnailVersionId);
+      Assert.areEqual(
+        String.valueOf(cvId),
+        ODTemplateController.getTemplate(tid).template.thumbnailVersionId
+      );
+    }
+  }
+
+  @IsTest
+  static void readsThumbnailsSavedInTheField() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTestFactory.template('Gallery', 'Account', '<p>{{Name}}</p>')
+        .Id;
+      // A thumbnail saved before saveThumbnail stopped writing the field: no File named Thumbnail.
+      ContentVersion cv = new ContentVersion(
+        Title = 'Old thumbnail',
+        PathOnClient = 'Thumbnail.png',
+        VersionData = EncodingUtil.base64Decode(PNG_BASE64),
+        FirstPublishLocationId = tid
+      );
+      insert cv;
+      update new Document_Template__c(
+        Id = tid,
+        Thumbnail_Version_Id__c = cv.Id
+      );
+      Assert.areEqual(String.valueOf(cv.Id), listedRow(tid).thumbnailVersionId);
+      Assert.areEqual(
+        String.valueOf(cv.Id),
+        ODTemplateController.getTemplate(tid).template.thumbnailVersionId
+      );
+      // Saving again adds a version to that File.
+      Id next = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      Id docId = [
+        SELECT ContentDocumentId
+        FROM ContentVersion
+        WHERE Id = :cv.Id
+      ]
+      .ContentDocumentId;
+      Assert.areEqual(
+        docId,
+        [SELECT ContentDocumentId FROM ContentVersion WHERE Id = :next]
+        .ContentDocumentId
+      );
+    }
+  }
+
+  @IsTest
+  static void refusesBadThumbnails() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Id tid = ODTemplateController.createTemplate(
+        'Gallery',
+        'Account',
+        'A4',
+        'Portrait'
+      );
+      // A stale Id in the field (a deleted File) is replaced by a new File.
+      update new Document_Template__c(
+        Id = tid,
+        Thumbnail_Version_Id__c = ODTestFactory.fakeId(
+          ContentVersion.SObjectType
+        )
+      );
+      // The Studio then sees no thumbnail and takes a new one.
+      Assert.isNull(
+        ODTemplateController.getTemplate(tid).template.thumbnailVersionId
+      );
+      Map<String, String> bad = new Map<String, String>{
+        'empty' => '',
+        'not supported' => EncodingUtil.base64Encode(
+          Blob.valueOf('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+        )
+      };
+      for (String k : bad.keySet()) {
+        try {
+          ODTemplateController.saveThumbnail(tid, bad.get(k));
+          Assert.fail(k);
+        } catch (AuraHandledException e) {
+          Assert.isTrue(e.getMessage().contains(k), e.getMessage());
+        }
+      }
+      ODTemplateController.maxThumbnailBytes = 40;
+      try {
+        ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+        Assert.fail('over the size limit');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('500 KB'), e.getMessage());
+      }
+      try {
+        ODTemplateController.saveThumbnail(
+          ODTestFactory.fakeId(Document_Template__c.SObjectType),
+          PNG_BASE64
+        );
+        Assert.fail('missing template');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(e.getMessage().contains('not found'), e.getMessage());
+      }
+      Assert.areEqual(
+        0,
+        [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId = :tid]
+      );
+
+      ODTemplateController.maxThumbnailBytes = 500 * 1024;
+      Id cvId = ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+      Assert.areEqual(
+        tid,
+        [SELECT FirstPublishLocationId FROM ContentVersion WHERE Id = :cvId]
+        .FirstPublishLocationId
+      );
+    }
+  }
+
+  @IsTest
+  static void thumbnailNeedsEditAccess() {
+    User reader = ODTestFactory.basicUser();
+    User outsider = ODTestFactory.user(new List<String>(), null, null);
+    Id tid;
+    System.runAs(ODTestFactory.adminUser()) {
+      tid = ODTestFactory.template('Gallery', 'Account', '<p>{{Name}}</p>').Id;
+    }
+    System.runAs(reader) {
+      try {
+        ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+        Assert.fail('read-only user');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('permission to change template'),
+          e.getMessage()
+        );
+      }
+    }
+    System.runAs(outsider) {
+      try {
+        ODTemplateController.saveThumbnail(tid, PNG_BASE64);
+        Assert.fail('user without access to templates');
+      } catch (AuraHandledException e) {
+        Assert.isNotNull(e.getMessage());
+      }
+    }
+    Assert.areEqual(
+      0,
+      [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId = :tid]
+    );
+    Assert.isNull(
+      [SELECT Thumbnail_Version_Id__c FROM Document_Template__c WHERE Id = :tid]
+      .Thumbnail_Version_Id__c
+    );
+  }
+
   @IsTest
   static void detectsImageTypesFromBytes() {
     Map<String, String> headers = new Map<String, String>{
@@ -1676,5 +2055,167 @@ private class ODTemplateControllerTest {
       Assert.isNull(r.draftVersionNumber);
       Assert.areEqual(r.lastModified, r.lastEdited);
     }
+  }
+
+  // ------------------------------------------------------------------ duplicateTemplate
+
+  @IsTest
+  static void duplicateCopiesSettingsAndTheDraft() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.template(
+        'Quote',
+        'Account',
+        '<p>{{Name}}</p>'
+      );
+      t.Description__c = 'Customer quote';
+      t.Page_Size__c = 'Letter';
+      t.Orientation__c = 'Landscape';
+      t.Margin_mm__c = 12;
+      t.File_Name_Pattern__c = 'Quote {{Name}}';
+      t.Preferred_Renderer__c = 'Native';
+      t.Output_Format__c = 'DOCX';
+      t.Email_Subject__c = 'Your quote';
+      t.Email_Body__c = 'Hello {{Name}}';
+      t.Email_From_Address__c = 'quotes@example.com';
+      t.Required_Permission__c = 'OD_Test_Permission';
+      update t;
+      ODTemplateController.saveDraft(t.Id, '<p>v2 {{Name}}</p>', 'p { x: 1 }');
+
+      Id copyId = ODTemplateController.duplicateTemplate(t.Id, '  Quote v2  ');
+      Assert.areNotEqual(t.Id, copyId);
+      ODTemplateController.TemplateDetail src = ODTemplateController.getTemplate(
+        t.Id
+      );
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        copyId
+      );
+      Assert.areEqual('Quote v2', d.template.name);
+      Assert.isFalse(d.template.active, 'the copy is inactive');
+      Assert.isFalse(d.template.locked);
+      Assert.isNull(d.template.activeVersionId, 'the copy is unpublished');
+      Assert.areEqual('Account', d.template.rootObject);
+      Assert.areEqual('Customer quote', d.template.description);
+      Assert.areEqual('Letter', d.template.pageSize);
+      Assert.areEqual('Landscape', d.template.orientation);
+      Assert.areEqual(12, d.template.marginMm);
+      Assert.areEqual('Quote {{Name}}', d.template.fileNamePattern);
+      Assert.areEqual('Native', d.template.preferredRenderer);
+      Assert.areEqual('DOCX', d.template.outputFormat);
+      Assert.areEqual('Your quote', d.template.emailSubject);
+      Assert.areEqual('Hello {{Name}}', d.template.emailBody);
+      Assert.areEqual('quotes@example.com', d.template.emailFromAddress);
+      Assert.areEqual('OD_Test_Permission', d.template.requiredPermission);
+      Assert.isTrue(d.template.canEdit);
+      Assert.isNotNull(d.draft.id, 'the copy starts with a Draft version');
+      Assert.areEqual(1, d.draft.versionNumber);
+      Assert.areEqual('<p>v2 {{Name}}</p>', d.draft.bodyHtml);
+      Assert.areEqual('p { x: 1 }', d.draft.css);
+      Assert.isTrue(d.versions.isEmpty(), 'no published versions are copied');
+      Assert.areEqual(1, src.versions.size(), 'the source keeps its versions');
+      Assert.isTrue(src.template.active, 'the source stays active');
+    }
+  }
+
+  @IsTest
+  static void duplicateWithOnlyALiveVersionCopiesIt() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = ODTestFactory.template(
+        'Invoice',
+        'Account',
+        '<p>live</p>'
+      );
+      Id copyId = ODTemplateController.duplicateTemplate(t.Id, ' ');
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        copyId
+      );
+      Assert.areEqual('Copy of Invoice', d.template.name);
+      Assert.isNotNull(d.draft.id, 'the live content becomes a Draft');
+      Assert.areEqual(1, d.draft.versionNumber);
+      Assert.areEqual('<p>live</p>', d.draft.bodyHtml);
+      Assert.areEqual('body { font-size: 10pt; }', d.draft.css);
+      Assert.isTrue(d.versions.isEmpty());
+      Assert.isFalse(d.template.active);
+    }
+  }
+
+  @IsTest
+  static void duplicateWithNoVersionsCopiesSettingsOnly() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = new Document_Template__c(
+        Name = 'Empty',
+        Root_Object__c = 'Contact',
+        Active__c = true,
+        Page_Size__c = 'Legal'
+      );
+      insert t;
+      Id copyId = ODTemplateController.duplicateTemplate(
+        t.Id,
+        'Empty '.repeat(20)
+      );
+      ODTemplateController.TemplateDetail d = ODTemplateController.getTemplate(
+        copyId
+      );
+      Assert.areEqual(80, d.template.name.length(), 'the name is cut to 80');
+      Assert.areEqual('Contact', d.template.rootObject);
+      Assert.areEqual('Legal', d.template.pageSize);
+      Assert.isNull(d.draft, 'a source without versions gives none');
+      Assert.areEqual(
+        0,
+        [
+          SELECT COUNT()
+          FROM Document_Template_Version__c
+          WHERE Template__c = :copyId
+        ]
+      );
+    }
+  }
+
+  @IsTest
+  static void duplicateNeedsReadAndCreateAccess() {
+    Document_Template__c t;
+    System.runAs(ODTestFactory.adminUser()) {
+      t = ODTestFactory.template('Private', 'Account', '<p>{{Name}}</p>');
+    }
+    // No Open Documents access: user mode refuses to read the source.
+    System.runAs(ODTestFactory.noAccessUser()) {
+      try {
+        ODTemplateController.duplicateTemplate(t.Id, null);
+        Assert.fail('a user without access must not duplicate');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('Document_Template__c') ||
+          e.getMessage().contains('Template not found'),
+          e.getMessage()
+        );
+      }
+    }
+    // Open Documents User can read templates but not create them.
+    System.runAs(ODTestFactory.basicUser()) {
+      try {
+        ODTemplateController.duplicateTemplate(t.Id, null);
+        Assert.fail('a user who cannot create templates must not duplicate');
+      } catch (AuraHandledException e) {
+        Assert.isNotNull(e.getMessage());
+      }
+    }
+    System.runAs(ODTestFactory.adminUser()) {
+      try {
+        ODTemplateController.duplicateTemplate(
+          ODTestFactory.fakeId(Document_Template__c.SObjectType),
+          null
+        );
+        Assert.fail('a missing template must be refused');
+      } catch (AuraHandledException e) {
+        Assert.isTrue(
+          e.getMessage().contains('Template not found'),
+          e.getMessage()
+        );
+      }
+    }
+    Assert.areEqual(
+      1,
+      [SELECT COUNT() FROM Document_Template__c],
+      'nothing was created'
+    );
   }
 }

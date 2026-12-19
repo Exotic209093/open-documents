@@ -6,6 +6,9 @@ import { loadEngine, renderPngPages, renderPdf, engineInfo } from "c/odDocify";
 import { formatBytes, formatMs, now, reduceError } from "c/odUtils";
 
 export const PREVIEW_DEBOUNCE_MS = 600;
+/** Debounce used when the last complete preview took under PREVIEW_FAST_THRESHOLD_MS. */
+export const PREVIEW_FAST_DEBOUNCE_MS = 150;
+export const PREVIEW_FAST_THRESHOLD_MS = 400;
 export const SEARCH_DEBOUNCE_MS = 300;
 export const MAX_PREVIEW_PAGES = 30;
 /** Pages drawn before the preview shows; the rest (up to MAX_PREVIEW_PAGES) follow when idle. */
@@ -36,6 +39,18 @@ function rememberRecord(objectApiName, recordId) {
   }
 }
 
+/** Page proportions (width, height in mm) for the first-load stencil. */
+const PAGE_MM = {
+  A3: [297, 420],
+  A4: [210, 297],
+  A5: [148, 210],
+  Letter: [216, 279],
+  Legal: [216, 356]
+};
+
+/** "Line 3, column 5: …" in a merge error, as ODTemplateCompiler writes it. */
+const LOCATION = /\bLine (\d+), column (\d+)\b/i;
+
 /**
  * Live preview for Template Studio: merges the draft against a chosen record in Apex,
  * draws the first pages with the in-browser engine, then the rest when the browser is idle or
@@ -58,6 +73,7 @@ export default class OdStudioPreview extends LightningElement {
   warnings = [];
   timings;
   error;
+  downloadError;
   zoom = 100;
   downloading = false;
   testPdf;
@@ -78,6 +94,16 @@ export default class OdStudioPreview extends LightningElement {
   _scrolledId;
   _lastMerge;
   _rest;
+  // Query plan the last merge used (JSON). Sent back so Apex can skip planning while the draft's
+  // field paths are unchanged; dropped when the root object changes.
+  _plan = null;
+  _lastPreviewMs = null;
+  _calling = false;
+  _rerun = false;
+  /** True from an edit until its debounced preview starts: the shown pages are out of date. */
+  _pending = false;
+  /** True from the author picking a record until a preview of it is shown. */
+  _picked = false;
 
   @api
   get rootObject() {
@@ -88,6 +114,8 @@ export default class OdStudioPreview extends LightningElement {
       return;
     }
     this._rootObject = value;
+    this._plan = null;
+    this._picked = false;
     this.recordId = null;
     this.recordName = "";
     this.records = [];
@@ -149,6 +177,18 @@ export default class OdStudioPreview extends LightningElement {
     return this.run();
   }
 
+  /**
+   * The first page of the last finished preview as a PNG data URL, or null when there is none
+   * or a newer preview is pending or running (the shown page no longer matches the inputs).
+   */
+  @api
+  firstPage() {
+    if (this.status !== "ready" || this._pending || !this.pages.length) {
+      return null;
+    }
+    return this.pages[0].src;
+  }
+
   connectedCallback() {
     this._connected = true;
     if (this._rootObject) {
@@ -158,6 +198,8 @@ export default class OdStudioPreview extends LightningElement {
 
   disconnectedCallback() {
     this._connected = false;
+    // A preview still running is dropped, so a removed preview never fires `rendered`.
+    this._seq++;
     clearTimeout(this._timer);
     clearTimeout(this._searchTimer);
     this.cancelRest();
@@ -170,8 +212,17 @@ export default class OdStudioPreview extends LightningElement {
     // A newer edit is coming: drawing the remaining pages of this one would be wasted.
     this.cancelRest();
     clearTimeout(this._timer);
+    this._pending = true;
     // eslint-disable-next-line @lwc/lwc/no-async-operation
-    this._timer = setTimeout(() => this.run(), PREVIEW_DEBOUNCE_MS);
+    this._timer = setTimeout(() => this.run(), this.debounceMs);
+  }
+
+  /** 150 ms after a fast preview (call plus draw under 400 ms), else 600 ms. */
+  get debounceMs() {
+    return this._lastPreviewMs !== null &&
+      this._lastPreviewMs < PREVIEW_FAST_THRESHOLD_MS
+      ? PREVIEW_FAST_DEBOUNCE_MS
+      : PREVIEW_DEBOUNCE_MS;
   }
 
   clearOutput() {
@@ -180,8 +231,10 @@ export default class OdStudioPreview extends LightningElement {
     this.warnings = [];
     this.timings = null;
     this.error = null;
+    this.downloadError = null;
     this.status = "idle";
     this._lastMerge = null;
+    this._lastPreviewMs = null;
     this.testPdf = null;
     this.cancelRest();
   }
@@ -249,6 +302,7 @@ export default class OdStudioPreview extends LightningElement {
     if (remember) {
       rememberRecord(this._rootObject, record.id);
     }
+    this._picked = remember === true;
     this.run();
   }
 
@@ -392,14 +446,22 @@ export default class OdStudioPreview extends LightningElement {
 
   async run() {
     clearTimeout(this._timer);
+    this._pending = false;
     this.cancelRest();
     if (!this._rootObject || !this.recordId) {
       return;
     }
     const seq = ++this._seq;
+    // Keep the pages and any error notice until this preview finishes, so a
+    // refresh does not flash and a stale preview stays labelled.
     this.status = "merging";
-    this.error = null;
     this.testPdf = null;
+    if (this._calling) {
+      // One previewDraft call at a time: the latest edit runs when the current call returns.
+      this._rerun = true;
+      return;
+    }
+    this._calling = true;
     const started = now();
     let merge;
     try {
@@ -407,19 +469,28 @@ export default class OdStudioPreview extends LightningElement {
         bodyHtml: this._bodyHtml,
         css: this._css,
         rootObject: this._rootObject,
-        recordId: this.recordId
+        recordId: this.recordId,
+        plan: this._plan
       });
     } catch (error) {
       if (seq === this._seq) {
         this.status = "error";
         this.error = `The merge failed: ${reduceError(error)}`;
+        this._lastPreviewMs = null;
       }
       return;
+    } finally {
+      this._calling = false;
+      if (this._rerun) {
+        this._rerun = false;
+        this.run();
+      }
     }
     if (seq !== this._seq) {
       return;
     }
     this._lastMerge = merge || {};
+    this._plan = (merge && merge.plan) || null;
     const roundTripMs = now() - started;
     this.status = "rendering";
     const mergeWarnings = (merge && merge.warnings) || [];
@@ -441,7 +512,7 @@ export default class OdStudioPreview extends LightningElement {
       if (seq !== this._seq) {
         return;
       }
-      this.pages = this.toPages(out.pages, 0, seq);
+      this.pages = this.toPages(out.pages, 0);
       this.pageCount = out.pageCount || this.pages.length;
       this.warnings = [
         ...mergeWarnings,
@@ -454,10 +525,17 @@ export default class OdStudioPreview extends LightningElement {
         renderMs: out.ms,
         roundTripMs
       };
+      this._lastPreviewMs = now() - started;
+      this.error = null;
       this.status = "ready";
       if (Math.min(this.pageCount, MAX_PREVIEW_PAGES) > this.pages.length) {
         this.scheduleRest(seq, merge.html, options);
       }
+      // The first pages are shown: firstPage() now returns this preview's page 1. `picked` is
+      // true for the first preview after the author picked its record.
+      const picked = this._picked;
+      this._picked = false;
+      this.dispatchEvent(new CustomEvent("rendered", { detail: { picked } }));
     } catch (error) {
       if (seq !== this._seq) {
         return;
@@ -468,15 +546,17 @@ export default class OdStudioPreview extends LightningElement {
         mergeMs: merge.mergeMs,
         roundTripMs
       };
+      this._lastPreviewMs = null;
       this.status = "error";
       this.error = `The page could not be rendered: ${reduceError(error)}`;
     }
   }
 
-  toPages(sources, start, seq) {
+  toPages(sources, start) {
     return (sources || []).map((src, i) => {
       const n = start + i + 1;
-      return { key: `p${n}-${seq}`, src, alt: `Page ${n}`, label: `Page ${n}` };
+      // Stable keys update each <img> in place instead of re-creating it.
+      return { key: `p${n}`, src, alt: `Page ${n}`, label: `Page ${n}` };
     });
   }
 
@@ -526,7 +606,7 @@ export default class OdStudioPreview extends LightningElement {
       if (rest.seq !== this._seq || this.pages.length !== start) {
         return;
       }
-      this.pages = [...this.pages, ...this.toPages(out.pages, start, rest.seq)];
+      this.pages = [...this.pages, ...this.toPages(out.pages, start)];
     } catch (error) {
       if (rest.seq === this._seq) {
         this.warnings = [
@@ -543,6 +623,14 @@ export default class OdStudioPreview extends LightningElement {
     }
   }
 
+  /** Asks the Studio to move the caret to the error's line and column. */
+  handleJump() {
+    const location = this.errorLocation;
+    if (location) {
+      this.dispatchEvent(new CustomEvent("jump", { detail: location }));
+    }
+  }
+
   handleZoom(event) {
     this.zoom = Number(event.detail.value) || 100;
   }
@@ -552,6 +640,7 @@ export default class OdStudioPreview extends LightningElement {
       return;
     }
     this.downloading = true;
+    this.downloadError = null;
     try {
       await loadEngine();
       const pdf = await renderPdf(this._lastMerge.html, this.renderOptions);
@@ -559,7 +648,7 @@ export default class OdStudioPreview extends LightningElement {
       this.testPdf = `${fileName}: ${pdf.pageCount} page${pdf.pageCount === 1 ? "" : "s"}, ${formatBytes(pdf.bytes.length)}, rendered in ${formatMs(pdf.ms)}`;
       this.saveFile(pdf.bytes, fileName);
     } catch (error) {
-      this.error = `The test PDF could not be rendered: ${reduceError(error)}`;
+      this.downloadError = `The test PDF could not be rendered: ${reduceError(error)}`;
     } finally {
       this.downloading = false;
     }
@@ -642,8 +731,8 @@ export default class OdStudioPreview extends LightningElement {
     return this.status === "merging" || this.status === "rendering";
   }
 
-  get busyLabel() {
-    return this.status === "merging" ? "Merging…" : "Rendering…";
+  get pagesBusy() {
+    return this.isBusy ? "true" : "false";
   }
 
   get hasPages() {
@@ -652,6 +741,60 @@ export default class OdStudioPreview extends LightningElement {
 
   get pagesDrawn() {
     return this.pages.length;
+  }
+
+  /** A refresh over pages already shown: they stay, with a progress bar. */
+  get showProgress() {
+    return this.isBusy && this.hasPages;
+  }
+
+  /** The first preview: a page-shaped stencil until the pages arrive. */
+  get showStencil() {
+    return (
+      !this.hasPages &&
+      !this.error &&
+      (this.isBusy || (this.loadingRecords && !this.recordId))
+    );
+  }
+
+  get stencilStyle() {
+    const { pageSize, orientation } = this.renderOptions;
+    let [w, h] = PAGE_MM[pageSize] || PAGE_MM.A4;
+    if (orientation === "Landscape") {
+      [w, h] = [h, w];
+    }
+    return `width: ${this.zoom}%; aspect-ratio: ${w} / ${h}`;
+  }
+
+  get errorTitle() {
+    return this.hasPages
+      ? "Showing the last good preview"
+      : "The preview could not be drawn";
+  }
+
+  /** `{ line, column }` when the error names a place in the template, else null. */
+  get errorLocation() {
+    const match = this.error ? LOCATION.exec(this.error) : null;
+    return match ? { line: Number(match[1]), column: Number(match[2]) } : null;
+  }
+
+  get jumpLabel() {
+    const location = this.errorLocation;
+    return location ? `Go to line ${location.line}` : "";
+  }
+
+  /** Text for the polite live region. */
+  get statusText() {
+    if (this.isBusy) {
+      return this.hasPages ? "Updating the preview" : "Loading the preview";
+    }
+    if (this.status === "error" && this.error) {
+      return `${this.errorTitle}. ${this.error}`;
+    }
+    if (this.status === "ready") {
+      return `Preview updated. ${this.pageSummary}`;
+    }
+    return "";
   }
 
   get pageStyle() {
