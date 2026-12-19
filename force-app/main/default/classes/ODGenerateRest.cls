@@ -8,7 +8,8 @@
  *       numbers and currency; optional "language" ("de") sets {{$Language}}; optional "watermark"
  *       ("DRAFT", at most 50 characters) is drawn diagonally on every page; optional "format" ("PDF" or
  *       "DOCX"; blank: the template's output format). A Word template makes DOCX with no renderer;
- *       PDF from a Word template fails with errorCode PDF_NEEDS_RENDERER (422).
+ *       PDF from a Word template is converted by the hosted renderer, and without it fails with
+ *       errorCode PDF_NEEDS_RENDERER (422).
  *       A pack instead of a template: "packName" or "packId" (not with a template). Every template
  *       of the pack is generated, one File per part; the result adds "contentDocumentIds" and
  *       "parts" (one result per part) and keeps the first part's Ids in the single-file fields.

@@ -87,7 +87,7 @@ Supported tags (initial set):
 2. No user (Flow, batch, API) and a hosted renderer is connected: **hosted**.
 3. Otherwise: **native**. If the template uses CSS the native renderer can't draw, the admin sees a warning.
 
-For a Word template, Word output skips this order (Apex fills the file in every context). PDF follows steps 1 and 2; instead of step 3 the request fails with `PDF_NEEDS_RENDERER`.
+For a Word template, Word output skips this order (Apex fills the file in every context). PDF follows steps 1 and 2: with the hosted renderer set up, the filled Word file is converted by its `/v1/convert`; otherwise the request fails with `PDF_NEEDS_RENDERER`.
 
 ### Rendering off the main thread
 

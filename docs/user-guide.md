@@ -441,7 +441,7 @@ A picture you place in Word, such as a logo, stays as it is. To fill a picture f
 - A Word template makes Word (`.docx`) files: from the **Generate Document** button, the list view button, Flow, the REST API and Agentforce. The file name pattern works as usual, with `.docx` added.
 - On the **Generate Document** panel there is no preview for a Word template. **Generate Word file** fills the file on the server and saves it to the record's **Files**.
 - Page numbers are Word's own fields (Insert > Page Number, or the PAGE and NUMPAGES fields). They stay as fields, and Word shows the right numbers when it opens the file.
-- A PDF from a Word template is not available yet. A request for one from Flow, the REST API or Agentforce fails with `PDF_NEEDS_RENDERER`. Ask for Word output instead. The Flow action **Generate Documents in Bulk** can't join the Word files into one combined PDF; ask it for a ZIP instead.
+- A PDF from a Word template is made by the hosted renderer, which converts the filled Word file. Flow, the REST API and Agentforce can ask for one when your admin has set it up; without it the request fails with `PDF_NEEDS_RENDERER`, so ask for Word output instead. The PDF has no watermark. The Flow action **Generate Documents in Bulk** can't join the Word files into one combined PDF; ask it for a ZIP instead.
 
 ## Word import
 

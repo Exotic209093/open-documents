@@ -223,6 +223,8 @@ public with sharing class ODGenerationService {
     Boolean retryable = false;
     /** A Word template: filled with ODDocxMerge (Word output, no renderer). */
     Boolean word = false;
+    /** A Word item asked for as PDF: the filled file is converted by the hosted renderer. */
+    Boolean convert = false;
     /** The compiled Word template and the records of its group. */
     WordGroup wordGroup;
     /** Warnings of a Word item (HTML items keep theirs on `merged`). */
@@ -946,8 +948,9 @@ public with sharing class ODGenerationService {
   }
 
   /**
-   * A Word template makes Word output in Apex, with no renderer. A PDF needs the Docify conversion (the
-   * Generate card in the browser, or the hosted renderer), which this service does not do yet.
+   * A Word template makes Word output in Apex, with no renderer. A PDF is the filled Word file
+   * converted by the hosted renderer (POST /v1/convert), so it needs the hosted renderer: without
+   * it, or when the request asks for the native renderer, the item fails with PDF_NEEDS_RENDERER.
    */
   private static void resolveWord(Item it) {
     it.word = true;
@@ -958,18 +961,27 @@ public with sharing class ODGenerationService {
         : it.tpl.Output_Format__c
     );
     if (it.format == ODMergeService.FORMAT_PDF) {
-      fail(
-        it,
-        ERR_PDF_NEEDS_RENDERER,
-        'Template "' +
-          it.tpl.Name +
-          '" is a Word template: here it makes Word (DOCX) files. A PDF from a Word template needs the Generate card in the browser or the hosted renderer. Ask for DOCX output instead.'
-      );
-      return;
+      if (
+        !ODSettings.hostedRendererConfigured() ||
+        RENDERER_NATIVE.equalsIgnoreCase(it.req.renderer)
+      ) {
+        fail(
+          it,
+          ERR_PDF_NEEDS_RENDERER,
+          'Template "' +
+            it.tpl.Name +
+            '" is a Word template. A PDF from a Word template needs the hosted renderer (or the Generate card in the browser), and it is not set up here. Ask for DOCX output to get the Word file.'
+        );
+        return;
+      }
+      it.convert = true;
+      it.renderer = RENDERER_HOSTED;
     }
     if (String.isNotBlank(it.req.watermark)) {
       it.warnings.add(
-        'Watermarks are drawn on PDF pages only, so the Word file has none.'
+        it.convert
+          ? 'The PDF is converted from the Word file as it is, so it has no watermark.'
+          : 'Watermarks are drawn on PDF pages only, so the Word file has none.'
       );
     }
   }
@@ -1512,10 +1524,63 @@ public with sharing class ODGenerationService {
           it.queued = true;
           continue;
         }
+        if (it.convert) {
+          // As for HTML: no callout after uncommitted work or once the callout time is spent.
+          if (hostedPause == null) {
+            hostedPause = hostedPauseBefore(hostedCalls, hostedMs);
+          }
+          if (hostedPause != null) {
+            queueForRetry(it, hostedPause, false);
+            continue;
+          }
+          if (
+            rendered > 0 &&
+            Limits.getCallouts() >= Limits.getLimitCallouts()
+          ) {
+            it.queued = true;
+            continue;
+          }
+        }
         Integer c0 = Limits.getCpuTime();
         Integer q0 = Limits.getQueries();
         fillWord(it);
         lastWordBytes = it.pdf == null ? lastWordBytes : it.pdf.size();
+        if (it.convert && it.error == null && it.pdf != null) {
+          Long t0 = System.currentTimeMillis();
+          try {
+            ODHostedRenderer converter = hostedRenderer instanceof ODHostedRenderer
+              ? (ODHostedRenderer) hostedRenderer
+              : new ODHostedRenderer();
+            String pdfName = ODMergeService.safeFileName(
+              it.fileName,
+              ODMergeService.FORMAT_PDF
+            );
+            Blob docx = it.pdf;
+            it.pdf = null;
+            it.pdf = converter.convertDocx(docx, it.fileName);
+            it.fileName = pdfName;
+            it.pageCount = converter.lastPageCount;
+          } catch (ODHostedRenderer.RetryableException e) {
+            if (e.calloutTimeUsed && hostedCalls == 0) {
+              // This item's own callout used up the callout time: count it as a busy answer.
+              e.calloutTimeUsed = false;
+            }
+            hostedPause = e;
+            queueForRetry(it, e, true);
+          } catch (Exception e) {
+            fail(it, ERR_RENDER_FAILED, e.getMessage());
+            it.retryable = true;
+          }
+          if (it.error != null || it.queued) {
+            it.pdf = null;
+          } else if (it.pdf == null) {
+            fail(it, ERR_RENDER_FAILED, 'The renderer returned no file.');
+            it.retryable = true;
+          }
+          it.renderMs = (Integer) (System.currentTimeMillis() - t0);
+          hostedCalls++;
+          hostedMs += it.renderMs;
+        }
         lastCpu = Math.max(Limits.getCpuTime() - c0, 10);
         renderQueries = Math.max(renderQueries, Limits.getQueries() - q0);
         rendered++;
@@ -1530,23 +1595,8 @@ public with sharing class ODGenerationService {
         it.queued = true;
         continue;
       }
-      if (hosted && hostedPause == null && hasPendingWork()) {
-        hostedPause = new ODHostedRenderer.RetryableException(
-          QUEUED_PENDING_WORK_MESSAGE
-        );
-        hostedPause.pendingWork = true;
-      }
-      // Salesforce may hold a busy callout until Retry-After; leave time for the rest.
-      if (
-        hosted &&
-        hostedPause == null &&
-        hostedCalls > 0 &&
-        hostedMs >= hostedCalloutBudgetMs
-      ) {
-        hostedPause = new ODHostedRenderer.RetryableException(
-          QUEUED_CALLOUT_TIME_MESSAGE
-        );
-        hostedPause.calloutTimeUsed = true;
+      if (hosted && hostedPause == null) {
+        hostedPause = hostedPauseBefore(hostedCalls, hostedMs);
       }
       if (hosted && hostedPause != null) {
         queueForRetry(it, hostedPause, false);
@@ -1625,6 +1675,30 @@ public with sharing class ODGenerationService {
       renderQueries = Math.max(renderQueries, Limits.getQueries() - q0);
       rendered++;
     }
+  }
+
+  /**
+   * Why the hosted renderer can't be called now, or null: uncommitted work in this transaction,
+   * or the callouts so far (`hostedCalls`, `hostedMs`) used the callout time budget. Salesforce
+   * may hold a busy callout until Retry-After, so time is left for the rest.
+   */
+  private static ODHostedRenderer.RetryableException hostedPauseBefore(
+    Integer hostedCalls,
+    Integer hostedMs
+  ) {
+    ODHostedRenderer.RetryableException pause;
+    if (hasPendingWork()) {
+      pause = new ODHostedRenderer.RetryableException(
+        QUEUED_PENDING_WORK_MESSAGE
+      );
+      pause.pendingWork = true;
+    } else if (hostedCalls > 0 && hostedMs >= hostedCalloutBudgetMs) {
+      pause = new ODHostedRenderer.RetryableException(
+        QUEUED_CALLOUT_TIME_MESSAGE
+      );
+      pause.calloutTimeUsed = true;
+    }
+    return pause;
   }
 
   /** True when a callout now would fail: pending DML in this transaction, or a trigger. */

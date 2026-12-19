@@ -183,6 +183,7 @@ private class ODGenerationServiceWordTest {
         r.message
       );
       Assert.isTrue(r.message.contains('Word template'), r.message);
+      Assert.isTrue(r.message.contains('Ask for DOCX'), r.message);
       Assert.isNull(r.contentDocumentId);
       Document_Generation__c g = [
         SELECT Status__c, Output_Format__c
@@ -192,6 +193,175 @@ private class ODGenerationServiceWordTest {
       Assert.areEqual('Failed', g.Status__c);
       Assert.areEqual('PDF', g.Output_Format__c);
     }
+  }
+
+  /** Hosted renderer settings and a sequence mock; health lists `features`. */
+  private static ODHostedSequenceMock hosted(List<String> features) {
+    ODSettings.testOverride = ODTestFactory.hostedSettings();
+    ODHostedSequenceMock mock = new ODHostedSequenceMock();
+    mock.features = features;
+    Test.setMock(HttpCalloutMock.class, mock);
+    return mock;
+  }
+
+  @IsTest
+  static void pdfFromAWordTemplateIsConvertedByTheHostedRenderer() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = letter(ODMergeService.FORMAT_PDF);
+      Account a = ODTestFactory.accountWithContacts('Acme', 2);
+      ODHostedSequenceMock mock = hosted(
+        new List<String>{ ODHostedRenderer.CONVERT_BINARY_FEATURE }
+      );
+      ODGenerationService.Request req = request(t.Id, a.Id);
+      req.watermark = 'DRAFT';
+      Test.startTest();
+      ODGenerationService.Result r = ODGenerationService.generate(req);
+      Test.stopTest();
+      Assert.areEqual('Succeeded', r.status, r.message);
+      Assert.isTrue(r.message.contains('Letter Acme.pdf'), r.message);
+      Assert.isTrue(
+        String.join(r.warnings, ' ').contains('no watermark'),
+        String.valueOf(r.warnings)
+      );
+      // The filled Word file is the body itself.
+      Assert.areEqual(1, mock.requests.size());
+      HttpRequest sent = mock.requests[0];
+      Assert.areEqual('callout:OD_Renderer/v1/convert', sent.getEndpoint());
+      Assert.isTrue(
+        sent.getHeader('Content-Type').contains('wordprocessingml'),
+        sent.getHeader('Content-Type')
+      );
+      String body = ODDocxTestData.text(
+        ODDocxTestData.parts(sent.getBodyAsBlob())
+          .get(ODDocxPackage.DOCUMENT_PART)
+      );
+      Assert.isTrue(body.contains('Dear Acme,|'), body);
+      ContentVersion cv = [
+        SELECT PathOnClient, VersionData
+        FROM ContentVersion
+        WHERE Id = :r.contentVersionId
+      ];
+      Assert.areEqual('Letter Acme.pdf', cv.PathOnClient);
+      Assert.areEqual('%PDF-1.7 hosted', cv.VersionData.toString());
+      Document_Generation__c g = [
+        SELECT Status__c, Renderer__c, Output_Format__c, Page_Count__c
+        FROM Document_Generation__c
+        WHERE Id = :r.generationId
+      ];
+      Assert.areEqual(ODGenerationService.RENDERER_HOSTED, g.Renderer__c);
+      Assert.areEqual(ODMergeService.FORMAT_PDF, g.Output_Format__c);
+      Assert.areEqual(1, g.Page_Count__c);
+    }
+  }
+
+  @IsTest
+  static void anOlderServiceGetsTheWordFileAsBase64() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = letter(ODMergeService.FORMAT_DOCX);
+      Account a = ODTestFactory.accountWithContacts('Acme', 0);
+      ODHostedSequenceMock mock = hosted(new List<String>{ 'charts' });
+      ODGenerationService.Request req = request(t.Id, a.Id);
+      req.format = 'PDF';
+      Test.startTest();
+      ODGenerationService.Result r = ODGenerationService.generate(req);
+      Test.stopTest();
+      Assert.areEqual('Succeeded', r.status, r.message);
+      HttpRequest sent = mock.requests[0];
+      Assert.areEqual('application/json', sent.getHeader('Content-Type'));
+      Map<String, Object> json = (Map<String, Object>) JSON.deserializeUntyped(
+        sent.getBody()
+      );
+      Assert.areEqual('Letter Acme.docx', json.get('fileName'));
+      Blob docx = EncodingUtil.base64Decode((String) json.get('docxBase64'));
+      Assert.isTrue(
+        ODDocxTestData.parts(docx).containsKey(ODDocxPackage.DOCUMENT_PART)
+      );
+      Assert.isTrue(
+        sent.getBody().length() <=
+        ODHostedRenderer.convertBodyBytes(docx.size(), false)
+      );
+    }
+  }
+
+  @IsTest
+  static void aBusyServiceOrUncommittedWorkQueuesTheConversion() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = letter(ODMergeService.FORMAT_PDF);
+      Account a = ODTestFactory.accountWithContacts('Acme', 0);
+      ODHostedSequenceMock mock = hosted(
+        new List<String>{ ODHostedRenderer.CONVERT_BINARY_FEATURE }
+      );
+      // Busy once, then the background job's attempts succeed.
+      mock.add(503, '90').add(200, null);
+      Test.startTest();
+      ODGenerationService.Result busy = ODGenerationService.generate(
+        request(t.Id, a.Id)
+      );
+      Assert.areEqual('Queued', busy.status, busy.message);
+      Assert.isTrue(busy.success);
+      Assert.isTrue(busy.message.contains('busy (503)'), busy.message);
+      Document_Generation__c g = [
+        SELECT Status__c, Attempts__c, Renderer__c, Request_Json__c
+        FROM Document_Generation__c
+        WHERE Id = :busy.generationId
+      ];
+      Assert.areEqual('Queued', g.Status__c);
+      Assert.areEqual(1, g.Attempts__c);
+      Assert.areEqual(ODGenerationService.RENDERER_HOSTED, g.Renderer__c);
+      Assert.isNotNull(g.Request_Json__c);
+
+      // A record change earlier in the transaction: queued without a callout.
+      update new Account(Id = a.Id, Description = 'changed');
+      Integer calls = mock.requests.size();
+      ODGenerationService.Result pending = ODGenerationService.generate(
+        request(t.Id, a.Id)
+      );
+      // Checked before stopTest, which runs the queued background jobs.
+      Assert.areEqual(calls, mock.requests.size(), 'no callout after DML');
+      Assert.areEqual('Queued', pending.status, pending.message);
+      Assert.isTrue(pending.message.contains('record change'), pending.message);
+      Test.stopTest();
+      for (Document_Generation__c done : [
+        SELECT Status__c, Error__c, Output_Format__c, Attempts__c, Renderer__c
+        FROM Document_Generation__c
+        WHERE Id IN :new List<Id>{ busy.generationId, pending.generationId }
+      ]) {
+        Assert.areEqual('Succeeded', done.Status__c, String.valueOf(done));
+        Assert.areEqual(ODMergeService.FORMAT_PDF, done.Output_Format__c);
+      }
+    }
+  }
+
+  @IsTest
+  static void aPdfNeedsTheHostedRendererNotTheNativeOne() {
+    System.runAs(ODTestFactory.adminUser()) {
+      Document_Template__c t = letter(ODMergeService.FORMAT_PDF);
+      Account a = ODTestFactory.accountWithContacts('Acme', 0);
+      ODHostedSequenceMock mock = hosted(new List<String>());
+      ODGenerationService.Request req = request(t.Id, a.Id);
+      req.renderer = ODGenerationService.RENDERER_NATIVE;
+      Test.startTest();
+      ODGenerationService.Result r = ODGenerationService.generate(req);
+      Test.stopTest();
+      Assert.areEqual(
+        ODGenerationService.ERR_PDF_NEEDS_RENDERER,
+        r.errorCode,
+        r.message
+      );
+      Assert.areEqual(0, mock.requests.size());
+    }
+  }
+
+  @IsTest
+  static void aThreeMegabyteWordFileFitsInOneCallout() {
+    Integer threeMb = 3 * 1024 * 1024;
+    Assert.areEqual(6000000, ODHostedRenderer.calloutLimitBytes());
+    Assert.areEqual(threeMb, ODHostedRenderer.convertBodyBytes(threeMb, true));
+    Integer asJson = ODHostedRenderer.convertBodyBytes(threeMb, false);
+    Assert.isTrue(
+      asJson < ODHostedRenderer.calloutLimitBytes(),
+      asJson + ' bytes as Base64 JSON'
+    );
   }
 
   @IsTest
