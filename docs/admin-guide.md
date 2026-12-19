@@ -520,7 +520,7 @@ On the Home page, the header of the **Set up Open Documents** card shows how lon
 
 Large PDFs are uploaded by the `ODUploadBridge` Visualforce page, which the generate component loads in a hidden frame. Check:
 
-- The user can open the page: give them access in a profile or permission set (Setup, Visualforce Pages, **Security**). _(The shipped permission sets do not grant it yet. Until they do, add it to a permission set you assign to users.)_
+- The user can open the page: give them access in a profile or permission set (Setup, Visualforce Pages, **Security**). Both Open Documents permission sets grant it, so a user with either one already has it.
 - **Clickjack and framing settings.** The bridge is framed by your Lightning page. If your org sets **Clickjack protection** (Setup, Session Settings) so that Visualforce pages cannot be framed by other domains, the browser blocks the frame and the upload times out. Add your Lightning domain (`<mydomain>.lightning.force.com`) to **Trusted Domains for Inline Frames** in Session Settings, and make sure **CSP Trusted Sites** does not block frames from your Visualforce domain (`<mydomain>--c.vf.force.com`). This fix has not been tested in an org with strict framing rules, so confirm the setting names in your release and keep any change as narrow as you can.
 - The user has the **API Enabled** permission and can create Files. The bridge uses the REST API with the user's own session.
 - Documents under 3 MB do not use the bridge. A quick test is to generate a small document: if that works and a big one fails, the bridge is the issue.
