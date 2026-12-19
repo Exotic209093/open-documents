@@ -35,14 +35,11 @@ const OPPORTUNITY = [
 // eslint-disable-next-line @lwc/lwc/no-async-operation
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function mount(value, errors, props = {}) {
+function mount(value, props = {}) {
   const el = createElement("c-od-studio-code-editor", {
     is: OdStudioCodeEditor
   });
   el.value = value;
-  if (errors) {
-    el.errors = errors;
-  }
   Object.assign(el, props);
   document.body.appendChild(el);
   return el;
@@ -82,7 +79,7 @@ async function type(el, text) {
 
 /** An editor for an Opportunity template with the caret at the end. */
 async function mountOpportunity(value = "<p></p>", at = 3, props = {}) {
-  const el = mount(value, null, { rootObject: "Opportunity", ...props });
+  const el = mount(value, { rootObject: "Opportunity", ...props });
   await flush();
   area(el).setSelectionRange(at, at);
   return el;
@@ -109,16 +106,19 @@ describe("c-od-studio-code-editor", () => {
     expect(offsetOf(text, 99, 99)).toBe(text.length);
   });
 
-  it("shows the value and the caret position", async () => {
+  it("shows the value and reports the caret position", async () => {
     const el = mount("<p>\n  {{Name}}\n</p>");
     await flush();
+    const caret = jest.fn();
+    el.addEventListener("caret", caret);
     expect(area(el).value).toBe("<p>\n  {{Name}}\n</p>");
     area(el).setSelectionRange(8, 8);
     area(el).dispatchEvent(new CustomEvent("keyup"));
     await flush();
-    expect(el.shadowRoot.querySelector(".od-position").textContent).toBe(
-      "Ln 2, Col 5"
-    );
+    expect(caret.mock.calls.at(-1)[0].detail).toEqual({ line: 2, column: 5 });
+    // Unchanged positions are not reported again.
+    area(el).dispatchEvent(new CustomEvent("keyup"));
+    expect(caret).toHaveBeenCalledTimes(1);
   });
 
   it("indents with Tab and outdents with Shift+Tab", async () => {
@@ -147,64 +147,15 @@ describe("c-od-studio-code-editor", () => {
     expect(area(el).value).toBe("x");
   });
 
-  it("lists validation errors and jumps to them", async () => {
-    const el = mount("line one\nline two {{#each}}\nline three", [
-      { message: "Unclosed {{#each}}", line: 2, column: 10 }
-    ]);
+  it("jumps to a line and column and reports the caret", async () => {
+    const el = mount("line one\nline two {{#each}}\nline three");
     await flush();
-    const button = el.shadowRoot.querySelector(".od-error");
-    expect(button.textContent).toContain(
-      "Line 2, column 10: Unclosed {{#each}}"
-    );
-    button.click();
-    await flush();
+    const caret = jest.fn();
+    el.addEventListener("caret", caret);
+    el.jumpTo(2, 10);
     expect(area(el).selectionStart).toBe(offsetOf(area(el).value, 2, 10));
-    expect(el.shadowRoot.querySelector(".od-position").textContent).toBe(
-      "Ln 2, Col 10"
-    );
-  });
-
-  it("lists located warnings and jumps to them", async () => {
-    const el = mount("p { margin: 0 }\n.a { display: flex }");
-    el.warnings = [
-      {
-        message: "display: flex is ignored by the native renderer.",
-        line: 2,
-        column: 15,
-        severity: "warning",
-        count: 2
-      },
-      { message: "Not located", severity: "warning" },
-      {
-        message: "A note.",
-        line: 1,
-        column: 1,
-        severity: "info",
-        count: 1
-      }
-    ];
-    await flush();
+    expect(caret.mock.calls.at(-1)[0].detail).toEqual({ line: 2, column: 10 });
     expect(el.shadowRoot.querySelector(".od-errors")).toBeNull();
-    const items = el.shadowRoot.querySelectorAll(".od-warning");
-    expect(items).toHaveLength(2);
-    expect(el.shadowRoot.querySelector(".od-warnings p").textContent).toBe(
-      "2 native renderer warnings"
-    );
-    expect(items[0].textContent).toContain(
-      "Line 2, column 15: display: flex is ignored by the native renderer. (2 places)"
-    );
-    expect(items[0].querySelector("lightning-icon").iconName).toBe(
-      "utility:warning"
-    );
-    expect(items[1].querySelector("lightning-icon").iconName).toBe(
-      "utility:info"
-    );
-    items[0].click();
-    await flush();
-    expect(area(el).selectionStart).toBe(offsetOf(area(el).value, 2, 15));
-    el.warnings = null;
-    await flush();
-    expect(el.shadowRoot.querySelector(".od-warnings")).toBeNull();
   });
 
   it("inserts text at the caret", async () => {

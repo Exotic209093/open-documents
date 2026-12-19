@@ -1201,6 +1201,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.odState = "done";
     this.running = false;
     this.dispatchEvent(new RefreshEvent());
+    this.refreshRecent();
     this.dispatchEvent(
       new CustomEvent("generated", {
         detail: {
@@ -1274,6 +1275,7 @@ export default class OdGenerateDocument extends NavigationMixin(
     this.emailSent = true;
     this.emailedTo = [...(detail.to || []), ...(detail.cc || [])];
     this.closeEmail();
+    this.refreshRecent();
     this.dispatchEvent(
       new ShowToastEvent({
         title: "Email sent",
@@ -1473,6 +1475,24 @@ export default class OdGenerateDocument extends NavigationMixin(
     return this.isAction
       ? "od-footer od-footer_action slds-m-top_medium slds-p-top_small slds-text-align_right"
       : "od-footer slds-card__footer slds-text-align_right";
+  }
+
+  /** The record page card lists the latest generations under Generate; the quick action and flows don't. */
+  get showRecent() {
+    return this.variant === "card" && !!this._recordId;
+  }
+
+  /** Hidden, not removed, while the e-mail composer is open, so the list keeps its data. */
+  get recentClass() {
+    return this.emailOpen ? "od-recent-wrap slds-hide" : "od-recent-wrap";
+  }
+
+  /** Reloads the recent documents list after a run or an email (the page RefreshEvent does too). */
+  refreshRecent() {
+    const recent = this.template.querySelector("c-od-recent-documents");
+    if (recent && typeof recent.refresh === "function") {
+      recent.refresh();
+    }
   }
 
   /** Preview, status, details and notes; hidden while the e-mail composer takes their place. */

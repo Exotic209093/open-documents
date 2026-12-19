@@ -472,5 +472,13 @@
         ></lightning-button>
       </template>
     </div>
+    <template lwc:if={showRecent}>
+      <div class={recentClass}>
+        <c-od-recent-documents
+          class="od-recent-documents"
+          record-id={recordId}
+        ></c-od-recent-documents>
+      </div>
+    </template>
   </div>
 </template>
