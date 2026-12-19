@@ -90,6 +90,7 @@ private class ODGenerateControllerBatchTest {
       Assert.areEqual(0, before.succeeded);
       Assert.isFalse(before.finished);
       Assert.isNotNull(before.jobStatus);
+      Assert.areEqual(0, before.outputs.size());
 
       ODGenerateController.BatchProgress after = ODGenerateController.getBatchProgress(
         jobId,
@@ -110,6 +111,28 @@ private class ODGenerateControllerBatchTest {
           WHERE LinkedEntityId IN :ids
         ]
       );
+      // Each succeeded record comes with its generation and file, in selection order.
+      Map<Id, Account> byId = new Map<Id, Account>(
+        [SELECT Id, Name FROM Account WHERE Id IN :ids]
+      );
+      Assert.areEqual(3, after.outputs.size());
+      for (Integer i = 0; i < ids.size(); i++) {
+        ODGenerateController.BatchOutput o = after.outputs[i];
+        Assert.areEqual(ids[i], o.recordId);
+        Assert.areEqual(byId.get(ids[i]).Name, o.recordName);
+        Assert.isNotNull(o.generationId);
+        Assert.isNotNull(o.generationName);
+        Assert.areEqual(
+          1,
+          [
+            SELECT COUNT()
+            FROM ContentDocumentLink
+            WHERE
+              LinkedEntityId = :ids[i]
+              AND ContentDocumentId = :o.contentDocumentId
+          ]
+        );
+      }
 
       // A record the job never processed counts as failed once the job is done, with its name.
       List<Id> withExtra = new List<Id>(ids);
