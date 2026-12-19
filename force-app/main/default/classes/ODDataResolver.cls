@@ -72,7 +72,7 @@ public with sharing class ODDataResolver {
     Run run
   ) {
     List<ODQueryPlanner.ChildPlan> subs = subqueries(step, run);
-    run.guard.beforeQuery('', null);
+    run.guard.beforeQuery('', null, recordIds.size());
     List<SObject> rows = query(
       ODQueryPlanner.rootSoql(plan, subs),
       new Map<String, Object>{ 'ids' => recordIds },
@@ -287,7 +287,7 @@ public with sharing class ODDataResolver {
     if (r == null || targets.isEmpty()) {
       return;
     }
-    run.guard.beforeQuery(step.node, what(step, run));
+    run.guard.beforeQuery(step.node, what(step, run), targets.size());
     List<SObject> rows = query(
       ODQueryPlanner.rerootSoql(r),
       new Map<String, Object>{ 'ids' => targets.keySet() },

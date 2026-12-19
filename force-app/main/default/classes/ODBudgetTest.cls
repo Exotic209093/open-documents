@@ -510,4 +510,79 @@ private class ODBudgetTest {
       );
     }
   }
+
+  @IsTest
+  static void rootAndRerootQueriesStopBeforeTheirRows() {
+    System.runAs(ODTestFactory.adminUser()) {
+      // A chain of seven Accounts, each the Parent of the next.
+      List<Account> chain = new List<Account>();
+      Id parentId = null;
+      for (Integer i = 0; i < 7; i++) {
+        Account a = new Account(Name = 'Chain ' + i, ParentId = parentId);
+        insert a;
+        chain.add(a);
+        parentId = a.Id;
+      }
+      Account last = chain[6];
+      ODQueryPlanner.Plan p = plan(
+        'Account',
+        '{{Parent.Parent.Parent.Parent.Parent.Parent.Name}}'
+      );
+      Assert.areEqual(1, p.reroots.size());
+      Test.startTest();
+      // 80% of 2 is 1 row: the root query's one row fits, the re-root's doesn't.
+      ODBudget.rowLimit = 2;
+      Integer before = Limits.getQueries();
+      ODBudget.OverBudgetException e = resolveOver(p, new Set<Id>{ last.Id });
+      Integer rerootQueries = Limits.getQueries() - before;
+      // Three Ids can return three rows: refused before the root query.
+      before = Limits.getQueries();
+      ODBudget.OverBudgetException rootE = resolveOver(
+        plan('Account', '{{Name}}'),
+        new Set<Id>{ chain[0].Id, chain[1].Id, chain[2].Id }
+      );
+      Integer rootQueries = Limits.getQueries() - before;
+      Test.stopTest();
+      Assert.isNotNull(e);
+      Assert.areEqual(ODBudget.REASON_ROWS, e.reason);
+      Assert.areEqual(1, rerootQueries, 'only the root query ran');
+      Assert.isNotNull(rootE);
+      Assert.areEqual(ODBudget.REASON_ROWS, rootE.reason);
+      Assert.areEqual(0, rootQueries, 'no query ran');
+    }
+  }
+
+  @IsTest
+  static void storedPlanWithOtherNamesIsPlannedAgain() {
+    System.runAs(ODTestFactory.adminUser()) {
+      String body = '{{Name}}';
+      Document_Template__c t = ODTestFactory.draftTemplate(
+        'Stored names',
+        'Account',
+        body
+      );
+      Id versionId = [
+        SELECT Id
+        FROM Document_Template_Version__c
+        WHERE Template__c = :t.Id
+      ]
+      .Id;
+      Account a = new Account(Name = 'Stored Co');
+      insert a;
+      ODQueryPlanner.Plan p = plan('Account', body);
+      // Not a name the planner writes: used as is, it would add a list to the query.
+      p.fields.add('Name, (SELECT Id FROM Contacts)');
+      update new Document_Template_Version__c(
+        Id = versionId,
+        Query_Tree__c = JSON.serialize(p)
+      );
+      Test.startTest();
+      ODMergeService.MergeResult r = ODMergeService.mergeVersion(
+        versionId,
+        a.Id
+      );
+      Test.stopTest();
+      Assert.isTrue(r.html.contains('Stored Co'), r.html);
+    }
+  }
 }

@@ -266,8 +266,19 @@ public with sharing class ODBudget {
 
     /** Before a query: one more query, and the rows and heap used so far. */
     public void beforeQuery(String node, String what) {
+      beforeQuery(node, what, 0);
+    }
+
+    /**
+     * Before a query that returns at most `atMostRows` rows (one per Id it is given): those rows
+     * must fit too, so a query with no LIMIT can't end in a LimitException.
+     */
+    public void beforeQuery(String node, String what, Integer atMostRows) {
       if (Limits.getQueries() + 1 > maxQueries) {
         throw over(REASON_QUERIES, node, what);
+      }
+      if (Limits.getQueryRows() + atMostRows > maxRows) {
+        throw over(REASON_ROWS, node, what);
       }
       check(node, what);
     }
